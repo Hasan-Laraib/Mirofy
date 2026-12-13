@@ -420,7 +420,7 @@
           feedback.hidden = true;
           trigger.setAttribute('aria-expanded', 'false');
           trigger.removeAttribute('data-radar-space-limited');
-          trigger.setAttribute('aria-label', viewerText('viewer.nav.radar'));
+          trigger.setAttribute('aria-label', viewerText('viewer.nav.radar.short') + ': ' + viewerText('viewer.nav.radar'));
           trigger.title = viewerText('viewer.nav.radar.title');
           if (options.restoreFocus === true) trigger.focus();
         }
