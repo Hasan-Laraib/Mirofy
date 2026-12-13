@@ -110,12 +110,20 @@ export const REGION_FILL = {
 /** @type {Record<string, Record<string, Record<string, string[]>>>} */
 export const CVD_SHAPE_CUES = {
   'okabe-ito': {
-    // The published Okabe-Ito hues are kept exactly where they clear every
-    // contrast floor, and these two pairs are where that costs separation.
-    // Moving #cc79a7 by an invisible 0.5 dE would clear the dark pair, and
-    // would also stop the preset being the published palette.
-    light: { deutan: ['cloud/security'] },
+    // Light: yellow cannot be light on a light ground and still be 4.5:1
+    // text, so messagebus and cloud share one dark-amber band, and a
+    // dichromat cannot hold them 8 apart there. Messagebus is kept as light
+    // as that band allows (#6e6e36, olive, within 6 degrees of the published
+    // #f0e442 hue) at the cost of this pair; row 4.13's floor of 4 still holds.
+    light: { protan: ['cloud/messagebus'], deutan: ['cloud/messagebus'] },
+    // Dark: moving the published #cc79a7 by an invisible 0.5 dE would clear
+    // this pair, and would also stop the preset being the published palette.
     dark: { protan: ['database/external'] },
+  },
+  editorial: {
+    // External is a warm grey, the paper-and-ink neutral the preset is built
+    // on. It is also the one kind drawn dashed (.c-external).
+    light: { deutan: ['backend/external'] },
   },
 };
 
@@ -176,6 +184,10 @@ export function auditPalette(preset, theme, overrides = {}) {
     add(`text: ${kind} lens chip pressed`, stroke(kind), paint(menu, [colorMixSrgb(stroke(kind), 11, t['--panel'])]), TEXT_FLOOR);
   }
   add('text: muted edge label on its mask', t['--text-muted'], mask, TEXT_FLOOR);
+  // .t-dim on a mask: sequence segment labels and notes, dataflow edge
+  // classifications and lifecycle transition notes are drawn beside a label
+  // whose .c-mask can sit under them.
+  add('text: dim note on its mask', t['--text-dim'], mask, TEXT_FLOOR);
   canvases.forEach((c, i) => {
     // Legend title (.t-primary) and entry labels (.t-muted); stage and note
     // annotations (.t-dim) sit on the bare canvas too.

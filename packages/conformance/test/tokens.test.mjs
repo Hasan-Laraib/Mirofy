@@ -88,16 +88,25 @@ test('the Okabe-Ito palette uses the published CVD-safe hues (4.13)', () => {
   // vermilion #d55e00 is 4.17:1 as chip text and blue #0072b2 is 3.44:1 as
   // a label on the dark mask, both under the 4.5:1 text floor. Those two are
   // lightened, and what is asserted for them is that they are still the
-  // published hue: the same LCh hue angle to within 15 degrees.
+  // published hue: the same LCh hue angle to within 15 degrees (below).
   const dark = BLOCKS.find((b) => b.selector.includes('okabe-ito') && b.selector.includes('dark'));
   const values = new Set(dark.props.map(([, value]) => String(value).toLowerCase()));
   for (const hex of ['#56b4e9', '#009e73', '#cc79a7', '#e69f00', '#f0e442']) {
     assert.ok([...values].some((v) => v.includes(hex)), `Okabe-Ito hue ${hex} is not present in the dark palette`);
   }
-  const token = Object.fromEntries(dark.props);
-  for (const [name, published] of [['--security-stroke', '#d55e00'], ['--external-stroke', '#0072b2']]) {
-    const dh = Math.abs(((hexToLch(token[name]).h - hexToLch(published).h + 540) % 360) - 180);
-    assert.ok(dh <= 15, `okabe-ito dark ${name} ${token[name]} is ${dh.toFixed(1)} degrees off the published ${published}`);
+  // The light block darkens every hue to be legible on a light ground, so
+  // there too it is the hue angle that is held, for all seven, in both themes.
+  const PUBLISHED = {
+    frontend: '#56b4e9', backend: '#009e73', database: '#cc79a7', cloud: '#e69f00',
+    security: '#d55e00', messagebus: '#f0e442', external: '#0072b2',
+  };
+  for (const theme of ['dark', 'light']) {
+    const token = Object.fromEntries(okabeItoBlock(theme).props);
+    for (const [kind, published] of Object.entries(PUBLISHED)) {
+      const value = token[`--${kind}-stroke`];
+      const dh = Math.abs(((hexToLch(value).h - hexToLch(published).h + 540) % 360) - 180);
+      assert.ok(dh <= 15, `okabe-ito ${theme} ${kind} ${value} is ${dh.toFixed(1)} degrees off the published ${published}`);
+    }
   }
 });
 

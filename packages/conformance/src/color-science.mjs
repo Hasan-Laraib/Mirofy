@@ -18,6 +18,9 @@ export function hexToRgb(hex) {
   return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
 }
 
+// 0.04045 is the IEC 61966-2-1 sRGB threshold. WCAG 2.x's definition prints
+// 0.03928, from an older draft; no 8-bit channel value falls between the two
+// (10/255 = 0.0392, 11/255 = 0.0431), so for hex colours they agree exactly.
 function srgbToLinearChannel(c) {
   const cs = c / 255;
   return cs <= 0.04045 ? cs / 12.92 : Math.pow((cs + 0.055) / 1.055, 2.4);

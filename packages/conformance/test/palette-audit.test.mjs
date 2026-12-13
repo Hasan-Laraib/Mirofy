@@ -15,7 +15,8 @@ import {
   CANVAS_LAYERS, CVD_SEPARATION, CVD_SHAPE_CUES, CVD_TYPES_CHECKED, KIND_SEPARATION,
   PRESETS, REGION_FILL, STRUCTURE_CSS, THEMES, auditPalette,
 } from '../src/palette-audit.mjs';
-import { colorMixSrgb, compositeOver, contrastRatio, parseCssColor } from '../src/color-science.mjs';
+import { colorMixSrgb, compositeOver, contrastRatio, deltaE2000, parseCssColor } from '../src/color-science.mjs';
+import { resolveTokens } from '../../viewer/src/tokens/tokens.mjs';
 import { renderSemanticSigil } from '../../core/renderers/shared/utils.mjs';
 
 test('compositing a translucent colour gives the pixel a browser paints (4.18)', () => {
@@ -33,6 +34,34 @@ test('compositing a translucent colour gives the pixel a browser paints (4.18)',
   assert.deepEqual(mixed.rgb, [255, 0, 0]);
   assert.ok(Math.abs(mixed.alpha - 0.2) < 1e-9);
   assert.throws(() => compositeOver('#000000', 'rgba(0, 0, 0, 0.5)'), /opaque backdrop/);
+});
+
+test('CIEDE2000 reproduces Sharma, Wu and Dalal (2005) Table 1 (4.18)', () => {
+  // Pairs 1, 17 and 25 of the paper's published test data: a small blue
+  // difference, a large one across hue and lightness, and a green pair.
+  const table = [
+    [[50.0, 2.6772, -79.7751], [50.0, 0.0, -82.7485], 2.0425],
+    [[50.0, 2.5, 0.0], [73.0, 25.0, -18.0], 27.1492],
+    [[60.2574, -34.0099, 36.2677], [60.4626, -34.1751, 39.4387], 1.2644],
+  ];
+  for (const [lab1, lab2, expected] of table) {
+    // @ts-ignore tuples
+    assert.ok(Math.abs(deltaE2000(lab1, lab2) - expected) < 1e-4, `${lab1} vs ${lab2}`);
+  }
+});
+
+test('--text-faint keeps more contrast than --text-dim on the canvas in every palette (4.18)', () => {
+  // The classic dark block's own comment says UI chrome needs more contrast
+  // than SVG .t-dim accents. Raising --text-dim to 4.5:1 overtook
+  // --text-faint in three light presets, so faint was darkened with it.
+  for (const preset of PRESETS) {
+    for (const theme of THEMES) {
+      const t = resolveTokens(preset, theme).tokens;
+      const canvas = compositeOver(t['--panel'], t['--bg']);
+      assert.ok(contrastRatio(t['--text-faint'], canvas) >= contrastRatio(t['--text-dim'], canvas),
+        `${preset} ${theme}: --text-faint ${t['--text-faint']} is fainter than --text-dim ${t['--text-dim']}`);
+    }
+  }
 });
 
 test('the canvas model still matches the stylesheet it was read from (4.18)', () => {
