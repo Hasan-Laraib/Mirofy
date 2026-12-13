@@ -109,10 +109,13 @@ per name, and `use function` and `use const` are read too (PSR-4 never applies
 to them).
 
 With an autoload map, the map alone says which namespaces this repository
-owns. A name outside every prefix that some file here nonetheless declares is a
-gap ("declared here in ..., but outside the autoload map"), never an edge: a
-committed `_ide_helper.php` declares hundreds of Laravel facades, and trusting
-it drew edges into the stub and made every `Illuminate` import "ours". With no
+owns, and Composer loads a file only through an autoload entry. A name outside
+every PSR-4 prefix that is declared only in files no entry covers is external:
+a committed `_ide_helper.php` declares hundreds of Laravel facades, but the
+class that runs is the vendor's, and trusting the stub drew edges into it and
+made every `Illuminate` import "ours". Declared in a file a `classmap`, `files`
+or PSR-0 entry covers, it is a gap naming that entry, never an edge: that is
+what runs, and those entries are not resolved here. With no
 composer.json, what the files declare (`namespace` plus `class`, `interface`,
 `trait`, `enum`, `function`, `const`) is the only statement there is, so it is
 used: a declared name resolves to its file, and a name in a namespace the files

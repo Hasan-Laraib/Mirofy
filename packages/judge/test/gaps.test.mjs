@@ -164,11 +164,12 @@ test('a PHP use that resolves nowhere keeps its fully qualified name', () => {
   assert.ok(fn);
   assert.equal(fn.line, 7);
   assert.equal(fn.specifier, 'Acme\\Util\\slug');
-  const outside = readGap({ path: 'routes/web.php', reason: phpUse('use', 6, 'Illuminate\\Support\\Facades\\Cache',
-    'which is declared here in _ide_helper.php, but outside the autoload map') });
+  const outside = readGap({ path: 'routes/web.php', reason: phpUse('use', 6, 'Legacy\\Cache',
+    'which is declared here in lib/Cache.php, but outside the autoload map: composer.json autoload classmap '
+      + 'entry "lib/" loads it, and this adapter does not resolve that entry') });
   assert.ok(outside);
   assert.equal(outside.kind, 'unresolved-named');
-  assert.equal(outside.specifier, 'Illuminate\\Support\\Facades\\Cache');
+  assert.equal(outside.specifier, 'Legacy\\Cache');
   // A use this adapter could not parse names nothing.
   assert.equal(readGap({ path: 'a.php', reason: 'use at line 2 is not in a form this adapter reads' }), null);
 });

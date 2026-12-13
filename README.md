@@ -197,8 +197,8 @@ PHP resolves a `use` through the PSR-4 map that `composer.json` **declares**
 (`autoload` and `autoload-dev`): `use App\Http\Kernel` with `"App\\": "src/"` is
 `src/Http/Kernel.php`, and is a gap if that file is not there. With a map, the
 map alone says which namespaces are this repository's — a committed
-`_ide_helper.php` does not make Laravel yours; without one, what the files
-declare is used instead. Anything else is a dependency named at
+`_ide_helper.php`, which no autoload entry loads, does not make Laravel yours;
+without one, what the files declare is used instead. Anything else is a dependency named at
 `vendor\package`; an unqualified `use DateTime;` that
 nothing here declares is PHP's own, named and not drawn. `require` and
 `include` are read when the path is a literal (`__DIR__ . '/x.php'`,

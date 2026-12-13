@@ -321,14 +321,15 @@ test('[2.24] inline HTML outside the PHP tags is not parsed', async () => {
 
 test('[2.24] a committed _ide_helper.php neither becomes an edge nor makes Illuminate ours', async () => {
   // laravel-ide-helper writes stubs for the framework's facades into the
-  // application repository. They are declarations, but not ones the autoload
-  // map would ever load, and treating them as this repository's namespace
-  // turned every Illuminate import into a gap.
+  // application repository. No autoload entry covers the file, so Composer
+  // never loads it: the class that runs is the vendor's. Treating the stub as
+  // this repository's drew edges into it and made every Illuminate import a gap.
   const repoRoot = makeRepo({
     'composer.json': COMPOSER,
     '_ide_helper.php': [
       '<?php',
       'namespace Illuminate\\Support\\Facades {',
+      '    class Route {}',
       '    class Cache {}',
       '    class DB {}',
       '}',
@@ -351,16 +352,27 @@ test('[2.24] a committed _ide_helper.php neither becomes an edge nor makes Illum
   const { facts, gaps } = await runAdapter(phpAdapter, { repoRoot, revision: REVISION });
   assert.deepEqual(objects(facts.filter((fact) => fact.subject === 'routes/web.php')), [
     'package:Illuminate\\Http',
-    'package:Illuminate\\Support',
-    'package:Illuminate\\Support',
+    'package:Illuminate\\Support', // Route, declared by the stub and still the vendor's
+    'package:Illuminate\\Support', // Str
+    'package:Illuminate\\Support', // Cache, declared by the stub too
     'src/Thing.php',
   ]);
   assert.ok(!facts.some((fact) => fact.object === '_ide_helper.php'), 'a stub is never an edge');
-  // The one name the stub does declare is reported, once, and named as such.
-  assert.deepEqual(gaps.map((gap) => gap.reason), [
-    'use at line 6 names Illuminate\\Support\\Facades\\Cache, which is declared here in _ide_helper.php, '
-      + 'but outside the autoload map',
-  ]);
+  assert.deepEqual(gaps, [], 'and no gap flood for the framework');
+});
+
+test('[2.24] a declaration a classmap entry covers, outside the PSR-4 map, is a Gap naming the entry', async () => {
+  // Composer would load it through the classmap, which this adapter does not
+  // resolve. Calling it external would be wrong; drawing it would be a guess.
+  const repoRoot = makeRepo({
+    'composer.json': JSON.stringify({ autoload: { 'psr-4': { 'App\\': 'src/' }, classmap: ['legacy/'] } }),
+    'legacy/Old.php': ['<?php', 'namespace Legacy;', 'class Old {}', ''].join(NL),
+    'index.php': ['<?php', 'use Legacy\\Old;', ''].join(NL),
+  });
+  const { facts, gaps } = await runAdapter(phpAdapter, { repoRoot, revision: REVISION });
+  assert.deepEqual(facts, []);
+  assert.equal(gaps.length, 1);
+  assert.match(gaps[0].reason, /^use at line 2 names Legacy\\Old, which is declared here in legacy\/Old\.php, but outside the autoload map: composer\.json autoload classmap entry "legacy\/" loads it/);
 });
 
 test('[2.24] __DIR__ needs its slash; dirname(__FILE__) and dirname(__DIR__) are read', async () => {

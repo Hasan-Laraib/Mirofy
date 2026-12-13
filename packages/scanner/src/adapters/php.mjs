@@ -19,10 +19,11 @@
 //                                   when nothing in the repository declares it
 //
 // With an autoload map, the map ALONE says which namespaces are this
-// repository's. A name outside it that some file here declares anyway is a
-// Gap, never an edge: a committed `_ide_helper.php` declares hundreds of
-// Laravel facades, and believing it would draw edges into a stub and make
-// every Illuminate import a gap. Without a map -- no composer.json, or one
+// repository's, and Composer loads a file only through an autoload entry. A
+// name outside it declared only in files no entry covers is external: a
+// committed `_ide_helper.php` declares hundreds of Laravel facades, but the
+// class that runs is the vendor's. Declared in a file a classmap, files or
+// PSR-0 entry covers, it is a Gap naming the entry, never an edge. Without a map -- no composer.json, or one
 // with no PSR-4 -- what the files DECLARE (`namespace` plus `class`,
 // `interface`, `trait`, `enum`, `function`, `const`) is the only statement
 // there is: a declared name resolves to its file, and a name in a namespace
@@ -269,6 +270,55 @@ function composerAutoloaders(repoRoot, manifests) {
   return found;
 }
 
+/**
+ * Every path an autoload entry covers, across every composer.json and both
+ * `autoload` and `autoload-dev`: PSR-4 and PSR-0 directories, `classmap`
+ * entries (directories or files) and `files`. A file is covered when it is an
+ * entry or sits under one. Each carries a label naming the entry, so a Gap can
+ * say which one would load the file.
+ *
+ * @param {string} repoRoot
+ * @param {string[]} manifests repository-relative composer.json paths
+ * @returns {{label: string, covers: (file: string) => boolean}[]}
+ */
+function autoloadCoverage(repoRoot, manifests) {
+  const entries = [];
+  for (const rel of manifests) {
+    let manifest;
+    try {
+      manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, rel), 'utf8'));
+    } catch {
+      continue;
+    }
+    for (const section of ['autoload', 'autoload-dev']) {
+      const block = manifest?.[section];
+      if (!block || typeof block !== 'object') continue;
+      const paths = [];
+      for (const kind of ['psr-4', 'psr-0']) {
+        const map = block[kind];
+        if (!map || typeof map !== 'object' || Array.isArray(map)) continue;
+        for (const value of Object.values(map)) {
+          for (const dir of Array.isArray(value) ? value : [value]) paths.push([kind, dir]);
+        }
+      }
+      for (const kind of ['classmap', 'files']) {
+        if (Array.isArray(block[kind])) for (const item of block[kind]) paths.push([kind, item]);
+      }
+      for (const [kind, raw] of paths) {
+        if (typeof raw !== 'string') continue;
+        const target = inRepo(dirOf(rel), raw.split('\\').join('/') || '.');
+        if (target === null) continue;
+        const clean = target.replace(/\/+$/, '');
+        entries.push({
+          label: `${rel} ${section} ${kind} entry "${raw}"`,
+          covers: (file) => clean === '' || file === clean || file.startsWith(`${clean}/`),
+        });
+      }
+    }
+  }
+  return entries;
+}
+
 /** Lowercase every segment but the last: a constant's own name is case-sensitive. */
 function constKey(name) {
   const cut = name.lastIndexOf('\\');
@@ -503,6 +553,7 @@ export const phpAdapter = {
       }
     }
     const autoloaders = composerAutoloaders(repoRoot, manifests);
+    const coverage = autoloadCoverage(repoRoot, manifests);
 
     for (const { rel, lineStarts, uses, includes, malformed, shortTags } of read) {
       const record = (object, line) => facts.push({
@@ -569,14 +620,25 @@ export const phpAdapter = {
         }
 
         const key = kind === 'const' ? constKey(name) : name.toLowerCase();
-        const declaring = [...(index[kind].get(key) ?? [])].sort();
-        // With an autoload map, a declaration outside it is not something the
-        // loader would find there: an IDE stub, a classmap, a copied file. It
-        // is reported, never drawn. Functions and constants are never
-        // autoloaded, so for them "inside" means inside a mapped namespace.
+        let declaring = [...(index[kind].get(key) ?? [])].sort();
+        // With an autoload map, Composer loads a file only through an autoload
+        // entry. A declaration in a file no entry covers -- an IDE stub such as
+        // `_ide_helper.php`, a copied file -- is not the class that runs, so
+        // it is ignored and the name is read as external. One in a file a
+        // classmap, files or PSR-0 entry covers may well be what runs, but
+        // this adapter does not resolve those entries: a Gap naming the entry.
+        // Functions and constants are never PSR-4 autoloaded, so for them
+        // "inside the map" means inside a mapped namespace.
         if (declaring.length && mapped && !prefixes.some((prefix) => name.startsWith(prefix))) {
-          unresolved(`which is declared here in ${declaring.join(', ')}, but outside the autoload map`);
-          continue;
+          const covered = declaring.map((file) => ({ file, entry: coverage.find((item) => item.covers(file)) }))
+            .filter((item) => item.entry);
+          if (covered.length) {
+            unresolved(`which is declared here in ${covered.map((item) => item.file).join(', ')}, but outside `
+              + `the autoload map: ${covered.map((item) => item.entry.label).join(', ')} loads it, `
+              + 'and this adapter does not resolve that entry');
+            continue;
+          }
+          declaring = [];
         }
         if (declaring.length === 1) { record(declaring[0], line); continue; }
         if (declaring.length > 1) {
