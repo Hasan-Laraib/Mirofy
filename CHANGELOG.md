@@ -21,7 +21,9 @@ stops being one.
 
 No rendering change: every golden digest and built artifact is byte-identical.
 One visible difference: `doctor` now reports the registry as a file of its own,
-and an installation missing it is told so by name. The five diagram types were spelled out at eleven sites -- the CLI's accepted
+and an installation missing it is told so by name.
+
+The five diagram types were spelled out at eleven sites -- the CLI's accepted
 set, its `init` and `doctor` lists, the preview server, the library's
 `DIAGRAM_TYPES`, `writeDiagram`'s guard, the composition table, the validator
 generator, the example renderer, the golden matrix, the usage text -- plus
@@ -1617,8 +1619,7 @@ patterns in the Python adapter end that way. On a Windows clone of a real
 it: no error, no warning, just a nearly empty diagram that looked like a correct
 answer. Every Windows checkout of every Python project would have hit it.
 
-Splitting on `/
-?
+Splitting on `/?
 /` instead of `'
 '` fixes it. On that same repository:
 

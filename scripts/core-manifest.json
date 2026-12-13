@@ -92,7 +92,7 @@
     "test/chapter-delta-preview.test.mjs": "49ba52f3df6e213e28c26c41a3fb4d144a3deacd",
     "test/chapter-handoff.test.mjs": "463c642531fa0de9af1288142ab200179ddcede3",
     "test/chapter-rail.test.mjs": "dc5e181f9782b60e3094a80931db35379f26e178",
-    "test/cli.test.mjs": "767c8efd4cb0ec271e7f950e4e02845556190a21",
+    "test/cli.test.mjs": "217ad39992c3edfd96b786a5d27c978b4253913a",
     "test/degraded.test.mjs": "b3d066e294fad054d53e6b5de1b61115001a64a7",
     "test/delivery-contract.test.mjs": "83ea3e0aba73de65c546de493fcfb115344c8cd8",
     "test/desktop-reader-browser.test.mjs": "c333118a58d526920dbb907d34b2cd535b86c6b5",

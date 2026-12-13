@@ -141,6 +141,25 @@ test('cli: doctor identifies an incomplete installation', () => {
   assert.match(result.stderr, /Mirofy is not ready: \d+ required files? missing\./);
 });
 
+test('cli: doctor names a registered type whose renderer is missing', () => {
+  // The per-type checks come from the registry, so deleting one type's
+  // renderer must be reported against that type, by name.
+  const partialRoot = path.join(tmp, 'missing-renderer-skill');
+  copyInstalledSkill(partialRoot);
+  fs.rmSync(path.join(partialRoot, 'renderers/sequence/render-sequence.mjs'));
+
+  const result = spawnSync(process.execPath, [path.join(partialRoot, 'bin/mirofy.mjs'), 'doctor'], {
+    cwd: partialRoot,
+    encoding: 'utf8',
+  });
+
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /\[missing\] sequence renderer, schema, and example/);
+  assert.match(result.stdout, /\[ok\] workflow renderer, schema, and example/);
+  assert.match(result.stdout, /\[ok\] Diagram type registry/);
+  assert.match(result.stderr, /Mirofy is not ready: 1 required file missing\./);
+});
+
 test('cli: doctor rejects a corrupt standalone validator', () => {
   const corruptRoot = path.join(tmp, 'corrupt-skill');
   copyInstalledSkill(corruptRoot);
