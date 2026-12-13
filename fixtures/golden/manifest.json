@@ -180,6 +180,42 @@
       "fixture": "agent-run.lifecycle.json",
       "preset": "meridian",
       "sha256": "6e9840a62fcf62d9a5a6f4c59c20e18d36bf5cbcc371285af610728d7519e492"
+    },
+    {
+      "mode": "waterfall",
+      "fixture": "checkout-request.waterfall.json",
+      "preset": "classic",
+      "sha256": "cb4ad3bb24d4a65c2dd034ecdc973ca3988830d06ad480b469816571f88c9257"
+    },
+    {
+      "mode": "waterfall",
+      "fixture": "checkout-request.waterfall.json",
+      "preset": "signal-flow",
+      "sha256": "ae7dd331b25131cd06b7dbfe1f402290df6abbeb8475b51b30aadbfcccea6fd3"
+    },
+    {
+      "mode": "waterfall",
+      "fixture": "checkout-request.waterfall.json",
+      "preset": "blueprint",
+      "sha256": "675812153fc191d3a211719aef81bdf76c22d1d4854ca3667b1c7aaf92ffa5fc"
+    },
+    {
+      "mode": "waterfall",
+      "fixture": "checkout-request.waterfall.json",
+      "preset": "editorial",
+      "sha256": "79c916871b00a6a489a9671a65ea7fbfe07187d36c5229acd165d9234a7f6334"
+    },
+    {
+      "mode": "waterfall",
+      "fixture": "checkout-request.waterfall.json",
+      "preset": "okabe-ito",
+      "sha256": "397c7400a84d314fc70658936e3ff21f2d1ba53c8ff7c207e0e42947b64f05d5"
+    },
+    {
+      "mode": "waterfall",
+      "fixture": "checkout-request.waterfall.json",
+      "preset": "meridian",
+      "sha256": "81e53a42ced8e3749910da3f130a6127b12b201d0c1da5243352600cf48f18a0"
     }
   ]
 }
