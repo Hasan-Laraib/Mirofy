@@ -1,0 +1,260 @@
+// Row 6.26. Mermaid export -- the inverse of the Mermaid importer (row 1.13).
+//
+// Mermaid is the one diagram format that renders where people already write:
+// GitHub and GitLab markdown, Notion, Obsidian, most wikis. An export to it is
+// the cheapest way out of this tool, and the cheapest way back in, because the
+// importer already reads it.
+//
+// So the test that matters most here is the ROUND TRIP. A Mermaid file that
+// renders but does not come back as the same diagram is a one-way door, and
+// nobody notices until they try to walk back through it. The importer is the
+// reader used, not a fresh parser written for the test, so the round trip
+// proves the two halves agree rather than that the exporter agrees with
+// itself.
+//
+// What the importer does not read (subgraphs) is asserted only on the export
+// side, and the loss report stays honest about it: Mermaid has no counterpart
+// for evidence citations, lanes, or authored coordinates, and an export that
+// did not say so would hand someone a file that looks complete and is not.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { toMermaid, escapeMermaid } from '../../export/src/mermaid.mjs';
+import { EXPORTERS } from '../../export/src/index.mjs';
+import { importMermaid } from '../../import/src/mermaid.mjs';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+
+/** Every shape the importer reads, kebab-case ids, and labelled edges. */
+function flowchart() {
+  return {
+    schema_version: 1,
+    diagram_type: 'architecture',
+    meta: { title: 'Checkout' },
+    components: [
+      { id: 'web-app', type: 'frontend', label: 'Web app' },
+      { id: 'api', type: 'backend', label: 'API' },
+      { id: 'orders-db', type: 'database', label: 'Orders DB' },
+      { id: 'stripe', type: 'external', label: 'Stripe' },
+      { id: 'bus', type: 'messagebus', label: 'Event bus' },
+      { id: 'auth', type: 'security', label: 'Auth' },
+    ],
+    connections: [
+      { from: 'web-app', to: 'api', label: 'calls' },
+      { from: 'api', to: 'orders-db', label: 'reads' },
+      { from: 'api', to: 'stripe' },
+      { from: 'api', to: 'bus', label: 'publishes' },
+      { from: 'web-app', to: 'auth', label: 'signs in' },
+    ],
+  };
+}
+
+const bodyLines = (content) => content.split('\n').map((line) => line.trim())
+  .filter((line) => line && !line.startsWith('%%'));
+
+test('[6.26] architecture, workflow and dataflow become a flowchart', () => {
+  const { content, extension } = toMermaid(flowchart(), 'architecture');
+  assert.equal(extension, '.mmd');
+  assert.equal(bodyLines(content)[0], 'flowchart LR');
+  // The importer's shape vocabulary, inverted, so a component's type survives.
+  assert.ok(bodyLines(content).includes('web-app("Web app")'));
+  assert.ok(bodyLines(content).includes('api["API"]'));
+  assert.ok(bodyLines(content).includes('orders-db[("Orders DB")]'));
+  assert.ok(bodyLines(content).includes('stripe(("Stripe"))'));
+  assert.ok(bodyLines(content).includes('bus{{"Event bus"}}'));
+  assert.ok(bodyLines(content).includes('auth{"Auth"}'));
+  assert.ok(bodyLines(content).includes('web-app -->|"calls"| api'));
+  assert.ok(bodyLines(content).includes('api --> stripe'));
+
+  const workflow = toMermaid({
+    meta: { title: 'Flow' },
+    lanes: [{ id: 'ops', label: 'Ops' }],
+    nodes: [{ id: 'a', lane: 'ops', col: 0, type: 'backend', label: 'A' }, { id: 'b', lane: 'ops', col: 1, type: 'backend', label: 'B' }],
+    edges: [{ from: 'a', to: 'b', variant: 'dashed' }],
+  }, 'workflow');
+  assert.equal(bodyLines(workflow.content)[0], 'flowchart LR');
+  assert.ok(bodyLines(workflow.content).includes('a -.-> b'));
+
+  const dataflow = toMermaid({
+    meta: { title: 'Data' },
+    nodes: [{ id: 'a', type: 'backend', label: 'A' }, { id: 'b', type: 'database', label: 'B' }],
+    flows: [{ from: 'a', to: 'b', label: 'rows', variant: 'emphasis' }],
+  }, 'dataflow');
+  assert.equal(bodyLines(dataflow.content)[0], 'flowchart LR');
+  assert.ok(bodyLines(dataflow.content).includes('a ==>|"rows"| b'));
+});
+
+test('[6.26] lifecycle becomes a state diagram and sequence a sequence diagram', () => {
+  const lifecycle = toMermaid({
+    meta: { title: 'Order' },
+    lanes: [{ id: 'main', label: 'States' }],
+    states: [
+      { id: 'pending', type: 'start', label: 'Pending', lane: 'main', col: 0 },
+      { id: 'paid', type: 'success', label: 'Paid', lane: 'main', col: 1 },
+    ],
+    transitions: [{ from: 'pending', to: 'paid', label: 'charge' }],
+  }, 'lifecycle');
+  assert.deepEqual(bodyLines(lifecycle.content), [
+    'stateDiagram-v2',
+    'pending : Pending',
+    'paid : Paid',
+    'pending --> paid : charge',
+  ]);
+
+  // Messages are written in the order their `y` puts them, because in a
+  // sequence diagram order IS the meaning, and array order is only authoring.
+  const sequence = toMermaid({
+    meta: { title: 'Login' },
+    participants: [{ id: 'user', type: 'external', label: 'User' }, { id: 'api', type: 'backend', label: 'API' }],
+    messages: [
+      { from: 'api', to: 'user', y: 300, label: 'token', variant: 'return' },
+      { from: 'user', to: 'api', y: 200, label: 'POST /login' },
+    ],
+  }, 'sequence');
+  assert.deepEqual(bodyLines(sequence.content), [
+    'sequenceDiagram',
+    'participant user as User',
+    'participant api as API',
+    'user ->> api: POST /login',
+    'api -->> user: token',
+  ]);
+});
+
+test('[6.26] boundaries become subgraphs, nested where one contains another', () => {
+  const doc = flowchart();
+  doc.boundaries = [
+    { kind: 'region', label: 'us-east-1', wraps: ['api', 'orders-db', 'bus'] },
+    { kind: 'security-group', label: 'data tier', wraps: ['orders-db'] },
+  ];
+  const lines = bodyLines(toMermaid(doc, 'architecture').content);
+  const open = lines.indexOf('subgraph boundary_0["us-east-1"]');
+  const inner = lines.indexOf('subgraph boundary_1["data tier"]');
+  assert.ok(open > 0, 'the region is not a subgraph');
+  assert.ok(inner > open, 'the security group is not nested inside the region');
+  // api and bus sit in the outer boundary, orders-db in the innermost one.
+  assert.deepEqual(lines.slice(open + 1, inner), ['api["API"]', 'bus{{"Event bus"}}']);
+  assert.deepEqual(lines.slice(inner + 1, inner + 4), ['orders-db[("Orders DB")]', 'end', 'end']);
+  // Every subgraph is closed.
+  assert.equal(lines.filter((l) => l.startsWith('subgraph ')).length, lines.filter((l) => l === 'end').length);
+
+  // Mermaid puts a node in ONE subgraph. Two overlapping boundaries cannot
+  // both hold it, and the receipt says so rather than drawing one silently.
+  doc.boundaries.push({ kind: 'region', label: 'edge', wraps: ['web-app', 'api'] });
+  const { dropped } = toMermaid(doc, 'architecture');
+  assert.ok(dropped.some((line) => /more than one boundary/.test(line)), 'overlapping membership lost silently');
+});
+
+test('[6.26] labels are escaped with Mermaid entity codes, never passed raw', () => {
+  assert.equal(escapeMermaid('a "b" [c] |d| <e> & f; #g'),
+    'a #quot;b#quot; #91;c#93; #124;d#124; #lt;e#gt; #amp; f#59; #35;g');
+  const doc = flowchart();
+  doc.components[1].label = 'API <prod> "v2" [beta]';
+  doc.connections[0].label = 'a|b';
+  const lines = bodyLines(toMermaid(doc, 'architecture').content);
+  assert.ok(lines.includes('api["API #lt;prod#gt; #quot;v2#quot; #91;beta#93;"]'));
+  assert.ok(lines.includes('web-app -->|"a#124;b"| api'));
+  // A newline in a label would end the statement; it becomes a space.
+  assert.equal(escapeMermaid('two\nlines'), 'two lines');
+});
+
+test('[6.26] a flowchart export round-trips through the Mermaid importer', () => {
+  const doc = flowchart();
+  const { document: back, gaps, diagramType } = importMermaid(toMermaid(doc, 'architecture').content);
+  assert.equal(diagramType, 'architecture');
+  assert.deepEqual(gaps, [], 'the importer could not read a line the exporter wrote');
+  assert.deepEqual(back.components.map((c) => c.id), doc.components.map((c) => c.id));
+  assert.deepEqual(back.components.map((c) => c.type), doc.components.map((c) => c.type));
+  assert.deepEqual(back.components.map((c) => c.label), doc.components.map((c) => c.label));
+  assert.deepEqual(
+    back.connections.map(({ from, to, label }) => ({ from, to, label })),
+    doc.connections.map(({ from, to, label }) => ({ from, to, label })),
+  );
+});
+
+test('[6.26] sequence and state exports read back without a gap', () => {
+  const sequence = {
+    participants: [{ id: 'user', type: 'external', label: 'User' }, { id: 'api', type: 'backend', label: 'API' }],
+    messages: [
+      { from: 'user', to: 'api', y: 200, label: 'POST /login' },
+      { from: 'api', to: 'user', y: 260, label: 'token', variant: 'dashed' },
+    ],
+  };
+  const seq = importMermaid(toMermaid(sequence, 'sequence').content);
+  assert.deepEqual(seq.gaps, []);
+  assert.deepEqual(seq.document.participants.map((p) => [p.id, p.label]), [['user', 'User'], ['api', 'API']]);
+  assert.deepEqual(seq.document.messages.map((m) => [m.from, m.to, m.label, m.variant]),
+    [['user', 'api', 'POST /login', undefined], ['api', 'user', 'token', 'dashed']]);
+
+  const lifecycle = {
+    states: [{ id: 'idle', label: 'Idle' }, { id: 'busy', label: 'Busy' }],
+    transitions: [{ from: 'idle', to: 'busy', label: 'start' }, { from: 'busy', to: 'idle' }],
+  };
+  const state = importMermaid(toMermaid(lifecycle, 'lifecycle').content);
+  assert.deepEqual(state.gaps, []);
+  assert.deepEqual(state.document.states.map((s) => [s.id, s.label]), [['idle', 'Idle'], ['busy', 'Busy']]);
+  assert.deepEqual(state.document.transitions.map(({ from, to }) => [from, to]), [['idle', 'busy'], ['busy', 'idle']]);
+});
+
+test('[6.26] the export names the evidence it could not carry', () => {
+  const doc = flowchart();
+  doc.components[0].sources = [{ path: 'src/web.js' }];
+  doc.connections[0].sources = [{ path: 'src/web.js', line: 12 }];
+  doc.components[1].pos = [400, 100];
+  const { dropped } = toMermaid(doc, 'architecture');
+  assert.ok(dropped.some((line) => /component\(s\) carry source citations/.test(line)), 'component citations lost silently');
+  assert.ok(dropped.some((line) => /relationship\(s\) carry source citations/.test(line)), 'relationship citations lost silently');
+  assert.ok(dropped.some((line) => /lays the diagram out itself/.test(line)), 'authored positions lost silently');
+
+  const lanes = toMermaid({
+    lanes: [{ id: 'main', label: 'States' }],
+    states: [{ id: 'a', type: 'start', label: 'A', lane: 'main', col: 0 }],
+    transitions: [],
+  }, 'lifecycle').dropped;
+  assert.ok(lanes.some((line) => /lane/.test(line)), 'lanes lost silently');
+
+  // Nothing to lose, nothing reported: a disclaimer printed every time is
+  // noise, and noise gets skipped on the day it matters.
+  assert.deepEqual(toMermaid(flowchart(), 'architecture').dropped, []);
+});
+
+test('[6.26] an id Mermaid cannot hold is renamed and reported, a dangling edge is left out', () => {
+  const { content, dropped } = toMermaid({
+    components: [
+      { id: 'end', type: 'backend', label: 'End' },
+      { id: 'a--b', type: 'backend', label: 'AB' },
+    ],
+    connections: [{ from: 'end', to: 'a--b' }, { from: 'end', to: 'ghost' }],
+  }, 'architecture');
+  const lines = bodyLines(content);
+  // `end` closes a subgraph in Mermaid, and `--` starts an arrow.
+  assert.ok(!lines.some((line) => /^end\[/.test(line)));
+  assert.ok(lines.includes('end_["End"]'));
+  assert.ok(lines.includes('a_b["AB"]'));
+  assert.ok(lines.includes('end_ --> a_b'));
+  assert.ok(dropped.some((line) => /renamed/.test(line) && /end → end_/.test(line)));
+  // Mermaid would draw `ghost` as a node of its own: an invented component.
+  assert.ok(!content.includes('ghost'));
+  assert.ok(dropped.some((line) => /not there/.test(line)));
+
+  // State ids cannot hold a hyphen at all.
+  const state = toMermaid({ states: [{ id: 'in-review', label: 'In review' }], transitions: [] }, 'lifecycle');
+  assert.ok(bodyLines(state.content).includes('in_review : In review'));
+});
+
+test('[6.26] the export CLI writes Mermaid through the shared exporter map', () => {
+  assert.equal(EXPORTERS.mermaid, toMermaid);
+  assert.ok(EXPORTERS.drawio && EXPORTERS.excalidraw, 'the existing formats left the map');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-mermaid-'));
+  const input = path.join(dir, 'in.json');
+  fs.writeFileSync(input, JSON.stringify(flowchart()));
+  const out = execFileSync(process.execPath, [path.join(repoRoot, 'packages/export/bin/export.mjs'), 'mermaid', 'architecture', input, '--json'], { encoding: 'utf8' });
+  const receipt = JSON.parse(out);
+  assert.equal(receipt.format, 'mermaid');
+  assert.equal(receipt.output, path.join(dir, 'in.mmd'));
+  assert.equal(bodyLines(fs.readFileSync(receipt.output, 'utf8'))[0], 'flowchart LR');
+});

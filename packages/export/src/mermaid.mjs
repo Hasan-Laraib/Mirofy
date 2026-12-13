@@ -1,0 +1,297 @@
+// Mermaid export (row 6.26) -- the inverse of the Mermaid importer (row 1.13).
+//
+// Mermaid is the one diagram format that renders where people already write:
+// GitHub and GitLab markdown, Notion, Obsidian, most wikis. Exporting to it is
+// the cheapest way out of this tool, and, because the importer reads it, the
+// cheapest way back in. That second half is the design constraint: what this
+// writes is the syntax `packages/import/src/mermaid.mjs` reads, so a flowchart
+// that leaves comes back with the same ids, types and edges. A Mermaid file
+// that renders but does not come back is a one-way door.
+//
+// Mapping, the importer's read backwards:
+//
+//   architecture / workflow / dataflow  -> flowchart LR
+//       Component type is carried by node SHAPE, using the importer's own
+//       shape table inverted, so `database` leaves as a cylinder and comes
+//       back as `database`. Boundaries become subgraphs; the importer does not
+//       read subgraphs yet, which the round-trip test admits by leaving them out.
+//
+//   sequence   -> sequenceDiagram  (messages in `y` order: order is meaning)
+//   lifecycle  -> stateDiagram-v2
+//
+// Like the draw.io and Excalidraw exporters this is LOSSY and says so, from
+// the document, every time. Mermaid lays a diagram out itself and has no
+// lanes, no citations and no provenance; an export that stayed quiet about
+// that would hand someone a file that looks complete and is not.
+
+import { toGraph, lossReport } from './drawio.mjs';
+
+const asArray = (value) => (Array.isArray(value) ? value : []);
+
+const ENTITY = {
+  '#': '#35;', '&': '#amp;', '"': '#quot;', '[': '#91;', ']': '#93;', '|': '#124;', '<': '#lt;', '>': '#gt;', ';': '#59;',
+};
+
+/**
+ * Mermaid entity codes for the characters that end a label, a statement or an
+ * edge. One pass, because every code written ends in `;` and starts with `#`,
+ * both of which are themselves escaped: a second pass would escape the codes.
+ * A newline would end the statement, so whitespace runs become one space.
+ */
+export function escapeMermaid(value) {
+  return String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[#&"[\]|<>;]/g, (character) => ENTITY[character]);
+}
+
+/** The importer's shape table, inverted: type -> [open, close]. */
+const SHAPE = {
+  database: ['[(', ')]'],
+  external: ['((', '))'],
+  messagebus: ['{{', '}}'],
+  backend: ['[', ']'],
+  frontend: ['(', ')'],
+  security: ['{', '}'],
+};
+
+// Words each grammar reads as syntax before it reads them as an id. Mermaid's
+// own documentation warns about `end` in flowcharts; the rest are the
+// statement keywords of each grammar, which a node of that name would collide
+// with at the start of a line.
+const RESERVED = {
+  flowchart: new Set(['end', 'subgraph', 'graph', 'flowchart', 'style', 'linkStyle', 'classDef', 'class', 'click', 'direction']),
+  sequence: new Set(['participant', 'actor', 'as', 'loop', 'alt', 'else', 'opt', 'par', 'and', 'rect', 'end', 'note', 'over',
+    'left', 'right', 'of', 'critical', 'break', 'option', 'activate', 'deactivate', 'autonumber', 'title', 'box', 'create',
+    'destroy', 'link', 'links', 'properties', 'details']),
+  state: new Set(['state', 'end', 'note', 'direction', 'classDef', 'class', 'style']),
+};
+
+// What each grammar cannot hold inside an id. A flowchart reads `--` as the
+// start of an arrow; a sequence diagram reads `-x` as a cross arrow; a state
+// diagram reads any hyphen as part of `-->`.
+const UNSAFE = {
+  flowchart: /--|-$/,
+  sequence: /--|-x|-$/,
+  state: /-/,
+};
+
+/**
+ * Give every node an id this grammar can hold, keeping the original where it
+ * already can. A rename breaks the round trip for that node, so it is reported.
+ */
+function mermaidIds(nodes, grammar) {
+  const taken = new Set(nodes.map((node) => node.id));
+  const ids = new Map();
+  const renamed = [];
+  for (const node of nodes) {
+    const id = String(node.id);
+    if (!RESERVED[grammar].has(id) && !UNSAFE[grammar].test(id)) {
+      ids.set(id, id);
+      continue;
+    }
+    let base = id.replace(/-+/g, '_');
+    if (RESERVED[grammar].has(base) || base === id) base = `${base}_`;
+    let candidate = base;
+    for (let n = 2; taken.has(candidate); n += 1) candidate = `${base}${n}`;
+    taken.add(candidate);
+    ids.set(id, candidate);
+    renamed.push(`${id} → ${candidate}`);
+  }
+  return { ids, renamed };
+}
+
+/** The node collection each type keeps its own fields on (toGraph flattens them). */
+function rawNodes(document, diagramType) {
+  const key = diagramType === 'sequence' ? 'participants'
+    : diagramType === 'lifecycle' ? 'states'
+      : diagramType === 'architecture' ? 'components' : 'nodes';
+  return asArray(document[key]).length > 0 ? asArray(document[key]) : asArray(document.components);
+}
+
+/**
+ * Boundaries as a containment tree. A boundary whose members are all inside
+ * another nests inside it; a node lives in the deepest boundary holding it.
+ * Mermaid gives a node exactly one subgraph, so a node in two boundaries that
+ * do not nest is placed in one and counted.
+ */
+function boundaryTree(document, known) {
+  const boundaries = asArray(document.boundaries).map((boundary, index) => ({
+    index,
+    label: boundary.label ?? boundary.kind ?? `boundary ${index}`,
+    wraps: new Set(asArray(boundary.wraps).filter((id) => known.has(id))),
+    parent: null,
+    depth: 0,
+  }));
+  const empty = boundaries.filter((b) => b.wraps.size === 0).length;
+  const live = boundaries.filter((b) => b.wraps.size > 0)
+    .sort((a, b) => b.wraps.size - a.wraps.size || a.index - b.index);
+
+  const contains = (outer, inner) => [...inner.wraps].every((id) => outer.wraps.has(id));
+  for (const [position, boundary] of live.entries()) {
+    // The tightest earlier boundary that holds all of this one.
+    const holders = live.slice(0, position).filter((outer) => contains(outer, boundary));
+    const parent = holders.sort((a, b) => b.depth - a.depth)[0] ?? null;
+    boundary.parent = parent;
+    boundary.depth = parent ? parent.depth + 1 : 0;
+  }
+
+  const home = new Map();
+  let overlapping = 0;
+  for (const id of known) {
+    const holders = live.filter((boundary) => boundary.wraps.has(id));
+    if (holders.length === 0) continue;
+    const deepest = holders.reduce((best, b) => (b.depth > best.depth ? b : best));
+    const ancestors = new Set();
+    for (let b = deepest; b; b = b.parent) ancestors.add(b);
+    if (holders.some((b) => !ancestors.has(b))) overlapping += 1;
+    home.set(id, deepest);
+  }
+  return { live, home, empty, overlapping };
+}
+
+const ARROW = { dashed: '-.->', emphasis: '==>' };
+
+function flowchart(document, diagramType, nodes, edges, losses) {
+  const { ids, renamed } = mermaidIds(nodes, 'flowchart');
+  const raw = new Map(rawNodes(document, diagramType).map((node) => [node.id, node]));
+  const { live, home, empty, overlapping } = diagramType === 'architecture'
+    ? boundaryTree(document, new Set(ids.keys()))
+    : { live: [], home: new Map(), empty: 0, overlapping: 0 };
+
+  const nodeLine = (node) => {
+    const [open, close] = SHAPE[node.kind] ?? SHAPE.backend;
+    return `${ids.get(node.id)}${open}"${escapeMermaid(node.label)}"${close}`;
+  };
+
+  // A subgraph id shares the namespace of node ids; a clash would merge them.
+  let prefix = 'boundary_';
+  while ([...ids.values()].some((id) => id.startsWith(prefix))) prefix = `_${prefix}`;
+
+  const lines = ['flowchart LR'];
+  const emit = (boundary, indent) => {
+    const pad = '  '.repeat(indent);
+    for (const node of nodes) {
+      if ((home.get(node.id) ?? null) === boundary) lines.push(`${pad}${nodeLine(node)}`);
+    }
+    for (const child of live.filter((b) => b.parent === boundary)) {
+      lines.push(`${pad}subgraph ${prefix}${child.index}["${escapeMermaid(child.label)}"]`);
+      emit(child, indent + 1);
+      lines.push(`${pad}end`);
+    }
+  };
+  emit(null, 1);
+
+  for (const edge of edges) {
+    const arrow = ARROW[edge.variant] ?? '-->';
+    const label = edge.label ? `|"${escapeMermaid(edge.label)}"|` : '';
+    lines.push(`  ${ids.get(edge.from)} ${arrow}${label} ${ids.get(edge.to)}`);
+  }
+
+  if (renamed.length) losses.push(`${renamed.length} id(s) renamed to be valid Mermaid, so they will not round-trip: ${renamed.join(', ')}`);
+  if (overlapping) losses.push(`${overlapping} component(s) sit in more than one boundary; Mermaid puts each in one subgraph`);
+  if (empty) losses.push(`${empty} boundary/boundaries wrap no component that is there and were left out`);
+  const untyped = nodes.filter((node) => !SHAPE[node.kind]).map((node) => node.kind);
+  if (untyped.length) {
+    losses.push(`${untyped.length} node(s) of type ${[...new Set(untyped)].join(', ')} have no Mermaid shape and are drawn as rectangles`);
+  }
+  const sublabels = nodes.filter((node) => raw.get(node.id)?.sublabel).length;
+  if (sublabels) losses.push(`${sublabels} sublabel(s) are not carried`);
+  return lines;
+}
+
+function sequenceDiagram(document, nodes, edges, losses) {
+  const { ids, renamed } = mermaidIds(nodes, 'sequence');
+  const lines = ['sequenceDiagram'];
+  for (const node of nodes) lines.push(`  participant ${ids.get(node.id)} as ${escapeMermaid(node.label)}`);
+  // Stable sort by `y`: in a sequence diagram order IS the meaning.
+  const ordered = edges.map((edge, index) => ({ edge, index }))
+    .sort((a, b) => (a.edge.y ?? a.index) - (b.edge.y ?? b.index) || a.index - b.index);
+  for (const { edge } of ordered) {
+    const arrow = edge.variant === 'dashed' || edge.variant === 'return' ? '-->>' : '->>';
+    lines.push(`  ${ids.get(edge.from)} ${arrow} ${ids.get(edge.to)}: ${escapeMermaid(edge.label)}`);
+  }
+  if (renamed.length) losses.push(`${renamed.length} id(s) renamed to be valid Mermaid, so they will not round-trip: ${renamed.join(', ')}`);
+  const notes = edges.filter((edge) => edge.note).length;
+  if (notes) losses.push(`${notes} message note(s) are not carried`);
+  const typed = nodes.filter((node) => node.typed).length;
+  if (typed) losses.push(`${typed} participant type(s) have no counterpart in a sequence diagram`);
+  return lines;
+}
+
+function stateDiagram(document, nodes, edges, losses) {
+  const { ids, renamed } = mermaidIds(nodes, 'state');
+  const lines = ['stateDiagram-v2'];
+  // `id : label` rather than `state "label" as id`: both are Mermaid, and this
+  // one is the form the importer reads.
+  for (const node of nodes) lines.push(`  ${ids.get(node.id)} : ${escapeMermaid(node.label)}`);
+  for (const edge of edges) {
+    const label = edge.label ? ` : ${escapeMermaid(edge.label)}` : '';
+    lines.push(`  ${ids.get(edge.from)} --> ${ids.get(edge.to)}${label}`);
+  }
+  if (renamed.length) losses.push(`${renamed.length} id(s) renamed to be valid Mermaid, so they will not round-trip: ${renamed.join(', ')}`);
+  const typed = nodes.filter((node) => node.typed).length;
+  if (typed) losses.push(`${typed} state type(s) (start, success, failure...) have no counterpart in a state diagram`);
+  return lines;
+}
+
+/** What Mermaid in particular cannot hold, beyond what every export loses. */
+function structureLosses(document) {
+  const losses = [];
+  const count = (key, noun) => {
+    const n = asArray(document[key]).length;
+    if (n) losses.push(`${n} ${noun} have no counterpart in Mermaid`);
+  };
+  count('lanes', 'lane(s)');
+  count('stages', 'stage(s)');
+  count('phases', 'phase(s)');
+  count('groups', 'group(s)');
+  count('segments', 'segment(s)');
+  count('activations', 'activation(s)');
+  count('cards', 'card(s)');
+  return losses;
+}
+
+/**
+ * Convert to Mermaid text.
+ *
+ * @returns {{content: string, extension: string, dropped: string[]}}
+ */
+export function toMermaid(document, diagramType) {
+  const graph = toGraph(document, diagramType);
+  const raw = new Map(rawNodes(document, diagramType).map((node) => [node.id, node]));
+  const nodes = graph.nodes.map((node) => ({ ...node, typed: Boolean(raw.get(node.id)?.type) }));
+  const known = new Set(nodes.map((node) => node.id));
+
+  // An edge to a node that is not there would make Mermaid draw the missing
+  // end as a node of its own: an invented component. It is left out instead.
+  const edges = [];
+  let dangling = 0;
+  for (const [index, relationship] of graph.relationships.entries()) {
+    if (!known.has(relationship.from) || !known.has(relationship.to)) {
+      dangling += 1;
+      continue;
+    }
+    edges.push({ ...graph.edges[index], variant: relationship.variant, y: relationship.y, note: relationship.note });
+  }
+
+  const losses = [];
+  const body = diagramType === 'sequence' ? sequenceDiagram(document, nodes, edges, losses)
+    : diagramType === 'lifecycle' ? stateDiagram(document, nodes, edges, losses)
+      : flowchart(document, diagramType, nodes, edges, losses);
+
+  if (dangling) losses.push(`${dangling} relationship(s) point at a node that is not there and were left out`);
+  if (rawNodes(document, diagramType).some((node) => Array.isArray(node.pos))) {
+    losses.push('authored positions are not carried; Mermaid lays the diagram out itself');
+  }
+
+  // The title rides in a comment: Mermaid's own title syntax is front matter,
+  // which the importer would read as an unknown diagram kind.
+  const title = escapeMermaid(document.meta?.title ?? '');
+  const content = `${title ? `%% ${title}\n` : ''}${body.join('\n')}\n`;
+  return {
+    content,
+    extension: '.mmd',
+    dropped: [...lossReport(document, graph.relationships), ...structureLosses(document), ...losses],
+  };
+}

@@ -1102,6 +1102,29 @@ export const IMPORTED_ROWS = [
     testTitle: '[6.25] the export says what it could not carry, computed from the document',
   },
   {
+    id: '6.26',
+    name: 'Mermaid export (round-trips through the importer)',
+    // Mermaid renders where people already write -- GitHub and GitLab
+    // markdown, Notion, Obsidian -- so it is the cheapest way out, and because
+    // row 1.13 reads it, the cheapest way back in. The proof is the ROUND
+    // TRIP through that importer, not a parser written for the test: a
+    // flowchart leaves and comes back with the same ids, types, labels and
+    // edges, and with no Gap. A Mermaid file that renders but does not come
+    // back is a one-way door nobody notices until they try it.
+    //
+    // Subgraphs are asserted on the export side only, because the importer
+    // does not read them yet. An id Mermaid's grammar cannot hold (`end`,
+    // `a--b`, any hyphen in a state id) is renamed and the rename reported,
+    // and an edge to a missing node is left out rather than drawn as an
+    // invented one. Labels are escaped as entity codes in ONE pass: a first
+    // attempt escaped `;` after `"`, turning `#quot;` into `#quot#59;`, and
+    // the escaping test failed on it.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'mermaid-export.test.mjs',
+    testTitle: '[6.26] a flowchart export round-trips through the Mermaid importer',
+  },
+  {
     id: '2.12',
     name: 'Docker Compose adapter',
     // A compose file is the closest thing most repositories have to a written

@@ -17,6 +17,42 @@ stops being one.
 
 ## 2026-12-13
 
+### Mermaid export, readable by the Mermaid importer
+
+`npm run export -- mermaid <type> in.json` writes a `.mmd` file
+(`packages/export/src/mermaid.mjs`). Mermaid is the one format that renders
+where people already write -- GitHub and GitLab markdown, Notion, Obsidian -- so
+it is the cheapest way out of this tool. Because the importer reads Mermaid, it
+is also the cheapest way back in, and that is what the export is held to: a
+flowchart exported and imported again comes back with the same ids, types,
+labels and edges, and with no gap. The test runs the real importer, not a
+parser written for the test.
+
+Architecture, workflow and dataflow become `flowchart LR`, with each component
+type carried by node shape (the importer's shape table, read backwards);
+sequence becomes `sequenceDiagram` with messages in `y` order; lifecycle becomes
+`stateDiagram-v2`. Boundaries become subgraphs, nested where one boundary's
+members all sit inside another. The importer does not read subgraphs yet, so
+that part does not round-trip, and the round-trip test leaves it out rather than
+claim it does. Labels are written with Mermaid entity codes (`#quot;`, `#91;`,
+`#lt;` and so on), in one pass, because a second pass escapes the codes
+themselves.
+
+Like the draw.io and Excalidraw exports it reports what it lost, computed from
+the document: citations, lanes, stages, authored positions, state and
+participant types, and any id renamed because Mermaid's grammar cannot hold it
+(`end`, `a--b`, a hyphen in a state id). An edge to a node that is not there is
+left out and counted. Mermaid would draw the missing end as a node of its own,
+which would be a component nobody wrote.
+
+Two fixes in the shared export code came out of this. The loss report counted
+citations on components only, so citations on connections, messages, flows
+and transitions were dropped without a word, in the draw.io and Excalidraw
+exports too. And `toGraph` read a dataflow's nodes from `components`, where the
+schema has them under `nodes`, so a schema-valid dataflow exported as an empty
+canvas. The exporter map moved to `packages/export/src/index.mjs`, so that
+`drawio.mjs` and `mermaid.mjs` do not import each other. Conformance row 6.26.
+
 ### C and C++ includes
 
 Pointed at a C or C++ repository, Mirofy drew nothing and named every `.c`,

@@ -58,7 +58,15 @@ export function lossReport(document, relationships) {
   const components = asArray(document.components);
 
   const cited = components.filter((c) => asArray(c.sources).length > 0).length;
-  if (cited > 0) dropped.push(`${cited} component(s) carry source citations; neither format can hold them`);
+  if (cited > 0) dropped.push(`${cited} component(s) carry source citations; the exported format cannot hold them`);
+
+  // Citations sit on relationships too (a connection, message, flow or
+  // transition can cite the line that established it), and were not counted
+  // here: an export that drops them silently is the failure this report exists for.
+  const citedRelationships = relationships.filter((r) => asArray(r.sources).length > 0).length;
+  if (citedRelationships > 0) {
+    dropped.push(`${citedRelationships} relationship(s) carry source citations; the exported format cannot hold them`);
+  }
 
   const boundaries = asArray(document.boundaries).length;
   if (boundaries > 0) dropped.push(`${boundaries} boundary/boundaries become plain groups with no membership rules`);
@@ -85,9 +93,12 @@ const RELATIONSHIPS = {
 
 /** The nodes and edges both exporters work from. */
 export function toGraph(document, diagramType) {
+  // Dataflow keeps its nodes under `nodes`, as workflow does. Reading
+  // `components` for it exported every schema-valid dataflow as an empty
+  // canvas; the fallback below still accepts a document written that way.
   const nodeKey = diagramType === 'sequence' ? 'participants'
     : diagramType === 'lifecycle' ? 'states'
-      : diagramType === 'workflow' ? 'nodes' : 'components';
+      : diagramType === 'workflow' || diagramType === 'dataflow' ? 'nodes' : 'components';
   const nodes = asArray(document[nodeKey]).length > 0
     ? asArray(document[nodeKey])
     : asArray(document.components);
@@ -258,5 +269,3 @@ export function toExcalidraw(document, diagramType) {
 
   return { content, extension: '.excalidraw', dropped: lossReport(document, relationships) };
 }
-
-export const EXPORTERS = Object.freeze({ drawio: toDrawio, excalidraw: toExcalidraw });

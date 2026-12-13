@@ -140,7 +140,7 @@ test('[6.25] every diagram type finds its own relationship collection', () => {
   const cases = [
     ['sequence', 'participants', 'messages'],
     ['workflow', 'nodes', 'edges'],
-    ['dataflow', 'components', 'flows'],
+    ['dataflow', 'nodes', 'flows'],
     ['lifecycle', 'states', 'transitions'],
   ];
   for (const [type, nodeKey, edgeKey] of cases) {

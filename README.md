@@ -562,6 +562,7 @@ node packages/core/bin/mirofy.mjs render architecture in.json out.svg --format s
 # package is not bundled into the published CLI
 npm run export -- drawio     architecture in.json
 npm run export -- excalidraw architecture in.json
+npm run export -- mermaid    architecture in.json
 ```
 
 | where it goes | how |
@@ -570,6 +571,7 @@ npm run export -- excalidraw architecture in.json
 | Figma, Canva, Illustrator, Sketch | `svg-static` — styling is written as attributes, so it arrives with its colours |
 | diagrams.net · draw.io VS Code extension | `drawio` — real shapes and connectors |
 | Excalidraw · Obsidian · VS Code | `excalidraw` — bound arrows, movable boxes |
+| GitHub and GitLab markdown, Notion, Obsidian | `mermaid` — `.mmd` text that renders in place, and reads back in through `import` |
 
 The SVG carries its styling **twice**: in a stylesheet and on the elements. In
 SVG a stylesheet outranks an attribute, so a browser renders from the CSS, and
@@ -577,14 +579,14 @@ the attributes speak only where the CSS is ignored — which is exactly what
 Figma, Canva and Illustrator do. Without them the diagram imports shape-correct
 and colour-dead.
 
-Both editor exports say exactly what they lost, computed from *your* document
+All three editor exports say exactly what they lost, computed from *your* document
 rather than recited as a disclaimer. A diagram you can only edit in the tool
 that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **107 rows**. **87 are proved without a browser**;
-19 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 106.
+The conformance matrix has **108 rows**. **88 are proved without a browser**;
+19 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 107.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit
@@ -642,7 +644,7 @@ a path from a sibling repo passes as evidence for this one.
 | `explain` | graph queries, architecture rules, drift, timeline |
 | `mcp` | the model as agent context |
 | `import` | Mermaid into typed documents |
-| `export` | draw.io and Excalidraw escape hatches |
+| `export` | draw.io, Excalidraw and Mermaid escape hatches |
 | `layout` | constraint layout: intent to coordinates (dev-time) |
 | `judge` | opt-in: asks a System One model about the gaps, and keeps the receipt |
 | `core` | renderers, schemas, validators, CLI |
