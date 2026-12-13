@@ -1,14 +1,20 @@
 name: evidence-drift
 
-# What changed about the system, on every pull request (P5.1).
+# What changed about the system, on every pull request (P5.1), now through the
+# repository's own GitHub Action (action.yml, row 6.27) so the action is
+# exercised on every pull request before anyone else relies on it.
 #
-# This scans the base branch and the head, and reports the facts that differ.
 # It NEVER fails the build. Drift is information a reviewer cannot get from a
 # 40-file diff; it is not a verdict, and a check that went red because a fact
-# changed would go red on every pull request that does any work.
+# changed would go red on every pull request that does any work. `fail-on` is
+# left at its default, `none`, so a violated rule is reported but does not
+# gate either.
 #
 # It also never claims risk or merge safety. The report says what the evidence
 # says differently, and stops there.
+#
+# Read-only on purpose: `comment: false` keeps the report in the job summary,
+# so this workflow needs no write permission and behaves the same on a fork.
 on:
   pull_request:
 
@@ -23,27 +29,6 @@ jobs:
         with:
           # Both sides of the comparison need to be reachable.
           fetch-depth: 0
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./
         with:
-          node-version: 22
-      - run: npm ci
-
-      - name: Scan head
-        run: |
-          npm run scan
-          cp scan/evidence-graph.json "$RUNNER_TEMP/head-graph.json"
-
-      - name: Scan base
-        run: |
-          git checkout --quiet "origin/${{ github.base_ref }}"
-          npm ci
-          npm run scan
-          cp scan/evidence-graph.json "$RUNNER_TEMP/base-graph.json"
-          git checkout --quiet -
-
-      - name: Report drift
-        run: |
-          npm run drift -- \
-            --base "$RUNNER_TEMP/base-graph.json" \
-            --head "$RUNNER_TEMP/head-graph.json" \
-            --markdown >> "$GITHUB_STEP_SUMMARY"
+          comment: false
