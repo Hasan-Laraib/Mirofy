@@ -20,6 +20,8 @@
 // exports and then edits elsewhere has forked their diagram, and they should
 // learn that from the tool rather than from a surprise three weeks later.
 
+import { diagramType as describeType } from '../../core/renderers/shared/diagram-types.mjs';
+
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
 const DEFAULT_SIZE = [180, 60];
@@ -94,27 +96,19 @@ export function lossReport(document, relationships, carried = {}) {
   return dropped;
 }
 
-const RELATIONSHIPS = {
-  architecture: 'connections',
-  workflow: 'edges',
-  sequence: 'messages',
-  dataflow: 'flows',
-  lifecycle: 'transitions',
-};
-
 /** The nodes and edges both exporters work from. */
 export function toGraph(document, diagramType) {
-  // Dataflow keeps its nodes under `nodes`, as workflow does. Reading
-  // `components` for it exported every schema-valid dataflow as an empty
-  // canvas; the fallback below still accepts a document written that way.
-  const nodeKey = diagramType === 'sequence' ? 'participants'
-    : diagramType === 'lifecycle' ? 'states'
-      : diagramType === 'workflow' || diagramType === 'dataflow' ? 'nodes' : 'components';
+  // Where a type keeps its nodes and relationships is the registry's to say.
+  // Dataflow keeps its nodes under `nodes`, as workflow does; reading
+  // `components` for it once exported every schema-valid dataflow as an empty
+  // canvas. The fallback below still accepts a document written that way.
+  const entry = describeType(diagramType);
+  const nodeKey = entry?.nodes ?? 'components';
   const nodes = asArray(document[nodeKey]).length > 0
     ? asArray(document[nodeKey])
     : asArray(document.components);
 
-  const relationships = asArray(document[RELATIONSHIPS[diagramType]] ?? document.connections);
+  const relationships = asArray((entry ? document[entry.relationships] : undefined) ?? document.connections);
 
   return {
     nodes: nodes.map((node, index) => ({

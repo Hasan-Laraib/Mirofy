@@ -11,6 +11,8 @@ import {
 test('guide: exposes 11 unique recipes across every diagram type', () => {
   assert.equal(SCENARIO_RECIPES.length, 11);
   assert.equal(new Set(SCENARIO_RECIPES.map((recipe) => recipe.id)).size, 11);
+  // Recipe counts for the types recipes exist for: narrower than the type
+  // registry, which may hold types no recipe covers yet.
   assert.deepEqual(
     Object.fromEntries(['architecture', 'workflow', 'sequence', 'dataflow', 'lifecycle'].map((type) => [
       type,

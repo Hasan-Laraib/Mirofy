@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { detectHost, hostOrLocal, HOST_IDS } from './hosts.mjs';
 import { throwDiagnosticError } from './diagnostics.mjs';
+import { DIAGRAM_TYPE_DESCRIPTORS } from './diagram-types.mjs';
 
 const FULL_SHA_RE = /^[a-f0-9]{40}$/i;
 const CONTROL_CHARACTER_RE = /[\u0000-\u001f\u007f]/;
@@ -156,23 +157,20 @@ function sourceLineCount(content) {
   return lines.length - (/(?:\r\n|\n|\r)$/.test(content) ? 1 : 0);
 }
 
-// The relationship array each diagram type calls its edges. These are the
-// arrays that gained `sources` alongside architecture components, so evidence
-// resolution has to walk them too -- a `sources` entry the schema accepts and
-// resolution never reads is evidence that vanishes silently, which is the one
-// failure mode this module exists to prevent.
-const RELATIONSHIP_ARRAY = {
-  architecture: 'connections',
-  dataflow: 'flows',
-  lifecycle: 'transitions',
-  sequence: 'messages',
-  workflow: 'edges',
-};
+// The relationship array each evidence-carrying diagram type calls its edges,
+// from the registry. These are the arrays that gained `sources` alongside
+// architecture components, so evidence resolution has to walk them too -- a
+// `sources` entry the schema accepts and resolution never reads is evidence
+// that vanishes silently, which is the one failure mode this module exists to
+// prevent. A type registered with `evidence: false` has no entry here.
+const RELATIONSHIP_ARRAY = Object.freeze(Object.fromEntries(DIAGRAM_TYPE_DESCRIPTORS
+  .filter((entry) => entry.evidence)
+  .map((entry) => [entry.id, entry.relationships])));
 
-// The single source of truth for "which diagram types can carry evidence".
+// "Which diagram types can carry evidence" is the registry's `evidence` flag.
 // The CLI's --repo-root guard reads this rather than keeping its own list, so
-// a sixth diagram type added without evidence support is rejected loudly
-// instead of silently ignoring the flag.
+// a type registered without evidence support is rejected loudly instead of
+// silently ignoring the flag.
 export function supportsRepositoryEvidence(diagramType) {
   return Boolean(RELATIONSHIP_ARRAY[diagramType]);
 }

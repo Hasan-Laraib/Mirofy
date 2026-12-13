@@ -8,6 +8,7 @@ import { validateEngineeringProfile } from './engineering-profiles.mjs';
 import { resolveOutputPath } from './output-path.mjs';
 import { prepareDiagramBrandMarks } from './brand-marks.mjs';
 import { localeDirection, resolveLocale, translateMessage } from './i18n.mjs';
+import { diagramType as describeType, isDiagramType } from './diagram-types.mjs';
 
 installRendererDiagnosticBoundary();
 
@@ -49,11 +50,9 @@ export async function loadDiagramWithBrandMarks(options) {
   return loaded;
 }
 
-const START_TYPES = new Set(['architecture', 'workflow', 'sequence', 'dataflow', 'lifecycle']);
-
 // Common CLI tail: fill the template and write the standalone HTML file.
 export function writeDiagram({ outPath, template, diagramType, meta, svg, cards, sourceEvidence = null }) {
-  if (!START_TYPES.has(diagramType)) throw new Error(`writeDiagram: unknown diagram type ${JSON.stringify(diagramType)}`);
+  if (!isDiagramType(diagramType)) throw new Error(`writeDiagram: unknown diagram type ${JSON.stringify(diagramType)}`);
   const outputGuard = outputPathGuards.get(outPath);
   if (outputGuard) resolveOutputPath(outputGuard);
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
@@ -71,28 +70,12 @@ export function writeDiagram({ outPath, template, diagramType, meta, svg, cards,
   console.log(outPath);
 }
 
-const SEMANTIC_COLLECTIONS = {
-  architecture: 'components',
-  workflow: 'nodes',
-  sequence: 'participants',
-  dataflow: 'nodes',
-  lifecycle: 'states',
-};
-
-const RELATIONSHIP_COLLECTIONS = {
-  architecture: 'connections',
-  workflow: 'edges',
-  sequence: 'messages',
-  dataflow: 'flows',
-  lifecycle: 'transitions',
-};
-
 // Relationship IDs are optional for backwards compatibility, but once an
 // author supplies one it becomes the durable identity used by viewer links.
 // Keep uniqueness enforcement in the shared zero-install path so every typed
 // renderer fails the same way even when development dependencies are absent.
 export function validateRelationshipIds(diagramType, diagram) {
-  const collection = RELATIONSHIP_COLLECTIONS[diagramType];
+  const collection = describeType(diagramType)?.relationships;
   const relationships = collection && Array.isArray(diagram[collection]) ? diagram[collection] : [];
   const seen = new Set();
   const problems = [];
@@ -119,7 +102,7 @@ export function validateRelationshipIds(diagramType, diagram) {
 export function validateGuidedViews(diagramType, diagram) {
   const views = diagram.meta?.views;
   if (!Array.isArray(views) || views.length === 0) return;
-  const collection = SEMANTIC_COLLECTIONS[diagramType];
+  const collection = describeType(diagramType)?.nodes;
   const semanticIds = new Set((diagram[collection] || []).map((item) => item.id));
   const seen = new Set();
   const problems = [];

@@ -43,6 +43,8 @@ function apiKey() {
   return null;
 }
 
+// Prompt text for the types the benchmark corpus has tasks for, not the type
+// registry: a type with no entry simply gets no placement line.
 const PLACEMENT = {
   architecture: `- Placement: set top-level "layout": { "mode": "grid", "cols": N } and give
   every component integer "row" and "col" within those bounds. Do not use "pos".`,

@@ -6,14 +6,8 @@ import net from 'node:net';
 import { BRAND_MARKS } from './generated-brand-marks.mjs';
 import { throwDiagnosticError } from './diagnostics.mjs';
 import { esc, textUnits } from './utils.mjs';
+import { diagramType as describeType } from './diagram-types.mjs';
 
-const COLLECTIONS = Object.freeze({
-  architecture: 'components',
-  workflow: 'nodes',
-  sequence: 'participants',
-  dataflow: 'nodes',
-  lifecycle: 'states',
-});
 const MARK_BY_LOOKUP = new Map();
 const MARK_BY_DOMAIN = new Map();
 const RESOLVED_BY_NODE = new WeakMap();
@@ -452,7 +446,7 @@ async function mapConcurrent(values, limit, visit) {
 }
 
 export async function prepareDiagramBrandMarks(diagramType, diagram) {
-  const collection = COLLECTIONS[diagramType];
+  const collection = describeType(diagramType)?.nodes;
   const nodes = collection && Array.isArray(diagram[collection]) ? diagram[collection] : [];
   const unknown = [];
   const remoteByUrl = new Map();

@@ -62,8 +62,11 @@ test('importing the API does not run the CLI', () => {
 });
 
 test('the type list is published and frozen', () => {
-  assert.deepEqual([...DIAGRAM_TYPES].sort(),
-    ['architecture', 'dataflow', 'lifecycle', 'sequence', 'workflow']);
+  // The registry may grow (test/diagram-types.test.mjs holds each entry to its
+  // files); the published v1 types may not quietly leave it.
+  for (const type of ['architecture', 'dataflow', 'lifecycle', 'sequence', 'workflow']) {
+    assert.ok(DIAGRAM_TYPES.includes(type), `${type} is no longer published`);
+  }
   // A caller validating against a copied list is a caller whose list goes stale.
   assert.ok(Object.isFrozen(DIAGRAM_TYPES));
 });

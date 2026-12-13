@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { openLoopbackUrl } from './open-artifact.mjs';
 import { resolveOutputPath } from '../renderers/shared/output-path.mjs';
+import { isDiagramType } from '../renderers/shared/diagram-types.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cliPath = path.join(here, 'mirofy.mjs');
@@ -15,7 +16,6 @@ const defaultDebounceMs = 400;
 const defaultPollMs = 800;
 const defaultStopGraceMs = 3000;
 const defaultStopKillMs = 750;
-const diagramTypes = new Set(['architecture', 'workflow', 'sequence', 'dataflow', 'lifecycle']);
 
 // libuv's Windows fs-event backend asserts that the long-form filename it
 // receives from the OS starts with the watched directory string
@@ -195,7 +195,7 @@ function parseReceipt(stdout) {
 
 export async function startPreview(options) {
   const type = options.type;
-  if (!diagramTypes.has(type)) throw new Error(`Unknown diagram type "${type}".`);
+  if (!isDiagramType(type)) throw new Error(`Unknown diagram type "${type}".`);
   if (options.quality && !['standard', 'showcase'].includes(options.quality)) {
     throw new Error(`Unknown quality profile "${options.quality}".`);
   }

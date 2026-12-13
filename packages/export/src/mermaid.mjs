@@ -25,6 +25,7 @@
 // that would hand someone a file that looks complete and is not.
 
 import { toGraph, lossReport } from './drawio.mjs';
+import { diagramType as describeType } from '../../core/renderers/shared/diagram-types.mjs';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
@@ -106,9 +107,7 @@ function mermaidIds(nodes, grammar) {
 
 /** The node collection each type keeps its own fields on (toGraph flattens them). */
 function rawNodes(document, diagramType) {
-  const key = diagramType === 'sequence' ? 'participants'
-    : diagramType === 'lifecycle' ? 'states'
-      : diagramType === 'architecture' ? 'components' : 'nodes';
+  const key = describeType(diagramType)?.nodes ?? 'nodes';
   return asArray(document[key]).length > 0 ? asArray(document[key]) : asArray(document.components);
 }
 
@@ -292,8 +291,11 @@ export function toMermaid(document, diagramType) {
   }
 
   const losses = [];
-  const body = diagramType === 'sequence' ? sequenceDiagram(document, nodes, edges, losses)
-    : diagramType === 'lifecycle' ? stateDiagram(document, nodes, edges, losses)
+  // The grammar is the registry's `mermaid` field; an unregistered type is
+  // written as a flowchart, as it always was.
+  const grammar = describeType(diagramType)?.mermaid ?? 'flowchart';
+  const body = grammar === 'sequence' ? sequenceDiagram(document, nodes, edges, losses)
+    : grammar === 'state' ? stateDiagram(document, nodes, edges, losses)
       : flowchart(document, diagramType, nodes, edges, losses);
 
   if (dangling) losses.push(`${dangling} relationship(s) point at a node that is not there and were left out`);

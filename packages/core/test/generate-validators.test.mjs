@@ -29,6 +29,11 @@ test('validator freshness check accepts CRLF checkouts', () => {
       path.join(skillRoot, 'scripts', 'generate-validators.mjs'),
       path.join(scratch, 'scripts', 'generate-validators.mjs'),
     );
+    // The generator reads its type list from the registry.
+    fs.copyFileSync(
+      path.join(skillRoot, 'renderers', 'shared', 'diagram-types.mjs'),
+      path.join(scratch, 'renderers', 'shared', 'diagram-types.mjs'),
+    );
 
     const validator = fs.readFileSync(
       path.join(skillRoot, 'renderers', 'shared', 'generated-validators.mjs'),
