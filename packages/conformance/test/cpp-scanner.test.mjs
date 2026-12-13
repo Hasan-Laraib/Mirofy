@@ -335,3 +335,63 @@ test('[2.22] -isystem serves both include forms, and -iquote serves the quoted f
     '4 sys/s.h',
   ]);
 });
+
+test('[2.22] $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}...> is read; $<INSTALL_INTERFACE:...> is not', async () => {
+  // The CMake idiom for "my own headers, while building me": hiredis writes
+  // exactly this. Skipping it recorded every `<hiredis.h>` in its own examples
+  // as a third-party package -- a silent wrong edge, worse than a gap. The
+  // install form names a path under the install prefix, which is not in the
+  // repository at all, so it stays unread.
+  const repoRoot = makeRepo({
+    'CMakeLists.txt': [
+      'add_library(foo foo.c)',
+      'target_include_directories(foo PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>',
+      '  $<INSTALL_INTERFACE:include/foo>)',
+      '',
+    ].join(NL),
+    'lib/CMakeLists.txt': 'target_include_directories(bar PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_LIST_DIR}/include>")' + NL,
+    'foo.h': 'int foo(void);' + NL,
+    'lib/include/bar.h': '' + NL,
+    'examples/a.c': ['#include <foo.h>', '#include <bar.h>', ''].join(NL),
+  });
+  assert.deepEqual(includeDirs(repoRoot, ['CMakeLists.txt', 'lib/CMakeLists.txt']).sort(), ['', 'lib/include']);
+  const { facts, gaps } = await scan(repoRoot);
+  assert.deepEqual(gaps, []);
+  assert.deepEqual(facts.map((fact) => fact.object).sort(), ['foo.h', 'lib/include/bar.h']);
+});
+
+test('[2.22] a generator expression whose inner path is not this directory stays unread', () => {
+  // A relative path inside $<BUILD_INTERFACE:...> is not made absolute by
+  // target_include_directories the way a plain one is, and a nested
+  // expression or a list is evaluation. Narrowing lookup is the honest outcome.
+  const repoRoot = makeRepo({
+    'CMakeLists.txt': [
+      'target_include_directories(foo PUBLIC $<BUILD_INTERFACE:gen>',
+      '  $<BUILD_INTERFACE:${GEN_DIR}> $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/a;${CMAKE_CURRENT_SOURCE_DIR}/b>',
+      '  $<$<CONFIG:Debug>:${CMAKE_CURRENT_SOURCE_DIR}/debug>)',
+      '',
+    ].join(NL),
+  });
+  assert.deepEqual(includeDirs(repoRoot, ['CMakeLists.txt']), []);
+});
+
+test('[2.22] a quoted include of a standard header the repository lacks is the standard header', async () => {
+  // `#include "limits.h"` falls back to the angle-form search when nothing is
+  // beside the file -- that is the language rule, not a guess -- and the
+  // name is one the C or C++ standard library defines. It is recorded as
+  // `<limits.h>` would be. Any other unresolved quoted name stays a Gap.
+  const repoRoot = makeRepo({
+    'sds.c': ['#include "limits.h"', '#include "cstdio"', '#include "testhelp.h"', ''].join(NL),
+  });
+  const { facts, gaps } = await scan(repoRoot);
+  assert.deepEqual(facts.map((fact) => fact.object).sort(), ['package:cpp:cstdio', 'package:cpp:limits.h']);
+  assert.equal(gaps.length, 1);
+  assert.match(gaps[0].reason, /testhelp\.h/);
+});
+
+test('[2.22] a quoted standard-header name the repository does hold resolves to that file', async () => {
+  const repoRoot = makeRepo({ 'src/a.c': '#include "limits.h"' + NL, 'src/limits.h': '' + NL });
+  const { facts, gaps } = await scan(repoRoot);
+  assert.deepEqual(gaps, []);
+  assert.deepEqual(facts.map((fact) => fact.object), ['src/limits.h']);
+});

@@ -79,7 +79,9 @@ if (args.fromGraph) {
     console.error('model: --from-graph needs --graph <evidence-graph.json>. Run `npm run scan` first.');
     process.exit(2);
   }
-  derivedReport = deriveFromGraph(graph);
+  // The root module, if the repository has one, is labelled with the
+  // repository's own name: that is what a reader calls the code at its root.
+  derivedReport = deriveFromGraph(graph, { rootLabel: path.basename(repoRoot) || undefined });
 }
 
 const model = buildModel({ documents, graph, overrides });

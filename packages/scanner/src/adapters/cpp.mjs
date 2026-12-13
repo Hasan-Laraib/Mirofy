@@ -26,8 +26,8 @@
 // Include directories come from `CMakeLists.txt` and `compile_commands.json`
 // (see includeSearchPaths). Only literal relative paths are read, plus the
 // directory of the CMakeLists.txt itself when a path is spelled through
-// `${CMAKE_CURRENT_SOURCE_DIR}`. Any other variable or generator expression is
-// skipped, which narrows lookup and is
+// `${CMAKE_CURRENT_SOURCE_DIR}`, bare or wrapped in `$<BUILD_INTERFACE:...>`.
+// Any other variable or generator expression is skipped, which narrows lookup and is
 // not itself a Gap -- an include that then fails to resolve is the Gap, at the
 // line that names it, which is where a reader can act on it.
 import fs from 'node:fs';
@@ -273,15 +273,27 @@ export function includeSearchPaths(repoRoot, files) {
         if (close < 0) continue;
         let words = cmakeWords(clean.slice(open, close));
         if (call[1].toLowerCase() === 'target_include_directories') words = words.slice(1);
-        for (const word of words) {
-          if (CMAKE_KEYWORDS.has(word) || !word) continue;
+        for (const written of words) {
+          if (CMAKE_KEYWORDS.has(written) || !written) continue;
+          // `$<BUILD_INTERFACE:X>` is X while this project builds, which is the
+          // only build the repository is evidence for. hiredis names its own
+          // root this way, and skipping it filed every `<hiredis.h>` in its
+          // examples as a third-party package. X is then read by the same rule
+          // as any word, so only the `${CMAKE_CURRENT_SOURCE_DIR}` form gets
+          // through: a relative X inside the expression is not made absolute
+          // the way a plain word is, a `;` makes it a list, and a nested
+          // expression is evaluation. `$<INSTALL_INTERFACE:...>` is a path
+          // under the install prefix, never in the repository, so it stays
+          // skipped with every other expression.
+          const unwrapped = written.match(/^\$<BUILD_INTERFACE:([^<>;]*)>$/);
+          const word = unwrapped ? unwrapped[1] : written;
           const local = word.match(CMAKE_HERE);
           if (local) {
             // `${CMAKE_CURRENT_SOURCE_DIR}/include` is `include`, here.
             add(dirs, path.posix.normalize(path.posix.join(here || '.', `./${posixPath(local[1])}`)));
             continue;
           }
-          if (word.includes('$')) continue;
+          if (word.includes('$') || unwrapped) continue;
           if (path.posix.isAbsolute(word) || path.win32.isAbsolute(word)) continue;
           add(dirs, path.posix.normalize(path.posix.join(here, posixPath(word))));
         }
@@ -327,6 +339,37 @@ export function includeSearchPaths(repoRoot, files) {
 export function includeDirs(repoRoot, files) {
   return includeSearchPaths(repoRoot, files).dirs;
 }
+
+// The headers ISO C (through C23) and ISO C++ (through C++23) define. Used for
+// one decision only: a QUOTED include that resolves nowhere in the repository.
+// The quoted form falls back to the angle-form search when nothing is beside
+// the file, so `#include "limits.h"` (hiredis's sds.c) is the standard header
+// by the language's own rule, and recording it as a Gap was a false gap. Any
+// other unresolved quoted name is still a Gap: only for these names does the
+// standard say what the fallback finds.
+const STANDARD_HEADERS = new Set([
+  // C
+  'assert.h', 'complex.h', 'ctype.h', 'errno.h', 'fenv.h', 'float.h', 'inttypes.h', 'iso646.h',
+  'limits.h', 'locale.h', 'math.h', 'setjmp.h', 'signal.h', 'stdalign.h', 'stdarg.h', 'stdatomic.h',
+  'stdbit.h', 'stdbool.h', 'stdckdint.h', 'stddef.h', 'stdint.h', 'stdio.h', 'stdlib.h',
+  'stdnoreturn.h', 'string.h', 'tgmath.h', 'threads.h', 'time.h', 'uchar.h', 'wchar.h', 'wctype.h',
+  // C++ wrappers of the C headers
+  'cassert', 'ccomplex', 'cctype', 'cerrno', 'cfenv', 'cfloat', 'cinttypes', 'ciso646', 'climits',
+  'clocale', 'cmath', 'csetjmp', 'csignal', 'cstdalign', 'cstdarg', 'cstdbool', 'cstddef', 'cstdint',
+  'cstdio', 'cstdlib', 'cstring', 'ctgmath', 'ctime', 'cuchar', 'cwchar', 'cwctype',
+  // C++
+  'algorithm', 'any', 'array', 'atomic', 'barrier', 'bit', 'bitset', 'charconv', 'chrono', 'codecvt',
+  'compare', 'complex', 'concepts', 'condition_variable', 'coroutine', 'deque', 'exception',
+  'execution', 'expected', 'filesystem', 'flat_map', 'flat_set', 'format', 'forward_list', 'fstream',
+  'functional', 'future', 'generator', 'initializer_list', 'iomanip', 'ios', 'iosfwd', 'iostream',
+  'istream', 'iterator', 'latch', 'limits', 'list', 'locale', 'map', 'mdspan', 'memory',
+  'memory_resource', 'mutex', 'new', 'numbers', 'numeric', 'optional', 'ostream', 'print', 'queue',
+  'random', 'ranges', 'ratio', 'regex', 'scoped_allocator', 'semaphore', 'set', 'shared_mutex',
+  'source_location', 'span', 'spanstream', 'sstream', 'stack', 'stacktrace', 'stdexcept',
+  'stdfloat', 'stop_token', 'streambuf', 'string', 'string_view', 'strstream', 'syncstream',
+  'system_error', 'thread', 'tuple', 'type_traits', 'typeindex', 'typeinfo', 'unordered_map',
+  'unordered_set', 'utility', 'valarray', 'variant', 'vector', 'version',
+]);
 
 const INCLUDE = /^\s*#\s*include(_next)?\b\s*(.*)$/;
 
@@ -415,7 +458,7 @@ export const cppAdapter = {
             + `(${hits.join(', ')}); which one the compiler takes depends on flag order`);
           return;
         }
-        if (angled) {
+        if (angled || STANDARD_HEADERS.has(specifier)) {
           // Not in the repository: a system or third-party header, by the
           // language's own lookup rule. Named, never drawn as a file.
           record(`package:cpp:${specifier}`);
