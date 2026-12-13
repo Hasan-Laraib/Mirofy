@@ -2361,7 +2361,9 @@ async function commandTree(argv) {
     const git = (...gitArgs) => spawnSync('git', gitArgs, { cwd: target, encoding: 'utf8' });
     const top = git('rev-parse', '--show-toplevel');
     if (top.status !== 0) fail(`tree: --revision needs a git repository, and ${target} is not one.`);
-    if (fs.realpathSync(top.stdout.trim()) !== fs.realpathSync(target)) {
+    // Asked of git rather than compared as paths: Windows short names
+    // (RUNNER~1) and symlinked temp dirs spell one directory two ways.
+    if (git('rev-parse', '--show-prefix').stdout.trim() !== '') {
       fail(`tree: --revision draws a whole repository; run it on the repository root, ${top.stdout.trim()}.`);
     }
     const resolved = git('rev-parse', '--verify', '--quiet', `${revision}^{commit}`);
