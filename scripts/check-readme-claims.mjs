@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url';
 import { IMPORTED_ROWS } from '../packages/conformance/src/matrix.mjs';
 import { TOOLS } from '../packages/mcp/src/server.mjs';
 import { SUPPORTED_LOCALES } from '../packages/core/renderers/shared/i18n.mjs';
+import { DIAGRAM_TYPES } from '../packages/core/renderers/shared/diagram-types.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const readme = fs.readFileSync(path.join(repoRoot, 'README.md'), 'utf8');
@@ -501,6 +502,81 @@ assertThat(
 // a README that advertises one the renderer would reject.
 mustContain('viewer locale count', `**${SUPPORTED_LOCALES.length} Viewer locales**`);
 mustContain('viewer locale list', SUPPORTED_LOCALES.map((locale) => `\`${locale}\``).join(', '));
+
+// ---------------------------------------------------------------------------
+// The comparison with archify
+// ---------------------------------------------------------------------------
+// A comparison table is the claim most tempting to round up. Mirofy's column
+// is read here from the repository, so a cell cannot run ahead of what has
+// merged: the diagram-type count was written while four more types sat in
+// open pull requests, and the honest number then was the registry's. The
+// archify column is cited in an HTML comment beside the table instead,
+// because it describes a repository this script cannot see.
+assertThat('diagram type count (prose)', saysCount(DIAGRAM_TYPES.length, 'diagram types'),
+  `the registry declares ${DIAGRAM_TYPES.length}: ${DIAGRAM_TYPES.join(', ')}`);
+
+// NL is declared further down, with the command walk; it is not yet bound here.
+const LF = String.fromCharCode(10);
+const compareStart = readme.indexOf('## Mirofy and archify');
+const compareEnd = compareStart < 0 ? -1 : readme.indexOf(LF + '---' + LF, compareStart);
+const compareSection = compareStart < 0 || compareEnd < 0 ? '' : readme.slice(compareStart, compareEnd);
+assertThat('comparison: the section is there', compareSection.length > 0,
+  'README has no "## Mirofy and archify" section ending in a rule');
+
+/** The cells of the comparison row whose first cell is `label`, or null. */
+function comparisonRow(label) {
+  for (const line of compareSection.split(LF)) {
+    if (!line.startsWith('|')) continue;
+    const cells = line.split('|').slice(1, -1).map((cell) => cell.trim());
+    if (cells[0] === label) return cells;
+  }
+  return null;
+}
+
+/** Assert the Mirofy cell of row `label` passes `test`. */
+function mirofyCell(claim, label, test, detail) {
+  const row = comparisonRow(label);
+  assertThat(`comparison: ${claim}`, row !== null && test(row[1], row),
+    row === null ? `no row "${label}"` : `Mirofy cell says "${row[1]}"; ${detail}`);
+}
+
+mirofyCell('diagram types match the registry', 'diagram types',
+  (cell) => cell === `✅ ${DIAGRAM_TYPES.length}`,
+  `the registry declares ${DIAGRAM_TYPES.length}`);
+
+// Each scanner adapter that reads a programming language names that language
+// in the row. The others (workspaces, routes, compose) read configuration.
+const ADAPTER_LANGUAGES = {
+  imports: ['JavaScript', 'TypeScript'], python: ['Python'], go: ['Go'], java: ['Java'],
+  rust: ['Rust'], kotlin: ['Kotlin'], cpp: ['C', 'C++'], csharp: ['C#'], php: ['PHP'],
+  ruby: ['Ruby'], workspace: [], routes: [], compose: [],
+};
+const languageAdapters = adapterFiles.filter((name) => !(name in ADAPTER_LANGUAGES)
+  || ADAPTER_LANGUAGES[name].length > 0);
+const expectedLanguages = languageAdapters.flatMap((name) => ADAPTER_LANGUAGES[name] ?? [`<${name}?>`]);
+mirofyCell('languages match the scanner adapters', 'languages read from source',
+  (cell) => {
+    const named = cell.replace(/^✅\s*/, '').split(',').map((part) => part.trim());
+    return named.length === expectedLanguages.length
+      && expectedLanguages.every((language) => named.includes(language));
+  },
+  `the adapters read: ${expectedLanguages.join(', ')}`);
+
+const mcpRow = comparisonRow('MCP server');
+assertThat('comparison: MCP tool count', mcpRow !== null && mcpRow[1] === '✅'
+  && mcpRow[3].startsWith(`${TOOLS.length} tools`),
+  `the server exports ${TOOLS.length} tools`);
+
+const localeList = SUPPORTED_LOCALES.map((locale) => `\`${locale}\``).join(', ');
+mirofyCell('UI locales match the catalogue', 'UI locales',
+  (cell, row) => cell === `✅ ${SUPPORTED_LOCALES.length}` && row[3].includes(`Mirofy: ${localeList}.`),
+  `the catalogue has ${SUPPORTED_LOCALES.length}: ${SUPPORTED_LOCALES.join(', ')}`);
+
+const rootLicense = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')).license
+  ?? manifest.license;
+mirofyCell('licence matches the manifest', 'licence',
+  (cell) => cell === manifest.license && cell === rootLicense,
+  `packages/core/package.json says ${manifest.license}`);
 
 const i18nSource = fs.readFileSync(
   path.join(repoRoot, 'packages/core/renderers/shared/i18n.mjs'), 'utf8');
