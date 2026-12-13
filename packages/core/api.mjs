@@ -94,14 +94,26 @@ function rendererFor(type) {
  * A pipeline step, in either layout this package ships in.
  *
  * The published tarball carries the steps under `pipeline/`; a workspace
- * checkout has them as sibling packages. Same two candidates `bin/mirofy.mjs`
- * checks, for the same reason.
+ * checkout has them as sibling packages. Same two candidates, in the same
+ * order, as `bin/mirofy.mjs` checks, for the same reason.
  *
  * @param {string} name e.g. `scanner/bin/scan.mjs`
  * @returns {string|null}
  */
 function pipelineStep(name) {
-  for (const candidate of [path.join(here, 'pipeline', name), path.join(here, '..', name)]) {
+  // The workspace first in a checkout, and only there: see stepCandidates in
+  // bin/mirofy.mjs for the stale copy that made this necessary, and why a
+  // sibling is trusted only when its package.json says it is ours.
+  const pkg = name.split('/')[0];
+  let checkout = false;
+  try {
+    checkout = JSON.parse(fs.readFileSync(path.join(here, '..', pkg, 'package.json'), 'utf8')).name
+      === `@mirofy/${pkg}`;
+  } catch {
+    checkout = false;
+  }
+  const bundled = path.join(here, 'pipeline', name);
+  for (const candidate of checkout ? [path.join(here, '..', name), bundled] : [bundled]) {
     if (fs.existsSync(candidate)) return candidate;
   }
   return null;

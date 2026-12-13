@@ -2113,7 +2113,7 @@ async function validateDocumentQuietly(type, filePath) {
 //
 // The pipeline lives in two places for one reason: packages/core/pipeline is
 // the copy that ships (see scripts/build-pipeline.mjs), and packages/<name> is
-// the source of truth used from a checkout. Whichever is present wins; if
+// the source of truth used from a checkout, where it wins (stepCandidates); if
 // neither is, that is said plainly rather than surfaced as a missing file.
 /**
  * A module this package reaches for outside its own tree, wherever it is.
@@ -2127,24 +2127,46 @@ async function validateDocumentQuietly(type, filePath) {
  * @param {string} relative e.g. `import/src/mermaid.mjs`
  */
 function bundledModule(relative) {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  for (const candidate of [
-    path.join(here, '..', 'pipeline', relative),  // published tarball
-    path.join(here, '..', '..', relative),        // workspace checkout
-  ]) {
+  for (const candidate of stepCandidates(relative)) {
     if (fs.existsSync(candidate)) return pathToFileURL(candidate).href;
   }
   fail(`This build is missing ${relative}. Reinstall mirofy-cli, or run from a checkout.`);
   return relative;
 }
 
-function pipelineStep(name) {
+/**
+ * Where `packages/<pkg>/...` may live, in the order to try.
+ *
+ * In a checkout the workspace package wins. packages/core/pipeline/ is a
+ * git-ignored copy made for publishing, and nothing rebuilds it when the
+ * sources move: one that predated the Ruby and PHP adapters made `map` read 0
+ * of 282 files in both languages, under a banner -- printed by the live core
+ * -- saying they were supported. Preferring the sources is simpler and more
+ * correct than a freshness check, which would have to hash every file of
+ * nine packages on each run to be sure. A checkout is recognised by the
+ * sibling's package.json naming it `@mirofy/<pkg>`: installed, the sibling of
+ * this package is node_modules/<pkg>, which is somebody else's code that
+ * merely shares the name, so it is never tried there.
+ *
+ * @param {string} relative e.g. `scanner/bin/scan.mjs`
+ */
+function stepCandidates(relative) {
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    path.join(here, '..', 'pipeline', name),       // published tarball
-    path.join(here, '..', '..', name),             // workspace checkout
-  ];
-  for (const candidate of candidates) {
+  const pkg = relative.split('/')[0];
+  const workspace = path.join(here, '..', '..', relative);
+  const bundled = path.join(here, '..', 'pipeline', relative);
+  let checkout = false;
+  try {
+    checkout = JSON.parse(fs.readFileSync(path.join(here, '..', '..', pkg, 'package.json'), 'utf8')).name
+      === `@mirofy/${pkg}`;
+  } catch {
+    checkout = false;
+  }
+  return checkout ? [workspace, bundled] : [bundled];
+}
+
+function pipelineStep(name) {
+  for (const candidate of stepCandidates(name)) {
     if (fs.existsSync(candidate)) return candidate;
   }
   return null;

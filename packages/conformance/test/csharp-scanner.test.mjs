@@ -111,13 +111,20 @@ test('[2.23] System and Microsoft are named as dotnet, everything else as a pack
 test('[2.23] a namespace this repository declares wins over the dotnet prefix', async () => {
   // A repository may declare System.Something itself -- the runtime does. What
   // the repository says about itself is evidence; the prefix is a convention.
+  // But the name is then shared with the runtime, so the declaring file is an
+  // edge only from a file that names what it declares (see the
+  // shared-namespace tests below); the using alone names the runtime's half.
   const repoRoot = makeRepo({
     'Text/Ext.cs': 'namespace System.Text.Extras;' + NL + 'class Ext { }' + NL,
-    'a.cs': 'using System.Text.Extras;' + NL + 'namespace A;' + NL,
+    'a.cs': 'using System.Text.Extras;' + NL + 'namespace A;' + NL + 'class A { Ext e; }' + NL,
+    'b.cs': 'using System.Text.Extras;' + NL + 'namespace B;' + NL,
   });
   const { facts, gaps } = await runAdapter(csharpAdapter, { repoRoot, revision: REVISION });
   assert.deepEqual(gaps, []);
-  assert.deepEqual(objects(facts), ['Text/Ext.cs']);
+  assert.deepEqual(objects(facts.filter((fact) => fact.subject === 'a.cs')),
+    ['Text/Ext.cs', 'package:dotnet:System.Text.Extras']);
+  assert.deepEqual(objects(facts.filter((fact) => fact.subject === 'b.cs')),
+    ['package:dotnet:System.Text.Extras']);
 });
 
 test('[2.23] using static, aliases and global using are read the same way', async () => {
@@ -291,7 +298,9 @@ test('[2.23] a System polyfill does not turn `using System;` into a gap', async 
   });
   const { facts, gaps } = await runAdapter(csharpAdapter, { repoRoot, revision: REVISION });
   assert.deepEqual(gaps, []);
-  assert.deepEqual(objects(facts), ['Polyfill.cs', 'package:dotnet:System']);
+  // a.cs never names IsExternalInit (the compiler reaches it for records with
+  // or without this using), so the using is the runtime's namespace only.
+  assert.deepEqual(objects(facts), ['package:dotnet:System', 'package:dotnet:System.Runtime.CompilerServices']);
 });
 
 test('[2.23] an empty repository reads nothing and reports nothing', async () => {
@@ -357,4 +366,88 @@ test('[2.23] a using inside a namespace resolves against the enclosing namespace
   // Billing, which nobody here declares.
   assert.deepEqual(of('FileScoped.cs'),
     ['1:package:dotnet:System', '3:Billing/Invoice.cs', '4:package:Billing']);
+});
+
+test('[2.23] a framework namespace this repository also declares links only to the declarers the file uses', async () => {
+  // .NET convention puts `AddX` extension methods in the framework's own
+  // Microsoft.Extensions.DependencyInjection, so CleanArchitecture declares it
+  // in Application, Infrastructure and Web. `using` it in a test that only
+  // calls the framework fanned out to all three and drew Infrastructure/Data
+  // depending on Web. The using brings in the framework namespace; an in-repo
+  // declarer is a dependency only where the file names one of its types or
+  // calls one of its extension methods.
+  const repoRoot = makeRepo({
+    'A/Ext.cs': [
+      'namespace Microsoft.Extensions.DependencyInjection;',
+      // Named as CleanArchitecture names it: the class shares a word with the
+      // namespace, and the using line is not a use of the class.
+      'public static class DependencyInjection',
+      '{',
+      '    public static IServiceCollection AddA(this IServiceCollection services) => services;',
+      '}',
+      '',
+    ].join(NL),
+    'B/Ext.cs': [
+      'namespace Microsoft.Extensions.DependencyInjection;',
+      'public static class BExtensions',
+      '{',
+      '    public static IServiceCollection AddB<T>(this IServiceCollection services) => services;',
+      '}',
+      '',
+    ].join(NL),
+    'C/Use.cs': [
+      'using Microsoft.Extensions.DependencyInjection;',
+      'namespace C;',
+      'class U { void M(IServiceCollection s) { s.AddScoped<U>(); } }',
+      '',
+    ].join(NL),
+    'D/Program.cs': [
+      'using Microsoft.Extensions.DependencyInjection;',
+      'namespace D;',
+      'class P { void M(IServiceCollection s) { s.AddB<P>(); } }',
+      '',
+    ].join(NL),
+    'E/Static.cs': [
+      'using Microsoft.Extensions.DependencyInjection;',
+      'namespace E;',
+      'class Q { void M(IServiceCollection s) { DependencyInjection.AddA(s); } }',
+      '',
+    ].join(NL),
+  });
+  const { facts, gaps } = await runAdapter(csharpAdapter, { repoRoot, revision: REVISION });
+  assert.deepEqual(gaps, []);
+  const from = (file) => objects(facts.filter((fact) => fact.subject === file));
+  assert.deepEqual(from('C/Use.cs'), ['package:dotnet:Microsoft.Extensions.DependencyInjection']);
+  assert.deepEqual(from('D/Program.cs'), ['B/Ext.cs', 'package:dotnet:Microsoft.Extensions.DependencyInjection']);
+  assert.deepEqual(from('E/Static.cs'), ['A/Ext.cs', 'package:dotnet:Microsoft.Extensions.DependencyInjection']);
+});
+
+test('[2.23] a namespace a referenced package provides is read the same way as a framework one', async () => {
+  // Declaring into a package's namespace (MediatR's, Serilog's) is the same
+  // move as declaring into Microsoft's: the using names both.
+  const repoRoot = makeRepo({
+    'App/App.csproj': '<Project>' + NL + '  <PackageReference Include="Serilog" Version="3.0.0" />' + NL + '</Project>' + NL,
+    'App/LogExt.cs': 'namespace Serilog;' + NL + 'public static class LogExt { public static void Hi(this ILogger l) {} }' + NL,
+    'App/A.cs': 'using Serilog;' + NL + 'namespace App;' + NL + 'class A { void M(ILogger l) { l.Information(""); } }' + NL,
+    'App/B.cs': 'using Serilog;' + NL + 'namespace App;' + NL + 'class B { void M(ILogger l) { l.Hi(); } }' + NL,
+  });
+  const { facts, gaps } = await runAdapter(csharpAdapter, { repoRoot, revision: REVISION });
+  assert.deepEqual(gaps, []);
+  const from = (file) => objects(facts.filter((fact) => fact.subject === file));
+  assert.deepEqual(from('App/A.cs'), ['package:Serilog']);
+  assert.deepEqual(from('App/B.cs'), ['App/LogExt.cs', 'package:Serilog']);
+});
+
+test('[2.23] a global using of a shared framework namespace is a gap for the declarers, not N edges', async () => {
+  // A global using puts the namespace in scope in every file of the project,
+  // so the file it is written in says nothing about which file uses which
+  // declarer. The framework half is still a fact.
+  const repoRoot = makeRepo({
+    'A/Ext.cs': 'namespace Microsoft.Extensions.DependencyInjection;' + NL + 'public static class AExt { }' + NL,
+    'C/GlobalUsings.cs': 'global using Microsoft.Extensions.DependencyInjection;' + NL,
+  });
+  const { facts, gaps } = await runAdapter(csharpAdapter, { repoRoot, revision: REVISION });
+  assert.deepEqual(objects(facts), ['package:dotnet:Microsoft.Extensions.DependencyInjection']);
+  assert.equal(gaps.length, 1);
+  assert.match(gaps[0].reason, /global using at line 1 .*A\/Ext\.cs/);
 });

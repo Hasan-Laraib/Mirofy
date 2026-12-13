@@ -719,3 +719,61 @@ test('[1.20] a detour search does not give up because its rotation started out o
   assert.equal(detours.size, edges.length,
     `every same-column edge spanning two rows needs a route; got ${detours.size} of ${edges.length}`);
 });
+
+/** hiredis in miniature: the library at the root, examples and adapters in subdirectories. */
+function rootLibraryGraph() {
+  const dep = (from, to, line, provenance = 'statically-derived') => ({
+    subject: from, predicate: 'depends-on', object: to, provenance, location: { path: from, lines: [line, line] },
+  });
+  return {
+    schemaVersion: 1,
+    facts: [
+      dep('hiredis.c', 'net.h', 1),
+      dep('net.c', 'net.h', 1),
+      dep('hiredis.c', 'package:cpp:stdio.h', 2),
+      dep('examples/example.c', 'hiredis.h', 3),
+      dep('examples/example.c', 'adapters/libev.h', 4),
+      dep('adapters/libev.h', 'hiredis.h', 5),
+    ],
+    gaps: [],
+  };
+}
+
+test('[1.19] root-level code that other directories use is a component, named after the repository', () => {
+  // hiredis keeps its whole library at the repository root. Root files formed
+  // no component, so every edge into the library was dropped as "outside any
+  // package" and the diagram of hiredis drew two boxes, neither of them hiredis.
+  const { components, relationships, notModelled } = deriveFromGraph(rootLibraryGraph(), { rootLabel: 'hiredis' });
+  const root = components.find((c) => c.id === '.');
+  assert.ok(root, JSON.stringify(components.map((c) => c.id)));
+  assert.deepEqual(root.labels, ['hiredis']);
+  assert.equal(root.kind, 'module');
+  assert.deepEqual(relationships.map((r) => `${r.from} -> ${r.to}`).sort(),
+    ['adapters -> .', 'examples -> .', 'examples -> adapters']);
+  assert.ok(!notModelled.some((n) => /outside any package/.test(n.what ?? '')),
+    JSON.stringify(notModelled));
+  // Without a name to give it, it is still said to be the root.
+  assert.deepEqual(deriveFromGraph(rootLibraryGraph()).components.find((c) => c.id === '.').labels,
+    ['(repository root)']);
+});
+
+test('[1.19] a root that holds only configuration forms no component', () => {
+  // A config file at the root imports packages and is imported by nothing in
+  // a subdirectory; reading `../package.json` for a version string is data,
+  // not code. Neither makes the root a part of the architecture.
+  const dep = (from, to, line) => ({
+    subject: from, predicate: 'depends-on', object: to, provenance: 'statically-derived',
+    location: { path: from, lines: [line, line] },
+  });
+  const { components } = deriveFromGraph({
+    schemaVersion: 1,
+    facts: [
+      dep('vite.config.ts', 'package:vite', 1),
+      dep('vitest.config.ts', 'vite.config.ts', 1),
+      dep('src/app/main.ts', 'src/lib/util.ts', 1),
+      dep('src/app/main.ts', 'package.json', 2),
+    ],
+    gaps: [],
+  }, { rootLabel: 'web' });
+  assert.deepEqual(components.filter((c) => c.kind === 'module').map((c) => c.id).sort(), ['src/app', 'src/lib']);
+});

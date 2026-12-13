@@ -52,7 +52,7 @@ export function packageIndex(facts) {
     const manifest = fact.location?.path ?? null;
     if (!manifest) continue;
     const dir = manifest.replace(/package\.json$/, '');
-    packages.push({ name: String(fact.object), dir, manifest });
+    packages.push({ name: String(fact.object), dir, manifest, root: false });
   }
   packages.sort((a, b) => b.dir.length - a.dir.length);
   return packages;
@@ -80,31 +80,59 @@ export function moduleIndex(facts) {
   // no owner and was dropped as "outside any package": a silent omission, which
   // is the one thing this pipeline is built to refuse. The prepublish guard
   // caught it on a two-module repository.
+  let rootManifest = null;
   const consider = (file) => {
     if (!file) return;
     const cut = String(file).lastIndexOf('/');
-    // A file at the repository root belongs to no directory, and inventing one
-    // for it would be drawing something nobody wrote.
+    // A file at the repository root belongs to no directory; whether the root
+    // is a component is decided below, on stronger evidence than "a file is
+    // there".
     if (cut === -1) return;
     const dir = String(file).slice(0, cut);
     if (!dirs.has(dir)) dirs.set(dir, file);
   };
   for (const fact of facts) {
     if (fact.predicate !== 'depends-on') continue;
-    consider(fact.location?.path);
-    // `package:...` targets are the registry, not a directory in this tree.
-    if (!String(fact.object ?? '').startsWith('package:')) consider(fact.object);
+    const from = String(fact.location?.path ?? '');
+    const to = String(fact.object ?? '');
+    consider(from);
+    // `package:...` targets are the repository's dependencies, not a directory in this tree.
+    if (to.startsWith('package:')) continue;
+    consider(to);
+    // The root is a component when code in a subdirectory imports code that
+    // sits at the root. hiredis keeps its whole library there: with no root
+    // component every edge into it was dropped as "outside any package", and
+    // the diagram of hiredis drew two boxes, neither of them hiredis. A root
+    // holding only configuration never meets this -- vite.config.ts is
+    // imported by nothing below it -- and reading `../package.json` for a
+    // version string is data, not code, so data files do not count.
+    if (!rootManifest && from.includes('/') && !to.includes('/') && fact.provenance === 'statically-derived'
+      && !ROOT_DATA.test(to)) {
+      rootManifest = to;
+    }
   }
-  return [...dirs.entries()]
+  /** @type {{name: string, dir: string, manifest: string, root?: boolean}[]} */
+  const modules = [...dirs.entries()]
     .map(([dir, file]) => ({ name: dir, dir: `${dir}/`, manifest: file }))
     .sort((a, b) => b.dir.length - a.dir.length);
+  // Id `.`: no directory is called that, so it cannot collide with a module
+  // (a repository named hiredis may well hold a hiredis/ directory). Last,
+  // because it is the shortest; it owns only files with no directory at all.
+  if (rootManifest) modules.push({ name: '.', dir: '', manifest: rootManifest, root: true });
+  return modules;
 }
+
+// Files at the root that hold data rather than code. A source file importing
+// one is reading a value, which does not make the root part of the architecture.
+const ROOT_DATA = /\.(?:json|jsonc|json5|ya?ml|toml|ini|txt|md|xml|lock|csv|env)$/i;
 
 /** The package that owns a path, or null when nothing does. */
 export function ownerOf(filePath, packages) {
   const text = String(filePath ?? '');
   for (const entry of packages) {
-    if (entry.dir && text.startsWith(entry.dir)) return entry;
+    // The root module owns the files at the root and nothing else: a file in
+    // a directory no module was derived for is still unowned, not the root's.
+    if (entry.root ? !text.includes('/') : (entry.dir && text.startsWith(entry.dir))) return entry;
   }
   return null;
 }
@@ -192,10 +220,12 @@ export function classifyTarget(object) {
  * Build components and relationships from an evidence graph.
  *
  * @param {object} graph an evidence graph, raw or EvidenceGraph
- * @param {{includeExternal?: boolean}} [options]
+ * @param {{includeExternal?: boolean, rootLabel?: string}} [options] `rootLabel`
+ *   names the repository-root module, when there is one: the repository's
+ *   directory name, which only the caller knows
  * @returns {{components: object[], relationships: object[], notModelled: object[]}}
  */
-export function deriveFromGraph(graph, { includeExternal = true } = {}) {
+export function deriveFromGraph(graph, { includeExternal = true, rootLabel = '(repository root)' } = {}) {
   const facts = factsOf(graph);
   const declared = packageIndex(facts);
   // One package is the same problem as none: the whole repository collapses to a
@@ -213,7 +243,7 @@ export function deriveFromGraph(graph, { includeExternal = true } = {}) {
       authoredId: false,
       kind: byModule ? 'module' : 'package',
       labels: [byModule
-        ? entry.name.slice(entry.name.lastIndexOf('/') + 1)
+        ? (entry.root ? rootLabel : entry.name.slice(entry.name.lastIndexOf('/') + 1))
         : entry.name.replace(/^@[^/]+\//, '')],
       // The evidence is the manifest for a package, and a real file inside it
       // for a module. Either way a component here can be checked, never taken
@@ -223,7 +253,9 @@ export function deriveFromGraph(graph, { includeExternal = true } = {}) {
       // A manifest is configuration; a directory read off import statements is
       // not. Labelling a module config-derived would overstate what is known.
       provenance: byModule ? 'statically-derived' : 'config-derived',
-      metadata: byModule ? { modulePath: entry.name } : { packageName: entry.name },
+      metadata: byModule
+        ? (entry.root ? { modulePath: '', repositoryRoot: true } : { modulePath: entry.name })
+        : { packageName: entry.name },
     });
   }
 

@@ -17,6 +17,58 @@ stops being one.
 
 ## 2026-12-13
 
+### Accuracy fixes from running the new adapters on five real repositories
+
+hiredis, nlohmann/json, CleanArchitecture, laravel/laravel and sinatra were
+mapped and every finding traced to a line. Four were silent wrong edges or a
+missing component, which is worse than a gap, so each now has a failing test
+first and a fix.
+
+- **C/C++: `$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}...>` is an include
+  directory.** hiredis declares its root that way; skipping it recorded 41 of
+  its own `#include <hiredis.h>`-style lines as third-party packages. Only the
+  `${CMAKE_CURRENT_SOURCE_DIR}`/`${CMAKE_CURRENT_LIST_DIR}` form inside it is
+  read: a relative path there is not made absolute the way a plain one is, so
+  it stays skipped, as does `$<INSTALL_INTERFACE:...>` (the install prefix is
+  not the repository). A quoted include of an ISO C or C++ standard header
+  that the repository does not hold (`"limits.h"`) is that header by the
+  language's fallback rule, not a gap; any other unresolved quoted name is
+  still a gap.
+- **C#: a namespace that is also somebody else's no longer fans out.**
+  CleanArchitecture declares `Microsoft.Extensions.DependencyInjection` in
+  three projects to host `AddX` extension methods, so every
+  `using Microsoft.Extensions.DependencyInjection;` linked to all three and the
+  diagram drew Infrastructure/Data depending on Web. When the namespace has a
+  runtime root or is a referenced package's id, the using is recorded as that
+  package, and an in-repo declarer is an edge only from a file that writes one
+  of its type or extension-method names -- the only ways C# reaches a member
+  of another file. A `global using` of such a namespace cannot say which file
+  uses which declarer, so it is a gap for them, not N edges.
+- **Ruby: each sub-project has its own conventional load path.** The file's
+  nearest directory with a Gemfile, Rakefile or gemspec contributes its
+  `spec/`, `test/` and `lib/`, so `require 'spec_helper'` in
+  sinatra-contrib/spec resolves instead of becoming `package:gem:spec_helper`.
+  Per project rather than pooled, because no single rspec run sees two
+  sub-projects' spec_helper.rb. Computed-require reasons now quote the
+  argument alone, not `(f })` or `(lib if lib)`.
+- **Code at the repository root is a component when a subdirectory uses it.**
+  hiredis keeps its library at the root, so its diagram had two boxes, neither
+  of them hiredis, and 186 edges were dropped as outside any package. The root
+  becomes a module (id `.`, labelled with the repository's directory name)
+  only when a file in a subdirectory imports a root-level code file; a root of
+  configuration, or a `package.json` read from a subdirectory for a version, does not qualify.
+  No golden digest moved.
+- **`mirofy map` in a checkout runs the workspace packages.** The git-ignored
+  `packages/core/pipeline/` copy was preferred even when stale, and one built
+  before the Ruby and PHP adapters read 0 of 282 files under a banner claiming
+  both were supported. Preferring the sources is simpler and more certain than
+  a freshness check. A checkout is recognised by the sibling package.json
+  naming `@mirofy/<pkg>`, so an installed copy never runs an unrelated
+  `node_modules/<pkg>`. `scripts/core-manifest.json` is re-baselined for
+  `packages/core/api.mjs`, `packages/core/bin/mirofy.mjs` and the new test.
+
+## 2026-12-13
+
 ### Repository evidence on unrecognised forges: merged forward onto main
 
 No behaviour change from this entry. The branch was brought up to date with main,
@@ -1624,7 +1676,8 @@ patterns in the Python adapter end that way. On a Windows clone of a real
 it: no error, no warning, just a nearly empty diagram that looked like a correct
 answer. Every Windows checkout of every Python project would have hit it.
 
-Splitting on `/?
+Splitting on `/
+?
 /` instead of `'
 '` fixes it. On that same repository:
 
