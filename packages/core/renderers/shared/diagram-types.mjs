@@ -116,6 +116,11 @@ export const DIAGRAM_TYPE_DESCRIPTORS = Object.freeze([
  */
 export const DIAGRAM_TYPES = Object.freeze(DIAGRAM_TYPE_DESCRIPTORS.map((entry) => entry.id));
 
+// An empty registry is a broken one, not a configuration: every consumer
+// would refuse every type with an empty "expected one of" list. Fail at load,
+// naming the cause, instead.
+if (DIAGRAM_TYPES.length === 0) throw new Error('diagram-types.mjs: the diagram-type registry is empty');
+
 const BY_ID = new Map(DIAGRAM_TYPE_DESCRIPTORS.map((entry) => [entry.id, entry]));
 
 /**

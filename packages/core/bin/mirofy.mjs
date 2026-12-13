@@ -10,13 +10,17 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // The diagram-type registry, imported dynamically so a broken installation
 // still reaches `doctor`: a static import of a missing file kills the process
-// before it can say which files are missing. Without the registry every other
-// command refuses the type (TYPES is empty) and doctor names the registry.
+// before it can say which files are missing. Every OTHER command refuses to
+// run without it (see the guard above the command switch) -- an absent
+// registry once read as an empty type list, and `render workflow` answered
+// 'Unknown diagram type "workflow". Expected one of: ' with nothing after it.
 let registry = null;
 try {
   registry = await import('../renderers/shared/diagram-types.mjs');
 } catch (error) {
-  if (error?.code !== 'ERR_MODULE_NOT_FOUND') throw error;
+  if (error?.code !== 'ERR_MODULE_NOT_FOUND' || !String(error?.url ?? error?.message).includes('diagram-types.mjs')) {
+    throw error;
+  }
 }
 const DIAGRAM_TYPES = registry?.DIAGRAM_TYPES ?? [];
 const diagramType = (type) => registry?.diagramType(type);
@@ -2284,6 +2288,12 @@ function commandMap(argv) {
 
   const note = coverageNote(outDir);
   if (note) console.log(`${NEWLINE}WARNING: ${note}`);
+}
+
+if (registry === null && command !== 'doctor') {
+  fail(`Mirofy is installed incompletely: renderers/shared/diagram-types.mjs, the diagram-type registry, `
+    + `is missing, so no diagram type can be recognised. Run "${SELF} doctor" to list what else is missing, `
+    + 'then reinstall.', 1);
 }
 
 switch (command) {

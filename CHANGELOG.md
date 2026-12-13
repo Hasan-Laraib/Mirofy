@@ -21,7 +21,9 @@ stops being one.
 
 No rendering change: every golden digest and built artifact is byte-identical.
 One visible difference: `doctor` now reports the registry as a file of its own,
-and an installation missing it is told so by name.
+and an installation missing it is told so by name. Every other command refuses
+to run without the registry and names the missing file, rather than reading an
+empty type list and calling every type unknown.
 
 The five diagram types were spelled out at eleven sites -- the CLI's accepted
 set, its `init` and `doctor` lists, the preview server, the library's

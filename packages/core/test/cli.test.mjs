@@ -141,6 +141,24 @@ test('cli: doctor identifies an incomplete installation', () => {
   assert.match(result.stderr, /Mirofy is not ready: \d+ required files? missing\./);
 });
 
+test('cli: a command refuses to run without the diagram-type registry, naming it', () => {
+  // Without the registry the type list would read as empty, and every type
+  // would be "unknown" against an empty list. The CLI names the missing file.
+  const partialRoot = path.join(tmp, 'missing-registry-skill');
+  copyInstalledSkill(partialRoot);
+  fs.rmSync(path.join(partialRoot, 'renderers/shared/diagram-types.mjs'));
+
+  const result = spawnSync(process.execPath, [path.join(partialRoot, 'bin/mirofy.mjs'), 'render', 'workflow',
+    path.join(partialRoot, 'examples/agent-tool-call.workflow.json'), path.join(tmp, 'no-registry.html')], {
+    cwd: partialRoot,
+    encoding: 'utf8',
+  });
+
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /diagram-types\.mjs, the diagram-type registry, is missing/);
+  assert.doesNotMatch(result.stderr, /Expected one of: *$/m);
+});
+
 test('cli: doctor names a registered type whose renderer is missing', () => {
   // The per-type checks come from the registry, so deleting one type's
   // renderer must be reported against that type, by name.
