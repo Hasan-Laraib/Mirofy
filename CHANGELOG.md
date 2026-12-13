@@ -101,6 +101,15 @@ the build system and the file system, not in source.
 reference to a `.csproj` that is not in the repository, or one built from an
 MSBuild property this tool does not evaluate, is a gap. Conformance row 2.23.
 
+### Simple Icons moves to 16.40.0, and the brand marks are regenerated
+
+The catalogue is pinned to one Simple Icons version on purpose, so a bump of that
+dependency is only complete once `packages/core/renderers/shared/generated-brand-marks.mjs`
+is regenerated through `packages/core/scripts/generate-brand-marks.mjs`, never edited by
+hand. The count stays 107; only upstream path data changed. The core manifest is
+re-baselined for exactly two files: that generated module and the pinned version in
+`packages/core/package.json`.
+
 ### Toolbar buttons now name themselves with the words they show
 
 axe-core 4.14 enforces `label-content-name-mismatch` (WCAG 2.5.3): a button whose
