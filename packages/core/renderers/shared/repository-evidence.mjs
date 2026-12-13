@@ -175,10 +175,12 @@ const NODES_ARE_RELATIONSHIPS = new Set(DIAGRAM_TYPE_DESCRIPTORS
 // The CLI's --repo-root guard reads this rather than keeping its own list, so
 // a type registered without evidence support is rejected loudly instead of
 // silently ignoring the flag.
-// The array each evidence-carrying type keeps its cited NODES in. For every
-// type but one this is `components` or an array whose schema has no `sources`
-// at all; the timeline keeps cited events under `events`, and an event's
-// `sources` that resolution never read would be the silent loss above.
+// The array each evidence-carrying type keeps its cited NODES in. For most
+// types this is `components` or an array whose schema has no `sources` at
+// all; the timeline keeps cited events under `events`, the waterfall cited
+// spans under `spans`, and an ERD its entities under `entities` -- one
+// table for all three. Sources that resolution never read would be the
+// silent loss above.
 const NODE_ARRAY = Object.freeze(Object.fromEntries(DIAGRAM_TYPE_DESCRIPTORS
   .filter((entry) => entry.evidence)
   .map((entry) => [entry.id, entry.nodes])));

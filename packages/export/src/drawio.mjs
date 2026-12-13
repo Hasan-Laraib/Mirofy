@@ -25,6 +25,7 @@ import { layoutTree, treeEdges, treeStructureProblems } from '../../core/rendere
 import { ERD_METRICS, layoutErd } from '../../core/renderers/shared/erd-layout.mjs';
 import { layoutTimeline } from '../../core/renderers/timeline/layout.mjs';
 import { resolveLocale, translateMessage } from '../../core/renderers/shared/i18n.mjs';
+import { criticalPath, spanKind, waterfallBars } from '../../core/renderers/waterfall/waterfall-model.mjs';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
@@ -69,7 +70,7 @@ export function escapeXml(value) {
  *
  * @param {object} document
  * @param {object[]} relationships
- * @param {{citations?: boolean, views?: boolean, repository?: boolean, layout?: boolean}} [carried]
+ * @param {{citations?: boolean, views?: boolean, repository?: boolean, layout?: boolean, timeAxis?: boolean, critical?: boolean}} [carried]
  *   `layout: false` says the target lays the diagram out itself (Mermaid), so
  *   there is no drawing whose parts could be listed as lost.
  */
@@ -88,6 +89,9 @@ export function lossReport(document, relationships, carried = {}) {
   // ERD entities cite the migration or model file that declares them.
   const citedEntities = carried.citations ? 0 : asArray(document.entities).filter((e) => asArray(e?.sources).length > 0).length;
   if (citedEntities > 0) dropped.push(`${citedEntities} entity/entities carry source citations; the exported format cannot hold them`);
+  const citedSpans = carried.citations || document.diagram_type !== 'waterfall' ? 0
+    : asArray(document.spans).filter((s) => asArray(s.sources).length > 0).length;
+  if (citedSpans > 0) dropped.push(`${citedSpans} span(s) carry source citations; the exported format cannot hold them`);
 
   // Citations sit on relationships too (a connection, message, flow or
   // transition can cite the line that established it), and were not counted
@@ -95,6 +99,27 @@ export function lossReport(document, relationships, carried = {}) {
   const citedRelationships = carried.citations ? 0 : relationships.filter((r) => asArray(r.sources).length > 0).length;
   if (citedRelationships > 0) {
     dropped.push(`${citedRelationships} relationship(s) carry source citations; the exported format cannot hold them`);
+  }
+
+  // A waterfall leaves as boxes on a time grid. What made it a waterfall
+  // beyond that -- the axis, the critical path, the marks -- stays behind,
+  // unless the target has a counterpart (`carried.timeAxis`: a gantt chart
+  // has an axis and a `crit` tag).
+  if (document.diagram_type === 'waterfall') {
+    const spans = asArray(document.spans);
+    if (!carried.timeAxis) {
+      dropped.push('the time axis, duration labels, nesting guides and overrun marks are not carried: each span is a box at its start and length, one row per span in parent order');
+    }
+    const critical = carried.critical ? 0 : criticalPath(document).length;
+    if (critical > 0) dropped.push(`the critical path (${critical} span(s)) is not marked`);
+    const errors = spans.filter((span) => span.status === 'error').length;
+    if (errors > 0) dropped.push(`${errors} error span(s) keep a ⚠ prefix on their label in place of the error outline`);
+    const services = spans.filter((span) => span.service !== undefined).length;
+    if (services > 0) {
+      dropped.push(carried.timeAxis
+        ? `${services} span(s) name a service, which a gantt task cannot hold`
+        : `${services} span(s) name a service: it survives only as the box colour, not as text`);
+    }
   }
 
   // A tree card's second line and corner badge are text a reader relies on;
@@ -118,7 +143,7 @@ export function lossReport(document, relationships, carried = {}) {
   // drawing, and the exported formats get the drawing as plain shapes.
   const committed = asArray(document.events).filter((event) => event.commit).length;
   if (committed > 0) dropped.push(`${committed} event(s) cite a commit; the exported format cannot hold the sha as evidence`);
-  if (carried.layout !== false && (asArray(document.events).length > 0 || asArray(document.spans).length > 0)) {
+  if (carried.layout !== false && document.diagram_type !== 'waterfall' && (asArray(document.events).length > 0 || asArray(document.spans).length > 0)) {
     dropped.push('the time axis, its ticks and the lane bands are not exported; events and spans keep their positions on it');
     dropped.push('event markers (diamond, tag, warning, dot, note) are exported as rectangles coloured by kind');
     dropped.push('event dates and span ranges are not written as text; only position along the axis says when');
@@ -236,6 +261,7 @@ export function toGraph(document, diagramType, { grid = false } = {}) {
       })),
     };
   }
+  if (diagramType === 'waterfall') return waterfallGraph(document, nodes, relationships);
 
   return {
     nodes: nodes.map((node, index) => ({
@@ -264,6 +290,42 @@ export function toGraph(document, diagramType, { grid = false } = {}) {
       raw: relationship,
       /** @type {any} */
       resolved: undefined,
+    })),
+  };
+}
+
+/**
+ * A waterfall's spans as boxes on a time grid, in row order. Coloured by the
+ * same palette role the renderer gives them (the span's kind, else its
+ * service's), so an exported trace still reads by service. An error span's
+ * label carries a ⚠ prefix: error is never marked by colour alone, and these
+ * formats have no dashed error outline to borrow.
+ */
+function waterfallGraph(document, spans, relationships) {
+  const bars = waterfallBars(document);
+  const services = new Map(asArray(document.services).map((service) => [service.id, service]));
+  const ordered = [...spans].sort((a, b) => (bars.get(a.id)?.y ?? 0) - (bars.get(b.id)?.y ?? 0));
+  return {
+    nodes: ordered.map((span, index) => {
+      const bar = bars.get(span.id) ?? { x: 40, y: 40 + index * 40, width: 12, height: 28 };
+      return {
+        id: span.id ?? `node-${index}`,
+        label: `${span.status === 'error' ? '⚠ ' : ''}${span.label ?? span.id}`,
+        kind: spanKind(span, services),
+        x: bar.x,
+        y: bar.y,
+        width: bar.width,
+        height: bar.height,
+        raw: span,
+      };
+    }),
+    relationships,
+    edges: relationships.map((relationship, index) => ({
+      id: relationship.id ?? `edge-${index}`,
+      from: relationship.from,
+      to: relationship.to,
+      label: relationship.label ?? '',
+      raw: relationship,
     })),
   };
 }
@@ -423,7 +485,7 @@ function erdCells(nodes, edges) {
 export function toExcalidraw(document, diagramType) {
   const graph = toGraph(document, diagramType);
   const { nodes, edges, relationships } = graph;
-  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const byId = new Map(nodes.map((node) => /** @type {[string, typeof node]} */ ([node.id, node])));
   const elements = [];
 
   const base = (id, extra) => ({

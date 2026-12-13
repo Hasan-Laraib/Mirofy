@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "diagram_type": "waterfall",
+  "meta": {
+    "title": "Slow Product Page Load",
+    "subtitle": "A 3.8 s page load where a timed-out recommendations call decides when the page is done",
+    "output": "examples/waterfall-slow-page-load.html",
+    "viewBox": [960, 560],
+    "views": [
+      { "id": "timeout", "label": "The timeout", "focus": ["recommendations", "recs-score", "inference"], "note": "Model inference runs 1.7 s, the gateway gives up, and the page waits for that answer." },
+      { "id": "assets", "label": "Asset loading", "focus": ["document", "bundle", "styles", "hero"], "note": "The bundle gates hydration; the hero image loads in parallel and is off the critical path." }
+    ]
+  },
+  "unit": "ms",
+  "services": [
+    { "id": "browser", "label": "Browser", "kind": "frontend" },
+    { "id": "cdn", "label": "CDN", "kind": "cloud" },
+    { "id": "api", "label": "Product API", "kind": "backend" },
+    { "id": "recs", "label": "Recommender", "kind": "backend" },
+    { "id": "redis", "label": "Redis", "kind": "database" },
+    { "id": "postgres", "label": "Postgres", "kind": "database" },
+    { "id": "analytics", "label": "Analytics vendor", "kind": "external" }
+  ],
+  "spans": [
+    { "id": "page", "label": "page load /product/42", "start": 0, "end": 3840, "service": "browser" },
+    { "id": "document", "label": "GET /product/42", "start": 0, "end": 320, "parent": "page", "service": "cdn" },
+    { "id": "parse", "label": "parse HTML", "start": 320, "end": 410, "parent": "page", "service": "browser" },
+    { "id": "bundle", "label": "GET app.js", "start": 410, "end": 1290, "parent": "page", "service": "cdn", "detail": "1.4 MB" },
+    { "id": "styles", "label": "GET styles.css", "start": 412, "end": 690, "parent": "page", "service": "cdn" },
+    { "id": "hero", "label": "GET hero.webp", "start": 415, "end": 1680, "parent": "page", "service": "cdn" },
+    { "id": "hydrate", "label": "hydrate", "start": 1295, "end": 1760, "parent": "page", "service": "browser" },
+    { "id": "product", "label": "GET /api/product/42", "start": 1310, "end": 1580, "parent": "hydrate", "service": "api" },
+    { "id": "product-cache", "label": "cache lookup", "start": 1318, "end": 1326, "parent": "product", "service": "redis" },
+    { "id": "product-query", "label": "SELECT product", "start": 1330, "end": 1560, "parent": "product", "service": "postgres" },
+    { "id": "recommendations", "label": "GET /api/recommendations", "start": 1320, "end": 3120, "parent": "page", "service": "api", "status": "error", "detail": "504 Gateway Timeout" },
+    { "id": "recs-score", "label": "recs.score", "start": 1335, "end": 3110, "parent": "recommendations", "service": "recs", "status": "error", "detail": "deadline exceeded" },
+    { "id": "features", "label": "fetch features", "start": 1340, "end": 1420, "parent": "recs-score", "service": "redis" },
+    { "id": "inference", "label": "model inference", "start": 1425, "end": 3105, "parent": "recs-score", "service": "recs" },
+    { "id": "fallback", "label": "render fallback shelf", "start": 3125, "end": 3290, "parent": "page", "service": "browser" },
+    { "id": "beacon", "label": "send analytics beacon", "start": 3300, "end": 4100, "parent": "page", "service": "analytics", "detail": "sendBeacon: the page does not wait" }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "Why the page took 3.8 s",
+      "items": [
+        "Model inference ran 1.68 s and the recommendations call timed out at the gateway",
+        "The page rendered its fallback shelf only after the 504 came back",
+        "The hero image and stylesheet loaded in parallel and never held the page up"
+      ]
+    }
+  ]
+}

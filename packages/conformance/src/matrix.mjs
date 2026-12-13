@@ -1826,6 +1826,29 @@ export const IMPORTED_ROWS = [
     proof: 'module-vs-external.test.mjs',
     testTitle: '[4.17] and the two classes resolve to visibly different paint',
   },
+  {
+    id: '4.19',
+    name: 'Waterfall diagrams (trace spans over time, critical path marked)',
+    // A trace is read for three things: where the time went, what failed, and
+    // what the end of the request waited on. So the row proves those from the
+    // rendered artifact rather than from the model: bars placed by time on a
+    // 1/2/5 axis, every error span carrying a glyph AND an outline (colour
+    // alone is the failure the Okabe-Ito row exists to prevent), and the
+    // critical-path mark on exactly the spans the documented backward walk
+    // picks -- and not on all of them, which would mark nothing.
+    //
+    // Mermaid has no trace grammar. The export is a gantt with dateFormat x,
+    // checked line by line against the task syntax; draw.io and Excalidraw
+    // get boxes at each span's start and length. Each loss report names what
+    // a waterfall loses in that format.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'waterfall.test.mjs',
+    testTitle: [
+      '[4.19] a waterfall draws spans on a time axis, marks errors by shape and highlights the critical path',
+      '[4.19] a waterfall exports as a gantt chart, and as boxes at their start and length',
+    ],
+  },
 
   // Phase 5 — Viewer (interactive; proved only in the CI browser job, Task 9).
   // Each row's testTitle is verified individually against the TAP output of

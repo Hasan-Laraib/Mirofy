@@ -64,6 +64,27 @@ export const COMPOSITION_EXEMPTIONS = Object.freeze({
     cleanRouteRhythmProblems: TIMELINE_DERIVED_ROUTES,
     cleanLabelRouteClearanceProblems: TIMELINE_DERIVED_ROUTES,
   }),
+  waterfall: Object.freeze({
+    // Waterfall span links ARE routed, and run cleanCrossingProblems and
+    // cleanRouteRhythmProblems on the routes the renderer chooses; the
+    // renderer also refuses a link it cannot route clear of every bar,
+    // duration label, error glyph and overrun tick between its rows. The
+    // gates below judge things a waterfall link does not have.
+    cleanEndpointSideProblems:
+      'A waterfall link leaves its source bar and enters its target bar on sides the renderer picks from the two bars\' '
+      + 'times and the rows between them; the schema has no fromSide/toSide field, so there is no authored side to honour.',
+    cleanFlowProblems:
+      'Waterfall rows are ordered by the span tree and bars sit at their times, so a link may run up or down and left or '
+      + 'right; there is no authored flow direction for a link to go against.',
+    cleanAmbiguousCorridorProblems:
+      'Waterfall links run along row boundaries and free columns chosen per link; there are no authored channels or via '
+      + 'points that two unrelated links could be told to share.',
+    cleanBorderRunProblems:
+      'A waterfall has no frames, groups or segments: there is no border for a link to run along.',
+    cleanLabelRouteClearanceProblems:
+      'Waterfall link labels are not drawn (they live on the relationship: focus, passport, tooltip), so there is no '
+      + 'label for a route to crowd; clearance from the duration labels that ARE drawn is enforced by the link router.',
+  }),
 });
 
 /**

@@ -76,6 +76,75 @@ the core drift manifest (the new schema, renderer, layout, examples, and the
 evidence resolver now reading a tree's node citations as node evidence).
 Rows 1.24 and 5.21.
 
+### Waterfall diagrams: a trace over time, with the path the end waited on
+
+An eighth diagram type, `waterfall`: one row per span, nested under its parent
+in depth-first order, drawn against a time axis that steps in 1, 2 or 5 times
+a power of ten and ends at the trace's end (rounding the end up to the next
+tick spent up to a fifth of the timeline on nothing). Bars take their
+service's palette role. An error span gets a warning glyph and a dashed
+outline as well as its colour, so it survives greyscale print and every
+colour-vision type. A span that outlives its parent is allowed -- fire-and-
+forget work really does -- and its overrun is drawn with a dotted outline and
+a tick where the parent returned. Refused, as diagnostics: a span that ends
+before it starts, an unknown parent or service, a parent loop, and a child
+that starts before its parent.
+
+The critical path is a backward walk after the one trace viewers such as
+Jaeger use, documented in `packages/core/renderers/waterfall/waterfall-model.mjs`: from the
+root that ends last, take the child that finished last at or before the
+cursor, walk into it, move the cursor to its start, repeat. It is a greedy
+latest-finishing chain, not the longest one. It differs from Jaeger's in two
+ways: a child that outlived its parent is never on it, because nothing waited
+for it, and a child ending exactly at the cursor qualifies (`<=`, where Jaeger
+uses `<`), so back-to-back calls stay on the path. A literal "follow the last-finishing child
+down" chain was tried first and marked only four spans of a checkout whose
+cart, stock and payment calls ran one after another.
+
+Spans are the type's nodes; its relationships are `links` (OpenTelemetry span
+links, Jaeger FOLLOWS_FROM), because a parent is a field on the span and the
+hierarchy is the row order. Span `sources` resolve against `--repo-root`:
+repository evidence now walks each type's registered node array rather than
+only `components`, which changes nothing for the five existing types (their
+nodes cannot carry sources).
+
+Exports: Mermaid has no trace grammar, so a waterfall leaves as a `gantt` with
+`dateFormat x`, times shifted to start at 0, the critical path as `crit`
+tags; it is one-way, and the loss report says so. draw.io, Excalidraw and
+PowerPoint get each span as a box at its start and length; error spans keep a
+⚠ prefix there, and the loss report names the axis, the critical path and
+the service text as dropped; past a minute, the gantt's clock-style axis
+wraps, and the loss report says that too. Span links are routed around every
+bar, duration label, error glyph and overrun tick between their rows, and a
+link with no clear route is refused; the crossing and route-rhythm gates run
+on the routes. The five gates that judge authored sides, flow, corridors,
+borders and drawn link labels are declared exempt with a reason each.
+
+A span's accessible name says what its drawing shows by shape and weight:
+error or OK status, critical-path membership, and an overrun.
+
+`mirofy import trace <trace.json>` reads an OpenTelemetry (OTLP JSON) or
+Jaeger JSON export into a waterfall. Everything it does not map -- attributes,
+events, span kinds, resource and process tags, an absent parent, a link out of
+the trace, a status code or reference type it does not know, a second
+CHILD_OF, a processID with no process, a field that should be a list and is
+not, a duplicate span id, two ids that would collide as document ids, and a
+nanosecond time written as a JSON number past 2^53 -- comes back as a gap
+naming where it was. Its default output is `<stem>.waterfall.json`, and an
+output path that is the input is refused. It does not guess a
+service's kind, adopt an orphan, or shift a skewed clock: a child that starts
+before its parent is reported as probable clock skew and left as exported.
+
+Two examples (a checkout request; a slow page load whose timed-out call
+decides when the page is done), conformance row 4.19, and UI strings in all
+nine locales, with Arabic isolating the durations it interpolates. Golden
+digests were recorded for the new type only (`test:golden --update`): the
+thirty-six existing digests are unchanged. `scripts/core-manifest.json` was
+re-baselined for the new files and the repository-evidence change. README:
+eight types, forty-eight gallery artifacts, and the matrix counts the new row;
+the pipeline figure's fact count, the README's fact count and its count of
+Node builtin imports were updated from the measured self-scan.
+
 ### Entity-relationship diagrams, the seventh type
 
 `diagram_type: "erd"`: entities with typed columns (`pk`, `fk`, `unique`,

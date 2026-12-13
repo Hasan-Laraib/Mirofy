@@ -27,7 +27,7 @@
 // keep their own tables, each saying why.
 
 /** The Mermaid grammars packages/export can write. */
-export const MERMAID_GRAMMARS = Object.freeze(['flowchart', 'sequence', 'state', 'timeline', 'er']);
+export const MERMAID_GRAMMARS = Object.freeze(['flowchart', 'sequence', 'state', 'timeline', 'er', 'gantt']);
 
 /**
  * @typedef {object} DiagramTypeDescriptor
@@ -38,7 +38,7 @@ export const MERMAID_GRAMMARS = Object.freeze(['flowchart', 'sequence', 'state',
  *                                  packages/core/examples/ (and fixtures/sources/ for the golden matrix)
  * @property {string} nodes         the array the type keeps its semantic objects in
  * @property {string} relationships the array the type keeps its relationships in
- * @property {'flowchart'|'sequence'|'state'|'timeline'|'er'} mermaid  the grammar the Mermaid
+ * @property {'flowchart'|'sequence'|'state'|'timeline'|'er'|'gantt'} mermaid  the grammar the Mermaid
  *                                  exporter (packages/export) writes it as
  * @property {boolean} evidence     whether `sources` on it resolve against a repository
  *                                  (`--repo-root`); false means the flag is refused, not ignored
@@ -131,6 +131,18 @@ export const DIAGRAM_TYPE_DESCRIPTORS = Object.freeze([
     nodes: 'entities',
     relationships: 'relationships',
     mermaid: 'er',
+    evidence: true,
+  }),
+  register({
+    id: 'waterfall',
+    example: 'checkout-request.waterfall.json',
+    nodes: 'spans',
+    // A span's parent is a field on the span, not a relationship of its own:
+    // the hierarchy is the row order. The relationships a trace states
+    // separately are its links (OpenTelemetry span links, Jaeger FOLLOWS_FROM),
+    // so that is the array exporters and evidence walk as edges.
+    relationships: 'links',
+    mermaid: 'gantt',
     evidence: true,
   }),
 ]);

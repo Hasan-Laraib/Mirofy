@@ -90,6 +90,7 @@ function usage() {
   ${SELF} demo [output-directory]
   ${SELF} init [type] [output.json]
   ${SELF} import mermaid <input.mmd> [output.json] [--json]
+  ${SELF} import trace <trace.json> [output.json] [--json]
   ${SELF} repair <type> <input.json> [output.json] --safe [--json]
 
 Types:
@@ -1957,8 +1958,9 @@ async function commandImport(argv) {
   const json = argv.includes('--json');
   const positional = argv.filter((value) => !value.startsWith('--'));
   const [format, input, output] = positional;
-  if (format !== 'mermaid' || !input) {
-    fail('Usage: mirofy import mermaid <input.mmd> [output.json] [--json]');
+  if (!['mermaid', 'trace'].includes(format) || !input) {
+    fail('Usage: mirofy import mermaid <input.mmd> [output.json] [--json]\n'
+      + '       mirofy import trace <trace.json> [output.json] [--json]   (OpenTelemetry or Jaeger JSON -> waterfall)');
   }
   let text;
   try {
@@ -1967,15 +1969,27 @@ async function commandImport(argv) {
     fail(`import: could not read ${JSON.stringify(input)}: ${error.message}`);
   }
 
-  const { importMermaid } = await import(bundledModule('import/src/mermaid.mjs'));
   let result;
   try {
-    result = importMermaid(text);
+    // One import site for both readers: each dynamic import is a place the
+    // self-scan cannot follow, and records a gap of its own.
+    const reader = await import(bundledModule(format === 'trace' ? 'import/src/trace.mjs' : 'import/src/mermaid.mjs'));
+    result = format === 'trace' ? reader.importTrace(text) : reader.importMermaid(text);
   } catch (error) {
     fail(error.message);
   }
 
-  const outPath = output || `${input.replace(/\.[^.]+$/, '')}.json`;
+  // A trace export is itself `.json`, so `<stem>.json` would be the input:
+  // a trace is written beside it as `<stem>.waterfall.json`. Whatever the
+  // format, an output that resolves to the input is refused -- an importer
+  // that overwrites the only copy of what it read has destroyed its evidence.
+  const stem = input.replace(/\.[^./\\]+$/, '');
+  const outPath = output || (format === 'trace' ? `${stem}.waterfall.json` : `${stem}.json`);
+  // Windows and macOS file systems are case-insensitive by default.
+  const fold = (value) => (process.platform === 'win32' || process.platform === 'darwin' ? value.toLowerCase() : value);
+  if (fold(path.resolve(outPath)) === fold(path.resolve(input))) {
+    fail(`import: the output ${JSON.stringify(outPath)} is the input file; name a different output path so the ${format === 'trace' ? 'trace' : 'Mermaid source'} is not overwritten`);
+  }
   fs.writeFileSync(outPath, `${JSON.stringify(result.document, null, 2)}
 `);
 
@@ -1984,7 +1998,7 @@ async function commandImport(argv) {
       schemaVersion: 1,
       ok: true,
       command: 'import',
-      format: 'mermaid',
+      format,
       diagramType: result.diagramType,
       output: path.resolve(outPath),
       gaps: result.gaps,
@@ -1997,10 +2011,11 @@ async function commandImport(argv) {
   // Gaps are reported, never swallowed: the person who pasted the Mermaid is
   // the only one who can tell whether what was skipped mattered.
   if (result.gaps.length) {
-    console.log(`import: ${result.gaps.length} line(s) not carried across:`);
-    for (const gap of result.gaps) console.log(`  line ${gap.line}: ${gap.text}`);
+    // A Mermaid gap names a line; a trace gap names a JSON pointer.
+    console.log(`import: ${result.gaps.length} ${format === 'trace' ? 'thing(s)' : 'line(s)'} not carried across:`);
+    for (const gap of result.gaps) console.log(`  ${gap.path !== undefined ? gap.path : `line ${gap.line}`}: ${gap.text}`);
   } else {
-    console.log('import: every line was carried across');
+    console.log(`import: every ${format === 'trace' ? 'field' : 'line'} was carried across`);
   }
 }
 

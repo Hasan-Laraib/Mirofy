@@ -206,8 +206,10 @@ export function focusNodeAttrs(id, label, metadata = {}, locale) {
     .join('');
   // kindName and citation are spoken only: a timeline marker's shape says its
   // kind and its passport shows the commit, neither of which a screen reader
-  // hears unless the accessible name carries them.
-  const detail = [metadata.kindName, metadata.sublabel, metadata.context, metadata.citation, metadata.brand]
+  // hears unless the accessible name carries them. ariaDetail likewise: what a
+  // renderer shows only by shape or weight (a waterfall's error glyph, its
+  // critical-path rule) and must therefore also say aloud.
+  const detail = [metadata.kindName, metadata.sublabel, metadata.context, metadata.citation, metadata.brand, metadata.ariaDetail]
     .filter((value) => value !== undefined && value !== null && String(value).trim() !== '')
     .join(', ');
   const aria = detail

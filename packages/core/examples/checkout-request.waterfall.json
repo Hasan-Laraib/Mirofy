@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "diagram_type": "waterfall",
+  "meta": {
+    "title": "Checkout Request Trace",
+    "subtitle": "One POST /checkout, from the storefront to the payment provider and back",
+    "output": "examples/waterfall-checkout-request.html",
+    "viewBox": [960, 520],
+    "animation": "trace",
+    "views": [
+      { "id": "payment", "label": "Payment", "focus": ["charge", "fraud", "psp"], "note": "Half the request is the card charge, and most of that is the payment provider." },
+      { "id": "data", "label": "Data access", "focus": ["cart-query", "stock-update", "order-insert"], "note": "Three round trips to Postgres, each on the critical path." },
+      { "id": "after-response", "label": "After the response", "focus": ["publish", "receipt"], "note": "The receipt email outlives the request that queued it." }
+    ]
+  },
+  "unit": "ms",
+  "services": [
+    { "id": "storefront", "label": "Storefront", "kind": "frontend" },
+    { "id": "gateway", "label": "API gateway", "kind": "cloud" },
+    { "id": "auth", "label": "Auth", "kind": "security" },
+    { "id": "checkout", "label": "Checkout service", "kind": "backend" },
+    { "id": "postgres", "label": "Postgres", "kind": "database" },
+    { "id": "payments", "label": "Payment provider", "kind": "external" },
+    { "id": "events", "label": "Order events", "kind": "messagebus" }
+  ],
+  "spans": [
+    { "id": "request", "label": "POST /checkout", "start": 0, "end": 412, "service": "storefront", "detail": "HTTP 201" },
+    { "id": "route", "label": "route /checkout", "start": 4, "end": 408, "parent": "request", "service": "gateway" },
+    { "id": "session", "label": "verify session", "start": 8, "end": 31, "parent": "route", "service": "auth" },
+    { "id": "place", "label": "CheckoutService.place", "start": 34, "end": 402, "parent": "route", "service": "checkout" },
+    { "id": "cart", "label": "load cart", "start": 38, "end": 74, "parent": "place", "service": "checkout" },
+    { "id": "cart-query", "label": "SELECT cart_items", "start": 41, "end": 70, "parent": "cart", "service": "postgres" },
+    { "id": "promotions", "label": "load promotions", "start": 39, "end": 63, "parent": "place", "service": "checkout" },
+    { "id": "stock", "label": "reserve stock", "start": 78, "end": 151, "parent": "place", "service": "checkout" },
+    { "id": "stock-update", "label": "UPDATE stock", "start": 84, "end": 146, "parent": "stock", "service": "postgres" },
+    { "id": "address", "label": "validate address", "start": 79, "end": 118, "parent": "place", "service": "checkout" },
+    { "id": "charge", "label": "charge card", "start": 156, "end": 371, "parent": "place", "service": "checkout" },
+    { "id": "tokenize", "label": "tokenize card", "start": 159, "end": 183, "parent": "charge", "service": "payments" },
+    { "id": "fraud", "label": "fraud score", "start": 160, "end": 208, "parent": "charge", "service": "payments" },
+    { "id": "psp", "label": "PSP authorize", "start": 212, "end": 366, "parent": "charge", "service": "payments" },
+    { "id": "order-insert", "label": "INSERT orders", "start": 374, "end": 396, "parent": "place", "service": "postgres" },
+    { "id": "publish", "label": "publish OrderPlaced", "start": 397, "end": 401, "parent": "place", "service": "events" },
+    { "id": "receipt", "label": "send receipt email", "start": 409, "end": 455, "parent": "place", "service": "events", "detail": "Runs after the response; the request did not wait for it." }
+  ],
+  "links": [
+    { "id": "receipt-follows", "from": "publish", "to": "receipt", "label": "consumes" }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Where the time went",
+      "items": [
+        "The card charge is 215 ms of the 412 ms request",
+        "Promotions, address checks and card tokenizing run in parallel with slower siblings, so they are off the critical path",
+        "The receipt email is queued, not awaited: it ends after its parent"
+      ]
+    }
+  ]
+}

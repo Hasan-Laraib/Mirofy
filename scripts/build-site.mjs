@@ -53,6 +53,7 @@ const PREVIEW_PRESET = {
   dataflow: 'editorial',
   lifecycle: 'okabe-ito',
   erd: 'classic',
+  waterfall: 'classic',
 };
 /** @param {string} mode */
 const previewPresetFor = (mode) => PREVIEW_PRESET[mode] ?? 'classic';
@@ -66,6 +67,7 @@ const ABOUT = {
   lifecycle: 'States, retries, waits, and the outcomes that end a run.',
   timeline: 'Dated events and spans on one time axis, lane by lane.',
   erd: 'Tables, their keys, and which column every relationship joins on.',
+  waterfall: 'One request over time: its spans, where they ran, and what the end waited on.',
 };
 
 /** @param {string[]} argv @param {string} label */

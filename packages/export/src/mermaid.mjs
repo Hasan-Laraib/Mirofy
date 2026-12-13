@@ -22,6 +22,9 @@
 //                 a span becomes a period of its own, "from to to")
 //   erd        -> erDiagram  (export only: the importer does not read it yet,
 //                              so the test checks the grammar's shape instead)
+//   waterfall  -> gantt, dateFormat x (Mermaid has no trace grammar; a gantt
+//       is time on one axis and a row per task, which is the closest thing).
+//       One way only: the importer does not read gantt.
 //
 // Like the draw.io and Excalidraw exporters this is LOSSY and says so, from
 // the document, every time. Mermaid lays a diagram out itself and has no
@@ -33,6 +36,7 @@ import { diagramType as describeType } from '../../core/renderers/shared/diagram
 import { layoutTree, treeStructureProblems } from '../../core/renderers/tree/tree-layout.mjs';
 import { parseInstant } from '../../core/renderers/timeline/layout.mjs';
 import { erdModel } from '../../core/renderers/shared/erd-layout.mjs';
+import { criticalPath } from '../../core/renderers/waterfall/waterfall-model.mjs';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
@@ -75,6 +79,9 @@ const RESERVED = {
     'destroy', 'link', 'links', 'properties', 'details']),
   state: new Set(['state', 'end', 'note', 'direction', 'classDef', 'class', 'style']),
   er: new Set(['erDiagram', 'title', 'direction', 'style', 'classDef', 'class', 'accTitle', 'accDescr']),
+  // Gantt reads these as task tags or directives when they stand where an id goes.
+  gantt: new Set(['crit', 'done', 'active', 'milestone', 'after', 'until', 'section', 'title', 'dateFormat', 'axisFormat',
+    'tickInterval', 'excludes', 'includes', 'todayMarker', 'weekday']),
 };
 
 // What each grammar cannot hold inside an id. A flowchart reads `--` as the
@@ -89,6 +96,7 @@ const UNSAFE = {
   // Entity names take letters, digits, `_` and `-`, which every schema id
   // already is; only the keywords above need renaming.
   er: /^$/,
+  gantt: /-$/,
 };
 
 /**
@@ -266,6 +274,51 @@ function stateDiagram(document, nodes, edges, losses) {
   return lines;
 }
 
+/** Milliseconds per unit of a waterfall's `unit`. */
+const MS_PER = { us: 0.001, ms: 1, s: 1000 };
+
+function ganttChart(document, nodes, edges, losses) {
+  const { ids, renamed } = mermaidIds(nodes, 'gantt');
+  const perMs = MS_PER[document.unit] ?? 1;
+  const spans = nodes.map((node) => node.raw);
+  const origin = Math.min(...spans.map((span) => span.start));
+  const extentMs = (Math.max(...spans.map((span) => span.end)) - origin) * perMs;
+  // dateFormat x reads each time as a millisecond epoch, so the trace is
+  // shifted to start at 0 and the axis printed as elapsed time.
+  const axisFormat = extentMs < 1000 ? '%L ms' : extentMs < 60000 ? '%S.%L s' : '%M:%S';
+  const critical = new Set(criticalPath(document));
+  const lines = ['gantt', '  dateFormat x', `  axisFormat ${axisFormat}`];
+  let rounded = 0;
+  for (const node of nodes) {
+    const span = node.raw;
+    const exactStart = (span.start - origin) * perMs;
+    const exactEnd = (span.end - origin) * perMs;
+    const start = Math.round(exactStart);
+    const end = Math.round(exactEnd);
+    if (start !== exactStart || end !== exactEnd) rounded += 1;
+    // A colon ends a gantt task's name; everything after it is read as data.
+    const name = escapeMermaid(node.label).replace(/:/g, '#58;');
+    const tag = critical.has(span.id) ? 'crit, ' : '';
+    lines.push(`  ${name} :${tag}${ids.get(node.id)}, ${start}, ${end}`);
+  }
+  if (renamed.length) losses.push(`${renamed.length} id(s) renamed to be valid Mermaid, so they will not round-trip: ${renamed.join(', ')}`);
+  // Mermaid formats the axis as a clock time in the viewer's time zone, not
+  // as elapsed time. Milliseconds and seconds never wrap or shift within a
+  // minute-long trace; past a minute the axis reads minutes, which wrap every
+  // hour and shift by half an hour in a time zone with a half-hour offset.
+  if (extentMs >= 60000) {
+    losses.push(`the axis prints elapsed time as minutes:seconds of a clock, which wraps every 60 minutes and shifts in time zones `
+      + `with a half-hour offset; this trace runs ${Math.round(extentMs / 1000)} s, so read long offsets from the task times`);
+  }
+  if (rounded) losses.push(`${rounded} span(s) had start or end times finer than a millisecond, rounded to whole milliseconds`);
+  losses.push('parent/child nesting is carried by row order only: gantt has no indentation');
+  if (edges.length) losses.push(`${edges.length} span link(s) have no counterpart in a gantt chart`);
+  const detailed = spans.filter((span) => span.detail).length;
+  if (detailed) losses.push(`${detailed} span detail(s) are not carried`);
+  losses.push('a gantt chart does not come back through `mirofy import mermaid`');
+  return lines;
+}
+
 /**
  * Mermaid's `timeline` grammar: `period : event : event`, one period per line.
  *
@@ -424,6 +477,7 @@ export function toMermaid(document, diagramType) {
     : grammar === 'sequence' ? sequenceDiagram(document, nodes, edges, losses)
     : grammar === 'state' ? stateDiagram(document, nodes, edges, losses)
     : grammar === 'er' ? erDiagram(document, nodes, losses)
+    : grammar === 'gantt' ? ganttChart(document, nodes, edges, losses)
       : flowchart(document, diagramType, nodes, edges, losses);
 
   if (dangling && grammar !== 'timeline') losses.push(`${dangling} relationship(s) point at a node that is not there and were left out`);
@@ -440,6 +494,11 @@ export function toMermaid(document, diagramType) {
   return {
     content,
     extension: '.mmd',
-    dropped: [...lossReport(document, graph.relationships, { layout: false }), ...structureLosses(document), ...losses],
+    // A gantt chart has a time axis and a `crit` tag, so those are carried.
+    dropped: [
+      ...lossReport(document, graph.relationships, grammar === 'gantt' ? { layout: false, timeAxis: true, critical: true } : { layout: false }),
+      ...structureLosses(document),
+      ...losses,
+    ],
   };
 }
