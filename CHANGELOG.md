@@ -17,6 +17,18 @@ stops being one.
 
 ## 2026-12-13
 
+### Released as 0.7.0: four more languages, a pull-request gate, and three more ways out
+
+`mirofy-cli` 0.7.0 is everything below this line that landed on 2026-12-13:
+C/C++ (CMake, compile_commands), C#, PHP (composer autoload) and Ruby
+(load paths per project) join the scanners, each one checked against real
+repositories (hiredis, nlohmann/json, Clean Architecture, Laravel, Sinatra)
+before it shipped, and fixed where a real repository found a wrong edge. The
+GitHub Action comments the architecture change on a pull request and gates
+on the base branch's own rules. Diagrams export to Mermaid, to an editable
+PowerPoint deck with the evidence in its speaker notes, and to paper through
+the viewer's print stylesheet. Diagram types are declared once, in a registry.
+
 ### Diagram types are declared once, in a registry
 
 No rendering change: every golden digest and built artifact is byte-identical.
@@ -124,6 +136,65 @@ Their six new catalogue keys are translated into all nine locales, and the
 print stylesheet drops the toolbar reserve with `padding-inline-end` so it
 also clears it on an Arabic page. Goldens and the manifest were re-baselined
 once more after the merge, for the built template.
+
+### Accuracy fixes from running the new adapters on five real repositories
+
+hiredis, nlohmann/json, CleanArchitecture, laravel/laravel and sinatra were
+mapped and every finding traced to a line. Four were silent wrong edges or a
+missing component, which is worse than a gap, so each now has a failing test
+first and a fix.
+
+- **C/C++: `$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}...>` is an include
+  directory.** hiredis declares its root that way; skipping it recorded 41 of
+  its own `#include <hiredis.h>`-style lines as third-party packages. Only the
+  `${CMAKE_CURRENT_SOURCE_DIR}`/`${CMAKE_CURRENT_LIST_DIR}` form inside it is
+  read: a relative path there is not made absolute the way a plain one is, so
+  it stays skipped, as does `$<INSTALL_INTERFACE:...>` (the install prefix is
+  not the repository). A quoted include of an ISO C or C++ standard header
+  that the repository does not hold (`"limits.h"`) is that header by the
+  language's fallback rule, not a gap; any other unresolved quoted name is
+  still a gap.
+- **C#: a namespace that is also somebody else's no longer fans out.**
+  CleanArchitecture declares `Microsoft.Extensions.DependencyInjection` in
+  three projects to host `AddX` extension methods, so every
+  `using Microsoft.Extensions.DependencyInjection;` linked to all three and the
+  diagram drew Infrastructure/Data depending on Web. When the namespace has a
+  runtime root, or is a package id that the using file's own project
+  references, and no project in the repository builds under that name, the
+  using is recorded as that package. An in-repo declarer is then an edge only
+  from a file that writes one of its type names or of the extension methods
+  it declares in that namespace. A written name is a necessary condition, not
+  proof: the word may bind elsewhere, and members the compiler calls by
+  pattern with no name written (a collection-initializer `Add`, `GetAwaiter`,
+  `Deconstruct`, `GetEnumerator`, query syntax) are missed. A `global using`
+  of such a namespace cannot say which file uses which declarer, so it is a
+  gap for them, not N edges.
+- **Ruby: each sub-project has its own conventional load path.** The file's
+  nearest directory with a Gemfile, Rakefile or gemspec contributes its
+  `spec/`, `test/` and `lib/`, so `require 'spec_helper'` in
+  sinatra-contrib/spec resolves instead of becoming `package:gem:spec_helper`.
+  Per project rather than pooled, because no single rspec run sees two
+  sub-projects' spec_helper.rb. Computed-require reasons now quote the
+  argument alone, not `(f })` or `(lib if lib)`.
+- **Code at the repository root is a component when a subdirectory uses it.**
+  hiredis keeps its library at the root, so its diagram had two boxes, neither
+  of them hiredis, and 186 edges were dropped as outside any package. The root
+  becomes a module (id `.`, labelled with the repository's directory name)
+  only when a file in a subdirectory imports a root-level code file, and it
+  owns only root files that statically-derived facts name, so a Compose
+  `depends_on: db` never resolves to it; a root of
+  configuration, or a `package.json` read from a subdirectory for a version, does not qualify.
+  No golden digest moved.
+- **`mirofy map` in a checkout runs the workspace packages.** The git-ignored
+  `packages/core/pipeline/` copy was preferred even when stale, and one built
+  before the Ruby and PHP adapters read 0 of 282 files under a banner claiming
+  both were supported. Preferring the sources is simpler and more certain than
+  a freshness check. A checkout is recognised by the sibling package.json
+  naming `@mirofy/<pkg>`, so an installed copy never runs an unrelated
+  `node_modules/<pkg>`. `scripts/core-manifest.json` is re-baselined for
+  `packages/core/api.mjs`, `packages/core/bin/mirofy.mjs` and the new test.
+
+## 2026-12-13
 
 ### Diagram colours meet WCAG AA contrast in every preset and theme
 

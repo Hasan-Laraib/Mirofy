@@ -24,6 +24,14 @@
 // a package somebody fetched. The repository's own declarations are evidence;
 // the prefix is only a convention, so it is consulted second.
 //
+// One exception: a namespace that is ALSO somebody else's -- a runtime root,
+// or a package a project references -- which the repository declares into to
+// host extension methods (`AddX` in Microsoft.Extensions.DependencyInjection).
+// There the using names the outside namespace, and an in-repo declarer is an
+// edge only from a file that writes one of its type or extension-method
+// names -- a necessary condition, not proof (see reachableNames); a global
+// using of one is a Gap for the declarers. See `shared`.
+//
 // Project references are read from `.csproj` as well. They are configuration,
 // not code, so those facts are `config-derived`, and a reference to a project
 // file that is not there is a Gap.
@@ -128,9 +136,12 @@ const TYPE_AT = /(?:class|struct|interface|enum|record)\s+(?:(?:class|struct)\s+
 // optionally `global`. A using STATEMENT (`using (x)`) and a using DECLARATION
 // (`using var x = ...;`) both fail these, because neither is a bare name
 // followed by `;` or a single identifier followed by `=`.
-const USING_NAME = /(?:global\s+)?using\s+(static\s+)?((?:global::)?@?[\w.]+(?:\s*<[^;]*>)?)\s*;/y;
-const USING_ALIAS = /(?:global\s+)?using\s+@?\w+\s*=\s*([^;]+?)\s*;/y;
+const USING_NAME = /(global\s+)?using\s+(static\s+)?((?:global::)?@?[\w.]+(?:\s*<[^;]*>)?)\s*;/y;
+const USING_ALIAS = /(global\s+)?using\s+@?\w+\s*=\s*([^;]+?)\s*;/y;
 const WORD = /[\w@.]/;
+// `static R Name(this T x)` and `Name<U>(this T x)`: an extension method,
+// which a caller invokes by name without ever writing the class it is in.
+const EXTENSION_AT = /@?(\w+)\s*(?:<[^<>(){};]*(?:<[^<>(){};]*>[^<>(){};]*)*>)?\s*\(\s*this\s+[\w@]/y;
 
 /**
  * Every namespace a file declares, the types declared directly in each, and
@@ -146,11 +157,12 @@ const WORD = /[\w@.]/;
  * top-level Billing would record a package this repository is itself.
  *
  * @param {string} code  source with comments and literals already blanked
- * @returns {{found: Map<string, Set<string>>, usings: {line: number, scope: string,
- *   isStatic: boolean, name: string|null, alias: string|null}[]}}
+ * @returns {{found: Map<string, Set<string>>, extensions: Map<string, Set<string>>, usings: {line: number, scope: string,
+ *   isGlobal: boolean, isStatic: boolean, name: string|null, alias: string|null}[]}}
  */
 function declarations(code) {
   const found = new Map();
+  const extensions = new Map(); // namespace -> extension method names declared in it
   const usings = [];
   const stack = []; // {name, depth} for each open block namespace
   let fileScoped = '';
@@ -170,15 +182,16 @@ function declarations(code) {
       USING_NAME.lastIndex = i;
       const plain = USING_NAME.exec(code);
       if (plain) {
-        usings.push({ line: lineAt(i), scope: current(), isStatic: Boolean(plain[1]),
-          name: plain[2], alias: null });
+        usings.push({ line: lineAt(i), scope: current(), isGlobal: Boolean(plain[1]),
+          isStatic: Boolean(plain[2]), name: plain[3], alias: null });
         i = USING_NAME.lastIndex - 1;
         continue;
       }
       USING_ALIAS.lastIndex = i;
       const alias = USING_ALIAS.exec(code);
       if (alias) {
-        usings.push({ line: lineAt(i), scope: current(), isStatic: false, name: null, alias: alias[1] });
+        usings.push({ line: lineAt(i), scope: current(), isGlobal: Boolean(alias[1]), isStatic: false,
+          name: null, alias: alias[2] });
         i = USING_ALIAS.lastIndex - 1;
         continue;
       }
@@ -209,9 +222,20 @@ function declarations(code) {
         found.get(where).add(type[1]);
       }
       i = TYPE_AT.lastIndex - 1;
+      continue;
+    }
+    EXTENSION_AT.lastIndex = i;
+    const extension = EXTENSION_AT.exec(code);
+    if (extension) {
+      // Kept per namespace: a file may declare more than one, and only the
+      // methods inside the namespace a using names are reached through it.
+      const where = current();
+      if (!extensions.has(where)) extensions.set(where, new Set());
+      extensions.get(where).add(extension[1]);
+      i = EXTENSION_AT.lastIndex - 1;
     }
   }
-  return { found, usings };
+  return { found, usings, extensions };
 }
 
 /** Read and blank one file, or say why it could not be read. */
@@ -258,6 +282,12 @@ function plainName(target) {
 }
 
 const QUALIFIED = /^(?:global::)?@?[\w.]+(?:\s*<[^;]*>)?$/;
+
+// `static R Name(this T x)` and `Name<U>(this T x)`: an extension method,
+// which a caller invokes by name without ever writing the class it is in.
+const PACKAGE_REFERENCE = /<PackageReference\b[^>]*\bInclude\s*=\s*"([^"$@%;*]+)"/g;
+// What a project builds, by every name a consumer could reference it by.
+const BUILT_NAME = /<(AssemblyName|PackageId)>\s*([^<$@%;]+?)\s*<\/\1>/g;
 
 const PROJECT_REFERENCE = /<ProjectReference\b[^>]*>/g;
 const INCLUDE = /\bInclude\s*=\s*"([^"]*)"/;
@@ -339,14 +369,18 @@ export const csharpAdapter = {
     // using is resolved, because a using may name a namespace declared in a
     // file that sorts after it.
     const usingsIn = new Map(); // file -> its using directives
+    const codeIn = new Map();   // file -> its blanked code, for the shared-namespace rule
+    const extensionsIn = new Map(); // `${namespace}\0${file}` -> extension method names
     const declaredIn = new Map(); // namespace -> files
     const typesIn = new Map();    // namespace -> type -> files
     for (const rel of inventory) {
       if (path.extname(rel) !== '.cs') continue;
       const { code, error } = readCode(repoRoot, rel);
       if (error) { gaps.push({ path: rel, reason: error }); continue; }
-      const { found, usings } = declarations(code);
+      const { found, usings, extensions } = declarations(code);
       usingsIn.set(rel, usings);
+      codeIn.set(rel, code);
+      for (const [name, methods] of extensions) extensionsIn.set(`${name}\0${rel}`, methods);
       for (const [name, types] of found) {
         if (!declaredIn.has(name)) { declaredIn.set(name, []); typesIn.set(name, new Map()); }
         declaredIn.get(name).push(rel);
@@ -366,6 +400,90 @@ export const csharpAdapter = {
       const parts = name.split('.');
       for (let cut = 1; cut < parts.length; cut += 1) prefixes.add(parts.slice(0, cut).join('.'));
     }
+
+    // Per project: the package ids it references, and every name any project
+    // here builds under (file name, AssemblyName, PackageId). A namespace
+    // equal to a referenced id, or inside one, is that package's as well as
+    // anything this repository puts in it -- but only for files of THAT
+    // project, and never when the id is something this repository builds: a
+    // sample consuming the library's own NuGet package once made the
+    // library's `using MyLib.Core;` a reference to a published copy of itself.
+    const referencesIn = new Map(); // project directory -> package ids
+    const built = new Set();
+    for (const rel of inventory) {
+      if (path.extname(rel) !== '.csproj') continue;
+      built.add(path.posix.basename(rel, '.csproj'));
+      let text;
+      try { text = fs.readFileSync(path.join(repoRoot, rel), 'utf8'); } catch { continue; }
+      text = text.replace(/<!--[\s\S]*?-->/g, '');
+      const dir = path.posix.dirname(rel) === '.' ? '' : path.posix.dirname(rel);
+      if (!referencesIn.has(dir)) referencesIn.set(dir, new Set());
+      for (const match of text.matchAll(PACKAGE_REFERENCE)) referencesIn.get(dir).add(match[1].trim());
+      for (const match of text.matchAll(BUILT_NAME)) built.add(match[2].trim());
+    }
+    const covers = (ids, name) => [...ids].some((id) => name === id || name.startsWith(`${id}.`));
+    /** The package ids of the project that compiles `rel`: the nearest directory holding a .csproj. */
+    const referencesOf = (rel) => {
+      let dir = path.posix.dirname(rel) === '.' ? '' : path.posix.dirname(rel);
+      for (;;) {
+        if (referencesIn.has(dir)) return referencesIn.get(dir);
+        if (!dir) return new Set();
+        dir = path.posix.dirname(dir) === '.' ? '' : path.posix.dirname(dir);
+      }
+    };
+
+    /**
+     * Is this namespace somebody else's that the repository also declares into?
+     *
+     * .NET convention puts extension methods in the namespace of the type they
+     * extend: CleanArchitecture declares Microsoft.Extensions.DependencyInjection
+     * in Application, Infrastructure and Web to host `AddX` methods. A using of
+     * that name brings in the framework namespace AND every in-repo declarer,
+     * so "every declaring file" drew a test that only calls the framework as
+     * depending on all three -- and Infrastructure/Data on Web, an edge that
+     * does not exist. Two signals say the name is shared: a runtime root (the
+     * same rule as the polyfill fix below), or a package the using file's own
+     * project references by that id or a prefix of it. Neither holds for a
+     * name this repository builds a project under: then the namespace is ours.
+     */
+    const shared = (name, rel) => !covers(built, name)
+      && (DOTNET_ROOTS.has(name.split('.')[0]) || covers(referencesOf(rel), name));
+
+    /**
+     * The names a file must write to use what `declarer` puts in `namespace`:
+     * its types there (and an attribute's short form), and its extension
+     * methods in that namespace, which a caller names without naming the
+     * class. Writing one is a NECESSARY condition for using the declarer, not
+     * proof of it: the word may bind to something else. And the compiler
+     * calls some members by pattern, with no name written -- a
+     * collection-initializer Add, GetAwaiter for await, Deconstruct,
+     * GetEnumerator for foreach, query-syntax Select/Where. A declarer reached
+     * only that way is missed; that is a known gap in this rule, and a
+     * narrower one than drawing every declarer.
+     */
+    const reachableNames = (namespace, declarer) => {
+      const names = new Set();
+      for (const [type, files] of typesIn.get(namespace) ?? []) {
+        if (!files.includes(declarer)) continue;
+        names.add(type);
+        if (type.endsWith('Attribute') && type.length > 'Attribute'.length) names.add(type.slice(0, -'Attribute'.length));
+      }
+      for (const method of extensionsIn.get(`${namespace}\0${declarer}`) ?? []) names.add(method);
+      return names;
+    };
+    const wordsIn = new Map();
+    const words = (rel) => {
+      if (wordsIn.has(rel)) return wordsIn.get(rel);
+      // Using directives and namespace declarations are blanked first: they
+      // spell namespace segments, and CleanArchitecture's class
+      // `DependencyInjection` matched the word in `using
+      // Microsoft.Extensions.DependencyInjection;` -- the very line in question.
+      const body = (codeIn.get(rel) ?? '')
+        .replace(/\b(?:global\s+)?using\s+(?:static\s+)?(?:@?\w+\s*=\s*)?(?:global::)?[\w.@]+\s*;/g, ' ')
+        .replace(/\bnamespace\s+@?[\w.]+/g, ' ');
+      wordsIn.set(rel, new Set(body.match(/[A-Za-z_]\w*/g) ?? []));
+      return wordsIn.get(rel);
+    };
 
     /**
      * The fully qualified name a using means where it is written.
@@ -410,6 +528,24 @@ export const csharpAdapter = {
 
         /** A namespace: its declaring files, a Gap, or a package. */
         const asNamespace = (name) => {
+          if (declaredIn.has(name) && shared(name, rel)) {
+            record(externalName(name));
+            const declarers = declaredIn.get(name).filter((file) => file !== rel);
+            if (using.isGlobal) {
+              // In scope in every file of the project, so the file it is
+              // written in cannot say which file uses which declarer.
+              if (declarers.length) {
+                gaps.push({ path: rel, reason: `global using at line ${lineNumber} names ${name}, which `
+                  + `${declarers.join(', ')} also declare${declarers.length === 1 ? 's' : ''}; a global using `
+                  + 'reaches every file of the project, so which of them uses those declarations is not '
+                  + 'decided by this line' });
+              }
+              return;
+            }
+            const used = words(rel);
+            toFiles(declarers.filter((file) => [...reachableNames(name, file)].some((word) => used.has(word))));
+            return;
+          }
           if (declaredIn.has(name)) { toFiles(declaredIn.get(name)); return; }
           // The runtime's namespaces first, before the prefix rule. Nearly
           // every project targeting an older framework declares a polyfill in
