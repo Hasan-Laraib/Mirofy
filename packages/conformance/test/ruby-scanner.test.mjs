@@ -14,7 +14,9 @@ import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { rubyAdapter, loadPaths, stripComments } from '../../scanner/src/adapters/ruby.mjs';
+import {
+  rubyAdapter, loadPaths, testLoadPaths, stripComments,
+} from '../../scanner/src/adapters/ruby.mjs';
 import { runAdapter } from '../../scanner/src/adapter.mjs';
 import { classifyTarget } from '../../model/src/derive.mjs';
 
@@ -50,7 +52,7 @@ test('[2.25] require_relative resolves against the file, require against the loa
     'lib/acme/client.rb': 'module Acme; end' + NL,
   });
   const { facts, gaps } = await scan(repoRoot);
-  assert.deepEqual(objects(facts), ['app/models/user.rb', 'lib/acme/client.rb', 'package:json']);
+  assert.deepEqual(objects(facts), ['app/models/user.rb', 'lib/acme/client.rb', 'package:gem:json']);
   const edge = facts[0];
   assert.equal(edge.subject, 'app/controllers/users_controller.rb');
   assert.equal(edge.predicate, 'depends-on');
@@ -63,7 +65,7 @@ test('[2.25] require_relative resolves against the file, require against the loa
   assert.equal(gaps.length, 1, JSON.stringify(gaps));
   assert.equal(gaps[0].path, 'app/controllers/users_controller.rb');
   assert.match(gaps[0].reason, /^require_relative at line 2 names "\.\.\/models\/missing", which /);
-  assert.equal(classifyTarget('package:json').kind, 'external-package');
+  assert.equal(classifyTarget('package:gem:json').kind, 'external-package');
 });
 
 test('[2.25] a require that names no repository file is a package, by its top segment', async () => {
@@ -72,7 +74,15 @@ test('[2.25] a require that names no repository file is a package, by its top se
   });
   const { facts, gaps } = await scan(repoRoot);
   assert.deepEqual(gaps, []);
-  assert.deepEqual(objects(facts), ['package:net', 'package:active_support', 'package:rails']);
+  assert.deepEqual(objects(facts), ['package:gem:net', 'package:gem:active_support', 'package:gem:rails']);
+});
+
+test('[2.25] a gem is an external package even where its name is a Node builtin', () => {
+  // `require 'net/http'` and the `http` gem share names with Node's builtins.
+  // Read as bare `package:http`, the real gem was hidden as a node-builtin.
+  for (const name of ['http', 'net', 'zlib', 'json']) {
+    assert.deepEqual(classifyTarget(`package:gem:${name}`), { kind: 'external-package', name });
+  }
 });
 
 test('[2.25] the .rb suffix may be written or left off, and parentheses too', async () => {
@@ -152,17 +162,52 @@ test('[2.25] a require found in two load-path directories is a Gap naming both',
   assert.match(gaps[0].reason, /gems\/two\/src\/shared\.rb/);
 });
 
-test('[2.25] a require naming a repository file off the load path is a Gap, not a package', async () => {
-  // RSpec puts spec/ on the load path at run time; nothing in the repository
-  // says so. Calling `spec_helper` a published package would be the guess.
+test('[2.25] spec and test are on the load path, as lib is', async () => {
   const repoRoot = makeRepo({
     'spec/spec_helper.rb': '' + NL,
     'spec/a_spec.rb': "require 'spec_helper'" + NL,
+    'test/test_helper.rb': '' + NL,
+    'test/a_test.rb': "require 'test_helper'" + NL,
   });
   const { facts, gaps } = await scan(repoRoot);
-  assert.deepEqual(facts, []);
-  assert.equal(gaps.length, 1);
-  assert.match(gaps[0].reason, /spec\/spec_helper\.rb/);
+  assert.deepEqual(gaps, []);
+  assert.deepEqual(facts.map((fact) => `${fact.subject} -> ${fact.object}`),
+    ['spec/a_spec.rb -> spec/spec_helper.rb', 'test/a_test.rb -> test/test_helper.rb']);
+});
+
+test('[2.25] a deeper file sharing a gem\'s name is not that gem', async () => {
+  // `require 'logger'` is Ruby's logger. `lib/acme/logger.rb` is reached as
+  // `acme/logger`; matching it by file name would be the guess.
+  const repoRoot = makeRepo({
+    'lib/acme/logger.rb': '' + NL,
+    'lib/acme.rb': ["require 'logger'", "require 'acme/logger'", ''].join(NL),
+  });
+  const { facts, gaps } = await scan(repoRoot);
+  assert.deepEqual(gaps, []);
+  assert.deepEqual(objects(facts), ['package:gem:logger', 'lib/acme/logger.rb']);
+});
+
+test('[2.25] testLoadPaths reads .rspec and Rake::TestTask libs', async () => {
+  const repoRoot = makeRepo({
+    '.rspec': ['--require spec_helper', '-I support', '-Iextra:more', '--default-path checks', ''].join(NL),
+    'Rakefile': [
+      'Rake::TestTask.new do |t|',
+      "  t.libs << 'tlib'",
+      "  t.libs.push('pushed', name)",
+      '  t.libs += Dir["computed"]',
+      'end',
+      '',
+    ].join(NL),
+    'gems/x/tasks/test.rake': "Rake::TestTask.new { |t| t.libs = %w[inner] }" + NL,
+    'support/helper.rb': '' + NL,
+    'checks/a.rb': "require 'helper'" + NL,
+  });
+  assert.deepEqual(testLoadPaths(repoRoot, ['.rspec', 'Rakefile', 'gems/x/tasks/test.rake']),
+    ['support', 'extra', 'more', 'checks', 'tlib', 'pushed', 'gems/x/tasks/inner', 'spec', 'test']);
+  const { facts, gaps } = await scan(repoRoot);
+  assert.deepEqual(gaps, []);
+  assert.deepEqual(facts.filter((fact) => fact.subject === 'checks/a.rb').map((fact) => fact.object),
+    ['support/helper.rb']);
 });
 
 test('[2.25] require relative to the working directory, or climbing out, is a Gap', async () => {
@@ -198,20 +243,77 @@ test('[2.25] loadPaths gives lib and every gemspec require_paths literal', () =>
   assert.deepEqual(loadPaths(repoRoot, []), ['lib']);
 });
 
-test('[2.25] .rb, .rake, Rakefile and Gemfile are inventoried', async () => {
+test('[2.25] .rb, .rake, .gemspec, Rakefile, Gemfile and config.ru are inventoried', async () => {
   const repoRoot = makeRepo({
     'Rakefile': "require 'rake/testtask'" + NL,
     'Gemfile': ["source 'https://rubygems.org'", "gem 'rails', require: false", ''].join(NL),
     'lib/tasks/db.rake': "require_relative '../acme'" + NL,
     'lib/acme.rb': '' + NL,
+    'lib/acme/version.rb': '' + NL,
     'README.md': "require 'nothing'" + NL,
-    'acme.gemspec': "require 'nothing'" + NL,
+    'acme.gemspec': "require_relative 'lib/acme/version'" + NL,
+    'config.ru': ["require_relative 'lib/acme'", 'run Acme::App', ''].join(NL),
   });
   const { facts, gaps, inventory } = await scan(repoRoot);
-  assert.deepEqual(inventory, ['Gemfile', 'Rakefile', 'lib/acme.rb', 'lib/tasks/db.rake']);
+  assert.deepEqual(inventory, ['Gemfile', 'Rakefile', 'acme.gemspec', 'config.ru', 'lib/acme.rb',
+    'lib/acme/version.rb', 'lib/tasks/db.rake']);
   assert.deepEqual(gaps, []);
-  assert.deepEqual(facts.map((fact) => `${fact.subject} -> ${fact.object}`).sort(),
-    ['Rakefile -> package:rake', 'lib/tasks/db.rake -> lib/acme.rb']);
+  assert.deepEqual(facts.map((fact) => `${fact.subject} -> ${fact.object}`).sort(), [
+    'Rakefile -> package:gem:rake',
+    'acme.gemspec -> lib/acme/version.rb',
+    'config.ru -> lib/acme.rb',
+    'lib/tasks/db.rake -> lib/acme.rb',
+  ]);
+});
+
+test('[2.25] requires inside def and task blocks are read, Kernel.require too, and send is computed', async () => {
+  const repoRoot = makeRepo({
+    'lib/tasks/db.rake': [
+      'task :migrate do',
+      "  require 'sequel'",
+      'end',
+      'def load_all',
+      "  require_relative '../acme'",
+      "  Kernel.require 'pg'",
+      "  ::Kernel.require('mysql2')",
+      'end',
+      "send(:require, 'yaml')",
+      'public_send :require_relative, name',
+      '',
+    ].join(NL),
+    'lib/acme.rb': '' + NL,
+  });
+  const { facts, gaps } = await scan(repoRoot);
+  assert.deepEqual(facts.map((fact) => `${fact.location.lines[0]} ${fact.object}`),
+    ['2 package:gem:sequel', '5 lib/acme.rb', '6 package:gem:pg', '7 package:gem:mysql2']);
+  assert.equal(gaps.length, 2, JSON.stringify(gaps));
+  assert.match(gaps[0].reason, /^require at line 9 is a computed require \(send\(:require, 'yaml'\)\)/);
+  assert.match(gaps[1].reason, /^require_relative at line 10 is a computed require/);
+});
+
+test('[2.25] a literal that never closes is a Gap, never a silent stop', async () => {
+  // Each probe either reads the require after it, or says it could not.
+  const probes = {
+    // A division read as a regex ends at the line, so the next line is code.
+    'lib/division.rb': ['half = total /2', "require 'a'", ''].join(NL),
+    // A shift read as a heredoc never finds its tag.
+    'lib/shift.rb': ['list <<FOO', "require 'c'", ''].join(NL),
+    'lib/quote.rb': ["require 'before'", "x = 'oops", 'require "after"', ''].join(NL),
+    'lib/percent.rb': ['s = %q(open', "require 'after'", ''].join(NL),
+  };
+  const { facts, gaps } = await scan(makeRepo(probes));
+  const factsOf = (rel) => facts.filter((fact) => fact.subject === rel).map((fact) => fact.object);
+  const gapsOf = (rel) => gaps.filter((gap) => gap.path === rel).map((gap) => gap.reason);
+  assert.deepEqual(factsOf('lib/division.rb'), ['package:gem:a']);
+  assert.deepEqual(gapsOf('lib/division.rb'), []);
+  assert.deepEqual(factsOf('lib/shift.rb'), []);
+  assert.deepEqual(gapsOf('lib/shift.rb'),
+    ['literal opened at line 1 never closes; requires after it were not read']);
+  assert.deepEqual(factsOf('lib/quote.rb'), ['package:gem:before']);
+  assert.deepEqual(gapsOf('lib/quote.rb'),
+    ['literal opened at line 2 never closes; requires after it were not read']);
+  assert.deepEqual(gapsOf('lib/percent.rb'),
+    ['literal opened at line 1 never closes; requires after it were not read']);
 });
 
 test('[2.25] a require inside a comment, =begin block, heredoc or string is not a fact', async () => {
@@ -240,7 +342,7 @@ test('[2.25] a require inside a comment, =begin block, heredoc or string is not 
   });
   const { facts, gaps } = await scan(repoRoot);
   assert.deepEqual(gaps, []);
-  assert.deepEqual(objects(facts), ['package:real']);
+  assert.deepEqual(objects(facts), ['package:gem:real']);
   assert.deepEqual(facts[0].location.lines, [18, 18], 'the line number survives the blanking');
 });
 
@@ -259,7 +361,7 @@ test('[2.25] a CRLF checkout is read, not silently skipped', async () => {
   });
   const { facts, gaps } = await scan(repoRoot);
   assert.deepEqual(gaps, []);
-  assert.deepEqual(objects(facts), ['lib/b.rb', 'package:json']);
+  assert.deepEqual(objects(facts), ['lib/b.rb', 'package:gem:json']);
   assert.deepEqual(facts[1].location.lines, [8, 8]);
 });
 

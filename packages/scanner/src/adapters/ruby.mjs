@@ -9,25 +9,26 @@
 //                          states the answer, so it resolves or it is a Gap.
 //   require 'x'            walks $LOAD_PATH, which is run-time state. It is
 //                          resolved only against the directories the
-//                          repository itself declares (see loadPaths). A name
-//                          found nowhere in the repository is a package,
-//                          `package:<top segment>`, counted and named.
+//                          repository itself declares (loadPaths, testLoadPaths). A name
+//                          on none of them is a package,
+//                          `package:gem:<top segment>`, counted and named.
 //
 // Ruby's standard library is NOT split out the way Python's is. `json`, `set`
 // and `net/http` ship with Ruby and are also gems, and which one loads depends
 // on the Gemfile and the installed Ruby -- a list kept here would be a guess
 // that goes stale. So a stdlib require and a gem require are both
-// `package:<name>`.
+// `package:gem:<name>` -- `gem:` because Ruby library names (`net`, `http`,
+// `zlib`) are also Node builtins, and a bare `package:` would be read as one.
 //
 // A require whose argument is not a literal is a Gap ("computed require"),
 // except the two spellings whose answer is in the source:
 // `File.expand_path('x', __dir__)` and `File.expand_path('../x', __FILE__)`.
 import fs from 'node:fs';
 import path from 'node:path';
-import { repositoryFiles } from '../files.mjs';
+import { gitIgnored, repositoryFiles } from '../files.mjs';
 
-export const RUBY_EXTENSIONS = Object.freeze(['.rb', '.rake']);
-export const RUBY_FILENAMES = Object.freeze(['Rakefile', 'Gemfile']);
+export const RUBY_EXTENSIONS = Object.freeze(['.rb', '.rake', '.gemspec']);
+export const RUBY_FILENAMES = Object.freeze(['Rakefile', 'Gemfile', 'config.ru']);
 
 const IDENT_START = /[A-Za-z_]/;
 const IDENT_CHAR = /[A-Za-z0-9_]/;
@@ -53,16 +54,25 @@ const INTERPOLATING_PERCENT = new Set(['', 'Q', 'W', 'I', 'r', 'x']);
  * so an offset in the text is an offset in the source and every fact cites
  * its real line.
  *
+ * A literal still open at the end of the file -- an unterminated string, a
+ * heredoc whose tag never comes, or a `/` read as a regex that was a division
+ * -- is returned as `unclosed`, the offset where it opened. Everything after
+ * that point was read as text, so the caller must say so rather than report a
+ * file with no requires.
+ *
  * @param {string} source
- * @returns {{text: string, calls: Array<{offset: number, keyword: string}>}}
+ * @returns {{text: string, calls: Array<{offset: number, keyword: string, computedFrom?: number}>, unclosed: number|null}}
  */
 function lex(source) {
   const out = [];
+  /** @type {Array<{offset: number, keyword: string, computedFrom?: number}>} */
   const calls = [];
-  /** @type {Array<{kind: 'code', depth: number} | {kind: 'str', open: string|null, close: string, nest: number, interp: boolean}>} */
+  /** @type {Array<{kind: 'code', depth: number} | {kind: 'str', open: string|null, close: string, nest: number, interp: boolean, start: number, slash?: boolean}>} */
   const stack = [{ kind: 'code', depth: 0 }];
-  /** @type {Array<{id: string, indented: boolean}>} */
+  /** @type {Array<{id: string, indented: boolean, start: number}>} */
   const heredocs = [];
+  /** @type {number|null} */
+  let unclosed = null;
   let prevSig = '\n'; // last non-space code character
   let prevWord = ''; // the identifier prevSig ended, if it ended one
   const blank = (from, to) => {
@@ -87,6 +97,15 @@ function lex(source) {
     const next = source[i + 1];
 
     if (top.kind === 'str') {
+      // A `/` read as a regex ends at the line: the `x` flag that would let it
+      // run on comes after the closing slash, so it cannot be known here, and
+      // a division misread as a regex must not swallow the rest of the file.
+      if (top.slash && (ch === '\n' || (ch === '\r' && next === '\n'))) {
+        stack.pop();
+        prevSig = '"';
+        prevWord = '';
+        continue;
+      }
       if (ch === '\\') { out.push(ch); if (i + 1 < source.length) out.push(next); i += 2; continue; }
       if (top.interp && ch === '#' && next === '{') {
         out.push('#', '{');
@@ -137,15 +156,17 @@ function lex(source) {
       prevWord = '';
       // A heredoc body starts on the line after the one that opened it.
       while (heredocs.length && i < source.length) {
-        const { id, indented } = heredocs.shift();
+        const { id, indented, start } = heredocs.shift();
+        let closed = false;
         while (i < source.length) {
           const end = lineEnd(i);
           const line = source.slice(i, end).replace(/\r$/, '');
-          const stop = (indented ? line.trim() : line) === id;
+          closed = (indented ? line.trim() : line) === id;
           blank(i, Math.min(end + 1, source.length));
           i = Math.min(end + 1, source.length);
-          if (stop) break;
+          if (closed) break;
         }
+        if (!closed && unclosed === null) unclosed = start;
       }
       continue;
     }
@@ -155,7 +176,7 @@ function lex(source) {
       const doc = source.slice(i).match(/^<<([~-]?)(["'`]?)([A-Za-z_]\w*)\2/);
       // A bare `<<ID` is a shift unless it looks like a heredoc tag.
       if (doc && (doc[1] || doc[2] || /^[A-Z_][A-Z0-9_]*$/.test(doc[3]))) {
-        heredocs.push({ id: doc[3], indented: Boolean(doc[1]) });
+        heredocs.push({ id: doc[3], indented: Boolean(doc[1]), start: i });
         for (const c of doc[0]) out.push(c);
         i += doc[0].length;
         prevSig = '"';
@@ -181,13 +202,13 @@ function lex(source) {
       continue;
     }
     if (ch === "'" || ch === '"' || ch === '`') {
-      stack.push({ kind: 'str', open: null, close: ch, nest: 0, interp: ch !== "'" });
+      stack.push({ kind: 'str', open: null, close: ch, nest: 0, interp: ch !== "'", start: i });
       out.push(ch);
       i += 1;
       continue;
     }
     if (ch === '/' && operand(i)) {
-      stack.push({ kind: 'str', open: null, close: '/', nest: 0, interp: true });
+      stack.push({ kind: 'str', open: null, close: '/', nest: 0, interp: true, start: i, slash: true });
       out.push(ch);
       i += 1;
       continue;
@@ -198,7 +219,7 @@ function lex(source) {
         const open = lit[2];
         const close = CLOSERS[open] ?? open;
         stack.push({ kind: 'str', open: close === open ? null : open, close, nest: 0,
-          interp: INTERPOLATING_PERCENT.has(lit[1]) });
+          interp: INTERPOLATING_PERCENT.has(lit[1]), start: i });
         for (const c of lit[0]) out.push(c);
         i += lit[0].length;
         continue;
@@ -216,12 +237,21 @@ function lex(source) {
       const word = source.slice(i).match(/^[A-Za-z_]\w*[?!]?/)[0];
       const before = source[i - 1] ?? '';
       const after = source[i + word.length] ?? '';
-      const isCall = (word === 'require' || word === 'require_relative')
-        && stack.length === 1
-        && before !== '.' && before !== ':' && before !== '@' && before !== '$'
+      const keyword = word === 'require' || word === 'require_relative';
+      const lead = source.slice(Math.max(0, i - 40), i);
+      // `Kernel.require 'x'` is the same call, spelled out.
+      const kernel = before === '.' && /(?:^|[^\w.:])(?:::)?Kernel\.$/.test(lead);
+      // `send(:require, x)` names the method through a symbol: the call is
+      // real, and what it loads is whatever the arguments evaluate to.
+      const sent = before === ':' ? lead.match(/\b(?:__send__|public_send|send)\s*\(?\s*:$/) : null;
+      const isCall = keyword && stack.length === 1
+        && (kernel || (before !== '.' && before !== ':' && before !== '@' && before !== '$'))
         && prevWord !== 'def' && prevWord !== 'alias'
         && !(after === ':' && source[i + word.length + 1] !== ':');
       if (isCall) calls.push({ offset: i, keyword: word });
+      else if (keyword && sent && stack.length === 1) {
+        calls.push({ offset: i, keyword: word, computedFrom: i - lead.length + sent.index });
+      }
       for (const c of word) out.push(c);
       i += word.length;
       prevSig = 'x';
@@ -233,7 +263,10 @@ function lex(source) {
     prevSig = ch;
     prevWord = '';
   }
-  return { text: out.join(''), calls };
+  const open = stack.find((entry) => entry.kind === 'str');
+  if (open && 'start' in open && (unclosed === null || open.start < unclosed)) unclosed = open.start;
+  if (heredocs.length && (unclosed === null || heredocs[0].start < unclosed)) unclosed = heredocs[0].start;
+  return { text: out.join(''), calls, unclosed };
 }
 
 /**
@@ -307,6 +340,12 @@ function readArgument(text, from) {
   return { value, base };
 }
 
+/** The offset of the end of the line `from` is on. */
+function lineEnd(text, from) {
+  const nl = text.indexOf('\n', from);
+  return nl < 0 ? text.length : nl;
+}
+
 /** Repository-relative, or null if it climbs out. */
 function inRepo(joined) {
   const clean = path.posix.normalize(joined);
@@ -357,25 +396,102 @@ export function loadPaths(repoRoot, files) {
     let assigned = false;
     for (const m of text.matchAll(/\.require_paths?\s*(<<|\+=|=(?!=))\s*/g)) {
       if (m[1] === '=') assigned = true;
-      const after = text.slice(m.index + m[0].length);
-      let entries = [];
-      const array = after.match(/^\[([^\]]*)\]/);
-      const words = after.match(/^%[wW](?:\[([^\]]*)\]|\(([^)]*)\)|\{([^}]*)\}|<([^>]*)>)/);
-      const single = after.match(LITERAL);
-      if (array) {
-        entries = array[1].split(',').map((item) => item.trim()).filter(Boolean).map((item) => {
-          const lit = item.match(new RegExp(`^(?:${STR})$`));
-          return lit ? literalValue(lit[1], lit[2]) : null;
-        });
-      } else if (words) {
-        entries = (words[1] ?? words[2] ?? words[3] ?? words[4]).split(/\s+/);
-      } else if (single) {
-        entries = [literalValue(single[1], single[2])];
-      }
-      for (const entry of entries) if (entry) add(here, entry);
+      for (const entry of literalList(text.slice(m.index + m[0].length))) add(here, entry);
     }
     if (!assigned) add(here, 'lib');
   }
+  return dirs;
+}
+
+const ONE_LITERAL = new RegExp(`^(?:${STR})$`);
+
+/**
+ * The literal strings at the start of `after`: `['a', "b"]`, `%w[a b]`, `'a'`,
+ * or the arguments of a call already opened (`push('a', 'b')`). An entry that
+ * is not a fixed string is dropped, which only narrows lookup.
+ *
+ * @param {string} after
+ * @param {boolean} [call] `after` follows an opening parenthesis
+ * @returns {string[]}
+ */
+function literalList(after, call = false) {
+  const items = (body) => body.split(',').map((item) => item.trim()).filter(Boolean)
+    .map((item) => {
+      const lit = item.match(ONE_LITERAL);
+      return lit ? literalValue(lit[1], lit[2]) : null;
+    })
+    .filter((value) => value !== null);
+  if (call) {
+    const close = after.indexOf(')');
+    return close < 0 ? [] : items(after.slice(0, close));
+  }
+  const array = after.match(/^\[([^\]]*)\]/);
+  if (array) return items(array[1]);
+  const words = after.match(/^%[wW](?:\[([^\]]*)\]|\(([^)]*)\)|\{([^}]*)\}|<([^>]*)>)/);
+  if (words) return (words[1] ?? words[2] ?? words[3] ?? words[4]).split(/\s+/).filter(Boolean);
+  const single = after.match(LITERAL);
+  return single ? [literalValue(single[1], single[2])].filter((value) => value !== null) : [];
+}
+
+/**
+ * The directories a test run puts on the load path, as repository-relative
+ * POSIX paths: what the repository states, and the two conventional ones.
+ *
+ *   .rspec                -I <dir> and --default-path <dir>, relative to the
+ *                         .rspec file's directory (where rspec is run)
+ *   Rakefile, *.rake      the literal `libs` of a Rake::TestTask
+ *                         (`t.libs << 'test'`, `t.libs = [...]`,
+ *                         `t.libs.push(...)`)
+ *   spec, test            what RSpec and Rake's test task add by default, on
+ *                         the same footing as lib: the convention every Ruby
+ *                         test runner follows, not a guess about this one
+ *
+ * These are where `require 'spec_helper'` resolves. A name found in none of
+ * them, nor in loadPaths, is a package -- a deeper file that happens to share
+ * its name (`lib/acme/logger.rb` for `require 'logger'`) is not a match.
+ *
+ * @param {string} repoRoot
+ * @param {string[]} files repository-relative paths
+ * @returns {string[]}
+ */
+export function testLoadPaths(repoRoot, files) {
+  const dirs = [];
+  const add = (here, entry) => {
+    if (!entry || isAbsolute(entry)) return;
+    const clean = inRepo(path.posix.join(here || '.', entry.replace(/\/+$/, '')));
+    if (clean !== null && !dirs.includes(clean)) dirs.push(clean);
+  };
+  for (const rel of files) {
+    const base = path.posix.basename(rel);
+    const rake = base === 'Rakefile' || path.posix.extname(rel) === '.rake';
+    if (base !== '.rspec' && !rake) continue;
+    let source;
+    try {
+      source = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+    } catch {
+      continue;
+    }
+    const here = path.posix.dirname(rel) === '.' ? '' : path.posix.dirname(rel);
+    if (base === '.rspec') {
+      const words = source.split(/\r?\n/).filter((line) => !/^\s*#/.test(line)).join(' ').split(/\s+/);
+      for (let k = 0; k < words.length; k += 1) {
+        let value = null;
+        if (words[k] === '-I' || words[k] === '--default-path') { value = words[k + 1] ?? null; k += 1; }
+        else if (words[k].startsWith('--default-path=')) value = words[k].slice('--default-path='.length);
+        else if (words[k].startsWith('-I')) value = words[k].slice(2);
+        // -I takes a PATH-style list.
+        if (value) for (const entry of value.split(':')) add(here, entry);
+      }
+      continue;
+    }
+    const text = stripComments(source);
+    for (const m of text.matchAll(/\.libs\s*(?:(<<|\+=|=(?!=))|\.(push|concat|unshift)\s*\()\s*/g)) {
+      for (const entry of literalList(text.slice(m.index + m[0].length), m[2] === 'push' || m[2] === 'unshift')) {
+        add(here, entry);
+      }
+    }
+  }
+  for (const conventional of ['spec', 'test']) add('', conventional);
   return dirs;
 }
 
@@ -392,7 +508,18 @@ export const rubyAdapter = {
     if (!inventory.length) return { facts, gaps, inventory };
 
     const present = new Set(all);
-    const dirs = loadPaths(repoRoot, all);
+    // The repository walk skips dotfiles, so `.rspec` is looked for where
+    // rspec is run from: the root and every directory holding a Gemfile,
+    // Rakefile or gemspec. One git ignores is not the repository's.
+    const projectDirs = new Set(['', ...all
+      .filter((rel) => ['Gemfile', 'Rakefile'].includes(path.posix.basename(rel))
+        || path.posix.extname(rel) === '.gemspec')
+      .map((rel) => (path.posix.dirname(rel) === '.' ? '' : path.posix.dirname(rel)))]);
+    const rspec = [...projectDirs].map((dir) => (dir ? `${dir}/.rspec` : '.rspec'))
+      .filter((rel) => fs.existsSync(path.join(repoRoot, rel)));
+    const ignored = gitIgnored(repoRoot, rspec);
+    const dirs = [...new Set([...loadPaths(repoRoot, all),
+      ...testLoadPaths(repoRoot, [...all, ...rspec.filter((rel) => !ignored.has(rel))])])];
 
     for (const rel of inventory) {
       let source;
@@ -403,11 +530,20 @@ export const rubyAdapter = {
         continue;
       }
       const here = path.posix.dirname(rel) === '.' ? '' : path.posix.dirname(rel);
-      const { text, calls } = lex(source);
-
-      for (const { offset, keyword } of calls) {
+      const { text, calls, unclosed } = lex(source);
+      const lineOf = (offset) => {
         let lineNumber = 1;
         for (let k = text.indexOf('\n'); k >= 0 && k < offset; k = text.indexOf('\n', k + 1)) lineNumber += 1;
+        return lineNumber;
+      };
+      if (unclosed !== null) {
+        // Silence here would read as "this file requires nothing after line N".
+        gaps.push({ path: rel, reason: `literal opened at line ${lineOf(unclosed)} never closes; `
+          + 'requires after it were not read' });
+      }
+
+      for (const { offset, keyword, computedFrom } of calls) {
+        const lineNumber = lineOf(offset);
         const prefix = `${keyword} at line ${lineNumber}`;
         const record = (object) => facts.push({
           subject: rel,
@@ -416,7 +552,8 @@ export const rubyAdapter = {
           provenance: 'statically-derived',
           location: { path: rel, lines: [lineNumber, lineNumber] },
         });
-        const argument = readArgument(text, offset + keyword.length);
+        const argument = computedFrom === undefined ? readArgument(text, offset + keyword.length)
+          : { computed: text.slice(computedFrom, lineEnd(text, computedFrom)).trim().slice(0, 80) };
         if ('computed' in argument) {
           gaps.push({ path: rel, reason: `${prefix} is a computed require (${argument.computed}): the file `
             + 'is whatever that expression evaluates to at run time, which is not in the source' });
@@ -456,19 +593,11 @@ export const rubyAdapter = {
             + 'takes depends on $LOAD_PATH order');
           continue;
         }
-        // Not on the declared load path. If the repository holds a file by
-        // that name anyway, something adds its directory at run time (RSpec
-        // adds spec/, an app adds its own dirs) -- calling it a published
-        // package would be a dependency on a copy of yourself.
-        const tail = asFile(path.posix.normalize(value));
-        const elsewhere = all.filter((file) => file === tail || file.endsWith(`/${tail}`));
-        if (elsewhere.length) {
-          named(`is in this repository (${elsewhere.slice(0, 3).join(', ')}${elsewhere.length > 3 ? ', ...' : ''}) `
-            + 'but in no load-path directory the repository declares');
-          continue;
-        }
+        // On no load path the repository states: a gem, or Ruby's standard
+        // library, which ships as gems too. `gem:` keeps it apart from Node's
+        // builtins, whose names (`net`, `http`, `zlib`) Ruby libraries share.
         const top = value.split('/')[0];
-        record(`package:${value.includes('/') ? top : top.replace(/\.(?:rb|so|bundle)$/, '')}`);
+        record(`package:gem:${value.includes('/') ? top : top.replace(/\.(?:rb|so|bundle)$/, '')}`);
       }
     }
 

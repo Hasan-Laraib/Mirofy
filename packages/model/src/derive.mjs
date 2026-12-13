@@ -161,6 +161,10 @@ export function classifyTarget(object) {
   // declare itself: they ship with the runtime or the SDK, so they are counted
   // and named rather than drawn, like the JDK.
   if (text.startsWith('package:dotnet:')) return { kind: 'node-builtin', name: text.slice('package:'.length) };
+  // Ruby gems and Ruby's standard library (which ships as gems). Prefixed so
+  // that `net`, `http` and `zlib` are not read as Node builtins below, and
+  // kept external: a gem is a fetched package, like any npm one.
+  if (text.startsWith('package:gem:')) return { kind: 'external-package', name: text.slice('package:gem:'.length) };
   if (text.startsWith('package:')) {
     const name = text.slice('package:'.length);
     // `import fs from 'fs'` is the same builtin as `import fs from 'node:fs'`,
