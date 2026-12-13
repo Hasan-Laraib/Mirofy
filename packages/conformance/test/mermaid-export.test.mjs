@@ -102,11 +102,11 @@ test('[6.26] lifecycle becomes a state diagram and sequence a sequence diagram',
     'stateDiagram-v2',
     'pending : Pending',
     'paid : Paid',
-    // Start and terminal state types are what `[*]` means in Mermaid.
-    '[*] --> pending',
     'pending --> paid : charge',
-    'paid --> [*]',
   ]);
+  // No `[*]`: the importer would read it as two new states. The types are
+  // reported lost instead.
+  assert.ok(lifecycle.dropped.some((line) => /2 state type\(s\) \(start, success\)/.test(line)));
 
   // Messages are written in the order their `y` puts them, because in a
   // sequence diagram order IS the meaning, and array order is only authoring.
@@ -216,6 +216,21 @@ test('[6.26] sequence and state exports read back without a gap', () => {
     transitions: [{ from: 'idle', to: 'busy', label: 'start' }, { from: 'busy', to: 'idle' }],
   };
   const state = importMermaid(toMermaid(lifecycle, 'lifecycle').content);
+
+  // A TYPED lifecycle comes back with the same states and no invented ones,
+  // including a real state whose id is `start`.
+  const typed = {
+    states: [
+      { id: 'start', type: 'start', label: 'Begin' },
+      { id: 'paid', type: 'success', label: 'Paid' },
+      { id: 'failed', type: 'failure', label: 'Failed' },
+    ],
+    transitions: [{ from: 'start', to: 'paid' }, { from: 'start', to: 'failed' }],
+  };
+  const typedBack = importMermaid(toMermaid(typed, 'lifecycle').content);
+  assert.deepEqual(typedBack.gaps, []);
+  assert.deepEqual(typedBack.document.states.map((s) => [s.id, s.label]), [['start', 'Begin'], ['paid', 'Paid'], ['failed', 'Failed']]);
+  assert.deepEqual(typedBack.document.transitions.map(({ from, to }) => [from, to]), [['start', 'paid'], ['start', 'failed']]);
   assert.deepEqual(state.gaps, []);
   assert.deepEqual(state.document.states.map((s) => [s.id, s.label]), [['idle', 'Idle'], ['busy', 'Busy']]);
   assert.deepEqual(state.document.transitions.map(({ from, to }) => [from, to]), [['idle', 'busy'], ['busy', 'idle']]);

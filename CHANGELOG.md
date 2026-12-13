@@ -32,8 +32,9 @@ Architecture, workflow and dataflow become `flowchart LR`, with each component
 type carried by node shape (the importer's shape table, read backwards);
 sequence becomes `sequenceDiagram` with messages in `y` order; lifecycle becomes
 `stateDiagram-v2`. Boundaries become subgraphs, nested where one boundary's
-members all sit inside another. Start, success and failure states are written
-as `[*]` transitions. Labels are written with Mermaid entity codes (`#quot;`,
+members all sit inside another. State types are reported lost rather than
+written as `[*]`: the importer reads `[*]` as new states of its own, so a round
+trip would invent two, and `[*]` cannot tell success from failure. Labels are written with Mermaid entity codes (`#quot;`,
 `#91;`, `#lt;` and so on), in one pass, because a second pass escapes the codes
 themselves. An id that is a keyword, or starts with one followed by a hyphen
 (`end-user`, `default`), is renamed.

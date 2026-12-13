@@ -17,7 +17,7 @@
 //       reads back as boundaries (kind `region`: Mermaid has no kinds).
 //
 //   sequence   -> sequenceDiagram  (messages in `y` order: order is meaning)
-//   lifecycle  -> stateDiagram-v2  (start/success/failure states as `[*]`)
+//   lifecycle  -> stateDiagram-v2
 //
 // Like the draw.io and Excalidraw exporters this is LOSSY and says so, from
 // the document, every time. Mermaid lays a diagram out itself and has no
@@ -231,22 +231,17 @@ function stateDiagram(document, nodes, edges, losses) {
   // `id : label` rather than `state "label" as id`: both are Mermaid, and this
   // one is the form the importer reads.
   for (const node of nodes) lines.push(`  ${ids.get(node.id)} : ${escapeMermaid(node.label)}`);
-  // Start and terminal states are what Mermaid's `[*]` means, so those types
-  // are carried as `[*]` transitions rather than lost.
-  for (const node of nodes) {
-    if (node.rawType === 'start') lines.push(`  [*] --> ${ids.get(node.id)}`);
-  }
   for (const edge of edges) {
     const label = edge.label ? ` : ${escapeMermaid(edge.label)}` : '';
     lines.push(`  ${ids.get(edge.from)} --> ${ids.get(edge.to)}${label}`);
   }
-  for (const node of nodes) {
-    if (node.rawType === 'success' || node.rawType === 'failure') lines.push(`  ${ids.get(node.id)} --> [*]`);
-  }
   if (renamed.length) losses.push(`${renamed.length} id(s) renamed to be valid Mermaid, so they will not round-trip: ${renamed.join(', ')}`);
-  const failures = nodes.filter((node) => node.rawType === 'failure').length;
-  if (failures) losses.push(`${failures} failure state(s) end at [*], which Mermaid does not tell apart from success`);
-  const other = nodes.filter((node) => node.rawType && !['start', 'success', 'failure', 'active'].includes(node.rawType));
+  // State types are not written as `[*]`. The importer reads `[*]` as new
+  // states of its own (`start`, `done`), so a round trip would invent two
+  // states rather than type the existing ones, and `[*]` cannot tell success
+  // from failure anyway. `active` is what the importer gives every state, so
+  // it is the one type that survives.
+  const other = nodes.filter((node) => node.rawType && node.rawType !== 'active');
   if (other.length) {
     losses.push(`${other.length} state type(s) (${[...new Set(other.map((node) => node.rawType))].join(', ')}) have no counterpart in a state diagram`);
   }
