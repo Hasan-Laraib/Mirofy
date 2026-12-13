@@ -87,6 +87,27 @@ const UNRESOLVED = Object.freeze([
     re: /^using at line (\d+) names (\S+?),/,
     from: 'csharp.mjs',
   },
+  // php.mjs: a `use` (or `use function`, `use const`) naming something this
+  // repository owns -- by autoload prefix or by namespace -- that no file
+  // holds, or that more than one file declares. A PHP name has no commas.
+  {
+    kind: 'unresolved-named',
+    re: /^use (?:function |const )?at line (\d+) names (\S+?),/,
+    from: 'php.mjs',
+  },
+  // php.mjs: a literal require/include path that is not there. The path is
+  // JSON.stringify'd into the reason, so it may carry escaped quotes.
+  {
+    kind: 'unresolved-relative',
+    re: /^(?:require|include)(?:_once)? at line (\d+) names ("(?:[^"\\]|\\.)*"), which /,
+    from: 'php.mjs',
+  },
+  // php.mjs: `require $path;` and every other non-literal include.
+  {
+    kind: 'computed',
+    re: /^(?:require|include)(?:_once)? at line (\d+) is a computed include/,
+    from: 'php.mjs',
+  },
 ]);
 
 /**

@@ -139,7 +139,7 @@ rather than failing further down.
 
 **JavaScript and TypeScript** imports · **Python** imports · **Go** imports ·
 **Java** imports · **Rust** imports · **Kotlin** imports · **C and C++** includes ·
-**C#** usings and project references ·
+**C#** usings and project references · **PHP** uses and includes ·
 `package.json` workspaces · Express and Next routes · `docker-compose`.
 
 That is the whole list, and the list is the point. Everything else is
@@ -192,6 +192,19 @@ names. A namespace this repository declares always wins; otherwise `System` and
 `Microsoft` are the runtime and the SDK, named rather than drawn, and anything
 else is a package. `.csproj` `ProjectReference` entries are edges between
 project files, and one naming a project that is not there is a gap.
+
+PHP resolves a `use` through the PSR-4 map that `composer.json` **declares**
+(`autoload` and `autoload-dev`): `use App\Http\Kernel` with `"App\\": "src/"` is
+`src/Http/Kernel.php`, and is a gap if that file is not there. With a map, the
+map alone says which namespaces are this repository's — a committed
+`_ide_helper.php`, which no autoload entry loads, does not make Laravel yours;
+without one, what the files declare is used instead. Anything else is a dependency named at
+`vendor\package`; an unqualified `use DateTime;` that
+nothing here declares is PHP's own, named and not drawn. `require` and
+`include` are read when the path is a literal (`__DIR__ . '/x.php'`,
+`dirname(__DIR__) . '/x.php'`, or a bare string looked for beside the file and
+then at the root); `vendor/autoload.php` is Composer, counted and not drawn;
+any other expression is a computed include, and a gap.
 
 In every one of them, an import that names something inside this repository
 which is not there is a gap — never a dependency on a published copy of
