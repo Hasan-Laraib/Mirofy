@@ -93,7 +93,9 @@
           semantic: semantic ? viewerText('viewer.nav.camera.semantic') : '',
           hint: detailHint
         });
-        resetBtn.setAttribute('aria-label', viewerText('viewer.nav.camera', { hint: detailHint }));
+        // The button's visible text is the detail level (when shown) and the zoom
+        // percentage; the name has to contain both (WCAG 2.5.3).
+        resetBtn.setAttribute('aria-label', viewerText('viewer.nav.camera', { hint: detailHint }) + ', ' + (showDetailLevel ? resolvedLevel + ' ' : '') + percent);
         resetBtn.setAttribute('data-detail-level', detail);
         container.setAttribute('data-detail-level', detail);
         container.setAttribute('data-camera-mode', state.mode);

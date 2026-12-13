@@ -5159,7 +5159,7 @@
   <div class="toolbar" role="toolbar" aria-label="{{i18n:viewer.toolbar.actions}}">
     <button id="btn-theme" type="button"
             title="{{i18n:viewer.theme.toggle.title}}"
-            aria-label="{{i18n:viewer.theme.toggle}}"
+            aria-label="{{i18n:viewer.theme.toggle}}: {{i18n:viewer.theme.dark}}"
             aria-pressed="false">
       <span id="theme-icon" class="toolbar-icon" aria-hidden="true"></span>
       <span id="theme-label">{{i18n:viewer.theme.dark}}</span>
@@ -5214,7 +5214,7 @@
     </button>
     <button id="btn-present" type="button"
             title="{{i18n:viewer.present.enter.title}}"
-            aria-label="{{i18n:viewer.present.enter}}"
+            aria-label="{{i18n:viewer.present.present}}: {{i18n:viewer.present.enter}}"
             aria-pressed="false">
       <span id="present-icon" class="toolbar-icon" aria-hidden="true"></span>
       <span id="present-label">{{i18n:viewer.present.present}}</span>
@@ -5636,13 +5636,13 @@
       </div>
       <p class="overview-map-feedback no-print" id="overview-map-feedback" role="status" aria-live="polite" hidden>{{i18n:viewer.radar.space}}</p>
       <div class="diagram-nav no-print" role="toolbar" aria-label="{{i18n:viewer.nav.controls}}">
-        <button id="btn-route-probe" type="button" aria-label="{{i18n:viewer.nav.route}}" aria-pressed="false" aria-controls="route-probe" title="{{i18n:viewer.nav.route.title}}">{{i18n:viewer.nav.route.short}}</button>
-        <button id="btn-overview-map" type="button" aria-label="{{i18n:viewer.nav.radar}}" aria-expanded="false" aria-controls="overview-map" title="{{i18n:viewer.nav.radar.title}}">{{i18n:viewer.nav.radar.short}}</button>
+        <button id="btn-route-probe" type="button" aria-label="{{i18n:viewer.nav.route.short}}: {{i18n:viewer.nav.route}}" aria-pressed="false" aria-controls="route-probe" title="{{i18n:viewer.nav.route.title}}">{{i18n:viewer.nav.route.short}}</button>
+        <button id="btn-overview-map" type="button" aria-label="{{i18n:viewer.nav.radar.short}}: {{i18n:viewer.nav.radar}}" aria-expanded="false" aria-controls="overview-map" title="{{i18n:viewer.nav.radar.title}}">{{i18n:viewer.nav.radar.short}}</button>
         <button id="btn-semantic-lens" type="button" aria-label="{{i18n:viewer.nav.lens}}" aria-haspopup="dialog" aria-expanded="false" aria-pressed="false" aria-controls="semantic-lens" title="{{i18n:viewer.nav.lens.title}}">{{i18n:viewer.nav.lens.short}}</button>
         <button id="btn-node-finder" type="button" aria-label="{{i18n:viewer.nav.find}}" aria-haspopup="dialog" aria-expanded="false" aria-controls="node-finder" title="{{i18n:viewer.nav.find.title}}" data-node-finder-trigger><span class="diagram-nav-icon find" aria-hidden="true"></span></button>
         <button id="btn-diagram-guide" type="button" aria-label="{{i18n:viewer.nav.guide}}" aria-haspopup="dialog" aria-expanded="false" aria-controls="diagram-guide" title="{{i18n:viewer.nav.guide.title}}"><span class="diagram-nav-icon guide" aria-hidden="true"></span></button>
         <button data-view="out" type="button" aria-label="{{i18n:viewer.nav.zoomOut}}" title="{{i18n:viewer.nav.zoomOut.title}}"><span class="diagram-nav-icon minus" aria-hidden="true"></span></button>
-        <button data-view="reset" type="button" aria-label="{{i18n:viewer.nav.reset}}" title="{{i18n:viewer.nav.reset.title}}"><span class="diagram-nav-detail" data-view-detail hidden>{{i18n:viewer.nav.read}}</span><span class="diagram-nav-percent" data-view-percent>100%</span></button>
+        <button data-view="reset" type="button" aria-label="{{i18n:viewer.nav.reset}}, 100%" title="{{i18n:viewer.nav.reset.title}}"><span class="diagram-nav-detail" data-view-detail hidden>{{i18n:viewer.nav.read}}</span><span class="diagram-nav-percent" data-view-percent>100%</span></button>
         <button data-view="in" type="button" aria-label="{{i18n:viewer.nav.zoomIn}}" title="{{i18n:viewer.nav.zoomIn.title}}"><span class="diagram-nav-icon plus" aria-hidden="true"></span></button>
       </div>
     </div>
@@ -5916,6 +5916,9 @@
         html.setAttribute('data-theme', theme);
         label.textContent = viewerText(theme === 'dark' ? 'viewer.theme.dark' : 'viewer.theme.light');
         btn.setAttribute('aria-pressed', theme === 'light' ? 'true' : 'false');
+        // The accessible name must contain the visible text (WCAG 2.5.3), or a
+        // speech-input user who says what they see cannot activate the button.
+        btn.setAttribute('aria-label', viewerText('viewer.theme.toggle') + ': ' + label.textContent);
       }
 
       function toggle() {
@@ -11994,7 +11997,9 @@
           semantic: semantic ? viewerText('viewer.nav.camera.semantic') : '',
           hint: detailHint
         });
-        resetBtn.setAttribute('aria-label', viewerText('viewer.nav.camera', { hint: detailHint }));
+        // The button's visible text is the detail level (when shown) and the zoom
+        // percentage; the name has to contain both (WCAG 2.5.3).
+        resetBtn.setAttribute('aria-label', viewerText('viewer.nav.camera', { hint: detailHint }) + ', ' + (showDetailLevel ? resolvedLevel + ' ' : '') + percent);
         resetBtn.setAttribute('data-detail-level', detail);
         container.setAttribute('data-detail-level', detail);
         container.setAttribute('data-camera-mode', state.mode);
@@ -12848,7 +12853,7 @@
           feedback.hidden = true;
           trigger.setAttribute('aria-expanded', 'false');
           trigger.removeAttribute('data-radar-space-limited');
-          trigger.setAttribute('aria-label', viewerText('viewer.nav.radar'));
+          trigger.setAttribute('aria-label', viewerText('viewer.nav.radar.short') + ': ' + viewerText('viewer.nav.radar'));
           trigger.title = viewerText('viewer.nav.radar.title');
           if (options.restoreFocus === true) trigger.focus();
         }
@@ -13080,9 +13085,10 @@
 
       function render(next) {
         btn.setAttribute('aria-pressed', next ? 'true' : 'false');
-        btn.setAttribute('aria-label', viewerText(next ? 'viewer.present.exit' : 'viewer.present.enter'));
         btn.title = viewerText(next ? 'viewer.present.exit.title' : 'viewer.present.enter.title');
         label.textContent = viewerText(next ? 'viewer.present.exit.label' : 'viewer.present.present');
+        // Visible text leads the name so it is contained in it (WCAG 2.5.3).
+        btn.setAttribute('aria-label', label.textContent + ': ' + viewerText(next ? 'viewer.present.exit' : 'viewer.present.enter'));
       }
 
       function setActive(next, options) {

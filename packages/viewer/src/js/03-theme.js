@@ -38,6 +38,9 @@
         html.setAttribute('data-theme', theme);
         label.textContent = viewerText(theme === 'dark' ? 'viewer.theme.dark' : 'viewer.theme.light');
         btn.setAttribute('aria-pressed', theme === 'light' ? 'true' : 'false');
+        // The accessible name must contain the visible text (WCAG 2.5.3), or a
+        // speech-input user who says what they see cannot activate the button.
+        btn.setAttribute('aria-label', viewerText('viewer.theme.toggle') + ': ' + label.textContent);
       }
 
       function toggle() {
