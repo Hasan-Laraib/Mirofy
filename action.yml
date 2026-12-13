@@ -27,7 +27,7 @@ inputs:
     required: false
     default: none
   comment:
-    description: Post or update the sticky PR comment. Needs `pull-requests: write`. Without it the report still goes to the job summary.
+    description: "Post or update the sticky PR comment. Needs `pull-requests: write`. Without it the report still goes to the job summary."
     required: false
     default: 'true'
   github-token:
