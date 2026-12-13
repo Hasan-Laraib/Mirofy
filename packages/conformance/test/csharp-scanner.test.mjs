@@ -557,3 +557,27 @@ test('[2.23] a file outside every .csproj still resolves to every declarer', asy
   const { facts } = await runAdapter(csharpAdapter, { repoRoot, revision: REVISION });
   assert.deepEqual(objects(facts.filter((fact) => fact.subject === 'tools/C.cs')), ['P1/A.cs', 'P2/B.cs']);
 });
+
+test('[2.23] using static and a type alias reach only declarers in referenced projects', async () => {
+  // A type, like a namespace, is visible only where its project is referenced.
+  const csproj = (refs = '') => '<Project Sdk="Microsoft.NET.Sdk">' + NL + refs + '</Project>' + NL;
+  const files = {
+    'P1/P1.csproj': csproj(),
+    'P2/P2.csproj': csproj(),
+    'P2/B.cs': 'namespace Shared.Util;' + NL + 'public static class B { }' + NL,
+    'P1/D.cs': 'using static Shared.Util.B;' + NL + 'namespace P1;' + NL + 'class D { }' + NL,
+    'P1/E.cs': 'using Bee = Shared.Util.B;' + NL + 'namespace P1;' + NL + 'class E { }' + NL,
+  };
+  const { facts, gaps } = await runAdapter(csharpAdapter, { repoRoot: makeRepo(files), revision: REVISION });
+  assert.deepEqual(facts.filter((fact) => fact.subject !== 'P2/P2.csproj' && fact.object === 'P2/B.cs'), []);
+  assert.deepEqual(gaps.map((gap) => gap.path).sort(), ['P1/D.cs', 'P1/E.cs']);
+  for (const gap of gaps) assert.match(gap.reason, /Shared\.Util\.B.*P2\/B\.cs.*ProjectReference/);
+
+  const referenced = await runAdapter(csharpAdapter, { repoRoot: makeRepo({
+    ...files,
+    'P1/P1.csproj': csproj('  <ItemGroup><ProjectReference Include="../P2/P2.csproj" /></ItemGroup>' + NL),
+  }), revision: REVISION });
+  assert.deepEqual(referenced.gaps, []);
+  assert.deepEqual(objects(referenced.facts.filter((fact) => fact.object === 'P2/B.cs').map((f) => ({ object: f.subject }))),
+    ['P1/D.cs', 'P1/E.cs']);
+});

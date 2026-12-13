@@ -223,7 +223,9 @@ file-scoped alike — because a namespace is not a directory and most are spread
 over many files. A `using` resolves to every file that declares the namespace it
 names, limited to the using file's own project and the projects it references
 (transitively, by `ProjectReference`); a namespace only unreferenced projects
-declare is a gap, not an edge. A namespace this repository declares always wins; otherwise `System` and
+declare is a gap, not an edge. The same holds for `using static` and a type
+alias. A `PackageReference` to a package a project in this repository builds
+counts as a reference to that project. A namespace this repository declares always wins; otherwise `System` and
 `Microsoft` are the runtime and the SDK, named rather than drawn, and anything
 else is a package. `.csproj` `ProjectReference` entries are edges between
 project files, and one naming a project that is not there is a gap.

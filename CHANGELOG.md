@@ -25,7 +25,8 @@ stops being one.
   other. A using now reaches only its own project's declarers and those of
   projects it references, transitively by `ProjectReference` (or by a
   `PackageReference` to a name a project here builds). When only unreachable
-  projects declare the namespace, that is a gap, not an edge. Files outside
+  projects declare the namespace, that is a gap, not an edge; `using static`
+  and type aliases follow the same rule. Files outside
   every `.csproj` keep the every-declarer rule.
 - **draw.io and Excalidraw say what they drop.** Cards, lanes, phases, stages,
   groups, segments, activations and a workflow's main path were left out

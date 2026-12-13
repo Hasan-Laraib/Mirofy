@@ -657,7 +657,18 @@ export const csharpAdapter = {
           const parts = name.split('.');
           for (let cut = parts.length - 1; cut >= 1; cut -= 1) {
             const files = typesIn.get(parts.slice(0, cut).join('.'))?.get(parts[cut]);
-            if (files) { toFiles([...files].sort()); return true; }
+            if (!files) continue;
+            // A type is visible only where its project is: the same reach
+            // rule a namespace using follows.
+            const declarers = [...files].filter((file) => file !== rel).sort();
+            const { reachable, unreachable } = withinReach(rel, declarers);
+            if (declarers.length && !reachable.length) {
+              fail(`names ${name}, which only ${unreachable.join(', ')} declare${unreachable.length === 1 ? 's' : ''}, `
+                + 'in a project this file\'s project does not reach by ProjectReference');
+              return true;
+            }
+            toFiles(reachable);
+            return true;
           }
           const owner = parts.slice(0, -1).join('.');
           if (declaredIn.has(owner)) {
