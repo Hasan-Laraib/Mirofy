@@ -187,6 +187,22 @@ test('[2.25] a deeper file sharing a gem\'s name is not that gem', async () => {
   assert.deepEqual(objects(facts), ['package:gem:logger', 'lib/acme/logger.rb']);
 });
 
+test('[2.25] a namespaced name the repository holds off the load path is a Gap, not a gem', async () => {
+  // Rails puts app/services on the load path at run time; nothing the adapter
+  // reads says so. `package:gem:billing` would claim a published copy of the
+  // repository's own code. A single segment stays a gem (see logger above).
+  const repoRoot = makeRepo({
+    'app/services/billing/charge.rb': '' + NL,
+    'app/services/logger.rb': '' + NL,
+    'app/jobs/charge_job.rb': ["require 'billing/charge'", "require 'logger'", ''].join(NL),
+  });
+  const { facts, gaps } = await scan(repoRoot);
+  assert.deepEqual(objects(facts), ['package:gem:logger']);
+  assert.equal(gaps.length, 1, JSON.stringify(gaps));
+  assert.equal(gaps[0].reason, 'require at line 1 names "billing/charge", which is in this repository '
+    + '(app/services/billing/charge.rb) but not on a declared load path');
+});
+
 test('[2.25] testLoadPaths reads .rspec and Rake::TestTask libs', async () => {
   const repoRoot = makeRepo({
     '.rspec': ['--require spec_helper', '-I support', '-Iextra:more', '--default-path checks', ''].join(NL),

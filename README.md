@@ -200,7 +200,8 @@ and Rake test-task `libs`, and the conventional `spec` and `test` — because
 $LOAD_PATH is run-time state. A name on none of them is a gem, counted by its
 first segment; Ruby's standard library is not split out, since `json` and `set`
 ship as gems too. A computed require, a name found in two load-path
-directories, and a string or heredoc that never closes are gaps.
+directories, a namespaced name the repository holds off those directories, and
+a string or heredoc that never closes are gaps.
 
 In every one of them, an import that names something inside this repository
 which is not there is a gap — never a dependency on a published copy of

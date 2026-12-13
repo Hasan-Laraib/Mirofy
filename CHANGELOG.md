@@ -120,7 +120,10 @@ the Gemfile and the installed Ruby; a list kept here would be a guess that goes
 stale. So the standard library and gems are both external packages. A file
 deeper in the repository that shares a gem's name is not that gem:
 `require 'logger'` stays Ruby's logger even beside a namespaced logger.rb,
-which is reached by its own longer name.
+which is reached by its own longer name. A name with a slash is different:
+`require 'billing/charge'` with a billing/charge.rb under app/services is
+the repository's own code on a load path added at run time, so it is a gap
+naming that file, never a gem.
 
 A require relative to the working directory
 (`'./x'`), an absolute path, and any non-literal argument -- a variable, an

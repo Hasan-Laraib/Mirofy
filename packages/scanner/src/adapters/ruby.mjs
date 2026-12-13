@@ -593,6 +593,21 @@ export const rubyAdapter = {
             + 'takes depends on $LOAD_PATH order');
           continue;
         }
+        // A multi-segment name the repository holds off every stated load
+        // path (`billing/charge` under app/services) is the repository's own
+        // code reached through a load path added at run time -- calling it a
+        // gem would be a dependency on a published copy of itself. One
+        // segment is too weak to claim that: `logger` beside a namespaced
+        // logger.rb is still Ruby's logger.
+        if (value.includes('/')) {
+          const tail = asFile(path.posix.normalize(value));
+          const elsewhere = all.filter((file) => file.endsWith(`/${tail}`));
+          if (elsewhere.length) {
+            named(`is in this repository (${elsewhere.slice(0, 3).join(', ')}`
+              + `${elsewhere.length > 3 ? ', ...' : ''}) but not on a declared load path`);
+            continue;
+          }
+        }
         // On no load path the repository states: a gem, or Ruby's standard
         // library, which ships as gems too. `gem:` keeps it apart from Node's
         // builtins, whose names (`net`, `http`, `zlib`) Ruby libraries share.
