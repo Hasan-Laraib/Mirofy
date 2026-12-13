@@ -21,43 +21,119 @@ stops being one.
 
 The diagram itself does not move: its labels are still set in the mono face the
 layout measured, and no diagram colour token changed, so row 4.18's contrast
-proof stands as it was. What changed is everything around it, in a new layer,
-`packages/viewer/src/css/02-design.css`, loaded after the structure sheet so it
-wins only at equal specificity and every preset keeps its own character.
+proof stands as it was. What changed is everything around it.
 
-- **Type.** The chrome (title, toolbar, guided views, panels, cards, dock) is
-  set in IBM Plex Sans, the face the project site already used, with numbers
-  and keys in mono. The smallest chrome text was 7 to 9 px (the dock's zoom
-  level, every panel eyebrow); nothing is now below 11 px, and the
-  tracked-capitals eyebrows read in sentence case.
-- **Toolbar.** Five floating pills with five shadows became one grouped bar:
-  appearance, playback, output, separated by hairlines. Export, the one
-  control that leaves the page with a file, is the only filled one, in the
-  theme's own ink rather than a decorative hue. Tap targets stay 44 px.
-- **A collision fixed on the way.** The fixed toolbar used to sit over the
-  right end of the guided-views strip on every artifact that had one. The
-  title and the toolbar now share one band and the strip starts below both.
-- **Surfaces.** One radius per level (page surface, floating panel, control,
-  chip) and two elevations (resting, floating) instead of a shadow per
-  component. Hover and pressed states are the theme's text colour at low
-  strength, so they read in every preset and both themes without a new token.
+- **No new network request.** The chrome names IBM Plex Sans first (the face
+  the project site uses) and uses it only if the reader already has it
+  installed. It is never fetched: the artifact's only external reference is
+  still the optional JetBrains Mono webfont it had before. Everyone else gets
+  their platform's own interface font, and that is what the screenshots were
+  checked in.
+- **Toolbar: one grouped bar, on purpose.** The toolbar used to be free-standing
+  pills, each with its own shadow, and a test forbade separators between them.
+  That decision is reversed: the controls now sit in one bar grouped as
+  appearance, playback and output, with a hairline between groups. Every
+  control is still its own button with its own state, and tap targets stay
+  44 px. Export, the one control that leaves the page with a file, is the only
+  filled one, in the theme's own ink rather than a decorative hue. The bar is
+  defined once, in `01-structure.css`, and the tests now assert that design
+  rather than the old one. Under 420 px wide, theme and present show only their
+  icons (their accessible names keep the words), so Export does not wrap onto a
+  row of its own.
+- **Type.** Chrome text that was 8 to 10 px (the dock's zoom detail, the guided
+  views' play and all controls, the chapter deltas, panel eyebrows) is now at
+  least 11 px. Tracked-capitals eyebrows read in sentence case. Some
+  less-visited panels (the export menu hints, passport metadata) still carry
+  smaller text; they are the next pass, not this one.
+- **A collision fixed.** The fixed toolbar used to sit over the right end of
+  the guided-views strip on every artifact that had one. The title and the
+  toolbar now share one band and the strip starts below both.
 - **Attribution.** It referenced `--border`, `--muted` and `--accent`, none of
-  which the palette defines, so its border never drew. It now uses tokens that
-  exist.
-- **Motion.** Chrome state changes ease over 140 ms and stop entirely under
-  `prefers-reduced-motion`. Row 4.6's census moves from 34 to 37 transition
-  declarations for exactly that: two transitions and the reset that removes
-  them.
+  which the palette defines. The border never drew and, worse, the focus
+  outlines were invalid, so a keyboard reader tabbing to "Create yours" or the
+  dismiss button saw no ring at all. A browser test now checks the computed
+  outline.
+- **Surfaces and motion.** One radius per level and two elevations instead of a
+  shadow per component; hover and pressed states are the theme's text colour
+  at low strength. Chrome transitions stop under `prefers-reduced-motion`; row
+  4.6's census moves from 34 to 35 for that reset. The Print / PDF export item
+  gained the icon it was missing.
 
-The site's "five types, six presets" section is now a grid of all thirty
-artifacts, each card showing its own `svg-static` preview in the preset it
-names, with a type badge. Two rows of filters (diagram type, style) narrow it;
-they are revealed by script, so without script every card shows. Section
-headings are headings rather than tracked mono eyebrows.
+The site's "five types, six presets" section is now a grid of every gallery
+artifact, each card showing its own `svg-static` preview in the preset it
+names, with a type badge. Filters for diagram type and style are revealed by
+script, so without script every card shows. In the dark scheme the light
+previews sit on a dimmer plate instead of glaring.
 
-Golden digests and the core manifest were re-baselined for this change
-(viewer chrome design pass), and the README screenshots were recaptured from
-the real viewer.
+Golden digests and the core manifest were re-baselined (viewer chrome design
+pass), and the README screenshots were recaptured from the real viewer.
+
+### A timeline diagram type, and one built from git history
+
+`timeline` is a sixth typed diagram: dated events (`milestone`, `release`,
+`incident`, `change`, `note`) and spans on a horizontal time axis, one band per
+lane, with relationships such as incident -> fix release. Two examples ship: a
+two-year release history and a 47-minute incident postmortem.
+
+Nothing in it is placed by hand, because a timeline whose author must position
+every label goes stale the first time an event is added. The layout chooses
+the tick unit from the range and the room its labels need (minutes to
+decades; a document dated only to the day never shows clock times), alternates
+labels above and below their markers and then stacks them, ties a stacked label
+to its marker with a leader no other label covers, and cuts a long quiet stretch
+out of the axis as a marked break. A dense cluster that leaves no such slot keeps
+the no-overlap rule and gives up the leader rule, since overlapping labels are
+unreadable.
+
+Dates are parsed field by field rather than with `Date.parse`, which rolls
+2024-02-30 into March and would draw an event on a day nobody wrote. They are
+formatted with `Intl.DateTimeFormat` in the document's locale, always in UTC,
+so a render does not depend on the machine's time zone. A reversed span, an
+unknown lane, an impossible date, and dates mixed with `order` steps are each a
+diagnostic with its own code and JSON pointer.
+
+Exports: Mermaid gets its own `timeline` grammar, written in time order rather
+than document order. draw.io, Excalidraw and PowerPoint place events and spans by
+time rather than on a grid, and list what they lose: the axis, the marker shapes
+and commit citations. Event `sources` are now verified with `--repo-root` like
+architecture components; before this they were not read.
+
+`mirofy timeline --diagram out.timeline.json` writes a timeline document from git:
+tags become releases and commits whose subject says revert, hotfix or incident
+become incidents. Each event cites its commit sha. Those incident events say in
+their detail line that the label comes from a commit message and is not an
+incident record.
+
+Events whose markers would land within a few pixels of each other in one
+lane share one marker with a count badge and one box that lists them row by
+row. Before this, forty events on one day took twenty tiers of labels and
+leaders. Each event is still its own focusable row, so search, tracing, views
+and evidence still reach it. The shared marker's accessible name and tooltip
+list every label. An event is announced with its kind in the document's
+language and, when it has one, its commit. A span of any kind except the
+default phase shows that kind's glyph beside its name, so its kind does not
+depend on colour.
+
+The Mermaid exporter orders periods with the renderer's date parser.
+`Date.parse` read a date-time with no offset in the exporting machine's zone
+and rolled an impossible date into the next month, so the same document
+exported in a different order in Tokyo than in UTC. A date that cannot be read
+is placed last and reported as a loss.
+
+From git: a shallow clone, a repository with no tags, and a tag whose commit
+the clone does not hold are each reported. They appear on the console and in
+the document's subtitle, and a tag that points at a missing commit is reported
+as a missing commit, not as a missing date. Before this, git failed outright
+on a tag whose object was missing. When there is nothing to draw, the command
+exits non-zero and writes nothing, rather than producing an empty timeline that
+looks like a quiet project. An incident found by a keyword in a commit message
+is `inferred`, not `statically-derived`, because nothing in git records an
+incident. `--events` must be a whole number from 1 to 200.
+
+Re-baseline: all 30 existing golden digests changed, together with the 6 new
+timeline ones. The cause is the viewer catalog embedded in every artifact,
+which gained the six timeline kind labels (`viewer.kind.milestone` and the
+others) so that the passport names a kind in the document's locale. No geometry changed in any existing type.
 
 ### Released as 0.7.0: four more languages, a pull-request gate, and three more ways out
 

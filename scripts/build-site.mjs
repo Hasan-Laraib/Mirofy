@@ -63,6 +63,7 @@ const ABOUT = {
   sequence: 'One interaction over time, with returns and async traces.',
   dataflow: 'Where data comes from, what transforms it, and who consumes it.',
   lifecycle: 'States, retries, waits, and the outcomes that end a run.',
+  timeline: 'Dated events and spans on one time axis, lane by lane.',
 };
 
 /** @param {string[]} argv @param {string} label */
@@ -205,6 +206,12 @@ const commit = (() => {
     return null;
   }
 })();
+
+// Counts on the page come from the registry and the preset list, so a new
+// diagram type cannot leave the heading saying the old number.
+const NUMBER_WORDS = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
+/** @param {number} n */
+const numberWord = (n) => NUMBER_WORDS[n] ?? String(n);
 
 /** How a preset is named on a card: the value a reader types, made readable. */
 const PRESET_NAME = {
@@ -651,9 +658,9 @@ ${showcase.repositories.map((repo) => `          <tr><td>${repo.slug}</td><td cl
 
 <section>
   <div class="wrap">
-    <h2>Five types, six presets</h2>
+    <h2>${numberWord(MODES.length)} types, ${numberWord(PRESETS.length).toLowerCase()} presets</h2>
     <p class="lead">
-      Thirty artifacts, rendered from the same fixtures the golden digests and
+      ${made.length} artifacts, rendered from the same fixtures the golden digests and
       the conformance suite reason about.
     </p>
     <p class="note">

@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "diagram_type": "timeline",
+  "meta": {
+    "title": "Checkout Outage Postmortem",
+    "subtitle": "14 March 2024: a connection-pool change took checkout down for 47 minutes",
+    "output": "examples/checkout-outage-postmortem.html",
+    "locale": "en"
+  },
+  "lanes": [
+    { "id": "change", "label": "Change" },
+    { "id": "detect", "label": "Detection" },
+    { "id": "respond", "label": "Response" },
+    { "id": "comms", "label": "Customers" }
+  ],
+  "spans": [
+    { "id": "outage", "label": "Checkout unavailable", "from": "2024-03-14T09:12Z", "to": "2024-03-14T09:59Z", "lane": "detect", "kind": "incident" },
+    { "id": "degraded", "label": "Elevated latency", "from": "2024-03-14T09:59Z", "to": "2024-03-14T10:40Z", "lane": "detect", "kind": "change" },
+    { "id": "freeze", "label": "Deploy freeze", "from": "2024-03-14T09:20Z", "to": "2024-03-14T11:30Z", "lane": "respond", "kind": "phase" }
+  ],
+  "events": [
+    { "id": "deploy", "label": "Pool size 50 → 10 deployed", "at": "2024-03-14T09:04Z", "lane": "change", "kind": "change", "commit": "4f2a9c1", "detail": "A config refactor dropped the per-region override." },
+    { "id": "first-errors", "label": "First 503s", "at": "2024-03-14T09:12Z", "lane": "detect", "kind": "incident" },
+    { "id": "alert", "label": "Error-rate alert fires", "at": "2024-03-14T09:17Z", "lane": "detect", "kind": "incident" },
+    { "id": "page", "label": "On-call paged", "at": "2024-03-14T09:18Z", "lane": "respond", "kind": "note" },
+    { "id": "status-page", "label": "Status page: investigating", "at": "2024-03-14T09:24Z", "lane": "comms", "kind": "note" },
+    { "id": "incident-open", "label": "Incident declared (SEV-1)", "at": "2024-03-14T09:26Z", "lane": "respond", "kind": "milestone" },
+    { "id": "suspect", "label": "Deploy identified as cause", "at": "2024-03-14T09:41Z", "lane": "respond", "kind": "note" },
+    { "id": "rollback", "label": "Rollback released", "at": "2024-03-14T09:52Z", "lane": "change", "kind": "release", "commit": "b81e07d" },
+    { "id": "recovered", "label": "Checkout recovers", "at": "2024-03-14T09:59Z", "lane": "detect", "kind": "milestone" },
+    { "id": "status-monitor", "label": "Status page: monitoring", "at": "2024-03-14T10:05Z", "lane": "comms", "kind": "note" },
+    { "id": "latency-normal", "label": "Latency back to baseline", "at": "2024-03-14T10:40Z", "lane": "detect", "kind": "milestone" },
+    { "id": "guard", "label": "Pool-size floor added", "at": "2024-03-14T11:20Z", "lane": "change", "kind": "release", "commit": "e3c55a0" },
+    { "id": "resolved", "label": "Incident resolved", "at": "2024-03-14T11:30Z", "lane": "respond", "kind": "milestone" },
+    { "id": "status-resolved", "label": "Status page: resolved", "at": "2024-03-14T11:32Z", "lane": "comms", "kind": "note" }
+  ],
+  "relationships": [
+    { "id": "caused", "from": "deploy", "to": "first-errors", "label": "caused", "variant": "security" },
+    { "id": "rolled-back", "from": "suspect", "to": "rollback", "label": "rolled back" },
+    { "id": "prevented", "from": "deploy", "to": "guard", "label": "guarded against", "variant": "dashed" }
+  ]
+}
