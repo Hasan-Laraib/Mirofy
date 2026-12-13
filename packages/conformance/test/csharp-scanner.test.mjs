@@ -274,3 +274,87 @@ test('[2.23] using statements and declarations in method bodies are not directiv
   assert.deepEqual(facts, []);
   assert.deepEqual(gaps, []);
 });
+
+test('[2.23] a System polyfill does not turn `using System;` into a gap', async () => {
+  // Nearly every project that targets an older framework declares this to get
+  // records. It makes System a prefix of something this repository declares,
+  // and that once made `using System;` a gap claiming System was ours.
+  const repoRoot = makeRepo({
+    'Polyfill.cs': [
+      'namespace System.Runtime.CompilerServices',
+      '{',
+      '    internal static class IsExternalInit { }',
+      '}',
+      '',
+    ].join(NL),
+    'a.cs': 'using System;' + NL + 'using System.Runtime.CompilerServices;' + NL + 'namespace A;' + NL,
+  });
+  const { facts, gaps } = await runAdapter(csharpAdapter, { repoRoot, revision: REVISION });
+  assert.deepEqual(gaps, []);
+  assert.deepEqual(objects(facts), ['Polyfill.cs', 'package:dotnet:System']);
+});
+
+test('[2.23] an empty repository reads nothing and reports nothing', async () => {
+  const repoRoot = makeRepo({});
+  const result = await runAdapter(csharpAdapter, { repoRoot, revision: REVISION });
+  assert.deepEqual(result, { facts: [], gaps: [], inventory: [] });
+});
+
+test('[2.23] a ProjectReference that differs only in case is a gap that says so', async () => {
+  // Windows would build it and Linux would not, and which one builds this
+  // repository is not in it. Still a gap, but not one claiming the file is absent.
+  const repoRoot = makeRepo({
+    'Core/Core.csproj': '<Project />' + NL,
+    'App/App.csproj': '<Project>' + NL + '  <ProjectReference Include="..\\core\\core.csproj" />' + NL
+      + '</Project>' + NL,
+  });
+  const { facts, gaps } = await runAdapter(csharpAdapter, { repoRoot, revision: REVISION });
+  assert.deepEqual(facts, []);
+  assert.equal(gaps.length, 1);
+  assert.equal(gaps[0].reason, 'ProjectReference at line 2 names ..\\core\\core.csproj, which resolves to '
+    + 'core/core.csproj and differs only in case from Core/Core.csproj');
+});
+
+test('[2.23] a using inside a namespace resolves against the enclosing namespaces first', async () => {
+  // C# binds the first identifier innermost-first, then outward, then at the
+  // top level. Read as a top-level name, `using Billing;` here would be a
+  // package called Billing -- this repository depending on a copy of itself.
+  const repoRoot = makeRepo({
+    'Billing/Invoice.cs': 'namespace Acme.Billing;' + NL + 'public class Invoice { }' + NL,
+    'Block.cs': [
+      'namespace Acme',
+      '{',
+      '    using Billing;',
+      '    using Newtonsoft.Json;',
+      '    class Block { }',
+      '}',
+      '',
+    ].join(NL),
+    'Nested.cs': [
+      'namespace Acme.App',
+      '{',
+      '    using Billing;',
+      '    class Nested { }',
+      '}',
+      '',
+    ].join(NL),
+    'FileScoped.cs': [
+      'using System;',
+      'namespace Acme.Tools;',
+      'using Billing;',
+      'using global::Billing;',
+      'class Tool { }',
+      '',
+    ].join(NL),
+  });
+  const { facts, gaps } = await runAdapter(csharpAdapter, { repoRoot, revision: REVISION });
+  assert.deepEqual(gaps, []);
+  const of = (subject) => facts.filter((fact) => fact.subject === subject)
+    .map((fact) => `${fact.location.lines[0]}:${fact.object}`).sort();
+  assert.deepEqual(of('Block.cs'), ['3:Billing/Invoice.cs', '4:package:Newtonsoft.Json']);
+  assert.deepEqual(of('Nested.cs'), ['3:Billing/Invoice.cs'], 'outward from Acme.App to Acme');
+  // `global::` opts out of the enclosing namespaces, so it is the top-level
+  // Billing, which nobody here declares.
+  assert.deepEqual(of('FileScoped.cs'),
+    ['1:package:dotnet:System', '3:Billing/Invoice.cs', '4:package:Billing']);
+});

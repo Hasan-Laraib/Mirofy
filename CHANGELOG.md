@@ -40,6 +40,19 @@ otherwise. A static using of a type our own namespace does not hold, a using of
 a namespace that exists here only as the prefix of a longer one, and an alias of
 something that is not a name are gaps.
 
+A using written inside a namespace resolves the way the compiler resolves it:
+its first identifier is looked up in the enclosing namespaces, innermost first,
+then outward, then at the top level, so `namespace Acme { using Billing; }` is
+Acme.Billing. Read as a top-level name, it would have been a package called
+Billing: the repository depending on a copy of itself. `System` and `Microsoft`
+stay runtime namespaces even when the repository declares a corner of them,
+because almost every project on an older framework declares the
+`System.Runtime.CompilerServices.IsExternalInit` polyfill. Before that rule,
+`using System;` in every file was a gap claiming System belonged to the
+repository. The judge reads the two `using ... names` gaps as questions. It
+does not read the alias gap or any `ProjectReference` gap: their answers are in
+the build system and the file system, not in source.
+
 `ProjectReference` entries are `config-derived` edges between project files. A
 reference to a `.csproj` that is not in the repository, or one built from an
 MSBuild property this tool does not evaluate, is a gap. Conformance row 2.23.

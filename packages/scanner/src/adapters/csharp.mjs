@@ -124,24 +124,39 @@ export function stripNonCode(source) {
 const NAMESPACE_AT = /namespace\s+(@?[\w.]+)\s*([{;])/y;
 // `record class` and `record struct` name the type after the second keyword.
 const TYPE_AT = /(?:class|struct|interface|enum|record)\s+(?:(?:class|struct)\s+)?@?(\w+)/y;
+// A directive is `using [static] Name;` or `using Alias = Target;`, either
+// optionally `global`. A using STATEMENT (`using (x)`) and a using DECLARATION
+// (`using var x = ...;`) both fail these, because neither is a bare name
+// followed by `;` or a single identifier followed by `=`.
+const USING_NAME = /(?:global\s+)?using\s+(static\s+)?((?:global::)?@?[\w.]+(?:\s*<[^;]*>)?)\s*;/y;
+const USING_ALIAS = /(?:global\s+)?using\s+@?\w+\s*=\s*([^;]+?)\s*;/y;
 const WORD = /[\w@.]/;
 
 /**
- * Every namespace a file declares, and the types declared directly in each.
+ * Every namespace a file declares, the types declared directly in each, and
+ * every using directive with the namespace it sits in.
  *
  * Brace depth is tracked so that a block namespace nested in another declares
  * the joined name -- `namespace A { namespace B { } }` is A.B, and indexing it
  * as B would put every using of A.B in the wrong place.
  *
+ * The enclosing namespace is kept for each using because C# resolves a using
+ * written inside `namespace Acme { }` (or after `namespace Acme;`) against
+ * Acme first: there `using Billing;` means Acme.Billing. Reading it as a
+ * top-level Billing would record a package this repository is itself.
+ *
  * @param {string} code  source with comments and literals already blanked
- * @returns {Map<string, Set<string>>} namespace -> type names declared in it
+ * @returns {{found: Map<string, Set<string>>, usings: {line: number, scope: string,
+ *   isStatic: boolean, name: string|null, alias: string|null}[]}}
  */
 function declarations(code) {
   const found = new Map();
+  const usings = [];
   const stack = []; // {name, depth} for each open block namespace
   let fileScoped = '';
   let depth = 0;
   const current = () => (stack.length ? stack[stack.length - 1].name : fileScoped);
+  const lineAt = (offset) => code.slice(0, offset).split('\n').length;
   for (let i = 0; i < code.length; i += 1) {
     const ch = code[i];
     if (ch === '{') { depth += 1; continue; }
@@ -151,6 +166,23 @@ function declarations(code) {
       continue;
     }
     if (i > 0 && WORD.test(code[i - 1])) continue; // only at the start of a word
+    if (ch === 'u' || ch === 'g') {
+      USING_NAME.lastIndex = i;
+      const plain = USING_NAME.exec(code);
+      if (plain) {
+        usings.push({ line: lineAt(i), scope: current(), isStatic: Boolean(plain[1]),
+          name: plain[2], alias: null });
+        i = USING_NAME.lastIndex - 1;
+        continue;
+      }
+      USING_ALIAS.lastIndex = i;
+      const alias = USING_ALIAS.exec(code);
+      if (alias) {
+        usings.push({ line: lineAt(i), scope: current(), isStatic: false, name: null, alias: alias[1] });
+        i = USING_ALIAS.lastIndex - 1;
+        continue;
+      }
+    }
     NAMESPACE_AT.lastIndex = i;
     const ns = NAMESPACE_AT.exec(code);
     if (ns) {
@@ -179,7 +211,7 @@ function declarations(code) {
       i = TYPE_AT.lastIndex - 1;
     }
   }
-  return found;
+  return { found, usings };
 }
 
 /** Read and blank one file, or say why it could not be read. */
@@ -206,7 +238,7 @@ export function namespaceIndex(repoRoot, files) {
     if (path.extname(rel) !== '.cs') continue;
     const { code } = readCode(repoRoot, rel);
     if (code === undefined) continue;
-    for (const name of declarations(code).keys()) {
+    for (const name of declarations(code).found.keys()) {
       if (!index.has(name)) index.set(name, []);
       index.get(name).push(rel);
     }
@@ -225,12 +257,6 @@ function plainName(target) {
   return target.replace(/^global::/, '').replace(/<.*$/, '').replace(/@/g, '').trim();
 }
 
-// A directive is `using [static] Name;` or `using Alias = Target;`, either
-// optionally `global`. A using STATEMENT (`using (x)`) and a using DECLARATION
-// (`using var x = ...;`) both fail these, because neither is a bare name
-// followed by `;` or a single identifier followed by `=`.
-const USING_NAME = /^\s*(?:global\s+)?using\s+(static\s+)?((?:global::)?@?[\w.]+(?:\s*<[^;]*>)?)\s*;/;
-const USING_ALIAS = /^\s*(?:global\s+)?using\s+@?\w+\s*=\s*([^;]+?)\s*;/;
 const QUALIFIED = /^(?:global::)?@?[\w.]+(?:\s*<[^;]*>)?$/;
 
 const PROJECT_REFERENCE = /<ProjectReference\b[^>]*>/g;
@@ -244,7 +270,7 @@ const INCLUDE = /\bInclude\s*=\s*"([^"]*)"/;
  * blanked first, newlines kept, so a commented-out reference is not an edge
  * and every line number still points at the right line.
  */
-function projectReferences(repoRoot, rel, present, facts, gaps) {
+function projectReferences(repoRoot, rel, present, presentFolded, facts, gaps) {
   let text;
   try {
     text = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
@@ -277,7 +303,14 @@ function projectReferences(repoRoot, rel, present, facts, gaps) {
       }
       const target = path.posix.normalize(path.posix.join(dir, posix));
       if (target.startsWith('../') || !present.has(target)) {
-        fail(`which resolves to ${target} and is not in this repository`);
+        // MSBuild on Windows would open a path whose case differs, and MSBuild
+        // on Linux would not. Which one builds this repository is not in it, so
+        // the reference stays a gap -- but one that says what is actually there,
+        // because "not in this repository" is false when the file is.
+        const actual = presentFolded.get(target.toLowerCase());
+        fail(actual
+          ? `which resolves to ${target} and differs only in case from ${actual}`
+          : `which resolves to ${target} and is not in this repository`);
         continue;
       }
       facts.push({
@@ -300,19 +333,21 @@ export const csharpAdapter = {
     const inventory = all.filter((file) => CSHARP_EXTENSIONS.includes(path.extname(file)));
     if (!inventory.length) return { facts, gaps, inventory };
     const present = new Set(all);
+    const presentFolded = new Map(all.map((file) => [file.toLowerCase(), file]));
 
     // Pass one: what this repository declares. Every file is read before any
     // using is resolved, because a using may name a namespace declared in a
     // file that sorts after it.
-    const sources = new Map();
+    const usingsIn = new Map(); // file -> its using directives
     const declaredIn = new Map(); // namespace -> files
     const typesIn = new Map();    // namespace -> type -> files
     for (const rel of inventory) {
       if (path.extname(rel) !== '.cs') continue;
       const { code, error } = readCode(repoRoot, rel);
       if (error) { gaps.push({ path: rel, reason: error }); continue; }
-      sources.set(rel, code);
-      for (const [name, types] of declarations(code)) {
+      const { found, usings } = declarations(code);
+      usingsIn.set(rel, usings);
+      for (const [name, types] of found) {
         if (!declaredIn.has(name)) { declaredIn.set(name, []); typesIn.set(name, new Map()); }
         declaredIn.get(name).push(rel);
         for (const type of types) {
@@ -332,9 +367,35 @@ export const csharpAdapter = {
       for (let cut = 1; cut < parts.length; cut += 1) prefixes.add(parts.slice(0, cut).join('.'));
     }
 
-    for (const [rel, code] of sources) {
-      code.split(/\r?\n/).forEach((line, index) => {
-        const lineNumber = index + 1;
+    /**
+     * The fully qualified name a using means where it is written.
+     *
+     * C# binds the FIRST identifier of the name in the enclosing namespaces,
+     * innermost first, then outward, then at the top level: inside
+     * `namespace Acme.App`, `using Billing;` is Acme.App.Billing if that
+     * exists, else Acme.Billing, else Billing. Only what this repository
+     * declares can be found that way -- a namespace, a prefix of one, or a type
+     * -- so a name nobody here declares falls through to the top level, which
+     * is where the compiler would look for somebody else's.
+     */
+    const qualify = (written, scope) => {
+      if (/^\s*global::/.test(written)) return plainName(written);
+      const name = plainName(written);
+      const first = name.split('.')[0];
+      const scopes = scope.split('.');
+      for (let cut = scope ? scopes.length : 0; cut >= 1; cut -= 1) {
+        const outer = scopes.slice(0, cut).join('.');
+        const candidate = `${outer}.${first}`;
+        if (declaredIn.has(candidate) || prefixes.has(candidate) || typesIn.get(outer)?.has(first)) {
+          return `${outer}.${name}`;
+        }
+      }
+      return name;
+    };
+
+    for (const [rel, usings] of usingsIn) {
+      for (const using of usings) {
+        const lineNumber = using.line;
         const record = (object) => facts.push({
           subject: rel,
           predicate: 'depends-on',
@@ -350,6 +411,13 @@ export const csharpAdapter = {
         /** A namespace: its declaring files, a Gap, or a package. */
         const asNamespace = (name) => {
           if (declaredIn.has(name)) { toFiles(declaredIn.get(name)); return; }
+          // The runtime's namespaces first, before the prefix rule. Nearly
+          // every project targeting an older framework declares a polyfill in
+          // System.Runtime.CompilerServices (IsExternalInit, for records), and
+          // that made `using System;` -- in every file -- a gap saying System
+          // was ours. Declaring one corner of System does not make the rest
+          // of it this repository's.
+          if (DOTNET_ROOTS.has(name.split('.')[0])) { record(externalName(name)); return; }
           if (prefixes.has(name)) {
             fail(`names ${name}, which this repository declares only as part of a longer `
               + 'namespace; no file here puts anything in it');
@@ -387,39 +455,36 @@ export const csharpAdapter = {
           return false;
         };
 
-        const plain = line.match(USING_NAME);
-        if (plain) {
-          const name = plainName(plain[2]);
-          if (!plain[1]) { asNamespace(name); return; }
+        if (using.name !== null) {
+          const name = qualify(using.name, using.scope);
+          if (!using.isStatic) { asNamespace(name); continue; }
           // `using static T;` names a type, so its last segment is the type
           // and what remains is the namespace an outsider's package is named by.
-          if (asType(name)) return;
+          if (asType(name)) continue;
           const owner = name.includes('.') ? name.slice(0, name.lastIndexOf('.')) : name;
           record(externalName(owner));
-          return;
+          continue;
         }
 
-        const alias = line.match(USING_ALIAS);
-        if (!alias) return;
-        if (!QUALIFIED.test(alias[1])) {
+        if (!QUALIFIED.test(using.alias)) {
           // C# 12 lets an alias name any type: a tuple, an array, a pointer.
           // This reads names, and an alias that is not one is said, not dropped.
-          fail(`aliases ${alias[1]}, which is not a name this adapter reads`);
-          return;
+          fail(`aliases ${using.alias}, which is not a name this adapter reads`);
+          continue;
         }
         // An alias may name a namespace or a type, and the directive does not
         // say which. The declarations do, so they are asked in that order.
-        const name = plainName(alias[1]);
-        if (declaredIn.has(name) || prefixes.has(name)) { asNamespace(name); return; }
-        if (asType(name)) return;
+        const name = qualify(using.alias, using.scope);
+        if (declaredIn.has(name) || prefixes.has(name)) { asNamespace(name); continue; }
+        if (asType(name)) continue;
         // Nobody here declares it. Recorded as written: whether its last
         // segment is a namespace or a type is not something the text says.
         record(externalName(name));
-      });
+      }
     }
 
     for (const rel of inventory) {
-      if (path.extname(rel) === '.csproj') projectReferences(repoRoot, rel, present, facts, gaps);
+      if (path.extname(rel) === '.csproj') projectReferences(repoRoot, rel, present, presentFolded, facts, gaps);
     }
 
     return { facts, gaps, inventory };
