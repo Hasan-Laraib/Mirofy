@@ -17,6 +17,44 @@ stops being one.
 
 ## 2026-12-13
 
+### A GitHub Action that reports drift and rules on pull requests
+
+`action.yml` at the repository root is a composite action. On a pull request it
+scans the base and the head and posts one comment, found by a
+`<!-- mirofy:pr-report -->` marker and edited in place on every push, holding
+the `architecture-rules.json` results, the architecture drift, and a link to
+the rendered head diagram uploaded as a workflow artifact. The report is built
+by `packages/explain/src/pr-report.mjs` and always goes to the job summary too.
+
+The two halves are deliberately unequal. **Drift never fails a build**, as the
+evidence-drift workflow already argued; only a violated rule is counted, and
+only `fail-on: rule-violation` turns that count into a red build. An unproven
+rule is listed as unproven: not a violation, so it fails nothing, and not a
+pass. A missing rules file is said out loud, because a comment silent about
+rules reads as "the rules passed". A rules file that cannot be evaluated fails
+an opted-in gate rather than passing it.
+
+The trust model: never `pull_request_target`. Same-repository pull requests get
+the comment directly; a fork's read-only token gets the job summary and a
+notice, and `examples/workflows/` ships the two-workflow split (a read-only
+`pull_request` run uploads the report, a `workflow_run` run posts it after
+checking the pull request's head is the commit the report was for). Mirofy runs
+from the action's own checkout at the pinned ref, so nothing is installed in
+the caller's repository. `evidence-drift.yml` now runs the action itself
+(`uses: ./`, `comment: false`, still read-only). Row 6.27; docs in
+`docs/github-action.md`.
+
+Hardened after review, before it shipped. The rules that gate are now the
+**base's** (`rules-from: base`, the default), evaluated against the head's
+model: read from the head, a pull request could delete or loosen the rules
+judging it. A changed file is still evaluated and shown as "Proposed rules
+(not gating)". `fail-on: none` now holds even when Mirofy itself breaks: no
+step runs under `bash -e`, a failure is reported as "Mirofy could not produce a
+report" with a warning, and only the opt-in gate exits non-zero. Text from the
+pull request is made inert in the comment (no mentions, links or HTML), the
+sticky comment is matched by author as well as marker, and the fork-safe
+comment half escapes the attacker-authored report it posts.
+
 ### Print / PDF from the viewer
 
 Archify could print a diagram and Mirofy could not, not cleanly: Ctrl+P
@@ -54,6 +92,51 @@ viewer change in this branch alters the built template), and the 2026-09-22 entr
 below describes the actual change.
 
 ## 2026-12-13
+
+### Mermaid export, readable by the Mermaid importer
+
+`npm run export -- mermaid <type> in.json` writes a `.mmd` file
+(`packages/export/src/mermaid.mjs`). Mermaid is the one format that renders
+where people already write -- GitHub and GitLab markdown, Notion, Obsidian -- so
+it is the cheapest way out of this tool. Because the importer reads Mermaid, it
+is also the cheapest way back in, and that is what the export is held to: a
+flowchart exported and imported again comes back with the same ids, types,
+labels and edges, and with no gap. The test runs the real importer, not a
+parser written for the test.
+
+Architecture, workflow and dataflow become `flowchart LR`, with each component
+type carried by node shape (the importer's shape table, read backwards);
+sequence becomes `sequenceDiagram` with messages in `y` order; lifecycle becomes
+`stateDiagram-v2`. Boundaries become subgraphs, nested where one boundary's
+members all sit inside another. State types are reported lost rather than
+written as `[*]`: the importer reads `[*]` as new states of its own, so a round
+trip would invent two, and `[*]` cannot tell success from failure. Labels are written with Mermaid entity codes (`#quot;`,
+`#91;`, `#lt;` and so on), in one pass, because a second pass escapes the codes
+themselves. An id that is a keyword, or starts with one followed by a hyphen
+(`end-user`, `default`), is renamed.
+
+The importer changed to meet it. It read every `end` line as a component called
+`end` and every `subgraph` line as a gap; it now reads subgraphs as boundaries
+(kind `region`, since Mermaid has none, and nested membership carried outward),
+skips `direction` lines, and records a stray `end`, an unclosed subgraph or an
+empty one as a gap. It also decodes `#quot;`, `#amp;`, `#lt;`, `#gt;` and
+`#NN;` in every label, so an escaped label comes back as written. Boundaries
+and escaped labels now survive export and import.
+
+Like the draw.io and Excalidraw exports it reports what it lost, computed from
+the document: citations, lanes, stages, authored positions, state and
+participant types, and any id renamed because Mermaid's grammar cannot hold it
+(`end`, `a--b`, a hyphen in a state id). An edge to a node that is not there is
+left out and counted. Mermaid would draw the missing end as a node of its own,
+which would be a component nobody wrote.
+
+Two fixes in the shared export code came out of this. The loss report counted
+citations on components only, so citations on connections, messages, flows
+and transitions were dropped without a word, in the draw.io and Excalidraw
+exports too. And `toGraph` read a dataflow's nodes from `components`, where the
+schema has them under `nodes`, so a schema-valid dataflow exported as an empty
+canvas. The exporter map moved to `packages/export/src/index.mjs`, so that
+`drawio.mjs` and `mermaid.mjs` do not import each other. Conformance row 6.26.
 
 ### C and C++ includes
 
@@ -129,6 +212,122 @@ the build system and the file system, not in source.
 `ProjectReference` entries are `config-derived` edges between project files. A
 reference to a `.csproj` that is not in the repository, or one built from an
 MSBuild property this tool does not evaluate, is a gap. Conformance row 2.23.
+
+### Simple Icons moves to 16.40.0, and the brand marks are regenerated
+
+The catalogue is pinned to one Simple Icons version on purpose, so a bump of that
+dependency is only complete once `packages/core/renderers/shared/generated-brand-marks.mjs`
+is regenerated through `packages/core/scripts/generate-brand-marks.mjs`, never edited by
+hand. The count stays 107; only upstream path data changed. The core manifest is
+re-baselined for exactly two files: that generated module and the pinned version in
+`packages/core/package.json`.
+
+### Toolbar buttons now name themselves with the words they show
+
+axe-core 4.14 enforces `label-content-name-mismatch` (WCAG 2.5.3): a button whose
+visible text is `PATH`, `MAP`, `Light` or `100%` but whose accessible name never
+contains that text cannot be activated by a speech-input user who says what they
+see. Five toolbar buttons did exactly that. Their `aria-label` now includes the
+visible text, set both in `packages/viewer/src/html/02-markup.html` and where the
+viewer rewrites it at runtime. One node, the attribution dismiss button whose only text is a lone `x` glyph, is reported by axe as undecidable rather than failing, so it is listed with its reason in `EXPECTED_INCOMPLETE` in `packages/conformance/test/accessibility.browser.test.mjs`. The accessibility gate was not loosened. The built
+template was rebuilt and the core manifest re-baselined for that file alone.
+
+### PHP uses and includes
+
+Pointed at a PHP repository, Mirofy drew nothing and named every `.php` file as
+unread. `packages/scanner/src/adapters/php.mjs` reads `use` and `require` /
+`include` now.
+
+PHP writes its resolution rule into the repository, so nothing here is
+inferred from layout. A `use` is resolved through the PSR-4 map every
+`composer.json` declares, under `autoload` and `autoload-dev`, array values
+included, longest prefix first as Composer's own loader tries them:
+`use App\Http\Kernel` with `"App\\": "src/"` is the file Kernel.php under src/Http. If that
+file is not there it is a gap, not a dependency — the prefix says this
+repository owns the name. A grouped `use App\Models\{User, Post}` is one fact
+per name, and `use function` and `use const` are read too (PSR-4 never applies
+to them).
+
+With an autoload map, the map alone says which namespaces this repository
+owns, and Composer loads a file only through an autoload entry. A name outside
+every PSR-4 prefix that is declared only in files no entry covers is external:
+a committed `_ide_helper.php` declares hundreds of Laravel facades, but the
+class that runs is the vendor's, and trusting the stub drew edges into it and
+made every `Illuminate` import "ours". Declared in a file a `classmap`, `files`
+or PSR-0 entry covers, it is a gap naming that entry, never an edge: that is
+what runs, and those entries are not resolved here. With no
+composer.json, what the files declare (`namespace` plus `class`, `interface`,
+`trait`, `enum`, `function`, `const`) is the only statement there is, so it is
+used: a declared name resolves to its file, and a name in a namespace the files
+declare but nothing declares is a gap. Anything else is a dependency, named at
+its first two segments (`package:Illuminate\Support`);
+an unqualified `use DateTime;` that nothing here declares is PHP's own, counted
+and named as `package:php:DateTime` and not drawn.
+
+`require` and `include` are edges only when the path is a literal:
+`__DIR__ . '/x.php'` (or `dirname(__FILE__)`, the same directory) is relative
+to the file's directory, `dirname(__DIR__)` to its parent, and a bare
+`'lib/x.php'` is looked for beside the file, then at the repository root.
+`__DIR__ . 'x.php'` with no leading slash is a gap: PHP makes it `<dir>x.php`.
+A literal found nowhere is a gap; any other expression is a computed include,
+and a gap. Composer's generated `<vendor-dir>/autoload.php` (from
+`config.vendor-dir`, default `vendor`) is counted as
+`package:php:composer-autoload`, not reported missing. Under one composer.json
+a class found in two of a prefix's directories resolves to the first, as
+Composer's loader does; two composer.json files claiming it is a gap. Comments, heredoc and nowdoc bodies and the HTML outside
+`<?php ... ?>` are blanked before anything is read, and a `use` inside a class
+body (a trait) or a closure's `use ($x)` is not an import. A short `<? ` open
+tag is a gap: whether it opens PHP is `short_open_tag`, which is
+configuration. The judge reads the unresolved `use`, the missing include and
+the computed include back as questions (`packages/judge/src/gaps.mjs`).
+Conformance row 2.24.
+
+### Ruby requires
+
+Pointed at a Ruby repository, Mirofy drew nothing and named every `.rb` file
+as unread. `packages/scanner/src/adapters/ruby.mjs` reads `require` and
+`require_relative` now, in `.rb`, `.rake` and `.gemspec` files, the
+Rakefile, the Gemfile and `config.ru`. `Kernel.require` counts;
+`send(:require, ...)` is a computed gap.
+
+Ruby has two lookups and only one of them is in the source.
+`require_relative` is relative to the requiring file, so it resolves to a
+file that is there or it is a gap. `require` walks `$LOAD_PATH`, which is
+run-time state, so it is resolved only against the directories the repository
+declares: lib, the literal `require_paths` of every gemspec (RubyGems'
+default, lib beside the gemspec, when one states none), `-I` and
+`--default-path` in `.rspec`, the literal `libs` of a Rake test task, and the
+conventional spec and test directories, which RSpec and Rake add as surely as
+lib. A name found in two of those directories is a gap naming both. A name on
+none of them is `package:gem:<first segment>` -- `require 'net/http'` is
+`package:gem:net`. The `gem:` prefix is not decoration: a bare `package:net`
+or `package:http` matched Node's builtin list and hid a real gem as a
+builtin.
+
+There is deliberately no Ruby standard-library list. `json`, `set` and
+`net/http` ship with Ruby and are also gems, and which copy loads depends on
+the Gemfile and the installed Ruby; a list kept here would be a guess that goes
+stale. So the standard library and gems are both external packages. A file
+deeper in the repository that shares a gem's name is not that gem:
+`require 'logger'` stays Ruby's logger even beside a namespaced logger.rb,
+which is reached by its own longer name. A name with a slash is different:
+`require 'billing/charge'` with a billing/charge.rb under app/services is
+the repository's own code on a load path added at run time, so it is a gap
+naming that file, never a gem.
+
+A require relative to the working directory
+(`'./x'`), an absolute path, and any non-literal argument -- a variable, an
+interpolated string, a concatenation -- are gaps too. The two
+`File.expand_path` spellings whose answer is in the source, against
+`__dir__` or `__FILE__`, resolve like `require_relative`. Comments,
+`=begin`/`=end` blocks, heredoc bodies, string and regex literals are not
+read as code. A literal that never closes -- an unterminated string, a heredoc
+whose tag never comes -- is a gap at the line it opened, because everything
+after it was read as text; a `/` read as a regex ends at its line, so a
+division misread as one cannot swallow the file. `load` and `autoload` are not
+read yet. The judge reads the
+named and computed gaps back as questions (`packages/judge/src/gaps.mjs`).
+Conformance row 2.25.
 
 ## 2026-10-11
 
@@ -1492,8 +1691,7 @@ patterns in the Python adapter end that way. On a Windows clone of a real
 it: no error, no warning, just a nearly empty diagram that looked like a correct
 answer. Every Windows checkout of every Python project would have hit it.
 
-Splitting on `/
-?
+Splitting on `/?
 /` instead of `'
 '` fixes it. On that same repository:
 

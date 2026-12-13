@@ -382,6 +382,49 @@ export const IMPORTED_ROWS = [
     testTitle: '[2.23] a using resolves to the files that DECLARE that namespace',
   },
   {
+    id: '2.24',
+    name: 'Scanner: PHP uses and includes',
+    // PHP writes its resolution rule into the repository: composer.json maps
+    // namespace prefixes to directories (PSR-4), and a `use` names a class by
+    // its fully qualified name. A name under a declared prefix resolves to the
+    // file the map places it at, or it is a Gap -- the prefix says this
+    // repository owns it. With a map, the map alone says which namespaces are
+    // ours: a declaration outside it (a committed IDE stub) is a Gap, never an
+    // edge. Without one, what the files declare stands in. Anything else is a
+    // dependency grouped at vendor\package; an unqualified name nothing here
+    // declares is the language's own.
+    //
+    // `require` and `include` are edges only when the path is a literal,
+    // `__DIR__ . '/x.php'` or a bare string; anything else is a computed
+    // include and a Gap, because the path is decided when the program runs.
+    origin: 'N',
+    phase: 'P1c',
+    proof: 'php-scanner.test.mjs',
+    testTitle: '[2.24] a use resolves through the composer autoload map',
+  },
+  {
+    id: '2.25',
+    name: 'Scanner: Ruby requires',
+    // Two lookups, and only one is in the source. `require_relative` is
+    // relative to the requiring file, so it resolves or it is a Gap. `require`
+    // walks $LOAD_PATH, which is run-time state, so it is resolved only against
+    // the directories the repository declares: `lib`, every gemspec's literal
+    // require_paths, `.rspec` -I and Rake::TestTask libs, and the conventional
+    // `spec` and `test`. Found in two of them, it is a Gap naming both.
+    //
+    // A name on none of them is `package:gem:<top segment>`, an external
+    // package; the `gem:` keeps `net` and `http` from reading as Node
+    // builtins. Ruby's standard library is not split out: json and set are
+    // also gems, and which loads depends on the Gemfile, so a list here would
+    // be a guess. A non-literal argument is a Gap, except File.expand_path
+    // against __dir__ or __FILE__, whose answer the source states. A literal
+    // that never closes is a Gap too, so a misread cannot silently end a file.
+    origin: 'N',
+    phase: 'P1c',
+    proof: 'ruby-scanner.test.mjs',
+    testTitle: '[2.25] require_relative resolves against the file, require against the load path',
+  },
+  {
     id: '2.9',
     name: 'Scanner: workspace/package topology',
     // package.json workspaces -> contains-package and depends-on facts,
@@ -1034,6 +1077,47 @@ export const IMPORTED_ROWS = [
     testTitle: '[6.17] the report claims nothing about risk or merge safety',
   },
   {
+    id: '6.27',
+    name: 'GitHub Action (sticky PR report: drift and architecture rules)',
+    // Row 6.17 put drift in a job summary, which a reviewer has to go looking
+    // for. This puts it where the review happens: one comment per pull
+    // request, found by a marker and edited in place on every push, so the
+    // thread carries the current answer rather than a history of stale ones.
+    // The architecture rules ride along.
+    //
+    // The asymmetry is the design. Drift is information and never counts
+    // toward failure. Only a VIOLATED rule is counted, and only `fail-on:
+    // rule-violation` turns that count into a red build. An UNPROVEN rule is
+    // listed as unproven: not a violation, so it fails nothing, and not a
+    // pass, because it has not been shown to hold. No rule file is said out
+    // loud, since a comment silent about rules reads as "the rules passed".
+    //
+    // The rules that GATE are the base's, evaluated against the head's model.
+    // Read from the head, a pull request could delete or loosen the rules
+    // judging it; a changed file is evaluated too but shown as proposed and
+    // never counted. Observed failing on a planted gate that read the head.
+    //
+    // `fail-on: none` means the job cannot fail, Mirofy's own breakage
+    // included: no step runs under `bash -e`, failures are recorded and
+    // reported, and only the opt-in gate exits non-zero. Pull-request text in
+    // the comment cannot ping, link or inject HTML. Observed failing on a
+    // planted unescaped mention.
+    //
+    // The trust model is asserted on the files: no workflow here triggers on
+    // pull_request_target; the fork-safe pair keeps the pull_request half
+    // read-only and the workflow_run half away from any pull request code; and
+    // the action runs Mirofy from its own checkout, never `npm ci` in the
+    // caller's tree.
+    //
+    // Names in the report come from the repository under review, which on a
+    // pull request the author controls, so a backtick cannot close its code
+    // span. Observed failing on a planted `a\`b` subject.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'pr-report.test.mjs',
+    testTitle: '[6.27] an unproven rule is listed as unproven, never as passing, and not counted',
+  },
+  {
     id: '4.16',
     name: 'meridian preset (editorial visual language)',
     // Every inherited preset shares one habit: saturated component fills and
@@ -1100,6 +1184,31 @@ export const IMPORTED_ROWS = [
     phase: 'P5',
     proof: 'export-formats.test.mjs',
     testTitle: '[6.25] the export says what it could not carry, computed from the document',
+  },
+  {
+    id: '6.26',
+    name: 'Mermaid export (round-trips through the importer)',
+    // Mermaid renders where people already write -- GitHub and GitLab
+    // markdown, Notion, Obsidian -- so it is the cheapest way out, and because
+    // row 1.13 reads it, the cheapest way back in. The proof is the ROUND
+    // TRIP through that importer, not a parser written for the test: a
+    // flowchart leaves and comes back with the same ids, types, labels and
+    // edges, and with no Gap. A Mermaid file that renders but does not come
+    // back is a one-way door nobody notices until they try it.
+    //
+    // Boundaries round-trip too: the importer reads subgraphs back as
+    // boundaries, and before it did, every subgraph `end` came back as a
+    // component called `end`. Entity codes are decoded on the way in, so a
+    // label like `API <prod> "v2"` survives both directions. An id Mermaid's grammar cannot hold (`end`,
+    // `a--b`, any hyphen in a state id) is renamed and the rename reported,
+    // and an edge to a missing node is left out rather than drawn as an
+    // invented one. Labels are escaped as entity codes in ONE pass: a first
+    // attempt escaped `;` after `"`, turning `#quot;` into `#quot#59;`, and
+    // the escaping test failed on it.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'mermaid-export.test.mjs',
+    testTitle: '[6.26] a flowchart export round-trips through the Mermaid importer',
   },
   {
     id: '6.28',
