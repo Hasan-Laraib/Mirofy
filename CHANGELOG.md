@@ -215,6 +215,53 @@ configuration. The judge reads the unresolved `use`, the missing include and
 the computed include back as questions (`packages/judge/src/gaps.mjs`).
 Conformance row 2.24.
 
+### Ruby requires
+
+Pointed at a Ruby repository, Mirofy drew nothing and named every `.rb` file
+as unread. `packages/scanner/src/adapters/ruby.mjs` reads `require` and
+`require_relative` now, in `.rb`, `.rake` and `.gemspec` files, the
+Rakefile, the Gemfile and `config.ru`. `Kernel.require` counts;
+`send(:require, ...)` is a computed gap.
+
+Ruby has two lookups and only one of them is in the source.
+`require_relative` is relative to the requiring file, so it resolves to a
+file that is there or it is a gap. `require` walks `$LOAD_PATH`, which is
+run-time state, so it is resolved only against the directories the repository
+declares: lib, the literal `require_paths` of every gemspec (RubyGems'
+default, lib beside the gemspec, when one states none), `-I` and
+`--default-path` in `.rspec`, the literal `libs` of a Rake test task, and the
+conventional spec and test directories, which RSpec and Rake add as surely as
+lib. A name found in two of those directories is a gap naming both. A name on
+none of them is `package:gem:<first segment>` -- `require 'net/http'` is
+`package:gem:net`. The `gem:` prefix is not decoration: a bare `package:net`
+or `package:http` matched Node's builtin list and hid a real gem as a
+builtin.
+
+There is deliberately no Ruby standard-library list. `json`, `set` and
+`net/http` ship with Ruby and are also gems, and which copy loads depends on
+the Gemfile and the installed Ruby; a list kept here would be a guess that goes
+stale. So the standard library and gems are both external packages. A file
+deeper in the repository that shares a gem's name is not that gem:
+`require 'logger'` stays Ruby's logger even beside a namespaced logger.rb,
+which is reached by its own longer name. A name with a slash is different:
+`require 'billing/charge'` with a billing/charge.rb under app/services is
+the repository's own code on a load path added at run time, so it is a gap
+naming that file, never a gem.
+
+A require relative to the working directory
+(`'./x'`), an absolute path, and any non-literal argument -- a variable, an
+interpolated string, a concatenation -- are gaps too. The two
+`File.expand_path` spellings whose answer is in the source, against
+`__dir__` or `__FILE__`, resolve like `require_relative`. Comments,
+`=begin`/`=end` blocks, heredoc bodies, string and regex literals are not
+read as code. A literal that never closes -- an unterminated string, a heredoc
+whose tag never comes -- is a gap at the line it opened, because everything
+after it was read as text; a `/` read as a regex ends at its line, so a
+division misread as one cannot swallow the file. `load` and `autoload` are not
+read yet. The judge reads the
+named and computed gaps back as questions (`packages/judge/src/gaps.mjs`).
+Conformance row 2.25.
+
 ## 2026-10-11
 
 ### `mirofy-cli/api`: the renderers are callable now
