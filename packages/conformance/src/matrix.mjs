@@ -1680,9 +1680,9 @@ export const IMPORTED_ROWS = [
   },
   {
     id: '4.6',
-    name: '23 keyframe animations, 34 transitions',
+    name: '23 keyframe animations, 37 transitions',
     proof: 'validation-gates.test.mjs',
-    testTitle: 'the shipped template carries 23 keyframe animations and 34 transition declarations (4.6)',
+    testTitle: 'the shipped template carries 23 keyframe animations and 37 transition declarations (4.6)',
   },
   {
     id: '4.7',

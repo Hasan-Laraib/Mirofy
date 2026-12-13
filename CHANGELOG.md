@@ -17,6 +17,48 @@ stops being one.
 
 ## 2026-12-13
 
+### The viewer chrome and the gallery get a design pass
+
+The diagram itself does not move: its labels are still set in the mono face the
+layout measured, and no diagram colour token changed, so row 4.18's contrast
+proof stands as it was. What changed is everything around it, in a new layer,
+`packages/viewer/src/css/02-design.css`, loaded after the structure sheet so it
+wins only at equal specificity and every preset keeps its own character.
+
+- **Type.** The chrome (title, toolbar, guided views, panels, cards, dock) is
+  set in IBM Plex Sans, the face the project site already used, with numbers
+  and keys in mono. The smallest chrome text was 7 to 9 px (the dock's zoom
+  level, every panel eyebrow); nothing is now below 11 px, and the
+  tracked-capitals eyebrows read in sentence case.
+- **Toolbar.** Five floating pills with five shadows became one grouped bar:
+  appearance, playback, output, separated by hairlines. Export, the one
+  control that leaves the page with a file, is the only filled one, in the
+  theme's own ink rather than a decorative hue. Tap targets stay 44 px.
+- **A collision fixed on the way.** The fixed toolbar used to sit over the
+  right end of the guided-views strip on every artifact that had one. The
+  title and the toolbar now share one band and the strip starts below both.
+- **Surfaces.** One radius per level (page surface, floating panel, control,
+  chip) and two elevations (resting, floating) instead of a shadow per
+  component. Hover and pressed states are the theme's text colour at low
+  strength, so they read in every preset and both themes without a new token.
+- **Attribution.** It referenced `--border`, `--muted` and `--accent`, none of
+  which the palette defines, so its border never drew. It now uses tokens that
+  exist.
+- **Motion.** Chrome state changes ease over 140 ms and stop entirely under
+  `prefers-reduced-motion`. Row 4.6's census moves from 34 to 37 transition
+  declarations for exactly that: two transitions and the reset that removes
+  them.
+
+The site's "five types, six presets" section is now a grid of all thirty
+artifacts, each card showing its own `svg-static` preview in the preset it
+names, with a type badge. Two rows of filters (diagram type, style) narrow it;
+they are revealed by script, so without script every card shows. Section
+headings are headings rather than tracked mono eyebrows.
+
+Golden digests and the core manifest were re-baselined for this change
+(viewer chrome design pass), and the README screenshots were recaptured from
+the real viewer.
+
 ### Released as 0.7.0: four more languages, a pull-request gate, and three more ways out
 
 `mirofy-cli` 0.7.0 is everything below this line that landed on 2026-12-13:

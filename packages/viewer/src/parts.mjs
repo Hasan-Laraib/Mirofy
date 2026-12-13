@@ -12,6 +12,7 @@ export const PARTS = [
   { kind: 'literal', text: '  <style>\n' },
   { kind: 'generated', source: 'tokens' },
   { kind: 'file', path: 'css/01-structure.css' },
+  { kind: 'file', path: 'css/02-design.css' },
   { kind: 'literal', text: '  </style>\n' },
   { kind: 'file', path: 'html/02-markup.html' },
   { kind: 'literal', text: '  <script>\n' },
