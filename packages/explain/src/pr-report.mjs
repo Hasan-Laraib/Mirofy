@@ -17,101 +17,177 @@
 // counted, and it is not a pass, so it is never shown as one. Absence is said
 // out loud too: with no rule file the report says rules were not checked,
 // because a comment silent about rules reads as "the rules passed".
+//
+// WHICH rules gate is a security question, not a convenience. Rules read from
+// the pull request's own head can be deleted or loosened by the pull request
+// they are meant to judge, which disarms the gate. So the gating evaluation
+// uses the BASE's rule file (against the head's model), and a head that
+// changes the file gets its rules evaluated as well, shown as proposed and
+// never counted.
+//
+// Everything printed here that came from the repository under review is
+// pull-request-controlled text, posted under the bot's name. It goes through
+// `code()` or `text()`, which keep it from closing a code span, opening a
+// link, pinging a user or injecting HTML.
 
 import { OUTCOMES } from './assert.mjs';
 
 /** The first line of every report. The action finds its own comment by it. */
 export const PR_REPORT_MARKER = '<!-- mirofy:pr-report -->';
 
-// GitHub rejects a comment body over 65,536 characters. Lists are capped well
-// below that; this is the backstop for a report that is long anyway.
-const MAX_BODY = 60000;
-const LIST_LIMIT = 20;
-const VIOLATION_LIMIT = 10;
+// GitHub rejects a comment body over 65,536 characters. The report is
+// re-rendered with shorter lists until it fits, so a cut never lands inside a
+// code span or an open <details>.
+export const MAX_BODY = 60000;
+const LIMITS = [20, 10, 5, 2, 1, 0];
+// One scanned name can be arbitrarily long; no single value may eat the budget.
+const MAX_VALUE = 300;
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
+
+const clip = (value, max = MAX_VALUE) => {
+  const flat = String(value ?? '').replace(/[\r\n]+/g, ' ');
+  return flat.length > max ? `${flat.slice(0, max)}…` : flat;
+};
 
 /**
  * A scanned name as inline code.
  *
- * Subjects and objects come from the repository under review, which on a pull
- * request is the author's to choose. A backtick would close the code span and
- * let the rest render as markdown in a comment posted by the bot, so it is
- * replaced; a newline would break the list or table it sits in.
+ * Nothing inside a code span is markdown or HTML, so the only escape is the
+ * span itself: a backtick would close it, so it is replaced. Inside a table a
+ * pipe still splits the cell even within a code span, so it is escaped there.
  */
-function code(value) {
-  return `\`${String(value ?? '').replace(/`/g, "'").replace(/[\r\n]+/g, ' ')}\``;
+export function code(value, { inTable = false } = {}) {
+  let inner = clip(value).replace(/`/g, "'");
+  if (inTable) inner = inner.replace(/\|/g, '\\|');
+  return `\`${inner}\``;
 }
 
-/** Text inside a table cell: a pipe would start a new column. */
-const cell = (value) => String(value ?? '').replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' ');
+/**
+ * Pull-request-controlled prose, made inert.
+ *
+ * Entity-escapes `& < >` (no raw HTML), backslash-escapes the markdown
+ * punctuation that builds links and emphasis (`[ ] * _ \` plus backtick and
+ * pipe), and breaks `@` mentions with a zero-width joiner, so a rule reason or
+ * an error message cannot ping a user or a team from the bot's account.
+ */
+export function text(value) {
+  return clip(value, 500)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/[\\[\]*_`|]/g, (ch) => `\\${ch}`)
+    .replace(/@/g, '@\u200D');
+}
+
+const number = (value) => (Number.isFinite(Number(value)) ? Number(value) : '?');
 
 function describeViolation(violation) {
-  if (violation.cycle) return `cycle ${asArray(violation.cycle).map(code).join(' → ')}`;
+  if (violation.cycle) return `cycle ${asArray(violation.cycle).map((id) => code(id)).join(' → ')}`;
   if (violation.missing) return `${code(violation.from)} reaches nothing matching ${code(violation.to)}`;
-  if (violation.component) return `${code(violation.component)}: ${violation.degree} > ${violation.limit}`;
+  if (violation.component) return `${code(violation.component)}: ${number(violation.degree)} > ${number(violation.limit)}`;
   return `${code(violation.from)} → ${code(violation.to)}`;
 }
 
 function outcomeLabel(result) {
   if (result.outcome === OUTCOMES.FAIL) return '**violated**';
   if (result.outcome === OUTCOMES.UNPROVEN) return '**unproven**';
-  const resting = result.restsOnAcknowledgements ?? 0;
+  const resting = Number(result.restsOnAcknowledgements) || 0;
   return resting > 0 ? `pass (rests on ${resting} acknowledged gap(s))` : 'pass';
 }
 
-function rulesSection({ assertResult, hasRules, rulesError, rulesPath }) {
-  const lines = ['### Rules', ''];
-  if (!hasRules) {
-    lines.push(`No ${code(rulesPath)} — rules not checked.`);
-    return { lines, summary: 'not checked' };
-  }
-  if (rulesError || !assertResult) {
-    lines.push(`Rules could not be evaluated: ${cell(rulesError ?? 'no result')}`, '',
-      'Nothing about the rules is known from this run, so none is shown as holding.');
-    return { lines, summary: 'could not be evaluated' };
-  }
+const counted = (assertResult, outcome) => asArray(assertResult?.results).filter((r) => r.outcome === outcome).length;
 
-  const { results = [], failed = 0, unproven = 0, passed = 0, total = results.length } = assertResult;
-  lines.push('| Rule | Result | Detail |', '|---|---|---|');
-  for (const result of results) {
-    lines.push(`| ${code(result.id)} | ${outcomeLabel(result)} | ${cell(result.reason)} |`);
+/** Lines for one evaluated rule set: the table, the violations, the unproven note. */
+function ruleLines(assertResult, limit) {
+  const results = asArray(assertResult.results);
+  const lines = ['| Rule | Result | Detail |', '|---|---|---|'];
+  const rows = limit * 10;
+  for (const result of results.slice(0, rows)) {
+    lines.push(`| ${code(result.id, { inTable: true })} | ${outcomeLabel(result)} | ${text(result.reason)} |`);
   }
+  if (results.length > rows) lines.push(`| …and ${results.length - rows} more rule(s) | | |`);
 
   for (const result of results.filter((r) => r.outcome === OUTCOMES.FAIL)) {
+    const violations = asArray(result.violations);
+    const shown = Math.min(limit, 10);
     lines.push('', `**${code(result.id)}**`, '');
-    for (const violation of asArray(result.violations).slice(0, VIOLATION_LIMIT)) {
+    for (const violation of violations.slice(0, shown)) {
       const evidence = asArray(violation.evidence).slice(0, 3);
-      lines.push(`- ${describeViolation(violation)}${evidence.length ? ` — evidence: ${evidence.map(code).join(', ')}` : ''}`);
+      lines.push(`- ${describeViolation(violation)}${evidence.length ? ` — evidence: ${evidence.map((e) => code(e)).join(', ')}` : ''}`);
     }
-    if (result.violations.length > VIOLATION_LIMIT) {
-      lines.push(`- …and ${result.violations.length - VIOLATION_LIMIT} more`);
-    }
+    if (violations.length > shown) lines.push(`- …and ${violations.length - shown} more`);
   }
 
-  if (unproven > 0) {
+  if (counted(assertResult, OUTCOMES.UNPROVEN) > 0) {
     lines.push('', '> An unproven rule is not a passing rule. No violation was found, but the scan could not '
       + 'read every file, and a violation could be in one it missed. It is not counted as a violation either.');
   }
-  return { lines, summary: `${failed} violated, ${unproven} unproven, ${passed} passed of ${total}` };
+  return lines;
+}
+
+function summaryOf(assertResult) {
+  const total = asArray(assertResult.results).length;
+  return `${counted(assertResult, OUTCOMES.FAIL)} violated, ${counted(assertResult, OUTCOMES.UNPROVEN)} unproven, `
+    + `${counted(assertResult, OUTCOMES.PASS)} passed of ${total}`;
+}
+
+function rulesSection({ assertResult, hasRules, rulesError, rulesPath, rulesFrom, failOn, proposed }, limit) {
+  const lines = ['### Rules', ''];
+  let summary;
+
+  if (rulesFrom === 'head' && failOn === 'rule-violation') {
+    lines.push('> **Warning:** the gate reads its rules from this pull request\'s head (`rules-from: head`), '
+      + 'so this pull request can loosen or delete the rules that judge it.', '');
+  }
+
+  if (!hasRules) {
+    lines.push(`No ${code(rulesPath)} — rules not checked.`);
+    summary = 'not checked';
+  } else if (rulesError || !assertResult) {
+    lines.push(`Rules could not be evaluated: ${text(rulesError ?? 'no result')}`, '',
+      'Nothing about the rules is known from this run, so none is shown as holding.');
+    summary = 'could not be evaluated';
+  } else {
+    lines.push(...ruleLines(assertResult, limit));
+    summary = summaryOf(assertResult);
+  }
+
+  if (proposed) {
+    lines.push('', '#### Proposed rules (not gating)', '');
+    if (proposed.deleted) {
+      lines.push(`This PR deletes ${code(rulesPath)}; the gate used the base version.`);
+    } else {
+      lines.push(hasRules
+        ? `This PR changes ${code(rulesPath)}; the gate used the base version.`
+        : `This PR adds ${code(rulesPath)}; the base has none, so no rule gates this PR.`, '');
+      if (proposed.rulesError || !proposed.assertResult) {
+        lines.push(`The proposed rules could not be evaluated: ${text(proposed.rulesError ?? 'no result')}`);
+      } else {
+        lines.push(`${summaryOf(proposed.assertResult)}. None of these count toward \`violations\`.`, '',
+          ...ruleLines(proposed.assertResult, limit));
+      }
+    }
+  }
+  return { lines, summary };
 }
 
 function factLine(entry) {
-  return `- ${code(entry.subject)} **${cell(entry.predicate)}** ${code(entry.object)}`
+  return `- ${code(entry.subject)} **${text(entry.predicate)}** ${code(entry.object)}`
     + `${entry.path ? ` — ${code(entry.path)}` : ''}`;
 }
 
-function driftSection(drift) {
+function driftSection(drift, limit) {
   const counts = drift?.counts ?? { added: 0, removed: 0, moved: 0, base: 0, head: 0 };
   const lines = ['### Architecture drift', ''];
   const changed = counts.added + counts.removed + counts.moved;
 
   if (changed === 0) {
-    lines.push(`No architecture facts changed. ${counts.head} fact(s) in both scans.`);
+    lines.push(`No architecture facts changed. ${number(counts.head)} fact(s) in both scans.`);
   } else {
     lines.push('| | facts |', '|---|---|',
-      `| added | ${counts.added} |`, `| removed | ${counts.removed} |`, `| moved | ${counts.moved} |`,
-      '', `${counts.base} fact(s) in the base, ${counts.head} in the head.`);
+      `| added | ${number(counts.added)} |`, `| removed | ${number(counts.removed)} |`, `| moved | ${number(counts.moved)} |`,
+      '', `${number(counts.base)} fact(s) in the base, ${number(counts.head)} in the head.`);
 
     // Collapsed: the counts are the summary, and a long list open by default
     // pushes the rules off the screen.
@@ -128,12 +204,13 @@ function driftSection(drift) {
     for (const { heading, entries, render } of groups) {
       if (entries.length === 0) continue;
       lines.push('', `<details><summary>${heading} (${entries.length})</summary>`, '');
-      for (const entry of entries.slice(0, LIST_LIMIT)) lines.push(render(entry));
-      if (entries.length > LIST_LIMIT) lines.push(`- …and ${entries.length - LIST_LIMIT} more`);
+      for (const entry of entries.slice(0, limit)) lines.push(render(entry));
+      if (entries.length > limit) lines.push(`- …and ${entries.length - limit} more`);
       lines.push('', '</details>');
     }
   }
 
+  // Both are written by drift.mjs from counts, not from scanned text.
   if (drift?.caveat) lines.push('', `> ${drift.caveat}`);
   if (drift?.claim) lines.push('', `> ${drift.claim}`);
   return { lines, summary: changed === 0 ? 'no change' : `+${counts.added} −${counts.removed} ~${counts.moved}` };
@@ -144,35 +221,44 @@ function driftSection(drift) {
  *
  * @param {object} options
  * @param {object} options.drift what evidenceDrift() returns
- * @param {object} [options.assertResult] what assertRules() returns
- * @param {boolean} options.hasRules whether a rule file was found
- * @param {string} [options.rulesError] why the rule file could not be evaluated
+ * @param {object} [options.assertResult] the GATING evaluation: what assertRules() returns
+ * @param {boolean} options.hasRules whether the gating rule file exists
+ * @param {string} [options.rulesError] why the gating rule file could not be evaluated
  * @param {string} [options.rulesPath] the rule file's name, as the reader knows it
+ * @param {string} [options.rulesFrom] 'base' (default) or 'head': where the gating rules came from
+ * @param {string} [options.failOn] the action's fail-on, for the rules-from-head warning
+ * @param {{assertResult?: object, rulesError?: string, deleted?: boolean}} [options.proposed]
+ *        the head's rules when they differ from the gating ones; shown, never counted
  * @param {string} [options.artifactUrl] where the rendered head diagram was uploaded
  * @returns {{markdown: string, violations: number, unproven: number, rulesError: boolean}}
  */
 export function prReport({
-  drift, assertResult, hasRules, rulesError = null, rulesPath = 'architecture-rules.json', artifactUrl = null,
+  drift, assertResult, hasRules, rulesError = null, rulesPath = 'architecture-rules.json',
+  rulesFrom = 'base', failOn = 'none', proposed = null, artifactUrl = null,
 }) {
-  const rules = rulesSection({ assertResult, hasRules, rulesError, rulesPath });
-  const changes = driftSection(drift);
   const evaluated = hasRules && !rulesError && assertResult;
-  const violations = evaluated ? asArray(assertResult.results).filter((r) => r.outcome === OUTCOMES.FAIL).length : 0;
-  const unproven = evaluated ? asArray(assertResult.results).filter((r) => r.outcome === OUTCOMES.UNPROVEN).length : 0;
+  const violations = evaluated ? counted(assertResult, OUTCOMES.FAIL) : 0;
+  const unproven = evaluated ? counted(assertResult, OUTCOMES.UNPROVEN) : 0;
 
-  const lines = [
-    PR_REPORT_MARKER,
-    '## Mirofy architecture report',
-    '',
-    `**Rules:** ${rules.summary} · **Drift:** ${changes.summary}`,
-  ];
-  if (artifactUrl) lines.push('', `[Rendered head diagram](${artifactUrl}) (workflow artifact)`);
-  lines.push('', ...rules.lines, '', ...changes.lines, '', '---',
-    '<sub>Drift never fails a build. Only a violated rule can, and only with `fail-on: rule-violation`.</sub>');
+  const render = (limit) => {
+    const rules = rulesSection({ assertResult, hasRules, rulesError, rulesPath, rulesFrom, failOn, proposed }, limit);
+    const changes = driftSection(drift, limit);
+    const lines = [
+      PR_REPORT_MARKER,
+      '## Mirofy architecture report',
+      '',
+      `**Rules:** ${rules.summary} · **Drift:** ${changes.summary}`,
+    ];
+    if (artifactUrl) lines.push('', `[Rendered head diagram](${encodeURI(String(artifactUrl))}) (workflow artifact)`);
+    lines.push('', ...rules.lines, '', ...changes.lines, '', '---',
+      '<sub>Drift never fails a build. Only a violated rule can, and only with `fail-on: rule-violation`.</sub>');
+    return lines.join('\n');
+  };
 
-  let markdown = lines.join('\n');
-  if (markdown.length > MAX_BODY) {
-    markdown = `${markdown.slice(0, MAX_BODY)}\n\n…report cut at ${MAX_BODY} characters, the most a pull-request comment holds.`;
+  let markdown = render(LIMITS[0]);
+  for (const limit of LIMITS.slice(1)) {
+    if (markdown.length <= MAX_BODY) break;
+    markdown = render(limit);
   }
   return { markdown, violations, unproven, rulesError: Boolean(hasRules && (rulesError || !assertResult)) };
 }

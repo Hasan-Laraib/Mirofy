@@ -18,6 +18,12 @@ permissions:
   contents: read
   pull-requests: write   # the sticky comment
 
+# One run per pull request at a time: a newer push supersedes an older run, so
+# two runs never race to create the sticky comment.
+concurrency:
+  group: mirofy-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   architecture:
     runs-on: ubuntu-latest
@@ -28,4 +34,5 @@ jobs:
       - uses: Hasan-Laraib/Mirofy@v0.7.0
         with:
           rules: architecture-rules.json   # optional; a missing file is reported, not passed
+          rules-from: base                 # the base's rules gate; a PR cannot loosen its own
           fail-on: none                    # or rule-violation; drift never fails

@@ -2,14 +2,24 @@
 #
 # Runs in the base repository after mirofy-pr-fork-safe.yml ("mirofy-report")
 # finishes, with a token that can write. It never checks out, installs or runs
-# anything from the pull request. It only reads the report that run uploaded,
-# and treats that as untrusted:
+# anything from the pull request. It only reads the report that run uploaded.
+#
+# THAT REPORT IS ATTACKER-AUTHORED. The report run executed the fork's copy of
+# mirofy-pr-fork-safe.yml, which the fork can edit to upload anything at all.
+# So this workflow treats the artifact as hostile text:
 #
 #   * the pull request number in the artifact is accepted only if that pull
 #     request's head is the commit the report run was for, so a report cannot
 #     be steered onto another pull request;
-#   * the body is posted as text, capped below GitHub's comment limit, and
-#     always starts with the marker the comment is found by.
+#   * every `<` that does not open or close <details>, <summary> or <sub> is
+#     entity-escaped, so no raw HTML survives;
+#   * every `@` before a name gets a zero-width joiner, so the comment cannot
+#     ping users or teams from the bot's account;
+#   * the body is capped below GitHub's comment limit, and always starts with
+#     the marker the comment is found by.
+#
+# Markdown links and images in it are NOT removed. Read the comment as text the
+# pull request's author wrote, because that is what it is.
 #
 # Copy alongside mirofy-pr-fork-safe.yml. Do not use pull_request_target
 # instead; it would hand this token to a run that reads fork code.
@@ -23,6 +33,12 @@ on:
 permissions:
   actions: read          # download the other run's artifact
   pull-requests: write   # the sticky comment
+
+# Serialised per pull request branch, never cancelled: a later run re-checks
+# the head commit, so only the newest report is ever posted.
+concurrency:
+  group: mirofy-comment-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
 
 jobs:
   comment:
@@ -51,14 +67,17 @@ jobs:
           fi
 
           marker='<!-- mirofy:pr-report -->'
-          head -c 60000 "$RUNNER_TEMP/report/report.md" > "$RUNNER_TEMP/body.md"
-          jq -n --rawfile body "$RUNNER_TEMP/body.md" --arg m "$marker" \
-            '{body: (if ($body | startswith($m)) then $body else $m + "\n" + $body end)}' > "$RUNNER_TEMP/comment.json"
+          jq -n --rawfile body "$RUNNER_TEMP/report/report.md" --arg m "$marker" '
+            ($body
+              | ltrimstr($m)
+              | gsub("<(?!/?(details|summary|sub)>)"; "&lt;")
+              | gsub("@(?=[A-Za-z0-9])"; "@\u200d")) as $clean
+            | {body: ($m + "\n" + ($clean | ltrimstr("\n")))[0:65000]}' > "$RUNNER_TEMP/comment.json"
 
+          # Only the comment this workflow's own token wrote is ever edited.
           id=$(gh api --paginate "repos/$REPO/issues/$pr/comments" \
-            --jq '.[] | select(.user.type == "Bot" and (.body | startswith("<!-- mirofy:pr-report -->"))) | .id' | sed -n '1p')
-          if [ -n "$id" ]; then
-            gh api --method PATCH "repos/$REPO/issues/comments/$id" --input "$RUNNER_TEMP/comment.json" > /dev/null
-          else
-            gh api --method POST "repos/$REPO/issues/$pr/comments" --input "$RUNNER_TEMP/comment.json" > /dev/null
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- mirofy:pr-report -->"))) | .id' | sed -n '1p')
+          if [ -n "$id" ] && gh api --method PATCH "repos/$REPO/issues/comments/$id" --input "$RUNNER_TEMP/comment.json" > /dev/null; then
+            exit 0
           fi
+          gh api --method POST "repos/$REPO/issues/$pr/comments" --input "$RUNNER_TEMP/comment.json" > /dev/null

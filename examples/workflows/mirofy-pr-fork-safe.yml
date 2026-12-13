@@ -20,6 +20,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: mirofy-report-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   report:
     runs-on: ubuntu-latest
@@ -34,6 +38,7 @@ jobs:
           fail-on: none    # gate below, after the report is uploaded
 
       - name: Keep the report for the comment workflow
+        if: steps.mirofy.outputs.ok == 'true'
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPORT: ${{ steps.mirofy.outputs.report-path }}
@@ -41,17 +46,25 @@ jobs:
           mkdir -p "$RUNNER_TEMP/mirofy-pr-report"
           cp "$REPORT" "$RUNNER_TEMP/mirofy-pr-report/report.md"
           echo "$PR_NUMBER" > "$RUNNER_TEMP/mirofy-pr-report/pr-number"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - if: steps.mirofy.outputs.ok == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mirofy-pr-report
           path: ${{ runner.temp }}/mirofy-pr-report/
 
-      # Optional: fail on a violated rule. It runs after the upload so a
-      # failing run still gets its comment. Drift never fails.
+      # Optional: fail on a violated rule, or on a rule file that cannot be
+      # evaluated, as the action's own fail-on: rule-violation would. It runs
+      # after the upload so a failing run still gets its comment. Drift never
+      # fails.
       - name: Fail on a violated rule
         env:
           VIOLATIONS: ${{ steps.mirofy.outputs.violations }}
+          RULES_ERROR: ${{ steps.mirofy.outputs.rules-error }}
         run: |
+          if [ "$RULES_ERROR" = "true" ]; then
+            echo "::error::The rule file could not be evaluated."
+            exit 1
+          fi
           if [ "${VIOLATIONS:-0}" -gt 0 ]; then
             echo "::error::$VIOLATIONS architecture rule(s) violated."
             exit 1

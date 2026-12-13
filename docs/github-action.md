@@ -33,6 +33,10 @@ permissions:
   contents: read
   pull-requests: write   # the sticky comment
 
+concurrency:
+  group: mirofy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   architecture:
     runs-on: ubuntu-latest
@@ -62,34 +66,64 @@ The rules file format is the one `mirofy assert` reads. This repository's own
 
 | Input | Default | What it does |
 |---|---|---|
-| `rules` | `architecture-rules.json` | The rules file, relative to the repository root. A missing file is reported as "rules not checked", never as passing. |
-| `fail-on` | `none` | `none` never fails the build. `rule-violation` fails it when any rule is violated, or when the rules file cannot be evaluated (a gate that cannot read its own rules must not pass). Drift and unproven rules never fail. |
+| `rules` | `architecture-rules.json` | The rules file, relative to the repository root. Empty means the default. A missing file is reported as "rules not checked", never as passing. |
+| `rules-from` | `base` | Which copy of the rules file gates. `base`: the base branch's copy, evaluated against the head's model, so a pull request cannot loosen or delete the rules that judge it. `head`: the pull request's own copy (the report warns when this is combined with `fail-on: rule-violation`). |
+| `fail-on` | `none` | `none` never fails the job, not on drift, not on a violation, and not when Mirofy itself cannot produce a report. `rule-violation` fails it when a gating rule is violated, when the gating rules file cannot be evaluated, or when no report could be produced: a gate that cannot read its rules must not pass. Drift, unproven rules and proposed rules never fail. |
 | `comment` | `true` | Post or update the sticky comment. With `false`, the report goes to the job summary only, and the workflow needs no write permission. |
+| `comment-author` | `github-actions[bot]` | The login that owns the sticky comment. Only a comment by this login that starts with the marker is ever edited. Set it to your bot's login if `github-token` is not the default token. |
 | `github-token` | `${{ github.token }}` | The token used to comment. |
-| `base` | the pull request's base | The commit to compare against. On `pull_request` the default is the first parent of the merge commit `actions/checkout` checks out, which is the current tip of the base branch. |
+| `base` | the pull request's base | The commit to compare against. On `pull_request` the default is the first parent of the merge commit `actions/checkout` checks out, which is the current tip of the base branch. If you check out something else, the default is its merge base with the PR's base. |
 | `artifact-name` | `mirofy-architecture` | The name of the workflow artifact holding the rendered head diagram. Change it if the action runs twice in one workflow. |
 
 ## Outputs
 
 | Output | What it holds |
 |---|---|
-| `violations` | Number of violated rules. Unproven rules are not counted. |
-| `unproven` | Number of rules that found no violation over a scan with unread files. |
+| `ok` | `true` when a report was produced. |
+| `violations` | Number of violated **gating** rules. Unproven rules and proposed rules are not counted. |
+| `unproven` | Number of gating rules that found no violation over a scan with unread files. |
+| `rules-error` | `true` when the gating rules file exists but could not be evaluated. |
 | `report-path` | Absolute path of the markdown report, for a later step to upload, post or attach. |
 | `artifact-url` | URL of the uploaded head diagram, when one was rendered. |
 
 The report is always written to the job summary as well, whatever `comment` is
 set to.
 
+## Which rules gate
+
+A rules file read from the pull request's head can be deleted or loosened by
+the pull request it is meant to judge. So by default (`rules-from: base`) the
+gate uses **the base branch's** rules file, with the base's
+`acknowledgedGaps`, evaluated against the head's model. When the pull request
+changes, adds or deletes the file, the head's rules are evaluated as well and
+shown under "Proposed rules (not gating)", with the line "This PR changes
+`architecture-rules.json`; the gate used the base version." They never count
+toward `violations`.
+
+- The base has no rules file: rules are reported as not checked, and nothing
+  fails, even if the pull request adds one.
+- The pull request deletes the file: the gate still uses the base's copy.
+
 ## What it runs
 
-The action is a composite action. It sets up Node 22, then runs Mirofy **from
-its own checkout** (`github.action_path`), at the ref you pinned. Mirofy has no
-runtime dependencies, so nothing is installed: the action never runs `npm ci`
-or reads your `package.json`. The base is checked out with `git worktree add`
-under `$RUNNER_TEMP`, so your working tree is not touched.
+The action is a composite action. It runs Mirofy **from its own checkout**
+(`github.action_path`), at the ref you pinned. Mirofy has no runtime
+dependencies, so nothing is installed: the action never runs `npm ci` or reads
+your `package.json`. The base is checked out with `git worktree add` under
+`$RUNNER_TEMP`, so your working tree is not touched.
+
+It needs Node 22 or newer. If the runner already has one on `PATH`, that is
+used. If not, the action runs `actions/setup-node` for Node 22, and **that Node
+stays first on `PATH` for the rest of your job**. Put your own `setup-node`
+step after this action if later steps need a different version.
+
+Its steps run under `bash`. It is written for Linux and macOS runners.
 
 Scanning reads files. It never runs code from the repository it scans.
+
+With `fail-on: none`, a failure inside the action (no base commit, a scan that
+cannot run) never fails your job. The job summary says "Mirofy could not
+produce a report: <reason>", the log carries a warning, and the job goes on.
 
 ## Trust model
 
@@ -115,14 +149,26 @@ route by which a fork pull request gets hold of a write token.
 
   Copy both files. The second finds the first by its `name:`.
 
-The sticky comment is found by the `<!-- mirofy:pr-report -->` marker on its
-first line, and only among comments written by a bot, so a person quoting the
-marker never has their comment overwritten.
+  **The comment that half posts is untrusted content.** The report run used
+  the fork's copy of the first workflow, which the fork can change to upload
+  anything. The comment half therefore entity-escapes every raw HTML tag except
+  `<details>`, `<summary>` and `<sub>`, and breaks `@` mentions so the bot
+  cannot be made to ping anyone. Markdown links and images are not removed.
+  Read that comment as text written by the pull request's author.
 
-The rules are read from the pull request's head, so a pull request that edits
-`architecture-rules.json` is judged by its own version of the file. That change
-is in the diff for review; if you want rules a pull request cannot loosen,
-protect the file with `CODEOWNERS`.
+Text in the report that comes from the scanned repository (file names, rule
+reasons, error messages) is made inert before it is posted: names sit in code
+spans, and prose is escaped so it cannot open a link, add emphasis, inject
+HTML or mention anyone. In the workflow log, output that can carry such text is
+wrapped in `::stop-commands::`, so a file name cannot act as a workflow
+command.
+
+The sticky comment is found by the `<!-- mirofy:pr-report -->` marker on its
+first line **and** its author (`comment-author`), so neither a person quoting
+the marker nor another bot ever has a comment overwritten. If the comment it
+found cannot be edited (deleted meanwhile, 403 or 404), it posts a new one.
+The example workflows set `concurrency` per pull request, so two pushes never
+race to create two comments.
 
 ## A sample comment
 

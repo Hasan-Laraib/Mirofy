@@ -492,7 +492,8 @@ diagram:
 ```
 
 Drift never fails a build; only a violated rule can, and only when you opt in.
-An unproven rule is listed as unproven, never as passing. It runs Mirofy from
+The rules that gate are the base branch's, so a pull request cannot loosen the
+rules that judge it. An unproven rule is listed as unproven, never as passing. It runs Mirofy from
 the action's own checkout, installs nothing in your repository, and never needs
 `pull_request_target`: fork pull requests get a two-workflow example instead.
 See [docs/github-action.md](docs/github-action.md).

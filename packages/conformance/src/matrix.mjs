@@ -1049,11 +1049,22 @@ export const IMPORTED_ROWS = [
     // pass, because it has not been shown to hold. No rule file is said out
     // loud, since a comment silent about rules reads as "the rules passed".
     //
+    // The rules that GATE are the base's, evaluated against the head's model.
+    // Read from the head, a pull request could delete or loosen the rules
+    // judging it; a changed file is evaluated too but shown as proposed and
+    // never counted. Observed failing on a planted gate that read the head.
+    //
+    // `fail-on: none` means the job cannot fail, Mirofy's own breakage
+    // included: no step runs under `bash -e`, failures are recorded and
+    // reported, and only the opt-in gate exits non-zero. Pull-request text in
+    // the comment cannot ping, link or inject HTML. Observed failing on a
+    // planted unescaped mention.
+    //
     // The trust model is asserted on the files: no workflow here triggers on
     // pull_request_target; the fork-safe pair keeps the pull_request half
     // read-only and the workflow_run half away from any pull request code; and
     // the action runs Mirofy from its own checkout, never `npm ci` in the
-    // caller's tree. The action's one `exit 1` is the opt-in gate.
+    // caller's tree.
     //
     // Names in the report come from the repository under review, which on a
     // pull request the author controls, so a backtick cannot close its code
