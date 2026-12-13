@@ -18,13 +18,9 @@
 
 import { createHash } from 'node:crypto';
 
-const RELATIONSHIP_ARRAY = {
-  architecture: 'connections',
-  dataflow: 'flows',
-  lifecycle: 'transitions',
-  sequence: 'messages',
-  workflow: 'edges',
-};
+// Which array holds a type's relationships is the type registry's to say.
+// build-pipeline rewrites this specifier for the copy packages/core ships.
+import { diagramType } from '../../core/renderers/shared/diagram-types.mjs';
 
 /**
  * Derive an id from the parts that distinguish one object from another.
@@ -85,7 +81,7 @@ function assign(entries, kind, keyOf, taken) {
 export function assignIds(document) {
   const taken = new Set();
   const type = document?.diagram_type;
-  const relationshipKey = RELATIONSHIP_ARRAY[type] ?? 'connections';
+  const relationshipKey = diagramType(type)?.relationships ?? 'connections';
 
   const componentSource = Array.isArray(document?.components) ? document.components
     : Array.isArray(document?.nodes) ? document.nodes

@@ -25,6 +25,10 @@
  * Where each type keeps its nodes and relationships, and how a node's
  * position is derived.
  *
+ * Not the type registry: this is the narrower set of types geometry repair
+ * knows how to read positions from. A registered type without an entry here
+ * is refused by repair, by name, rather than repaired by guesswork.
+ *
  * `axes` returns ORDINALS, not pixels, and that is sufficient on purpose:
  * choosing a side asks only which of two components is further left or
  * further down, and every renderer here places columns and lanes in

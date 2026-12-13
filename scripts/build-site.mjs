@@ -43,7 +43,8 @@ const PRESETS = ['classic', 'signal-flow', 'blueprint', 'editorial', 'okabe-ito'
 /**
  * The preset each type is previewed in. Spread across the palette on purpose:
  * a page that shows one set of colours five times has not shown you the
- * presets.
+ * presets. Site copy keyed by type, not a list of types: the types come from
+ * MODES (the registry), and one without a chosen preset is shown in classic.
  */
 const PREVIEW_PRESET = {
   architecture: 'meridian',
@@ -52,6 +53,8 @@ const PREVIEW_PRESET = {
   dataflow: 'editorial',
   lifecycle: 'okabe-ito',
 };
+/** @param {string} mode */
+const previewPresetFor = (mode) => PREVIEW_PRESET[mode] ?? 'classic';
 
 /** What each diagram type is for, in the reader's terms rather than the schema's. */
 const ABOUT = {
@@ -166,7 +169,7 @@ for (const { mode, fixture } of MODES) {
   // One flat preview per type, from the unmodified fixture.
   const plain = path.join(scratch, `${mode}-preview.json`);
   const source2 = JSON.parse(fs.readFileSync(path.join(fixturesRoot, fixture), 'utf8'));
-  source2.meta = { ...source2.meta, visual_preset: PREVIEW_PRESET[mode] };
+  source2.meta = { ...source2.meta, visual_preset: previewPresetFor(mode) };
   delete source2.meta.output;
   fs.writeFileSync(plain, JSON.stringify(source2));
   run([cli, 'render', mode, plain, path.join(siteRoot, `previews/${mode}.svg`),
@@ -197,7 +200,7 @@ const commit = (() => {
 })();
 
 const typeCards = MODES.map(({ mode }) => {
-  const shown = PREVIEW_PRESET[mode];
+  const shown = previewPresetFor(mode);
   const chips = made.filter((entry) => entry.mode === mode).map((entry) => (
     `          <a class="chip${entry.preset === shown ? ' shown' : ''}" href="gallery/${esc(entry.file)}">${esc(entry.preset)}</a>`
   )).join('\n');

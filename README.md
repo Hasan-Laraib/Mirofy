@@ -280,7 +280,7 @@ node packages/core/bin/mirofy.mjs render architecture scan/diagram.json out.html
 ```
 
 Against **this repository** it records **1,372 facts** across **248 files**,
-with **17 gaps** it could not read; derives **19 components and 22
+with **17 gaps** it could not read; derives **19 components and 24
 relationships** — every one citing the file and line it came from — and draws
 **twelve**, recording what it left out and why.
 
