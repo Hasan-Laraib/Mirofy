@@ -15,6 +15,30 @@ stops being one.
 
 ---
 
+## 2026-12-13
+
+### C and C++ includes
+
+Pointed at a C or C++ repository, Mirofy drew nothing and named every `.c`,
+`.h` and `.cpp` file as unread. `packages/scanner/src/adapters/cpp.mjs` reads
+`#include` now, headers included — a header's own includes are edges too.
+
+C is the first language here whose resolution rule is not in the source. Where
+`#include "x.h"` lands is decided by `-I` flags, so lookup is pinned to what the
+repository itself states: a quoted include is looked for beside the including
+file, then in the include directories `CMakeLists.txt` and
+`compile_commands.json` name as literal paths. A path built from `${...}` or a
+generator expression is skipped rather than half-evaluated; that only narrows
+lookup, and an include that then resolves nowhere is a gap at its own line.
+
+An angle-bracket header no include directory holds is system or third-party
+by the language's own lookup rule, and is counted and named as
+`package:cpp:<header>` rather than drawn. A quoted include found nowhere, a
+computed `#include MACRO`, `#include_next`, and a header found in two include
+directories are all gaps: each depends on compiler flags this tool does not
+have, and picking one would be the guess it exists to refuse. Conformance row
+2.22.
+
 ## 2026-10-11
 
 ### `mirofy-cli/api`: the renderers are callable now

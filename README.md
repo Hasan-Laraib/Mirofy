@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-85%20rows%20proved-3b82f6?style=flat-square" alt="85 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-86%20rows%20proved-3b82f6?style=flat-square" alt="86 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -138,7 +138,7 @@ rather than failing further down.
 ### What it reads
 
 **JavaScript and TypeScript** imports · **Python** imports · **Go** imports ·
-**Java** imports · **Rust** imports · **Kotlin** imports ·
+**Java** imports · **Rust** imports · **Kotlin** imports · **C and C++** includes ·
 `package.json` workspaces · Express and Next routes · `docker-compose`.
 
 That is the whole list, and the list is the point. Everything else is
@@ -174,6 +174,14 @@ names, because a Kotlin file need not be named after the type
 it holds and may declare several. It shares that index with Java: the two
 compile to one namespace and import each other freely, so an index of one
 extension reports a real edge to the other as a missing type.
+
+C and C++ resolve an `#include` only against what is in the repository: a quoted
+include looks beside the including file, then in the include directories that
+`CMakeLists.txt` and `compile_commands.json` name as literal paths. An
+angle-bracket include that no include directory holds is a system or
+third-party header, named and not drawn. A quoted include found nowhere, and a
+computed `#include MACRO`, are gaps — the include path is compiler flags, and
+guessing it would be the error this tool exists to refuse.
 
 In every one of them, an import that names something inside this repository
 which is not there is a gap — never a dependency on a published copy of
@@ -565,8 +573,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **105 rows**. **85 are proved without a browser**;
-19 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 104.
+The conformance matrix has **106 rows**. **86 are proved without a browser**;
+19 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 105.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit
