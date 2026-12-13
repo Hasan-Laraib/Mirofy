@@ -18,6 +18,9 @@ export function hexToRgb(hex) {
   return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
 }
 
+// 0.04045 is the IEC 61966-2-1 sRGB threshold. WCAG 2.x's definition prints
+// 0.03928, from an older draft; no 8-bit channel value falls between the two
+// (10/255 = 0.0392, 11/255 = 0.0431), so for hex colours they agree exactly.
 function srgbToLinearChannel(c) {
   const cs = c / 255;
   return cs <= 0.04045 ? cs / 12.92 : Math.pow((cs + 0.055) / 1.055, 2.4);
@@ -201,4 +204,85 @@ export function deltaE2000(lab1, lab2) {
   const termH = dHp / Sh;
 
   return Math.sqrt(termL * termL + termC * termC + termH * termH + Rt * termC * termH);
+}
+
+// --- Compositing (added for the palette audit, row 4.18) -------------------
+//
+// Contrast is a property of two OPAQUE colours. Most fills in the palette are
+// translucent (`rgba(8, 51, 68, 0.4)`), so measuring one as if it were the
+// bare hex beneath the alpha reports a colour nobody ever sees. What the eye
+// gets is the fill painted over whatever is behind it, and that is what these
+// produce. Source-over compositing and CSS `color-mix(in srgb, ...)` both
+// operate on gamma-encoded sRGB with premultiplied alpha (CSS Color 4 and 5),
+// so that is what is done here, and the result is rounded to 8-bit channels
+// the way a browser stores the painted pixel.
+
+/**
+ * Parse `#rgb`, `#rrggbb`, `rgb(...)` or `rgba(...)`.
+ * @param {string} css
+ * @returns {{rgb: [number, number, number], alpha: number}}
+ */
+export function parseCssColor(css) {
+  const s = String(css).trim().toLowerCase();
+  if (s.startsWith('#')) {
+    const h = s.slice(1);
+    const full = h.length === 3 ? [...h].map((c) => c + c).join('') : h;
+    if (!/^[0-9a-f]{6}$/.test(full)) throw new Error(`not a colour: ${css}`);
+    return { rgb: /** @type {[number, number, number]} */ (hexToRgb(full)), alpha: 1 };
+  }
+  const m = s.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$/);
+  if (!m) throw new Error(`not a colour this audit can read: ${css}`);
+  return {
+    rgb: [Number(m[1]), Number(m[2]), Number(m[3])],
+    alpha: m[4] === undefined ? 1 : Number(m[4]),
+  };
+}
+
+/** @param {[number, number, number]} rgb */
+export function rgbToHex(rgb) {
+  return `#${rgb.map((c) => Math.round(Math.min(255, Math.max(0, c))).toString(16).padStart(2, '0')).join('')}`;
+}
+
+/**
+ * Paint `fg` over an opaque `bg` (source-over) and return the opaque result.
+ * Throws if `bg` is not opaque: compositing over a translucent backdrop has
+ * no single answer, and the caller must resolve that backdrop first.
+ * @param {string} fg
+ * @param {string} bg
+ */
+export function compositeOver(fg, bg) {
+  const f = parseCssColor(fg);
+  const b = parseCssColor(bg);
+  if (b.alpha !== 1) throw new Error(`compositeOver needs an opaque backdrop, got ${bg}`);
+  const a = f.alpha;
+  return rgbToHex(/** @type {[number, number, number]} */ (f.rgb.map((c, i) => c * a + b.rgb[i] * (1 - a))));
+}
+
+/**
+ * CSS `color-mix(in srgb, A p%, B)`, where B may be the keyword
+ * `transparent`. Premultiplied interpolation, as CSS Color 5 specifies.
+ * Returns an `rgba(...)` string, since the mix can be translucent.
+ * @param {string} a
+ * @param {number} pct share of `a`, 0-100
+ * @param {string} b
+ */
+export function colorMixSrgb(a, pct, b) {
+  const p = pct / 100;
+  const A = parseCssColor(a);
+  const B = b === 'transparent' ? { rgb: [0, 0, 0], alpha: 0 } : parseCssColor(b);
+  const alpha = A.alpha * p + B.alpha * (1 - p);
+  if (alpha === 0) return 'rgba(0, 0, 0, 0)';
+  const rgb = A.rgb.map((c, i) => (c * A.alpha * p + B.rgb[i] * B.alpha * (1 - p)) / alpha);
+  return `rgba(${rgb.join(', ')}, ${alpha})`;
+}
+
+/**
+ * CIE LCh(ab) of a colour, for asserting that a re-tuned colour kept its hue.
+ * @param {string} hex
+ * @returns {{L: number, C: number, h: number}}
+ */
+export function hexToLch(hex) {
+  const [L, a, b] = hexToLab(hex);
+  const h = (Math.atan2(b, a) * 180) / Math.PI;
+  return { L, C: Math.hypot(a, b), h: h < 0 ? h + 360 : h };
 }

@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-94%20rows%20proved-3b82f6?style=flat-square" alt="94 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-95%20rows%20proved-3b82f6?style=flat-square" alt="95 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -322,9 +322,13 @@ Three claims about the pictures below, each with the thing that keeps it honest.
 <img src="assets/meridian.png" alt="An architecture diagram in the meridian preset" width="100%">
 <p><strong>Colour tells you what a node is, never where an arrow goes.</strong>
 Six presets, light and dark. <code>meridian</code> holds every arrow at graphite
-so hue is never doing two jobs at once.
+so hue is never doing two jobs at once. Every preset's diagram colours meet
+WCAG AA contrast (1.4.3 text 4.5:1, 1.4.11 node boundaries and edges 3:1) in
+both themes; under simulated protanopia and deuteranopia, node kinds are either
+8 ΔE00 apart or told apart by their sigil. Viewer chrome, print, delta views
+and static export are not covered.
 <br>
-<sub>Proved by conformance row 4.16 · <a href="https://hasan-laraib.github.io/Mirofy/gallery/architecture--meridian.html">open this exact artifact ↗</a></sub></p>
+<sub>Proved by conformance rows 4.16 and 4.18 · <a href="https://hasan-laraib.github.io/Mirofy/gallery/architecture--meridian.html">open this exact artifact ↗</a></sub></p>
 </td>
 <td width="50%" valign="top">
 <img src="assets/sequence.png" alt="A sequence diagram with lifelines and messages" width="100%">
@@ -642,8 +646,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **115 rows**. **94 are proved without a browser**;
-20 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 114.
+The conformance matrix has **116 rows**. **95 are proved without a browser**;
+20 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 115.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit
