@@ -24,9 +24,10 @@
 
       function render(next) {
         btn.setAttribute('aria-pressed', next ? 'true' : 'false');
-        btn.setAttribute('aria-label', viewerText(next ? 'viewer.present.exit' : 'viewer.present.enter'));
         btn.title = viewerText(next ? 'viewer.present.exit.title' : 'viewer.present.enter.title');
         label.textContent = viewerText(next ? 'viewer.present.exit.label' : 'viewer.present.present');
+        // Visible text leads the name so it is contained in it (WCAG 2.5.3).
+        btn.setAttribute('aria-label', label.textContent + ': ' + viewerText(next ? 'viewer.present.exit' : 'viewer.present.enter'));
       }
 
       function setActive(next, options) {

@@ -110,6 +110,16 @@ hand. The count stays 107; only upstream path data changed. The core manifest is
 re-baselined for exactly two files: that generated module and the pinned version in
 `packages/core/package.json`.
 
+### Toolbar buttons now name themselves with the words they show
+
+axe-core 4.14 enforces `label-content-name-mismatch` (WCAG 2.5.3): a button whose
+visible text is `PATH`, `MAP`, `Light` or `100%` but whose accessible name never
+contains that text cannot be activated by a speech-input user who says what they
+see. Five toolbar buttons did exactly that. Their `aria-label` now includes the
+visible text, set both in `packages/viewer/src/html/02-markup.html` and where the
+viewer rewrites it at runtime. One node, the attribution dismiss button whose only text is a lone `x` glyph, is reported by axe as undecidable rather than failing, so it is listed with its reason in `EXPECTED_INCOMPLETE` in `packages/conformance/test/accessibility.browser.test.mjs`. The accessibility gate was not loosened. The built
+template was rebuilt and the core manifest re-baselined for that file alone.
+
 ## 2026-10-11
 
 ### `mirofy-cli/api`: the renderers are callable now
