@@ -61,7 +61,9 @@ type's own node array from the registry rather than only `components`.
 
 New viewer strings in all nine locales. No change to the template or to any
 existing render: the golden manifest gains six ERD digests (one per preset,
-new baseline for a new type) and no existing digest moved.
+new baseline for a new type) and no existing digest moved. The self-scan now
+reads 1,445 facts, past the 15% tolerance on the figure in `assets/pipeline.svg`,
+so that figure was redrawn from the scan.
 
 ### Released as 0.7.0: four more languages, a pull-request gate, and three more ways out
 
