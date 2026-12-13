@@ -74,6 +74,19 @@ const UNRESOLVED = Object.freeze([
     re: /^#include at line (\d+) is a computed include/,
     from: 'cpp.mjs',
   },
+  // csharp.mjs: a static using of a type our own namespace does not hold, and
+  // a using of a namespace that exists here only as the prefix of a longer
+  // one. Both name something and leave open where it comes from, which a
+  // reader of the code can often say. The alias gap (`using at line N aliases
+  // ...`) is deliberately not matched: it names a tuple or pointer type, not a
+  // dependency. Nor is any `ProjectReference at line N ...` gap: a missing
+  // project, an MSBuild property and a case mismatch are all answered by the
+  // build system or the file system, not by reading source.
+  {
+    kind: 'unresolved-named',
+    re: /^using at line (\d+) names (\S+?),/,
+    from: 'csharp.mjs',
+  },
 ]);
 
 /**

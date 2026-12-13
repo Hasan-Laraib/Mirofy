@@ -157,6 +157,10 @@ export function classifyTarget(object) {
   // library's -- that is the include path, which is compiler flags -- so they
   // are all counted and named together rather than drawn.
   if (text.startsWith('package:cpp:')) return { kind: 'node-builtin', name: text.slice('package:'.length) };
+  // .NET namespaces under System and Microsoft that this repository does not
+  // declare itself: they ship with the runtime or the SDK, so they are counted
+  // and named rather than drawn, like the JDK.
+  if (text.startsWith('package:dotnet:')) return { kind: 'node-builtin', name: text.slice('package:'.length) };
   if (text.startsWith('package:')) {
     const name = text.slice('package:'.length);
     // `import fs from 'fs'` is the same builtin as `import fs from 'node:fs'`,
