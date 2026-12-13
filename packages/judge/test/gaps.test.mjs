@@ -139,6 +139,37 @@ test('a C# alias of a non-name and every ProjectReference gap are NOT questions'
   }
 });
 
+// packages/scanner/src/adapters/ruby.mjs, the named and the computed reasons.
+const rubyNamed = (keyword, value, lineNumber, why) =>
+  `${keyword} at line ${lineNumber} names ${JSON.stringify(value)}, which ${why}`;
+const rubyComputed = (keyword, shown, lineNumber) => `${keyword} at line ${lineNumber} is a computed require `
+  + `(${shown}): the file is whatever that expression evaluates to at run time, which is not in the source`;
+
+test('a Ruby require that resolves nowhere keeps its path, unquoted', () => {
+  const read = readGap({ path: 'app/a.rb', adapter: 'ruby',
+    reason: rubyNamed('require_relative', '../models/missing', 7,
+      'resolves to app/models/missing.rb, which is not in this repository') });
+  assert.ok(read, 'the ruby wording must be readable as a question');
+  assert.equal(read.kind, 'unresolved-named');
+  assert.equal(read.line, 7);
+  assert.equal(read.specifier, '../models/missing');
+  assert.equal(read.adapter, 'ruby');
+
+  const ambiguous = readGap({ path: 'app.rb', reason: rubyNamed('require', 'shared', 1,
+    'is in more than one load-path directory (a/lib/shared.rb, b/lib/shared.rb); which one Ruby '
+    + 'takes depends on $LOAD_PATH order') });
+  assert.ok(ambiguous);
+  assert.equal(ambiguous.specifier, 'shared');
+});
+
+test('a computed Ruby require is a question with no specifier', () => {
+  const read = readGap({ path: 'lib/a.rb', reason: rubyComputed('require', '"acme/#{name}"', 3) });
+  assert.ok(read);
+  assert.equal(read.kind, 'computed');
+  assert.equal(read.line, 3);
+  assert.equal(read.specifier, null);
+});
+
 test('an unreadable file is NOT a question', () => {
   // Nothing was read. Asking a model about the contents of a file nobody could
   // open is exactly the guess this package refuses to make.

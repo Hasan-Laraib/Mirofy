@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-87%20rows%20proved-3b82f6?style=flat-square" alt="87 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-88%20rows%20proved-3b82f6?style=flat-square" alt="88 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -139,14 +139,14 @@ rather than failing further down.
 
 **JavaScript and TypeScript** imports · **Python** imports · **Go** imports ·
 **Java** imports · **Rust** imports · **Kotlin** imports · **C and C++** includes ·
-**C#** usings and project references ·
+**C#** usings and project references · **Ruby** requires ·
 `package.json` workspaces · Express and Next routes · `docker-compose`.
 
 That is the whole list, and the list is the point. Everything else is
 **reported, not skipped**: `coverage.md` names every file no adapter opened,
 grouped by type, and `map` says so on its way out when the unread files
-outnumber the read ones. Point it at a Ruby repository and you get an honest
-empty answer naming every unread `.rb` file — not a confident small one drawn
+outnumber the read ones. Point it at a Swift repository and you get an honest
+empty answer naming every unread `.swift` file — not a confident small one drawn
 from the two JavaScript files in an `examples/` folder.
 
 Python resolves by **file existence**, not by convention: relative imports
@@ -192,6 +192,16 @@ names. A namespace this repository declares always wins; otherwise `System` and
 `Microsoft` are the runtime and the SDK, named rather than drawn, and anything
 else is a package. `.csproj` `ProjectReference` entries are edges between
 project files, and one naming a project that is not there is a gap.
+
+Ruby keeps its two lookups apart. `require_relative` resolves against the
+requiring file. `require` resolves only against the load path the repository
+**declares** — `lib`, and the `require_paths` each gemspec states — because
+$LOAD_PATH is run-time state. A name in none of them and nowhere in the
+repository is a package, counted by its first segment; Ruby's standard library
+is not split out, since `json` and `set` ship as gems too. A computed
+require, a name found in two load-path directories, and a name the repository
+holds off the declared load path (`spec_helper`, which RSpec adds at run time)
+are gaps.
 
 In every one of them, an import that names something inside this repository
 which is not there is a gap — never a dependency on a published copy of
@@ -583,8 +593,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **107 rows**. **87 are proved without a browser**;
-19 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 106.
+The conformance matrix has **108 rows**. **88 are proved without a browser**;
+19 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 107.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit

@@ -92,6 +92,40 @@ the build system and the file system, not in source.
 reference to a `.csproj` that is not in the repository, or one built from an
 MSBuild property this tool does not evaluate, is a gap. Conformance row 2.23.
 
+### Ruby requires
+
+Pointed at a Ruby repository, Mirofy drew nothing and named every `.rb` file
+as unread. `packages/scanner/src/adapters/ruby.mjs` reads `require` and
+`require_relative` now, in `.rb` and `.rake` files, the Rakefile and the
+Gemfile.
+
+Ruby has two lookups and only one of them is in the source.
+`require_relative` is relative to the requiring file, so it resolves to a
+file that is there or it is a gap. `require` walks `$LOAD_PATH`, which is
+run-time state, so it is resolved only against the directories the repository
+declares: lib, and the literal `require_paths` of every gemspec (RubyGems'
+default, lib beside the gemspec, when one states none). A name found in two of
+those directories is a gap naming both. A name found nowhere in the repository
+is `package:<first segment>` -- `require 'net/http'` is `package:net`.
+
+There is deliberately no Ruby standard-library list. `json`, `set` and
+`net/http` ship with Ruby and are also gems, and which copy loads depends on
+the Gemfile and the installed Ruby; a list kept here would be a guess that goes
+stale. So the standard library and gems are both plain packages.
+
+A name the repository does hold, but off the declared load path, is a gap
+rather than a package: `require 'spec_helper'` works because RSpec adds the
+spec directory at run time, and calling it a published package would be a
+dependency on a copy of yourself. A require relative to the working directory
+(`'./x'`), an absolute path, and any non-literal argument -- a variable, an
+interpolated string, a concatenation -- are gaps too. The two
+`File.expand_path` spellings whose answer is in the source, against
+`__dir__` or `__FILE__`, resolve like `require_relative`. Comments,
+`=begin`/`=end` blocks, heredoc bodies, string and regex literals are not
+read as code. `load` and `autoload` are not read yet. The judge reads the
+named and computed gaps back as questions (`packages/judge/src/gaps.mjs`).
+Conformance row 2.25.
+
 ## 2026-10-11
 
 ### `mirofy-cli/api`: the renderers are callable now

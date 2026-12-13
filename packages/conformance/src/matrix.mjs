@@ -382,6 +382,25 @@ export const IMPORTED_ROWS = [
     testTitle: '[2.23] a using resolves to the files that DECLARE that namespace',
   },
   {
+    id: '2.25',
+    name: 'Scanner: Ruby requires',
+    // Two lookups, and only one is in the source. `require_relative` is
+    // relative to the requiring file, so it resolves or it is a Gap. `require`
+    // walks $LOAD_PATH, which is run-time state, so it is resolved only against
+    // the directories the repository declares: `lib` and every gemspec's
+    // literal require_paths. Found in two of them, it is a Gap naming both.
+    //
+    // A name found nowhere in the repository is `package:<top segment>`.
+    // Ruby's standard library is not split out: json and set are also gems,
+    // and which loads depends on the Gemfile, so a list here would be a guess.
+    // A non-literal argument is a Gap, except File.expand_path against
+    // __dir__ or __FILE__, whose answer the source states.
+    origin: 'N',
+    phase: 'P1c',
+    proof: 'ruby-scanner.test.mjs',
+    testTitle: '[2.25] require_relative resolves against the file, require against the load path',
+  },
+  {
     id: '2.9',
     name: 'Scanner: workspace/package topology',
     // package.json workspaces -> contains-package and depends-on facts,

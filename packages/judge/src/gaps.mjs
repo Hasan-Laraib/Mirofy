@@ -87,6 +87,21 @@ const UNRESOLVED = Object.freeze([
     re: /^using at line (\d+) names (\S+?),/,
     from: 'csharp.mjs',
   },
+  // ruby.mjs: a require or require_relative naming a fixed path that resolves
+  // to no file, climbs out, depends on the working directory, sits in two
+  // load-path directories, or sits in the repository off the declared load
+  // path. Each names its target, JSON-quoted, and leaves open where it lands.
+  {
+    kind: 'unresolved-named',
+    re: /^(?:require|require_relative) at line (\d+) names ("(?:[^"\\]|\\.)*"), which /,
+    from: 'ruby.mjs',
+  },
+  // ruby.mjs: `require some_var`, an interpolated string, and the like.
+  {
+    kind: 'computed',
+    re: /^(?:require|require_relative) at line (\d+) is a computed require/,
+    from: 'ruby.mjs',
+  },
 ]);
 
 /**
