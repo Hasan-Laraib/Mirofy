@@ -14,6 +14,45 @@
       });
     }
 
+    // Horizontal scrolling under dir="rtl". Browsers report scrollLeft as 0 at
+    // the right edge and negative leftwards there, so code that computes a
+    // target from the left edge would clamp it to 0 and never move. These two
+    // translate between the scroll API and a physical distance from the left
+    // edge of the content, which is what geometry in this file is measured as.
+    function isRtlScroller(element) {
+      return !!element && window.getComputedStyle(element).direction === 'rtl';
+    }
+    function physicalScrollLeft(element) {
+      var range = Math.max(0, element.scrollWidth - element.clientWidth);
+      return isRtlScroller(element) ? element.scrollLeft + range : element.scrollLeft;
+    }
+    function scrollLeftFromPhysical(element, left) {
+      var range = Math.max(0, element.scrollWidth - element.clientWidth);
+      var physical = Math.max(0, Math.min(range, left));
+      return isRtlScroller(element) ? physical - range : physical;
+    }
+    // Centre a child inside a horizontal strip by measured boxes, which hold
+    // in either direction and whatever the child's offsetParent is.
+    function centerInStrip(strip, child, behavior) {
+      if (!strip || !child) return false;
+      var stripBox = strip.getBoundingClientRect();
+      var childBox = child.getBoundingClientRect();
+      var delta = (childBox.left + childBox.width / 2) - (stripBox.left + strip.clientWidth / 2);
+      var target = scrollLeftFromPhysical(strip, physicalScrollLeft(strip) + delta);
+      if (typeof strip.scrollTo === 'function') strip.scrollTo({ left: target, behavior: behavior || 'auto' });
+      else strip.scrollLeft = target;
+      return true;
+    }
+    // Arrow keys in a horizontal list follow reading order: under rtl the
+    // next item sits to the left. Spatial keys on the diagram itself do not
+    // use this, because the diagram does not mirror.
+    function readingStep(element, key) {
+      var rtl = isRtlScroller(element);
+      if (key === 'ArrowRight') return rtl ? -1 : 1;
+      if (key === 'ArrowLeft') return rtl ? 1 : -1;
+      return 0;
+    }
+
     function viewerCount(key, count, values) {
       var suffix = Number(count) === 1 ? '.one' : '.other';
       var payload = Object.assign({}, values || {}, { count: count });

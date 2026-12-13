@@ -581,3 +581,160 @@ test('real Chrome mirrors the Arabic chrome while the diagram stage stays left-t
     await browser.close();
   }
 });
+
+// The Viewer concatenates some messages against each other ("Story beat 1 of
+// 3: Gateway. " + the beat sentence; "Semantic camera active · " + a hint), so
+// edge whitespace is part of the message. CJK sentences end in a full-width
+// stop that needs no following space, which is the one allowed difference.
+test('every translation keeps the edge whitespace of its English source', () => {
+  const lead = (value) => /^\s*/.exec(value)[0];
+  const trail = (value) => /\s*$/.exec(value)[0];
+  for (const key of catalogKeys()) {
+    const english = translateMessage('en', key);
+    for (const locale of SUPPORTED_LOCALES) {
+      const message = translateMessage(locale, key);
+      assert.equal(lead(message), lead(english), `${locale}: ${key} leading whitespace`);
+      const cjkStop = /[。：，]$/.test(message);
+      if (!cjkStop) assert.equal(trail(message), trail(english), `${locale}: ${key} trailing whitespace`);
+    }
+  }
+});
+
+// WCAG 2.5.3, label in name: a control whose visible text differs from its
+// accessible name must have a name that contains that text, or a speech user
+// who says what they see cannot activate it. Pairs come from the template
+// itself, plus the ones the runtime sets in script.
+test('accessible names contain the visible label in every locale', () => {
+  const template = fs.readFileSync(templatePath, 'utf8');
+  const pairs = new Map([...template.matchAll(
+    /aria-label="\{\{i18n:([a-zA-Z0-9_.-]+)\}\}"[^>]*>\{\{i18n:([a-zA-Z0-9_.-]+)\}\}</g,
+  )].map((match) => [match[1], match[2]]));
+  for (const [name, label] of [
+    ['viewer.passport.copy.focus', 'viewer.passport.copy'],
+    ['viewer.passport.copyPinned', 'viewer.passport.copyRelation'],
+    ['viewer.passport.copySource', 'viewer.passport.copyNode'],
+    ['viewer.route.copy.aria', 'viewer.route.copy'],
+    ['viewer.route.start.find.aria', 'viewer.route.start.find'],
+    ['viewer.route.destination.find.aria', 'viewer.route.destination.find'],
+    ['viewer.lens.copy', 'viewer.common.copyLink'],
+    ['viewer.radar.openFull', 'viewer.radar.open'],
+  ]) pairs.set(name, label);
+  assert.ok(pairs.size >= 9, `only ${pairs.size} label/name pairs found`);
+  const normal = (value) => value.replace(/[\u2068\u2069]/g, '').replace(/\s+/g, ' ').trim().toLocaleLowerCase();
+  for (const locale of SUPPORTED_LOCALES) {
+    for (const [name, label] of pairs) {
+      const accessible = normal(translateMessage(locale, name));
+      const visible = normal(translateMessage(locale, label));
+      assert.ok(accessible.includes(visible), `${locale}: "${accessible}" (${name}) does not contain "${visible}" (${label})`);
+    }
+  }
+  // The MAP button's name changes at runtime; each name keeps the MAP label.
+  const radarNames = [...template.matchAll(/trigger\.setAttribute\('aria-label', ([^;]+)\);/g)]
+    .map((match) => match[1])
+    .filter((expression) => /viewer\.(radar|nav\.radar)\./.test(expression));
+  assert.ok(radarNames.length >= 3);
+  for (const expression of radarNames) assert.match(expression, /^viewerText\('viewer\.nav\.radar\.short'\) \+ ': ' \+ /);
+});
+
+// In right-to-left text a neutral arrow between two Latin names joins them
+// into one left-to-right run and reverses its meaning. Arabic isolates every
+// label beside an arrow and points the arrow the reading way.
+test('Arabic arrows point the reading direction across isolated labels', () => {
+  let checked = 0;
+  for (const key of catalogKeys()) {
+    const message = translateMessage('ar', key);
+    if (!/[→←⇄]/.test(message) || !/\{/.test(message)) continue;
+    checked += 1;
+    assert.doesNotMatch(message, /→/, `ar: ${key} uses a left-to-right arrow`);
+    for (const match of message.matchAll(/(.)\{([a-zA-Z0-9_]+)\}(.)/g)) {
+      if (!/[a-z]/.test(match[2]) || ['index', 'total', 'count', 'forward', 'reverse'].includes(match[2])) continue;
+      assert.equal(match[1], '\u2068', `ar: ${key} {${match[2]}} is not isolated`);
+      assert.equal(match[3], '\u2069', `ar: ${key} {${match[2]}} is not closed`);
+    }
+  }
+  assert.ok(checked >= 10, `only ${checked} Arabic arrow messages checked`);
+});
+
+test('real Chrome scrolls and steps the Arabic viewer in reading order at a narrow width', {
+  skip: chromePath ? false : 'Set MIROFY_CHROME to run the real browser RTL regression.',
+}, async () => {
+  const browser = new ChromeVisualBrowser(chromePath);
+  try {
+    const states = {};
+    for (const locale of ['en', 'ar']) {
+      const document = example('architecture');
+      document.meta.locale = locale;
+      const result = run('architecture', document);
+      assert.equal(result.status, 0, result.stderr || result.stdout);
+      const sessionId = await browser.sessionPromise;
+      await browser.cdp.send('Emulation.setDeviceMetricsOverride', {
+        width: 390, height: 844, deviceScaleFactor: 1, mobile: true,
+      }, sessionId);
+      const loaded = browser.cdp.waitFor('Page.loadEventFired', sessionId);
+      await browser.cdp.send('Page.navigate', { url: pathToFileURL(result.output).href }, sessionId);
+      await loaded;
+      states[locale] = await evaluate(browser, sessionId, `(async function () {
+        function frames(n) { return new Promise(function (resolve) {
+          (function step(left) { if (!left) return resolve(); requestAnimationFrame(function () { step(left - 1); }); })(n);
+        }); }
+        var stage = document.querySelector('.diagram-container');
+        // The stage scrolls smoothly; wait until it stops moving.
+        async function settled() {
+          var last = NaN; var still = 0;
+          for (var i = 0; i < 180 && still < 6; i += 1) {
+            await frames(1);
+            if (stage.scrollLeft === last) still += 1; else { still = 0; last = stage.scrollLeft; }
+          }
+        }
+        await frames(4);
+        await settled();
+        var range = stage.scrollWidth - stage.clientWidth;
+        function physical() { return getComputedStyle(stage).direction === 'rtl' ? stage.scrollLeft + range : stage.scrollLeft; }
+        var opened = physical();
+        var nodes = Array.prototype.slice.call(document.querySelectorAll('svg g[data-node-id][role="button"]'));
+        var svgLeft = stage.querySelector(':scope > svg').getBoundingClientRect().left;
+        nodes.sort(function (a, b) { return b.getBoundingClientRect().left - a.getBoundingClientRect().left; });
+        var far = nodes[0].getAttribute('data-node-id');
+        Mirofy.view.reveal([far], { instant: true });
+        await settled();
+        var revealed = physical();
+        var farBox = nodes[0].getBoundingClientRect();
+        var stageBox = stage.getBoundingClientRect();
+        var chapters = Array.prototype.slice.call(document.querySelectorAll('#guided-view-chapters [data-guided-view-id]'));
+        var strip = document.getElementById('guided-view-chapters');
+        var stepped = null;
+        var stripMoved = null;
+        if (chapters.length > 1) {
+          chapters[0].focus();
+          var forward = getComputedStyle(strip).direction === 'rtl' ? 'ArrowLeft' : 'ArrowRight';
+          chapters[0].dispatchEvent(new KeyboardEvent('keydown', { key: forward, bubbles: true }));
+          stepped = chapters.indexOf(document.activeElement);
+          var before = strip.scrollLeft;
+          chapters[chapters.length - 1].dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+          await frames(4);
+          stripMoved = strip.scrollWidth > strip.clientWidth ? strip.scrollLeft !== before : null;
+        }
+        return {
+          range: range, opened: opened, revealed: revealed, svgLeft: svgLeft,
+          farVisible: farBox.left >= stageBox.left - 1 && farBox.right <= stageBox.right + 1,
+          stepped: stepped, stripMoved: stripMoved, chapters: chapters.length
+        };
+      })()`, true);
+    }
+    const { en, ar } = states;
+    assert.ok(ar.range > 0, 'the narrow Arabic stage does not scroll, so this test proves nothing');
+    // The stage opens at the diagram's left edge in both directions.
+    assert.ok(Math.abs(ar.opened) < 1 && Math.abs(en.opened) < 1, `opened at ${en.opened} / ${ar.opened}`);
+    // Revealing the rightmost node scrolls to it rather than clamping at the start.
+    assert.ok(ar.revealed > 1, `Arabic reveal did not scroll (physical ${ar.revealed})`);
+    assert.ok(Math.abs(ar.revealed - en.revealed) < 2, `reveal differs: ${en.revealed} vs ${ar.revealed}`);
+    assert.equal(ar.farVisible, true, 'the revealed node is not inside the stage');
+    // The chapter list's next item is the one in reading order.
+    assert.ok(ar.chapters > 1, 'the example has no chapter list to step through');
+    assert.equal(en.stepped, 1);
+    assert.equal(ar.stepped, 1);
+    if (ar.stripMoved !== null) assert.equal(ar.stripMoved, true, 'the Arabic chapter strip did not scroll to the last chapter');
+  } finally {
+    await browser.close();
+  }
+});

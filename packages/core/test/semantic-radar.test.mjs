@@ -144,7 +144,7 @@ test('all typed renderers inherit one viewer-only Semantic Radar', () => {
     const html = render(mode, example);
     assert.match(html, /id="overview-map" hidden role="region" aria-labelledby="overview-map-title"/, mode);
     assert.match(html, /id="overview-map-surface" tabindex="0" role="group"/, mode);
-    assert.match(html, /id="overview-map-expand"[^>]+aria-label="Open full semantic radar"/, mode);
+    assert.match(html, /id="overview-map-expand"[^>]+aria-label="Open radar: full semantic radar"/, mode);
     assert.match(html, /id="overview-map-feedback" role="status" aria-live="polite" hidden/, mode);
     assert.match(html, /id="btn-overview-map"[^>]+aria-label="MAP: Open semantic radar"[^>]+aria-expanded="false"[^>]+aria-controls="overview-map"/, mode);
     assert.match(html, /Mirofy\.radar = \(function \(\)/, mode);
@@ -172,7 +172,7 @@ test('Semantic Radar derives semantic node bounds and focuses stable IDs', () =>
 test('Semantic Radar tracks desktop camera and mobile contained scroll', () => {
   const html = render('sequence', CASES.sequence);
   assert.match(html, /function logicalViewport\(\)/);
-  assert.match(html, /x = viewBox\.x \+ container\.scrollLeft \/ metrics\.scale/);
+  assert.match(html, /x = viewBox\.x \+ physicalScrollLeft\(container\) \/ metrics\.scale/);
   assert.match(html, /x = viewBox\.x \+ \(\(-state\.x \/ state\.scale\) - metrics\.offsetX\) \/ metrics\.scale/);
   assert.match(html, /viewport\.setAttribute\('width', String\(visible\.width\)\)/);
   assert.match(html, /viewerText\('viewer\.radar\.viewport\.width'/);

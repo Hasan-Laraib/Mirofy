@@ -870,8 +870,23 @@
 
     html[data-preset="editorial"] h1,
     html[data-preset="editorial"] .card h3 {
-      font-family: Georgia, 'Times New Roman', 'Songti SC', STSong, 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif CJK JP', 'AppleMyungjo', 'Batang', 'Noto Serif CJK KR', 'Noto Naskh Arabic', serif;
+      font-family: Georgia, 'Times New Roman', 'Songti SC', STSong, serif;
       letter-spacing: -0.02em;
+    }
+    /* The serif stack names Chinese faces first, so Japanese and Korean get
+       their own: the first face holding a Han character decides its shape. */
+    html[data-preset="editorial"]:lang(ja) h1,
+    html[data-preset="editorial"]:lang(ja) .card h3 {
+      font-family: Georgia, 'Times New Roman', 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif CJK JP', serif;
+    }
+    html[data-preset="editorial"]:lang(ko) h1,
+    html[data-preset="editorial"]:lang(ko) .card h3 {
+      font-family: Georgia, 'Times New Roman', AppleMyungjo, Batang, 'Noto Serif CJK KR', serif;
+    }
+    html[data-preset="editorial"]:lang(ar) h1,
+    html[data-preset="editorial"]:lang(ar) .card h3 {
+      font-family: Georgia, 'Times New Roman', 'Geeza Pro', 'Noto Naskh Arabic', serif;
+      letter-spacing: 0;
     }
     html[data-preset="editorial"] h1 { font-size: 1.72rem; font-weight: 600; }
     html[data-preset="editorial"] .pulse-dot {
@@ -5127,7 +5142,7 @@
 
     /* Right-to-left chrome. Placement mirrors through logical properties
        above; only glyphs that point the reading direction need flipping. The
-       diagram SVG carries dir="ltr" from the renderer and is not touched. */
+       diagram SVG carries direction="ltr" from the renderer and is not touched. */
     html[dir="rtl"] #guided-view-prev,
     html[dir="rtl"] #guided-view-next,
     html[dir="rtl"] #route-journey-prev,
@@ -5751,6 +5766,45 @@ html:lang(ar) .attribution { font-family: inherit; }
       return String(template).replace(/\{([a-zA-Z0-9_]+)\}/g, function (match, name) {
         return values && Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : match;
       });
+    }
+
+    // Horizontal scrolling under dir="rtl". Browsers report scrollLeft as 0 at
+    // the right edge and negative leftwards there, so code that computes a
+    // target from the left edge would clamp it to 0 and never move. These two
+    // translate between the scroll API and a physical distance from the left
+    // edge of the content, which is what geometry in this file is measured as.
+    function isRtlScroller(element) {
+      return !!element && window.getComputedStyle(element).direction === 'rtl';
+    }
+    function physicalScrollLeft(element) {
+      var range = Math.max(0, element.scrollWidth - element.clientWidth);
+      return isRtlScroller(element) ? element.scrollLeft + range : element.scrollLeft;
+    }
+    function scrollLeftFromPhysical(element, left) {
+      var range = Math.max(0, element.scrollWidth - element.clientWidth);
+      var physical = Math.max(0, Math.min(range, left));
+      return isRtlScroller(element) ? physical - range : physical;
+    }
+    // Centre a child inside a horizontal strip by measured boxes, which hold
+    // in either direction and whatever the child's offsetParent is.
+    function centerInStrip(strip, child, behavior) {
+      if (!strip || !child) return false;
+      var stripBox = strip.getBoundingClientRect();
+      var childBox = child.getBoundingClientRect();
+      var delta = (childBox.left + childBox.width / 2) - (stripBox.left + strip.clientWidth / 2);
+      var target = scrollLeftFromPhysical(strip, physicalScrollLeft(strip) + delta);
+      if (typeof strip.scrollTo === 'function') strip.scrollTo({ left: target, behavior: behavior || 'auto' });
+      else strip.scrollLeft = target;
+      return true;
+    }
+    // Arrow keys in a horizontal list follow reading order: under rtl the
+    // next item sits to the left. Spatial keys on the diagram itself do not
+    // use this, because the diagram does not mirror.
+    function readingStep(element, key) {
+      var rtl = isRtlScroller(element);
+      if (key === 'ArrowRight') return rtl ? -1 : 1;
+      if (key === 'ArrowLeft') return rtl ? 1 : -1;
+      return 0;
     }
 
     function viewerCount(key, count, values) {
@@ -6680,6 +6734,11 @@ html:lang(ar) .attribution { font-family: inherit; }
               canvas.width = SHARE_CARD_WIDTH;
               canvas.height = SHARE_CARD_HEIGHT;
               var ctx = canvas2dOrThrow(canvas, viewerText('viewer.export.shareCard'));
+              // A detached canvas resolves its text direction to ltr, which
+              // would order an Arabic summary's isolated labels backwards. Only
+              // the bidi base changes: every textAlign below is physical, so
+              // the card's layout is identical in both directions.
+              if (document.documentElement.dir === 'rtl') ctx.direction = 'rtl';
               var computed = getComputedStyle(document.documentElement);
               var bg = computed.getPropertyValue('--bg').trim() || currentBg();
               var text = computed.getPropertyValue('--text').trim() || '#ffffff';
@@ -9972,10 +10031,7 @@ html:lang(ar) .attribution { font-family: inherit; }
 
       function centerChapterButton(button) {
         if (!button || !chapterList) return false;
-        var target = Math.max(0, button.offsetLeft - (chapterList.clientWidth - button.offsetWidth) / 2);
-        if (typeof chapterList.scrollTo === 'function') chapterList.scrollTo({ left: target, behavior: 'auto' });
-        else chapterList.scrollLeft = target;
-        return true;
+        return centerInStrip(chapterList, button, 'auto');
       }
 
       function focusChapterButton(index) {
@@ -10604,9 +10660,7 @@ html:lang(ar) .attribution { font-family: inherit; }
 
       function centerStoryStop(stop) {
         if (!stop || !trail) return false;
-        var target = Math.max(0, stop.offsetLeft - (trail.clientWidth - stop.offsetWidth) / 2);
-        trail.scrollLeft = target;
-        return true;
+        return centerInStrip(trail, stop, 'auto');
       }
 
       function storyBeatDwell(total) {
@@ -11242,8 +11296,8 @@ html:lang(ar) .attribution { font-family: inherit; }
         var index = chapterButtons.indexOf(button);
         if (index < 0) return;
         var target = null;
-        if (event.key === 'ArrowRight') target = Math.min(chapterButtons.length - 1, index + 1);
-        else if (event.key === 'ArrowLeft') target = Math.max(0, index - 1);
+        var step = readingStep(chapterList, event.key);
+        if (step) target = Math.max(0, Math.min(chapterButtons.length - 1, index + step));
         else if (event.key === 'Home') target = 0;
         else if (event.key === 'End') target = chapterButtons.length - 1;
         if (target === null) return;
@@ -11985,7 +12039,7 @@ html:lang(ar) .attribution { font-family: inherit; }
         var width;
         var height;
         if (window.innerWidth <= 720 && container.hasAttribute('data-wide-diagram')) {
-          x = viewBox.x + container.scrollLeft / metrics.scale;
+          x = viewBox.x + physicalScrollLeft(container) / metrics.scale;
           y = viewBox.y;
           width = Math.min(viewBox.width, Math.max(1, container.clientWidth / metrics.scale));
           height = viewBox.height;
@@ -12128,7 +12182,7 @@ html:lang(ar) .attribution { font-family: inherit; }
             if (transaction.settled) return false;
             if (commitTarget && transaction.target) {
               if (Object.prototype.hasOwnProperty.call(transaction.target, 'scrollLeft')) {
-                container.scrollLeft = transaction.target.scrollLeft;
+                container.scrollLeft = scrollLeftFromPhysical(container, transaction.target.scrollLeft);
               } else {
                 state = {
                   scale: transaction.target.scale,
@@ -12212,8 +12266,9 @@ html:lang(ar) .attribution { font-family: inherit; }
           var mobileTarget = (logicalX - viewBox.x) * metrics.scale - container.clientWidth / 2;
           mobileTarget = Math.max(0, Math.min(svg.clientWidth - container.clientWidth, mobileTarget));
           autoScrollUntil = Date.now() + 80;
-          try { container.scrollTo({ left: mobileTarget, behavior: options.instant ? 'auto' : 'smooth' }); }
-          catch (_) { container.scrollLeft = mobileTarget; }
+          var mobileScroll = scrollLeftFromPhysical(container, mobileTarget);
+          try { container.scrollTo({ left: mobileScroll, behavior: options.instant ? 'auto' : 'smooth' }); }
+          catch (_) { container.scrollLeft = mobileScroll; }
           return true;
         }
         var minimumScale = Math.max(1, Math.min(3, Number(options.minimumScale) || 1));
@@ -12375,8 +12430,9 @@ html:lang(ar) .attribution { font-family: inherit; }
         cameraTransaction = transaction;
         var instant = options.instant === true || reducedMotion() || document.hidden;
         autoScrollUntil = Date.now() + (instant ? 50 : 470);
-        try { container.scrollTo({ left: target, behavior: instant ? 'auto' : 'smooth' }); }
-        catch (_) { container.scrollLeft = target; }
+        var targetScroll = scrollLeftFromPhysical(container, target);
+        try { container.scrollTo({ left: targetScroll, behavior: instant ? 'auto' : 'smooth' }); }
+        catch (_) { container.scrollLeft = targetScroll; }
         if (instant) finishCameraTransaction(transaction, reducedMotion() ? 'reduced-motion' : (document.hidden ? 'hidden' : 'complete'));
         else {
           transaction.timer = setTimeout(function () { finishCameraTransaction(transaction, 'complete'); }, 460);
@@ -12449,6 +12505,24 @@ html:lang(ar) .attribution { font-family: inherit; }
       });
       window.addEventListener('hashchange', function () { requestAnimationFrame(syncSemantic); });
       apply();
+      // A scrolling stage under rtl opens at its right edge, which would show
+      // the end of a left-to-right diagram first. The stage does not mirror,
+      // so it opens where an ltr reader's does: at the diagram's left edge.
+      // Layout (the narrow wide-diagram rules, fonts) can settle after this
+      // script, so it runs again on the next frame and at load; it only acts on
+      // a stage still sitting at the rtl start, never on one a reader scrolled.
+      function openAtDiagramStart() {
+        if (!isRtlScroller(container) || container.scrollLeft !== 0) return;
+        if (container.scrollWidth <= container.clientWidth) return;
+        var start = scrollLeftFromPhysical(container, 0);
+        // The stage has scroll-behavior: smooth; opening must not animate.
+        try { container.scrollTo({ left: start, behavior: 'instant' }); }
+        catch (_) { container.scrollLeft = start; }
+        pinControls();
+      }
+      openAtDiagramStart();
+      requestAnimationFrame(openAtDiagramStart);
+      if (document.readyState !== 'complete') window.addEventListener('load', openAtDiagramStart, { once: true });
       pinControls();
       requestAnimationFrame(syncSemantic);
 
@@ -12763,7 +12837,8 @@ html:lang(ar) .attribution { font-family: inherit; }
         panel.removeAttribute('data-placement-unavailable');
         trigger.setAttribute('aria-expanded', 'true');
         trigger.removeAttribute('data-radar-space-limited');
-        trigger.setAttribute('aria-label', viewerText('viewer.radar.close'));
+        // The button shows the MAP label; its accessible name has to start with it.
+        trigger.setAttribute('aria-label', viewerText('viewer.nav.radar.short') + ': ' + viewerText('viewer.radar.close'));
         trigger.title = viewerText('viewer.nav.radar.title');
         feedback.hidden = true;
       }
@@ -12780,7 +12855,8 @@ html:lang(ar) .attribution { font-family: inherit; }
         panel.hidden = true;
         panel.setAttribute('data-placement-unavailable', 'true');
         trigger.setAttribute('aria-expanded', 'false');
-        trigger.setAttribute('aria-label', viewerText('viewer.radar.cancelWaiting'));
+        // The button shows the MAP label; its accessible name has to start with it.
+        trigger.setAttribute('aria-label', viewerText('viewer.nav.radar.short') + ': ' + viewerText('viewer.radar.cancelWaiting'));
         trigger.setAttribute('data-radar-space-limited', 'true');
         trigger.title = viewerText('viewer.radar.needsSpace');
         feedback.hidden = false;
@@ -13826,8 +13902,7 @@ html:lang(ar) .attribution { font-family: inherit; }
       }
       function centerJourneyButton(button) {
         if (!button) return;
-        var target = button.offsetLeft - Math.max(0, (path.clientWidth - button.offsetWidth) / 2);
-        path.scrollLeft = Math.max(0, target);
+        centerInStrip(path, button, 'auto');
       }
       function focusJourneyButton(index) {
         var buttons = journeyButtons();
@@ -14416,8 +14491,8 @@ html:lang(ar) .attribution { font-family: inherit; }
         if (!button) return;
         var index = Number(button.getAttribute('data-route-journey-index'));
         var next = null;
-        if (event.key === 'ArrowRight') next = Math.min(activeNodeIds.length - 1, index + 1);
-        else if (event.key === 'ArrowLeft') next = Math.max(0, index - 1);
+        var step = readingStep(path, event.key);
+        if (step) next = Math.max(0, Math.min(activeNodeIds.length - 1, index + step));
         else if (event.key === 'Home') next = 0;
         else if (event.key === 'End') next = activeNodeIds.length - 1;
         if (next !== null) {

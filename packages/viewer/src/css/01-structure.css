@@ -362,8 +362,23 @@
 
     html[data-preset="editorial"] h1,
     html[data-preset="editorial"] .card h3 {
-      font-family: Georgia, 'Times New Roman', 'Songti SC', STSong, 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif CJK JP', 'AppleMyungjo', 'Batang', 'Noto Serif CJK KR', 'Noto Naskh Arabic', serif;
+      font-family: Georgia, 'Times New Roman', 'Songti SC', STSong, serif;
       letter-spacing: -0.02em;
+    }
+    /* The serif stack names Chinese faces first, so Japanese and Korean get
+       their own: the first face holding a Han character decides its shape. */
+    html[data-preset="editorial"]:lang(ja) h1,
+    html[data-preset="editorial"]:lang(ja) .card h3 {
+      font-family: Georgia, 'Times New Roman', 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif CJK JP', serif;
+    }
+    html[data-preset="editorial"]:lang(ko) h1,
+    html[data-preset="editorial"]:lang(ko) .card h3 {
+      font-family: Georgia, 'Times New Roman', AppleMyungjo, Batang, 'Noto Serif CJK KR', serif;
+    }
+    html[data-preset="editorial"]:lang(ar) h1,
+    html[data-preset="editorial"]:lang(ar) .card h3 {
+      font-family: Georgia, 'Times New Roman', 'Geeza Pro', 'Noto Naskh Arabic', serif;
+      letter-spacing: 0;
     }
     html[data-preset="editorial"] h1 { font-size: 1.72rem; font-weight: 600; }
     html[data-preset="editorial"] .pulse-dot {
@@ -4619,7 +4634,7 @@
 
     /* Right-to-left chrome. Placement mirrors through logical properties
        above; only glyphs that point the reading direction need flipping. The
-       diagram SVG carries dir="ltr" from the renderer and is not touched. */
+       diagram SVG carries direction="ltr" from the renderer and is not touched. */
     html[dir="rtl"] #guided-view-prev,
     html[dir="rtl"] #guided-view-next,
     html[dir="rtl"] #route-journey-prev,

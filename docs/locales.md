@@ -56,6 +56,20 @@ architecture diagram's left-to-right flow is information the author laid
 out, not text direction. Arabic labels inside the diagram still shape
 correctly; they are simply placed where the layout put them.
 
+Arrows between names use `←` in Arabic, and every name beside an arrow is
+wrapped in first-strong isolate marks (`\u2068{from}\u2069 ← \u2068{to}\u2069`).
+Without the isolates, two Latin node names around a neutral arrow merge into
+one left-to-right run and the arrow appears to point backwards. Isolated, each
+name keeps its own direction, the arrow follows the Arabic sentence, and
+`from ← to` reads from right to left as "from, then to".
+
+Horizontal strips (chapter list, story trail, route journey) and a narrow,
+scrolling diagram stage use direction-aware scrolling, since browsers count
+`scrollLeft` from the right edge in right-to-left boxes. A scrolling stage
+opens at the diagram's left edge, where its flow starts. In the chapter list
+and the route journey, the arrow keys follow reading order: `ArrowLeft` moves
+to the next item. Arrow keys that pan the diagram or the radar stay spatial.
+
 Panels whose side is chosen at runtime from measured geometry (the docked
 Semantic Radar and Semantic Lens) keep choosing by measurement, which already
 accounts for where everything else ended up.
@@ -86,10 +100,6 @@ Known simplifications:
 - Plurals use two forms, `one` (count is exactly 1) and `other`. That is right
   for English, Spanish, German and Portuguese, close enough for French, and a
   simplification for Arabic, which has six plural categories.
-- Arrows such as `{from} → {to}` stay `→` in Arabic. Node names are usually
-  Latin identifiers, and a Latin run with an arrow between two names keeps its
-  left-to-right order inside right-to-left text, so `→` is the arrow that
-  reads correctly there.
 - Keyboard shortcut letters (`T`, `S`, `F`, `/`) are physical keys and are not
   translated.
 
@@ -103,7 +113,12 @@ Known simplifications:
    behind an English fallback.
 3. Keep every `{placeholder}` of the English source, no more and no fewer.
    `packages/core/test/i18n.test.mjs` checks this for every key and every
-   locale, and also fails a locale whose strings are mostly English.
+   locale, and also fails a locale whose strings are mostly English. The same
+   file checks two more things: leading and trailing whitespace matches the
+   English string (some messages are joined to others), and an accessible name
+   such as `viewer.passport.copy.focus` contains its button's visible label, so
+   a speech user can say what they see. The usual shape is
+   `<visible label>: <detail>`.
 4. Add the tag to the `locale` enum in `packages/core/schemas/common.schema.json`
    and run `node packages/core/scripts/generate-validators.mjs`.
 5. If the script needs its own fonts, add an `html:lang(...) body` stack to

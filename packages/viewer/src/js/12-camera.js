@@ -49,7 +49,7 @@
         var width;
         var height;
         if (window.innerWidth <= 720 && container.hasAttribute('data-wide-diagram')) {
-          x = viewBox.x + container.scrollLeft / metrics.scale;
+          x = viewBox.x + physicalScrollLeft(container) / metrics.scale;
           y = viewBox.y;
           width = Math.min(viewBox.width, Math.max(1, container.clientWidth / metrics.scale));
           height = viewBox.height;
@@ -192,7 +192,7 @@
             if (transaction.settled) return false;
             if (commitTarget && transaction.target) {
               if (Object.prototype.hasOwnProperty.call(transaction.target, 'scrollLeft')) {
-                container.scrollLeft = transaction.target.scrollLeft;
+                container.scrollLeft = scrollLeftFromPhysical(container, transaction.target.scrollLeft);
               } else {
                 state = {
                   scale: transaction.target.scale,
@@ -276,8 +276,9 @@
           var mobileTarget = (logicalX - viewBox.x) * metrics.scale - container.clientWidth / 2;
           mobileTarget = Math.max(0, Math.min(svg.clientWidth - container.clientWidth, mobileTarget));
           autoScrollUntil = Date.now() + 80;
-          try { container.scrollTo({ left: mobileTarget, behavior: options.instant ? 'auto' : 'smooth' }); }
-          catch (_) { container.scrollLeft = mobileTarget; }
+          var mobileScroll = scrollLeftFromPhysical(container, mobileTarget);
+          try { container.scrollTo({ left: mobileScroll, behavior: options.instant ? 'auto' : 'smooth' }); }
+          catch (_) { container.scrollLeft = mobileScroll; }
           return true;
         }
         var minimumScale = Math.max(1, Math.min(3, Number(options.minimumScale) || 1));
@@ -439,8 +440,9 @@
         cameraTransaction = transaction;
         var instant = options.instant === true || reducedMotion() || document.hidden;
         autoScrollUntil = Date.now() + (instant ? 50 : 470);
-        try { container.scrollTo({ left: target, behavior: instant ? 'auto' : 'smooth' }); }
-        catch (_) { container.scrollLeft = target; }
+        var targetScroll = scrollLeftFromPhysical(container, target);
+        try { container.scrollTo({ left: targetScroll, behavior: instant ? 'auto' : 'smooth' }); }
+        catch (_) { container.scrollLeft = targetScroll; }
         if (instant) finishCameraTransaction(transaction, reducedMotion() ? 'reduced-motion' : (document.hidden ? 'hidden' : 'complete'));
         else {
           transaction.timer = setTimeout(function () { finishCameraTransaction(transaction, 'complete'); }, 460);
@@ -513,6 +515,24 @@
       });
       window.addEventListener('hashchange', function () { requestAnimationFrame(syncSemantic); });
       apply();
+      // A scrolling stage under rtl opens at its right edge, which would show
+      // the end of a left-to-right diagram first. The stage does not mirror,
+      // so it opens where an ltr reader's does: at the diagram's left edge.
+      // Layout (the narrow wide-diagram rules, fonts) can settle after this
+      // script, so it runs again on the next frame and at load; it only acts on
+      // a stage still sitting at the rtl start, never on one a reader scrolled.
+      function openAtDiagramStart() {
+        if (!isRtlScroller(container) || container.scrollLeft !== 0) return;
+        if (container.scrollWidth <= container.clientWidth) return;
+        var start = scrollLeftFromPhysical(container, 0);
+        // The stage has scroll-behavior: smooth; opening must not animate.
+        try { container.scrollTo({ left: start, behavior: 'instant' }); }
+        catch (_) { container.scrollLeft = start; }
+        pinControls();
+      }
+      openAtDiagramStart();
+      requestAnimationFrame(openAtDiagramStart);
+      if (document.readyState !== 'complete') window.addEventListener('load', openAtDiagramStart, { once: true });
       pinControls();
       requestAnimationFrame(syncSemantic);
 

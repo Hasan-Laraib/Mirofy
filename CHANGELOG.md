@@ -54,6 +54,27 @@ by logical properties, plus the font stacks and the RTL arrow flip). The
 rendered SVG for `en` and `zh-CN` is byte-identical; `dir` and `direction` are
 written only for a right-to-left locale.
 
+Review follow-up. Browsers count `scrollLeft` from the right edge of a
+right-to-left box and go negative leftwards, so every scroll target computed
+from the left edge clamped to zero: a narrow Arabic stage opened at the end of
+the diagram and the camera could not reveal anything. Scrolling now goes
+through two small helpers that translate to and from a physical offset, the
+chapter, story and route strips centre by measured boxes, and a narrow Arabic
+stage opens at the diagram's left edge. The chapter list and the route journey
+step with the arrow keys in reading order. A 390px Chrome test covers all of
+it and fails on the previous code.
+
+Accessible names that differ from a button's visible text now start with that
+text (`Link kopieren: fokussierter Knoten`), in every locale, including five
+English names that never did (`Show all`, the route Find buttons, the radar
+open and close names). A test reads the label/name pairs from the template and
+checks every locale. Another checks that edge whitespace matches English,
+because two messages are joined to the next string. Arabic arrows now point
+the reading way, with each name isolated by U+2068/U+2069 so that two Latin
+node names cannot reverse them. Japanese and Korean editorial headings get
+their own serif stacks. The goldens and the manifest move again for the same
+reason as above: the built template changed.
+
 ## 2026-12-13
 
 ### Repository evidence on unrecognised forges: merged forward onto main
