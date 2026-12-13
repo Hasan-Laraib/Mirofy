@@ -322,9 +322,13 @@ Three claims about the pictures below, each with the thing that keeps it honest.
 <img src="assets/meridian.png" alt="An architecture diagram in the meridian preset" width="100%">
 <p><strong>Colour tells you what a node is, never where an arrow goes.</strong>
 Six presets, light and dark. <code>meridian</code> holds every arrow at graphite
-so hue is never doing two jobs at once.
+so hue is never doing two jobs at once. Every preset's diagram colours meet
+WCAG AA contrast (1.4.3 text 4.5:1, 1.4.11 node boundaries and edges 3:1) in
+both themes; under simulated protanopia and deuteranopia, node kinds are either
+8 ΔE00 apart or told apart by their sigil. Viewer chrome, print, delta views
+and static export are not covered.
 <br>
-<sub>Proved by conformance row 4.16 · <a href="https://hasan-laraib.github.io/Mirofy/gallery/architecture--meridian.html">open this exact artifact ↗</a></sub></p>
+<sub>Proved by conformance rows 4.16 and 4.18 · <a href="https://hasan-laraib.github.io/Mirofy/gallery/architecture--meridian.html">open this exact artifact ↗</a></sub></p>
 </td>
 <td width="50%" valign="top">
 <img src="assets/sequence.png" alt="A sequence diagram with lifelines and messages" width="100%">

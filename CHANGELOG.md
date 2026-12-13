@@ -244,6 +244,49 @@ first and a fix.
 
 ## 2026-12-13
 
+### Diagram colours meet WCAG AA contrast in every preset and theme
+
+Every preset's diagram colours now meet WCAG AA contrast (1.4.3 text 4.5:1,
+1.4.11 node boundaries and edges 3:1) in both themes; under simulated
+protanopia and deuteranopia, node kinds are either 8 ΔE00 apart or told apart
+by their sigil. For typical colour vision they are at least 15 ΔE00 apart.
+
+Only okabe-ito and meridian had any contrast check before.
+`packages/conformance/src/palette-audit.mjs` measures the colours a diagram
+paints against what is really behind them: node label, sublabel and tag on the
+node's fill; kind-coloured and `.t-dim` labels on their mask; legend text and
+`.t-dim` annotations on the canvas; workflow lane titles; Semantic Lens chips;
+the editorial plate badge; every node stroke and edge against the canvas; and
+each kind's sigil on its fill. Translucent fills are composited first, over the
+opaque mask a node sits on and over the panel and page for the canvas,
+including both ends of signal-flow's gradient and editorial's tinted edge. No
+renderer draws large text, so no text pair gets the 3:1 allowance.
+
+Not covered: viewer chrome beyond the Semantic Lens chips (toolbar, panels,
+`--text-faint` except that it stays above `--text-dim`), the print palette,
+delta views, and the static SVG export, which has no background of its own.
+
+Run against the old palette, 175 of 1,094 pairs failed, in all twelve
+palettes. The worst were classic light's amber stroke as tag text at 2.89:1,
+`--text-dim` at 2.31:1, and cloud against messagebus 1.6 ΔE00 apart under
+simulated deuteranopia. The tokens were moved mostly in lightness and chroma.
+Hue moved too: up to 12.7° on a chromatic stroke (okabe-ito's dark blue), and
+further on the near-grey external strokes, where hue is barely visible. For
+example the classic light cloud stroke went from `#d97706` to `#9e5a00` (2.89
+to 4.86:1 on its fill) and the classic light arrow from `#94a3b8` to
+`#8291a6`. Four kind pairs stay under 8 ΔE00 with simulated deficiency, three
+in okabe-ito and one in editorial; each is named in the audit, and the test
+requires it to still be under the floor and to draw a different sigil.
+
+Okabe-ito's hues are held to within 15° of the published ones in both themes.
+In the dark theme two of them are no longer the published values: vermilion
+`#d55e00` and blue `#0072b2` are under 4.5:1 as text on the dark ground, so
+they are lightened. --text-faint was darkened in three light presets so that
+UI hints keep more contrast than `.t-dim` accents. Every golden render moved
+with the palette, and the golden manifest was re-baselined for that reason.
+
+Proved by conformance row 4.18.
+
 ### A GitHub Action that reports drift and rules on pull requests
 
 `action.yml` at the repository root is a composite action. On a pull request it
