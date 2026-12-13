@@ -345,6 +345,24 @@ export const IMPORTED_ROWS = [
     testTitle: '[2.21] a type is found by its DECLARATION, not by the file name',
   },
   {
+    id: '2.23',
+    name: 'Scanner: C# usings and project references',
+    // A `using` names a NAMESPACE, and any file may declare any namespace, so
+    // the index is read from `namespace X.Y { }` and `namespace X.Y;` rather
+    // than from directory layout, which the compiler does not read. A using
+    // resolves to every file declaring what it names, one fact per file.
+    //
+    // A namespace this repository declares always wins. Otherwise System and
+    // Microsoft are the runtime and the SDK, named as dotnet and not drawn;
+    // anything else is a fetched package. A static using of a type its
+    // declared namespace does not hold is a Gap, and so is a ProjectReference
+    // to a .csproj that is not there.
+    origin: 'N',
+    phase: 'P1c',
+    proof: 'csharp-scanner.test.mjs',
+    testTitle: '[2.23] a using resolves to the files that DECLARE that namespace',
+  },
+  {
     id: '2.9',
     name: 'Scanner: workspace/package topology',
     // package.json workspaces -> contains-package and depends-on facts,

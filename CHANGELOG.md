@@ -15,6 +15,35 @@ stops being one.
 
 ---
 
+## 2026-12-13
+
+### C# usings and project references
+
+Pointed at a .NET repository, Mirofy drew nothing and named every `.cs` file as
+unread. `packages/scanner/src/adapters/csharp.mjs` reads `using` directives and
+`.csproj` project references now.
+
+A `using` names a namespace, and a namespace is neither a file nor a directory:
+any file may declare any namespace, and most are declared by many files. So the
+index is read from the `namespace` declarations themselves — block, file-scoped
+and nested — and a using resolves to every file that declares what it names,
+one fact per declaring file, each cited at the using line. That is more edges
+than Java draws for one import, and it is what the using says: which of those
+files the code needs is only known once the compiler binds names.
+
+A namespace declared in this repository always wins. Otherwise one whose first
+segment is `System` or `Microsoft` is the runtime or the SDK and is recorded as
+`package:dotnet:<namespace>`, counted and named but not drawn; anything else is
+`package:<namespace>`. `using static` names a type and resolves to the file that
+declares it; an alias resolves as a namespace when one is declared and as a type
+otherwise. A static using of a type our own namespace does not hold, a using of
+a namespace that exists here only as the prefix of a longer one, and an alias of
+something that is not a name are gaps.
+
+`ProjectReference` entries are `config-derived` edges between project files. A
+reference to a `.csproj` that is not in the repository, or one built from an
+MSBuild property this tool does not evaluate, is a gap. Conformance row 2.23.
+
 ## 2026-10-11
 
 ### `mirofy-cli/api`: the renderers are callable now

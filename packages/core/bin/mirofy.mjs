@@ -2177,6 +2177,7 @@ function coverageNote(outDir) {
     kinds.length ? `  Mostly: ${kinds.join(', ')}.` : '',
     '  Mirofy currently reads JavaScript and TypeScript imports, Python imports,',
     '  Go imports, Java imports, Rust imports, Kotlin imports,',
+    '  C# usings and project references,',
     '  package.json workspaces, Express and Next routes, and docker-compose.',
     '  Nothing else.',
     `  Every unread file is named in ${coveragePath}.`,

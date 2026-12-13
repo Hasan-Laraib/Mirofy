@@ -24,11 +24,12 @@ import { goAdapter } from '../src/adapters/go.mjs';
 import { javaAdapter } from '../src/adapters/java.mjs';
 import { rustAdapter } from '../src/adapters/rust.mjs';
 import { kotlinAdapter } from '../src/adapters/kotlin.mjs';
+import { csharpAdapter } from '../src/adapters/csharp.mjs';
 import { routesAdapter } from '../src/adapters/routes.mjs';
 import { composeAdapter } from '../src/adapters/compose.mjs';
 
 const ADAPTERS = [workspaceAdapter, importsAdapter, pythonAdapter, goAdapter, javaAdapter,
-  rustAdapter, kotlinAdapter, routesAdapter, composeAdapter];
+  rustAdapter, kotlinAdapter, csharpAdapter, routesAdapter, composeAdapter];
 
 function parseArgs(argv) {
   const args = { repoRoot: process.cwd(), out: null };
