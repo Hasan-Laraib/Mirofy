@@ -17,6 +17,32 @@ stops being one.
 
 ## 2026-12-13
 
+### The README compares Mirofy with archify, and checks its own column
+
+A first-time visitor had to read past the pipeline, the install routes and
+every language's resolution rules before learning what Mirofy is for. The top
+of the README now carries a 60-second start: one command, then the three
+things that set the result apart from a drawing (every relationship cited,
+gaps written down, pull requests gated on the base branch's rules).
+
+A new "Mirofy and archify" section compares the two projects row by row,
+including the rows where archify is ahead: the class diagram type, story
+video, long-image exports, one-page explainers, dependency diagnosis views,
+PR walkthroughs drawn on the diagram, and the `zh-TW`, `ru` and `th` locales. It also
+says that Mirofy's viewer began from archify's MIT-licensed rendering core.
+archify's cells are cited, section by section, in an HTML comment beside the
+table, as of its commit `e49d268`. An earlier research note listed Excalidraw
+and PowerPoint export and a CI gate among archify's features. They are not in
+its released README; Excalidraw and PowerPoint export and a GitHub Action with
+fail-on-drift are on its `dev` branch, unreleased, and the table marks them so.
+
+Mirofy's column is checked by `check:readme`: the diagram-type count against
+the registry, the languages against the scanner adapters, the locale count and
+list against the catalogue, the MCP tool count against the server, the WCAG
+palette row against conformance row 4.18, and the licence against the manifest.
+The diagram-type cell says 9, the merged count; a class type is in progress
+and is not counted. When it merges, the check fails until the README says so.
+
 ### A tree diagram type
 
 Org charts, package layouts and directory trees are hierarchies, and drawing

@@ -36,7 +36,39 @@
   click any node for its evidence, trace what reaches it, search it, present it.
 </p>
 
+<p align="center">
+  <a href="#60-second-start"><strong>60-second start</strong></a> &nbsp;·&nbsp;
+  <a href="#what-it-reads">What it reads</a> &nbsp;·&nbsp;
+  <a href="#what-it-does-that-a-diagram-tool-doesnt">What it does</a> &nbsp;·&nbsp;
+  <a href="#mirofy-and-archify">Mirofy and archify</a> &nbsp;·&nbsp;
+  <a href="#what-is-proved">What is proved</a>
+</p>
+
 ---
+
+## 60-second start
+
+```bash
+npx mirofy-cli map .
+```
+
+Run that inside any git repository. It scans the code, and writes
+`architecture.html` next to it. Open the file in a browser and click an arrow.
+No account, no server, and nothing to install first.
+
+What you are looking at differs from a drawing in three ways:
+
+- **Every relationship cites its source**: the file, the line range and the
+  commit it was read from. Click an arrow and the citation is there.
+- **What it could not read, it says.** An import it cannot resolve to a file
+  in the repository, or cannot evaluate, is a recorded gap, never a guessed
+  edge, and `coverage.md` lists every file no adapter opened.
+- **It can gate a pull request.** `mirofy assert` checks your architecture
+  rules and answers pass, fail or unproven, and the GitHub Action runs the
+  **base branch's** rules on every pull request, so a pull request cannot
+  loosen the rules that judge it.
+
+No repository to hand? `npx mirofy-cli demo` writes a finished one.
 
 ## What it is
 
@@ -332,12 +364,12 @@ and static export are not covered.
 </td>
 <td width="50%" valign="top">
 <img src="assets/sequence.png" alt="A sequence diagram with lifelines and messages" width="100%">
-<p><strong>Eight diagram types, one schema, one validator.</strong>
+<p><strong>Nine diagram types, one schema, one validator.</strong>
 architecture · workflow · sequence · dataflow · lifecycle · timeline · erd ·
-tree — the same typed IR behind all of them.
+tree · waterfall — the same typed IR behind all of them.
 <br>
 <sub>Proved by conformance row 1.1, which renders every registered type from its
-fixture in one pass, row 1.22 for the timeline row 1.23 for the ERD and 1.24 for the tree · <a href="https://hasan-laraib.github.io/Mirofy/gallery/sequence--meridian.html">open this exact artifact ↗</a></sub></p>
+fixture in one pass, row 1.22 for the timeline, 1.23 for the ERD, 1.24 for the tree and 4.19 for the waterfall · <a href="https://hasan-laraib.github.io/Mirofy/gallery/sequence--meridian.html">open this exact artifact ↗</a></sub></p>
 </td>
 </tr>
 </table>
@@ -362,7 +394,7 @@ fixture in one pass, row 1.22 for the timeline row 1.23 for the ERD and 1.24 for
 </p>
 
 <p align="center">
-  <strong><a href="https://hasan-laraib.github.io/Mirofy/">All forty-eight are live ↗</a></strong> — eight types × six
+  <strong><a href="https://hasan-laraib.github.io/Mirofy/">All fifty-four are live ↗</a></strong> — nine types × six
   presets, rebuilt from every commit.
 </p>
 
@@ -526,6 +558,77 @@ rules that judge it. An unproven rule is listed as unproven, never as passing. I
 the action's own checkout, installs nothing in your repository, and never needs
 `pull_request_target`: fork pull requests get a two-workflow example instead.
 See [docs/github-action.md](docs/github-action.md).
+
+---
+
+## Mirofy and archify
+
+Mirofy never guesses: what the code does not settle becomes a recorded gap,
+and every file it did not read is named. Every relationship it derives cites the
+file, line range and commit it came from. Its GitHub Action gates a pull
+request on the base branch's architecture rules, with "unproven" as a third
+answer, and the same queries reach an agent through an MCP server.
+
+[archify](https://github.com/tt-a1i/archify) is the agent skill whose
+MIT-licensed rendering core Mirofy's viewer began from, and
+`packages/core/LICENSE` keeps its notice. The two have since gone different
+ways. archify turns a description, a question or a repository into a diagram,
+a one-page answer or a story video. Mirofy reads a repository into evidence
+and draws only what that evidence supports. The table compares what each
+project's own README states. Where archify is ahead, it says so.
+
+<!--
+  archify facts as of 2026-12-13, from https://github.com/tt-a1i/archify at
+  main at e49d268 (after v3.3.5), README sections:
+    diagram types        "Choose the right diagram" (ten types, table)
+    languages            "Diagnose a repository" (JS/TS, Python, Java, Go, Rust, C and C++)
+    citations            "Why Archify" > engineering details ("Source evidence, only when requested")
+    PR walkthrough       "Walk through it as a story, or a pull request"; "Choose the right diagram" (Architecture Delta)
+    explainer            "Ask a question, get a one-page answer"
+    locales              "How it works" > settings (en, zh-CN, zh-TW, es, ko, ar, ru);
+                         archify/locales/manifest.json also lists th, shipped in v3.3.5
+    contrast             not in its README; its CHANGELOG ("Readable light presets", #1042, #1055)
+                         reports 4.5:1 for some light-preset text
+    RTL                  archify/locales/README.md: Arabic "localizes copy only"; RTL tracked in its issue #935
+    exports              "Preview" (Export menu, Route/Reach Share Card); "Ask a question" (PNG, WebP or
+                         JPG long image, print to PDF); "Walk through it" (Story video, 1080p 60 fps WebM or MP4);
+                         static SVG from viewer/export.js
+    single HTML file     "Download it. Open it. Explore it."
+    zero dependencies    "Choose the right diagram" ("the zero-dependency CLI")
+    Mermaid              "Reference and scope" (automatic Mermaid parsing is outside its scope)
+    licence              "License" (Apache-2.0; historical MIT grants remain)
+  Not found in its README or its repository tree: an MCP server, or draw.io or
+  Mermaid export.
+  On dev (unreleased): .excalidraw, .pptx, GitHub Action (#1790).
+  Mirofy's own cells are checked by scripts/check-readme-claims.mjs.
+-->
+
+| | Mirofy | archify | note |
+|---|---|---|---|
+| diagram types | ✅ 9 | ✅ 10 | archify is ahead only on class diagrams. Mirofy's number is today's merged registry; types in open pull requests are not counted, and `check:readme` fails if this cell and the registry disagree. |
+| languages read from source | ✅ JavaScript, TypeScript, Python, Go, Java, Rust, Kotlin, C, C++, C#, PHP, Ruby | partial | archify's Architecture Diagnosis reads JS/TS, Python, Java, Go, Rust, C and C++. Its architecture diagrams of a repository are written by the agent reading the code. |
+| evidence citations (`file:line@revision`) | ✅ | partial | archify cites Architecture nodes when asked, pinned to one public commit. Mirofy cites every derived relationship, by default. |
+| explicit gaps instead of guesses | ✅ | — | archify's viewer never invents topology, but its README does not describe a record of what a scan could not read. |
+| rule gate against the base branch | ✅ | partial (unreleased) | Mirofy's GitHub Action, opt-in with `fail-on: rule-violation`, judged by the base branch's rules. archify's Diagnosis reports layer-rule breaks; a GitHub Action with sticky PR comments and `fail-on-drift` is merged on its dev branch, unreleased. |
+| dependency cycles, coupling, hotspots | partial | ✅ | archify's Diagnosis draws a dependency star map and a 3D model. Mirofy checks cycles, forbidden dependencies and fan-in or fan-out limits as rules, with no coupling or hotspot view. |
+| pull-request walkthrough on the diagram | partial | ✅ | archify marks the change on the diagram, attaches it to GitHub PRs and GitLab MRs, and draws an Architecture Delta. Mirofy posts drift as text in one GitHub comment, with a link to the rendered head diagram. |
+| one-page explainer answers | — | ✅ | archify answers a question as a page in four styles. |
+| MCP server | ✅ | — | 11 tools over the same engine as the CLI. |
+| UI locales | ✅ 9 | ✅ 8 | Mirofy: `en`, `zh-CN`, `ja`, `ko`, `es`, `de`, `fr`, `pt-BR`, `ar`. archify: `en`, `zh-CN`, `zh-TW`, `es`, `ko`, `ar`, `ru`, `th` (its dev branch adds `ja`, `pt-BR`), and any other language through `meta.translations`. Only archify has `zh-TW`, `ru` and `th`. |
+| WCAG-audited palette | ✅ | partial | Mirofy: every preset's diagram colours meet WCAG AA in both themes, proved by conformance row 4.18. Viewer chrome, print, delta views and static export are not covered. archify's changelog reports that some light-preset text meets 4.5:1. Its README makes no WCAG claim. |
+| right-to-left chrome | ✅ | — | archify's Arabic catalogue translates the copy. Its locale notes say full RTL support is tracked as an open issue. |
+| export: draw.io | ✅ | — | Mirofy's four editor exports run from a checkout. They are not bundled into the published CLI. |
+| export: Excalidraw | ✅ | in development | archify: on its dev branch, unreleased. |
+| export: Mermaid | ✅ | — | Mirofy also imports Mermaid. archify lists Mermaid parsing as outside its scope. |
+| export: PowerPoint (`.pptx`) | ✅ | in development | Evidence goes in Mirofy's speaker notes. archify: on its dev branch, unreleased. |
+| export: print / PDF | ✅ | ✅ | |
+| export: static SVG | ✅ | ✅ | |
+| export: share cards | ✅ | ✅ | Both have Share, Route and Reach cards. |
+| export: long images (PNG, WebP, JPG) | partial | ✅ | Mirofy's only raster export is the 1200×630 share card. |
+| export: story video | — | ✅ | archify records a guided story at 1080p, 60 fps, as WebM or MP4. |
+| one offline HTML file | ✅ | ✅ | Mirofy's one network request is an optional webfont. |
+| zero runtime dependencies | ✅ | ✅ | Every Mirofy package. archify's README calls its CLI zero-dependency. |
+| licence | MIT | Apache-2.0 | archify's historical MIT grants remain in effect. |
 
 ---
 
