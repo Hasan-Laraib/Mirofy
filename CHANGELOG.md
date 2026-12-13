@@ -17,6 +17,19 @@ stops being one.
 
 ## 2026-12-13
 
+### Released as 0.8.0: nine diagram types, an audited palette, and a design pass
+
+`mirofy-cli` 0.8.0 is everything that landed on 2026-12-13 after 0.7.0.
+Four diagram types join the five: entity-relationship diagrams (crow's-foot
+ends, and a cardinality that contradicts its key is refused rather than drawn
+backwards), timelines built by hand or from git tags, trees including a
+repository's own directory tree, and waterfalls with their critical path and
+an importer for Jaeger and OpenTelemetry traces. Every preset's diagram colours
+meet WCAG AA in both themes, measured pair by pair by conformance row 4.18.
+The viewer chrome had a design pass that adds no network request, and the
+README compares Mirofy with archify cell by cell, with the Mirofy cells
+checked by `check:readme`.
+
 ### The README compares Mirofy with archify, and checks its own column
 
 A first-time visitor had to read past the pipeline, the install routes and
