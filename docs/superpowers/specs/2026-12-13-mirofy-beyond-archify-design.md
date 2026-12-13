@@ -112,8 +112,6 @@ list (kept honest by `check:readme`) and a CHANGELOG entry.
 
 **B3. Exports** (in `packages/export`, plus viewer menu entries where they fit):
 
-- Excalidraw (`.excalidraw` JSON from the laid-out document; arrows bound to
-  shapes so they stay editable).
 - Mermaid export (the inverse of the existing import; round-trip tested).
 - PDF: a print stylesheet plus a viewer "Print / PDF" action. No headless
   browser, no dependency.
@@ -193,8 +191,8 @@ other names.
 5. **The Action runs the Mirofy code at the Action's own ref** (`uses:
    Hasan-Laraib/Mirofy@v0.7.0`), not a separately installed npm version.
    This needs no publish before dogfooding. Inside this repo it uses `./`.
-6. **Excalidraw is built new in B3.** AGENTS.md wrongly says it exists, and
-   that line is corrected in the same PR.
+6. **Excalidraw already exists** (`toExcalidraw` in `packages/export/src/drawio.mjs`,
+   row 6.25). The builder check was wrong about this, so B3 drops it.
 
 ## Left to the builder
 
