@@ -69,6 +69,7 @@ const ABOUT = {
   timeline: 'Dated events and spans on one time axis, lane by lane.',
   erd: 'Tables, their keys, and which column every relationship joins on.',
   waterfall: 'One request over time: its spans, where they ran, and what the end waited on.',
+  tree: 'Folders and files as one hierarchy, collapsible.',
   class: 'Classes and interfaces, supertypes above subtypes, in UML notation.',
 };
 

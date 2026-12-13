@@ -28,7 +28,7 @@
 // The package is written by hand: a ZIP (zip.mjs, STORE only) of the minimum
 // set of OOXML parts PowerPoint opens without a repair prompt.
 
-import { toGraph, lossReport, escapeXml } from './drawio.mjs';
+import { toGraph, lossReport, structureLoss, escapeXml } from './drawio.mjs';
 import { zipStore } from './zip.mjs';
 import { resolveTokens } from '../../viewer/src/tokens/tokens.mjs';
 import { memberText } from '../../core/renderers/shared/class-layout.mjs';
@@ -423,6 +423,7 @@ export function toPptx(document, diagramType) {
   }
   const cards = asArray(document.cards).length;
   if (cards > 0) extra.push(`${cards} card(s) have no counterpart on a slide`);
+  extra.push(...structureLoss(document, 'a slide', ['lanes', 'cards']));
   const branded = nodes.filter((node) => node.raw?.brand).length;
   if (branded > 0) extra.push(`${branded} brand mark(s) are not drawn`);
   // DrawingML connectors cannot hold text, so each label is a separate box

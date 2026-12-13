@@ -164,6 +164,38 @@ export function lossReport(document, relationships, carried = {}) {
   return dropped;
 }
 
+/**
+ * The structure a type draws around its nodes -- lanes, stages, phases,
+ * groups, sequence segments and activations, annotation cards, a workflow's
+ * main path -- that `target` has no counterpart for.
+ *
+ * Counted per kind, so a receipt says what THIS document lost. `skip` names
+ * kinds the caller reports in its own words (the deck's "lane(s) are not
+ * drawn"), so no loss is reported twice.
+ *
+ * @param {object} document
+ * @param {string} target the format, as the receipt names it
+ * @param {string[]} [skip]
+ */
+export function structureLoss(document, target, skip = []) {
+  const losses = [];
+  const count = (key, noun) => {
+    if (skip.includes(key)) return;
+    const n = asArray(document[key]).length;
+    if (n) losses.push(`${n} ${noun} have no counterpart in ${target}`);
+  };
+  count('lanes', 'lane(s)');
+  count('stages', 'stage(s)');
+  count('phases', 'phase(s)');
+  count('groups', 'group(s)');
+  count('segments', 'segment(s)');
+  count('activations', 'activation(s)');
+  count('cards', 'card(s)');
+  const main = skip.includes('mainPath') ? 0 : asArray(document.mainPath).length;
+  if (main) losses.push(`the main path (${main} node(s)) is not marked in ${target}`);
+  return losses;
+}
+
 // A timeline kind, as the palette colour it is drawn in (render-timeline.mjs's
 // FILL table, read back to component kinds).
 const TIMELINE_KIND = { milestone: 'database', release: 'backend', incident: 'security', change: 'frontend', note: 'module', phase: 'module' };
@@ -421,15 +453,15 @@ export function toDrawio(document, diagramType) {
   const cells = [];
   if (diagramType === 'class') {
     cells.push(...classCells(nodes, edges));
-    return { content: mxfile(title, cells), extension: '.drawio', dropped: [...lossReport(document, relationships, { layout: graph.layout }), ...(graph.dropped ?? [])] };
+    return { content: mxfile(title, cells), extension: '.drawio', dropped: [...lossReport(document, relationships, { layout: graph.layout }), ...(graph.dropped ?? []), ...structureLoss(document, 'draw.io')] };
   }
   if (diagramType === 'erd') {
     cells.push(...erdCells(nodes, edges));
-    return { content: mxfile(title, cells), extension: '.drawio', dropped: [...lossReport(document, relationships, { layout: graph.layout }), ...(graph.dropped ?? [])] };
+    return { content: mxfile(title, cells), extension: '.drawio', dropped: [...lossReport(document, relationships, { layout: graph.layout }), ...(graph.dropped ?? []), ...structureLoss(document, 'draw.io')] };
   }
   for (const node of nodes) {
     const { fill, stroke } = colourFor(node.kind);
-    const style = `rounded=1;whiteSpace=wrap;html=1;fillColor=${fill};strokeColor=${stroke};strokeWidth=2;`;
+    const style = `rounded=1;whiteSpace=wrap;html=0;fillColor=${fill};strokeColor=${stroke};strokeWidth=2;`;
     cells.push(
       `        <mxCell id="${escapeXml(node.id)}" value="${escapeXml(node.label)}" style="${style}" vertex="1" parent="1">`
       + `\n          <mxGeometry x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}" as="geometry" />`
@@ -437,7 +469,7 @@ export function toDrawio(document, diagramType) {
     );
   }
   for (const edge of edges) {
-    const style = 'edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#5c6672;strokeWidth=2;';
+    const style = 'edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;strokeColor=#5c6672;strokeWidth=2;';
     cells.push(
       `        <mxCell id="${escapeXml(edge.id)}" value="${escapeXml(edge.label)}" style="${style}" edge="1" parent="1"`
       + ` source="${escapeXml(edge.from)}" target="${escapeXml(edge.to)}">`
@@ -446,7 +478,7 @@ export function toDrawio(document, diagramType) {
     );
   }
 
-  return { content: mxfile(title, cells), extension: '.drawio', dropped: [...lossReport(document, relationships, { layout: graph.layout }), ...(graph.dropped ?? [])] };
+  return { content: mxfile(title, cells), extension: '.drawio', dropped: [...lossReport(document, relationships, { layout: graph.layout }), ...(graph.dropped ?? []), ...structureLoss(document, 'draw.io')] };
 }
 
 function mxfile(title, cells) {
@@ -773,5 +805,5 @@ export function toExcalidraw(document, diagramType) {
   if (erd && edges.length) {
     extraLoss.push(`crow's-foot notation is not drawn: Excalidraw has no such arrowhead, so each of ${edges.length} relationship(s) carries its cardinality in its label instead`);
   }
-  return { content, extension: '.excalidraw', dropped: [...lossReport(document, relationships, { layout: graph.layout }), ...(graph.dropped ?? []), ...extraLoss] };
+  return { content, extension: '.excalidraw', dropped: [...lossReport(document, relationships, { layout: graph.layout }), ...(graph.dropped ?? []), ...extraLoss, ...structureLoss(document, 'Excalidraw')] };
 }

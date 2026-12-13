@@ -12,6 +12,7 @@
 //                          repository itself declares (loadPaths, testLoadPaths). A name
 //                          on none of them is a package,
 //                          `package:gem:<top segment>`, counted and named.
+//   autoload :C, 'x'       the same lookup as require, run on first use of C.
 //
 // Ruby's standard library is NOT split out the way Python's is. `json`, `set`
 // and `net/http` ship with Ruby and are also gems, and which one loads depends
@@ -237,7 +238,9 @@ function lex(source) {
       const word = source.slice(i).match(/^[A-Za-z_]\w*[?!]?/)[0];
       const before = source[i - 1] ?? '';
       const after = source[i + word.length] ?? '';
-      const keyword = word === 'require' || word === 'require_relative';
+      // `autoload :Const, 'path'` loads `path` the way require does, on first
+      // use of the constant, so it is the same dependency, deferred.
+      const keyword = word === 'require' || word === 'require_relative' || word === 'autoload';
       const lead = source.slice(Math.max(0, i - 40), i);
       // `Kernel.require 'x'` is the same call, spelled out.
       const kernel = before === '.' && /(?:^|[^\w.:])(?:::)?Kernel\.$/.test(lead);
@@ -338,6 +341,24 @@ function readArgument(text, from) {
   }
   if (!STATEMENT_END.test(tail)) return shown(arg);
   return { value, base };
+}
+
+/**
+ * The path argument of `autoload :Const, path`, read as require's argument.
+ *
+ * The constant comes first, as a symbol or a string literal; what follows the
+ * comma is a require argument in every respect, so it is handed to
+ * readArgument with the call's own opening (space or parenthesis) in front.
+ *
+ * @param {string} text
+ * @param {number} from offset just after the keyword
+ */
+function autoloadArgument(text, from) {
+  const nl = text.indexOf('\n', from);
+  const rest = text.slice(from, nl < 0 ? text.length : nl).replace(/\r$/, '');
+  const head = rest.match(/^(\s*\(\s*|[ \t]+)(?::\w+[?!]?|'[^'\\]*'|"[^"\\#]*")\s*,\s*/);
+  if (!head) return { computed: rest.trim().replace(/^\(/, '').slice(0, 80) || 'nothing named' };
+  return readArgument(`${head[1].includes('(') ? '(' : ' '}${rest.slice(head[0].length)}`, 0);
 }
 
 /**
@@ -605,11 +626,13 @@ export const rubyAdapter = {
           provenance: 'statically-derived',
           location: { path: rel, lines: [lineNumber, lineNumber] },
         });
-        const argument = computedFrom === undefined ? readArgument(text, offset + keyword.length)
-          : { computed: text.slice(computedFrom, lineEnd(text, computedFrom)).trim().slice(0, 80) };
+        const argument = computedFrom !== undefined
+          ? { computed: text.slice(computedFrom, lineEnd(text, computedFrom)).trim().slice(0, 80) }
+          : (keyword === 'autoload' ? autoloadArgument(text, offset + keyword.length)
+            : readArgument(text, offset + keyword.length));
         if ('computed' in argument) {
-          gaps.push({ path: rel, reason: `${prefix} is a computed require (${argument.computed}): the file `
-            + 'is whatever that expression evaluates to at run time, which is not in the source' });
+          gaps.push({ path: rel, reason: `${prefix} is a computed ${keyword === 'autoload' ? 'autoload' : 'require'} `
+            + `(${argument.computed}): the file is whatever that expression evaluates to at run time, which is not in the source` });
           continue;
         }
         const { value, base } = argument;

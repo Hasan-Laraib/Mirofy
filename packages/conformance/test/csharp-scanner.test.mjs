@@ -512,3 +512,72 @@ test('[2.23] only extension methods inside the shared namespace make its declare
   assert.deepEqual(objects(facts.filter((fact) => fact.subject === 'C/Use.cs')),
     ['package:dotnet:Microsoft.Extensions.DependencyInjection']);
 });
+
+test('[2.23] a using resolves only to declarers its project can reach by ProjectReference', async () => {
+  // Two projects, no reference between them, both declaring Shared.Util. P1
+  // cannot compile against P2, so P1's using is P1's own declarer alone.
+  const csproj = (refs = '') => '<Project Sdk="Microsoft.NET.Sdk">' + NL + refs + '</Project>' + NL;
+  const files = {
+    'P1/P1.csproj': csproj(),
+    'P2/P2.csproj': csproj(),
+    'P1/A.cs': 'namespace Shared.Util;' + NL + 'public class A { }' + NL,
+    'P2/B.cs': 'namespace Shared.Util;' + NL + 'public class B { }' + NL,
+    'P1/C.cs': 'using Shared.Util;' + NL + 'namespace P1;' + NL + 'class C { }' + NL,
+  };
+  let { facts, gaps } = await runAdapter(csharpAdapter, { repoRoot: makeRepo(files), revision: REVISION });
+  assert.deepEqual(objects(facts.filter((fact) => fact.subject === 'P1/C.cs')), ['P1/A.cs']);
+  assert.deepEqual(gaps, []);
+
+  // A reference, even a transitive one, makes the other declarer reachable.
+  ({ facts } = await runAdapter(csharpAdapter, { repoRoot: makeRepo({
+    ...files,
+    'P1/P1.csproj': csproj('  <ItemGroup><ProjectReference Include="../P3/P3.csproj" /></ItemGroup>' + NL),
+    'P3/P3.csproj': csproj('  <ItemGroup><ProjectReference Include="..\\P2\\P2.csproj" /></ItemGroup>' + NL),
+  }), revision: REVISION }));
+  assert.deepEqual(objects(facts.filter((fact) => fact.subject === 'P1/C.cs')), ['P1/A.cs', 'P2/B.cs']);
+
+  // When every declarer is out of reach, no edge is drawn and the reason is a Gap.
+  const unreachable = { ...files };
+  delete unreachable['P1/A.cs'];
+  ({ facts, gaps } = await runAdapter(csharpAdapter, { repoRoot: makeRepo(unreachable), revision: REVISION }));
+  assert.deepEqual(facts.filter((fact) => fact.subject === 'P1/C.cs'), []);
+  assert.equal(gaps.length, 1);
+  assert.equal(gaps[0].path, 'P1/C.cs');
+  assert.match(gaps[0].reason, /Shared\.Util.*P2\/B\.cs.*ProjectReference/);
+});
+
+test('[2.23] a file outside every .csproj still resolves to every declarer', async () => {
+  const repoRoot = makeRepo({
+    'P1/P1.csproj': '<Project />' + NL,
+    'P2/P2.csproj': '<Project />' + NL,
+    'P1/A.cs': 'namespace Shared.Util;' + NL + 'public class A { }' + NL,
+    'P2/B.cs': 'namespace Shared.Util;' + NL + 'public class B { }' + NL,
+    'tools/C.cs': 'using Shared.Util;' + NL + 'class C { }' + NL,
+  });
+  const { facts } = await runAdapter(csharpAdapter, { repoRoot, revision: REVISION });
+  assert.deepEqual(objects(facts.filter((fact) => fact.subject === 'tools/C.cs')), ['P1/A.cs', 'P2/B.cs']);
+});
+
+test('[2.23] using static and a type alias reach only declarers in referenced projects', async () => {
+  // A type, like a namespace, is visible only where its project is referenced.
+  const csproj = (refs = '') => '<Project Sdk="Microsoft.NET.Sdk">' + NL + refs + '</Project>' + NL;
+  const files = {
+    'P1/P1.csproj': csproj(),
+    'P2/P2.csproj': csproj(),
+    'P2/B.cs': 'namespace Shared.Util;' + NL + 'public static class B { }' + NL,
+    'P1/D.cs': 'using static Shared.Util.B;' + NL + 'namespace P1;' + NL + 'class D { }' + NL,
+    'P1/E.cs': 'using Bee = Shared.Util.B;' + NL + 'namespace P1;' + NL + 'class E { }' + NL,
+  };
+  const { facts, gaps } = await runAdapter(csharpAdapter, { repoRoot: makeRepo(files), revision: REVISION });
+  assert.deepEqual(facts.filter((fact) => fact.subject !== 'P2/P2.csproj' && fact.object === 'P2/B.cs'), []);
+  assert.deepEqual(gaps.map((gap) => gap.path).sort(), ['P1/D.cs', 'P1/E.cs']);
+  for (const gap of gaps) assert.match(gap.reason, /Shared\.Util\.B.*P2\/B\.cs.*ProjectReference/);
+
+  const referenced = await runAdapter(csharpAdapter, { repoRoot: makeRepo({
+    ...files,
+    'P1/P1.csproj': csproj('  <ItemGroup><ProjectReference Include="../P2/P2.csproj" /></ItemGroup>' + NL),
+  }), revision: REVISION });
+  assert.deepEqual(referenced.gaps, []);
+  assert.deepEqual(objects(referenced.facts.filter((fact) => fact.object === 'P2/B.cs').map((f) => ({ object: f.subject }))),
+    ['P1/D.cs', 'P1/E.cs']);
+});

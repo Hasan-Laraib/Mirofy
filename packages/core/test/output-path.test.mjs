@@ -701,3 +701,32 @@ test('a hard link IS an alias, which is what the identity check is for', () => {
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+
+// `mirofy import` compared path strings, so an alias of its input under any
+// other name was overwritten with the imported JSON.
+function importAliasFixture(prefix) {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const input = path.join(cwd, 'flow.mmd');
+  const source = 'flowchart LR\n  a --> b\n';
+  fs.writeFileSync(input, source);
+  return { cwd, input, source, output: path.join(cwd, 'flow-copy.json') };
+}
+
+test('import refuses an output that is a hard link to its input', () => {
+  const { cwd, input, source, output } = importAliasFixture('mirofy-import-hardlink-');
+  fs.linkSync(input, output);
+  const result = run(['import', 'mermaid', input, output], cwd);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /is the input file/);
+  assert.doesNotMatch(result.stderr, /\n\s+at /, 'a refusal, not a stack trace');
+  assert.equal(fs.readFileSync(input, 'utf8'), source);
+});
+
+symlinkTest('import refuses an output that is a symbolic link to its input', () => {
+  const { cwd, input, source, output } = importAliasFixture('mirofy-import-symlink-');
+  fs.symlinkSync(input, output, 'file');
+  const result = run(['import', 'mermaid', input, output], cwd);
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /is the input file/);
+  assert.equal(fs.readFileSync(input, 'utf8'), source);
+});

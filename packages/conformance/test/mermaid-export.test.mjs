@@ -164,6 +164,16 @@ test('[6.26] labels are escaped with Mermaid entity codes, never passed raw', ()
   assert.equal(escapeMermaid('two\nlines'), 'two lines');
 });
 
+test('[6.26] a label cannot inject a %%{init}%% directive', () => {
+  // `%%` opens a comment or a directive wherever it appears, so a repository
+  // label holding one could reconfigure whatever renders the export.
+  assert.equal(escapeMermaid('a %%{init: {"theme":"dark"}}%% b'),
+    'a #37;#37;{init: {#quot;theme#quot;:#quot;dark#quot;}}#37;#37; b');
+  const doc = flowchart();
+  doc.components[1].label = '%%{init}%%';
+  assert.doesNotMatch(toMermaid(doc, 'architecture').content, /%%\{init/);
+});
+
 test('[6.26] a flowchart export round-trips through the Mermaid importer', () => {
   const doc = flowchart();
   // Labels that need escaping come back as written: the importer decodes

@@ -279,3 +279,33 @@ test('[1.24] mirofy tree draws the inventory\'s directories with file counts and
   assert.equal(languageOf('lib/x.MJS'), 'JS');
   assert.equal(languageOf('Makefile'), null);
 });
+
+test('[1.24] mirofy tree refuses an output that is its own tree.json, or a tree.json it did not write', () => {
+  const repo = path.join(tmp, 'clash');
+  write(repo, 'src/a.js');
+  spawnSync('git', ['init', '-q'], { cwd: repo });
+  const mirofy = path.join(coreRoot, 'bin/mirofy.mjs');
+
+  // `mirofy tree . scan/tree.json`: the page would be written over the
+  // document it is rendered from.
+  const clash = spawnSync(process.execPath, [mirofy, 'tree', '.', 'scan/tree.json'], { cwd: repo, encoding: 'utf8' });
+  assert.equal(clash.status, 2, clash.stderr);
+  assert.match(clash.stderr, /^tree: /);
+  assert.equal(clash.stderr.trim().split('\n').length, 1, `one line, not a stack trace: ${clash.stderr}`);
+
+  // A tree.json that is not a tree document is somebody else's file.
+  fs.mkdirSync(path.join(repo, 'scan'), { recursive: true });
+  const foreign = '{"diagram_type":"architecture"}\n';
+  fs.writeFileSync(path.join(repo, 'scan', 'tree.json'), foreign);
+  const refused = spawnSync(process.execPath, [mirofy, 'tree', '.'], { cwd: repo, encoding: 'utf8' });
+  assert.equal(refused.status, 2, refused.stderr);
+  assert.match(refused.stderr, /^tree: .*tree\.json.*not written by mirofy tree/);
+  assert.equal(fs.readFileSync(path.join(repo, 'scan', 'tree.json'), 'utf8'), foreign);
+
+  // Its own tree.json, from an earlier run, is replaced as before.
+  fs.rmSync(path.join(repo, 'scan'), { recursive: true });
+  for (let run = 0; run < 2; run += 1) {
+    const again = spawnSync(process.execPath, [mirofy, 'tree', '.'], { cwd: repo, encoding: 'utf8' });
+    assert.equal(again.status, 0, again.stderr);
+  }
+});

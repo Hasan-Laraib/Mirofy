@@ -32,7 +32,7 @@
 // lanes, no citations and no provenance; an export that stayed quiet about
 // that would hand someone a file that looks complete and is not.
 
-import { toGraph, lossReport } from './drawio.mjs';
+import { toGraph, lossReport, structureLoss } from './drawio.mjs';
 import { diagramType as describeType } from '../../core/renderers/shared/diagram-types.mjs';
 import { layoutTree, treeStructureProblems } from '../../core/renderers/tree/tree-layout.mjs';
 import { parseInstant } from '../../core/renderers/timeline/layout.mjs';
@@ -43,7 +43,7 @@ import { classModel, stereotypeText } from '../../core/renderers/shared/class-la
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
 const ENTITY = {
-  '#': '#35;', '&': '#amp;', '"': '#quot;', '[': '#91;', ']': '#93;', '|': '#124;', '<': '#lt;', '>': '#gt;', ';': '#59;',
+  '#': '#35;', '&': '#amp;', '"': '#quot;', '[': '#91;', ']': '#93;', '|': '#124;', '<': '#lt;', '>': '#gt;', ';': '#59;', '%': '#37;',
 };
 
 /**
@@ -51,12 +51,14 @@ const ENTITY = {
  * edge. One pass, because every code written ends in `;` and starts with `#`,
  * both of which are themselves escaped: a second pass would escape the codes.
  * A newline would end the statement, so whitespace runs become one space.
+ * `%` is escaped because `%%` opens a comment or a `%%{init}%%` directive
+ * anywhere on a line, and a repository label must not configure the renderer.
  */
 export function escapeMermaid(value) {
   return String(value ?? '')
     .replace(/\s+/g, ' ')
     .trim()
-    .replace(/[#&"[\]|<>;]/g, (character) => ENTITY[character]);
+    .replace(/[#&"[\]|<>;%]/g, (character) => ENTITY[character]);
 }
 
 /** The importer's shape table, inverted: type -> [open, close]. */
@@ -497,19 +499,7 @@ function classDiagram(document, nodes, losses) {
 
 /** What Mermaid in particular cannot hold, beyond what every export loses. */
 function structureLosses(document) {
-  const losses = [];
-  const count = (key, noun) => {
-    const n = asArray(document[key]).length;
-    if (n) losses.push(`${n} ${noun} have no counterpart in Mermaid`);
-  };
-  count('lanes', 'lane(s)');
-  count('stages', 'stage(s)');
-  count('phases', 'phase(s)');
-  count('groups', 'group(s)');
-  count('segments', 'segment(s)');
-  count('activations', 'activation(s)');
-  count('cards', 'card(s)');
-  return losses;
+  return structureLoss(document, 'Mermaid');
 }
 
 /**

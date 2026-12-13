@@ -409,17 +409,41 @@ export const csharpAdapter = {
     // sample consuming the library's own NuGet package once made the
     // library's `using MyLib.Core;` a reference to a published copy of itself.
     const referencesIn = new Map(); // project directory -> package ids
+    const projectsIn = new Map();   // project directory -> referenced project directories
+    const builtBy = new Map();      // a name a project builds under -> its directory
     const built = new Set();
     for (const rel of inventory) {
       if (path.extname(rel) !== '.csproj') continue;
       built.add(path.posix.basename(rel, '.csproj'));
+      const ownDir = path.posix.dirname(rel) === '.' ? '' : path.posix.dirname(rel);
+      builtBy.set(path.posix.basename(rel, '.csproj'), ownDir);
       let text;
       try { text = fs.readFileSync(path.join(repoRoot, rel), 'utf8'); } catch { continue; }
       text = text.replace(/<!--[\s\S]*?-->/g, '');
       const dir = path.posix.dirname(rel) === '.' ? '' : path.posix.dirname(rel);
       if (!referencesIn.has(dir)) referencesIn.set(dir, new Set());
       for (const match of text.matchAll(PACKAGE_REFERENCE)) referencesIn.get(dir).add(match[1].trim());
-      for (const match of text.matchAll(BUILT_NAME)) built.add(match[2].trim());
+      for (const match of text.matchAll(BUILT_NAME)) { built.add(match[2].trim()); builtBy.set(match[2].trim(), dir); }
+      // The projects this one references, by directory. Only what resolves to
+      // a project file here counts; projectReferences below records the rest.
+      if (!projectsIn.has(dir)) projectsIn.set(dir, new Set());
+      for (const element of text.matchAll(PROJECT_REFERENCE)) {
+        const include = element[0].match(INCLUDE);
+        if (!include) continue;
+        for (const raw of include[1].split(';').map((part) => part.trim()).filter(Boolean)) {
+          if (/[$@%*?]/.test(raw)) continue;
+          const target = path.posix.normalize(path.posix.join(dir || '.', raw.split('\\').join('/')));
+          if (target.startsWith('../') || !present.has(target)) continue;
+          const targetDir = path.posix.dirname(target);
+          projectsIn.get(dir).add(targetDir === '.' ? '' : targetDir);
+        }
+      }
+    }
+    // A PackageReference to a name a project here builds reaches that project
+    // as surely as a ProjectReference: a sample consuming the library's own
+    // package compiles against the library's namespaces.
+    for (const [dir, ids] of referencesIn) {
+      for (const id of ids) if (builtBy.has(id)) projectsIn.get(dir).add(builtBy.get(id));
     }
     const covers = (ids, name) => [...ids].some((id) => name === id || name.startsWith(`${id}.`));
     /** The package ids of the project that compiles `rel`: the nearest directory holding a .csproj. */
@@ -430,6 +454,52 @@ export const csharpAdapter = {
         if (!dir) return new Set();
         dir = path.posix.dirname(dir) === '.' ? '' : path.posix.dirname(dir);
       }
+    };
+
+    /** The directory of the project that compiles `rel`, or null when no .csproj holds it. */
+    const projectOf = (rel) => {
+      let dir = path.posix.dirname(rel) === '.' ? '' : path.posix.dirname(rel);
+      for (;;) {
+        if (referencesIn.has(dir)) return dir;
+        if (!dir) return null;
+        dir = path.posix.dirname(dir) === '.' ? '' : path.posix.dirname(dir);
+      }
+    };
+    /** A project and every project it references, transitively. */
+    const reachIn = new Map();
+    const reachOf = (dir) => {
+      if (reachIn.has(dir)) return reachIn.get(dir);
+      const seen = new Set([dir]);
+      const queue = [dir];
+      while (queue.length) {
+        for (const next of projectsIn.get(queue.shift()) ?? []) {
+          if (!seen.has(next)) { seen.add(next); queue.push(next); }
+        }
+      }
+      reachIn.set(dir, seen);
+      return seen;
+    };
+    /**
+     * The declarers `rel` can compile against, and those it cannot.
+     *
+     * Two projects may declare the same namespace without referencing each
+     * other; a using in one then sees only its own project's declarations and
+     * those of projects it references, directly or not. Drawing the other
+     * project's declarer would be an edge the build does not have. A file no
+     * .csproj holds, or a declarer no .csproj holds, says nothing about which
+     * project it belongs to, so those keep the every-declarer rule.
+     */
+    const withinReach = (rel, files) => {
+      const own = projectOf(rel);
+      if (own === null) return { reachable: files, unreachable: [] };
+      const reach = reachOf(own);
+      const reachable = [];
+      const unreachable = [];
+      for (const file of files) {
+        const theirs = projectOf(file);
+        (theirs === null || reach.has(theirs) ? reachable : unreachable).push(file);
+      }
+      return { reachable, unreachable };
     };
 
     /**
@@ -530,7 +600,7 @@ export const csharpAdapter = {
         const asNamespace = (name) => {
           if (declaredIn.has(name) && shared(name, rel)) {
             record(externalName(name));
-            const declarers = declaredIn.get(name).filter((file) => file !== rel);
+            const declarers = withinReach(rel, declaredIn.get(name).filter((file) => file !== rel)).reachable;
             if (using.isGlobal) {
               // In scope in every file of the project, so the file it is
               // written in cannot say which file uses which declarer.
@@ -546,7 +616,17 @@ export const csharpAdapter = {
             toFiles(declarers.filter((file) => [...reachableNames(name, file)].some((word) => used.has(word))));
             return;
           }
-          if (declaredIn.has(name)) { toFiles(declaredIn.get(name)); return; }
+          if (declaredIn.has(name)) {
+            const declarers = declaredIn.get(name).filter((file) => file !== rel);
+            const { reachable, unreachable } = withinReach(rel, declarers);
+            if (declarers.length && !reachable.length) {
+              fail(`names ${name}, which only ${unreachable.join(', ')} declare${unreachable.length === 1 ? 's' : ''}, `
+                + 'in a project this file\'s project does not reach by ProjectReference');
+              return;
+            }
+            toFiles(reachable);
+            return;
+          }
           // The runtime's namespaces first, before the prefix rule. Nearly
           // every project targeting an older framework declares a polyfill in
           // System.Runtime.CompilerServices (IsExternalInit, for records), and
@@ -577,7 +657,18 @@ export const csharpAdapter = {
           const parts = name.split('.');
           for (let cut = parts.length - 1; cut >= 1; cut -= 1) {
             const files = typesIn.get(parts.slice(0, cut).join('.'))?.get(parts[cut]);
-            if (files) { toFiles([...files].sort()); return true; }
+            if (!files) continue;
+            // A type is visible only where its project is: the same reach
+            // rule a namespace using follows.
+            const declarers = [...files].filter((file) => file !== rel).sort();
+            const { reachable, unreachable } = withinReach(rel, declarers);
+            if (declarers.length && !reachable.length) {
+              fail(`names ${name}, which only ${unreachable.join(', ')} declare${unreachable.length === 1 ? 's' : ''}, `
+                + 'in a project this file\'s project does not reach by ProjectReference');
+              return true;
+            }
+            toFiles(reachable);
+            return true;
           }
           const owner = parts.slice(0, -1).join('.');
           if (declaredIn.has(owner)) {

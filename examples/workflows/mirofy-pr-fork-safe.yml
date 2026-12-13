@@ -32,7 +32,7 @@ jobs:
         with:
           fetch-depth: 0
       - id: mirofy
-        uses: Hasan-Laraib/Mirofy@v0.7.0
+        uses: Hasan-Laraib/Mirofy@v0.8.0
         with:
           comment: false   # this half cannot write; the other half posts
           fail-on: none    # gate below, after the report is uploaded

@@ -28,7 +28,17 @@ let json = false;
 const argv = process.argv.slice(2);
 for (let i = 0; i < argv.length; i += 1) {
   if (argv[i] === '--json') { json = true; continue; }
-  if (argv[i].startsWith('--')) { flags[argv[i].slice(2)] = argv[i + 1]; i += 1; }
+  if (argv[i].startsWith('--')) {
+    // A value that is missing, or is the next flag, is refused: taking it
+    // would write the diagram to a file named `--title`, or title it `--events`.
+    const value = argv[i + 1];
+    if (value === undefined || value.startsWith('--')) {
+      console.error(`timeline: ${argv[i]} needs a value${value === undefined ? '' : `, not the flag ${value}`}`);
+      process.exit(2);
+    }
+    flags[argv[i].slice(2)] = value;
+    i += 1;
+  }
 }
 
 const repoRoot = flags.root ? path.resolve(flags.root) : selfRoot;
