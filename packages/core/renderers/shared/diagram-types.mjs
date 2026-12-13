@@ -27,7 +27,7 @@
 // keep their own tables, each saying why.
 
 /** The Mermaid grammars packages/export can write. */
-export const MERMAID_GRAMMARS = Object.freeze(['flowchart', 'sequence', 'state', 'timeline', 'er', 'gantt']);
+export const MERMAID_GRAMMARS = Object.freeze(['flowchart', 'sequence', 'state', 'timeline', 'er', 'gantt', 'class']);
 
 /**
  * @typedef {object} DiagramTypeDescriptor
@@ -38,7 +38,7 @@ export const MERMAID_GRAMMARS = Object.freeze(['flowchart', 'sequence', 'state',
  *                                  packages/core/examples/ (and fixtures/sources/ for the golden matrix)
  * @property {string} nodes         the array the type keeps its semantic objects in
  * @property {string} relationships the array the type keeps its relationships in
- * @property {'flowchart'|'sequence'|'state'|'timeline'|'er'|'gantt'} mermaid  the grammar the Mermaid
+ * @property {'flowchart'|'sequence'|'state'|'timeline'|'er'|'gantt'|'class'} mermaid  the grammar the Mermaid
  *                                  exporter (packages/export) writes it as
  * @property {boolean} evidence     whether `sources` on it resolve against a repository
  *                                  (`--repo-root`); false means the flag is refused, not ignored
@@ -143,6 +143,16 @@ export const DIAGRAM_TYPE_DESCRIPTORS = Object.freeze([
     // so that is the array exporters and evidence walk as edges.
     relationships: 'links',
     mermaid: 'gantt',
+    evidence: true,
+  }),
+  // Like the ERD, a class diagram has no authored geometry: inheritance
+  // decides the layers. See renderers/shared/class-layout.mjs.
+  register({
+    id: 'class',
+    example: 'payments-domain.class.json',
+    nodes: 'classes',
+    relationships: 'relations',
+    mermaid: 'class',
     evidence: true,
   }),
 ]);

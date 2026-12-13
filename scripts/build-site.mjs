@@ -54,6 +54,7 @@ const PREVIEW_PRESET = {
   lifecycle: 'okabe-ito',
   erd: 'classic',
   waterfall: 'classic',
+  class: 'blueprint',
 };
 /** @param {string} mode */
 const previewPresetFor = (mode) => PREVIEW_PRESET[mode] ?? 'classic';
@@ -69,6 +70,7 @@ const ABOUT = {
   erd: 'Tables, their keys, and which column every relationship joins on.',
   waterfall: 'One request over time: its spans, where they ran, and what the end waited on.',
   tree: 'Folders and files as one hierarchy, collapsible.',
+  class: 'Classes and interfaces, supertypes above subtypes, in UML notation.',
 };
 
 /** @param {string[]} argv @param {string} label */

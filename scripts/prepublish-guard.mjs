@@ -147,7 +147,9 @@ try {
   fs.writeFileSync(path.join(repo, 'package.json'), '{"name":"subject","version":"0.0.0"}');
   fs.writeFileSync(path.join(repo, 'src/api/routes.mjs'),
     ["import { save } from '../store/repo.mjs';", 'export const app = () => save();', ''].join(NEWLINE));
-  fs.writeFileSync(path.join(repo, 'src/store/repo.mjs'), 'export const save = () => 1;' + NEWLINE);
+  // One class with a supertype, so `mirofy class` below has a hierarchy to draw.
+  fs.writeFileSync(path.join(repo, 'src/store/repo.mjs'),
+    ['export const save = () => 1;', 'export class StoreError extends Error {}', ''].join(NEWLINE));
   // `assert` needs a rule file to have anything to say. A rule that actually
   // EVALUATES on this subject is the point: a walk proving only that the
   // command can refuse its arguments would not prove it can judge one.
@@ -233,6 +235,9 @@ try {
     // drift below reads as its evidence graph.
     tree: { mode: "runs", argv: ["tree", ".", path.join(probe, "t.html"),
       "--out", path.join(probe, "tscan")], cwd: repo },
+    // Likewise class: its default output is also <repo>/scan/.
+    class: { mode: "runs", argv: ["class", ".", path.join(probe, "cl.html"),
+      "--out", path.join(probe, "clscan")], cwd: repo },
     drift: { mode: "runs", argv: ["drift",
       "--base", path.join(repo, "scan", "evidence-graph.json"),
       "--head", path.join(repo, "scan", "evidence-graph.json")], cwd: repo },

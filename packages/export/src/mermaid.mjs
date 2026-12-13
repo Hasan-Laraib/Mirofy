@@ -25,6 +25,7 @@
 //   waterfall  -> gantt, dateFormat x (Mermaid has no trace grammar; a gantt
 //       is time on one axis and a row per task, which is the closest thing).
 //       One way only: the importer does not read gantt.
+//   class      -> classDiagram  (export only, for the same reason)
 //
 // Like the draw.io and Excalidraw exporters this is LOSSY and says so, from
 // the document, every time. Mermaid lays a diagram out itself and has no
@@ -37,6 +38,7 @@ import { layoutTree, treeStructureProblems } from '../../core/renderers/tree/tre
 import { parseInstant } from '../../core/renderers/timeline/layout.mjs';
 import { erdModel } from '../../core/renderers/shared/erd-layout.mjs';
 import { criticalPath } from '../../core/renderers/waterfall/waterfall-model.mjs';
+import { classModel, stereotypeText } from '../../core/renderers/shared/class-layout.mjs';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
@@ -84,6 +86,7 @@ const RESERVED = {
   // Gantt reads these as task tags or directives when they stand where an id goes.
   gantt: new Set(['crit', 'done', 'active', 'milestone', 'after', 'until', 'section', 'title', 'dateFormat', 'axisFormat',
     'tickInterval', 'excludes', 'includes', 'todayMarker', 'weekday']),
+  class: new Set(['classDiagram', 'class', 'direction', 'note', 'namespace', 'style', 'classDef', 'cssClass', 'callback', 'link', 'click', 'end', 'title', 'accTitle', 'accDescr']),
 };
 
 // What each grammar cannot hold inside an id. A flowchart reads `--` as the
@@ -99,6 +102,8 @@ const UNSAFE = {
   // already is; only the keywords above need renaming.
   er: /^$/,
   gantt: /-$/,
+  // Class names take letters, digits and `_`; a hyphen reads as part of an arrow.
+  class: /-/,
 };
 
 /**
@@ -428,6 +433,70 @@ function erDiagram(document, nodes, losses) {
   return lines;
 }
 
+// Each relation kind as Mermaid writes it, read left to right: the arrow
+// head or diamond sits on the side it points at, so inheritance is written
+// supertype first and the whole of a composition first.
+const CLASS_ARROW = {
+  extends: { left: 'to', arrow: '<|--' },
+  implements: { left: 'to', arrow: '<|..' },
+  composition: { left: 'from', arrow: '*--' },
+  aggregation: { left: 'from', arrow: 'o--' },
+  association: { left: 'from', arrow: '-->' },
+  dependency: { left: 'from', arrow: '..>' },
+};
+
+// Generics are written with tildes in Mermaid's class grammar.
+// Mermaid does not accept a comma inside `~...~`, so a generic's commas
+// become a single low quotation mark (U+201A), which reads as one and is
+// counted in the loss report.
+const classType = (value) => String(value ?? '').replaceAll('<', '~').replaceAll('>', '~').replace(/\s*,\s*/g, '\u201a').replace(/[{}"\n\r]/g, ' ');
+
+function classDiagram(document, nodes, losses) {
+  const model = classModel(document);
+  const { ids, renamed } = mermaidIds(nodes, 'class');
+  const lines = ['classDiagram'];
+  for (const entry of model.classes) {
+    const id = ids.get(entry.id);
+    const head = entry.label !== entry.id ? `${id}["${escapeMermaid(entry.label)}"]` : id;
+    const stereotype = stereotypeText(entry).replace(/^«|»$/g, '');
+    const members = [...entry.fields, ...entry.methods];
+    if (!members.length && !stereotype) {
+      lines.push(`  class ${head}`);
+      continue;
+    }
+    lines.push(`  class ${head} {`);
+    if (stereotype) lines.push(`    <<${stereotype}>>`);
+    for (const member of members) {
+      const marker = member.abstract ? '*' : member.static ? '$' : '';
+      const name = classType(member.name);
+      if (member.kind === 'method') {
+        const call = name.includes('(') ? name : `${name}()`;
+        lines.push(`    ${member.visibility}${call}${marker}${member.type ? ` ${classType(member.type)}` : ''}`);
+      } else {
+        lines.push(`    ${member.visibility}${member.type ? `${classType(member.type)} ` : ''}${name}${marker}`);
+      }
+    }
+    lines.push('  }');
+  }
+  for (const r of model.relations) {
+    const shape = CLASS_ARROW[r.kind];
+    const left = shape.left === 'from' ? r.from : r.to;
+    const right = shape.left === 'from' ? r.to : r.from;
+    const leftCard = r.rel[`${shape.left === 'from' ? 'from' : 'to'}Cardinality`];
+    const rightCard = r.rel[`${shape.left === 'from' ? 'to' : 'from'}Cardinality`];
+    const label = r.rel.label ? ` : ${escapeMermaid(r.rel.label)}` : '';
+    lines.push(`  ${ids.get(left)}${leftCard ? ` "${escapeMermaid(leftCard)}"` : ''} ${shape.arrow}${rightCard ? ` "${escapeMermaid(rightCard)}"` : ''} ${ids.get(right)}${label}`);
+  }
+  if (renamed.length) losses.push(`${renamed.length} id(s) renamed to be valid Mermaid: ${renamed.join(', ')}`);
+  const commas = model.classes.flatMap((entry) => [...entry.fields, ...entry.methods]).filter((m) => `${m.name}${m.type ?? ''}`.includes(',')).length;
+  if (commas) losses.push(`${commas} member(s) have a comma in a name or generic type, written as ‚ (U+201A): Mermaid's class grammar does not accept commas there`);
+  const external = model.classes.filter((entry) => entry.external).length;
+  if (external) losses.push(`${external} external class(es) are marked only by an <<external>> annotation; Mermaid does not draw them dashed`);
+  const both = model.classes.filter((entry) => stereotypeText(entry).includes(',')).length;
+  if (both) losses.push(`${both} class(es) carry more than one stereotype, written as one comma-separated annotation`);
+  return lines;
+}
+
 /** What Mermaid in particular cannot hold, beyond what every export loses. */
 function structureLosses(document) {
   return structureLoss(document, 'Mermaid');
@@ -468,6 +537,7 @@ export function toMermaid(document, diagramType) {
     : grammar === 'state' ? stateDiagram(document, nodes, edges, losses)
     : grammar === 'er' ? erDiagram(document, nodes, losses)
     : grammar === 'gantt' ? ganttChart(document, nodes, edges, losses)
+    : grammar === 'class' ? classDiagram(document, nodes, losses)
       : flowchart(document, diagramType, nodes, edges, losses);
 
   if (dangling && grammar !== 'timeline') losses.push(`${dangling} relationship(s) point at a node that is not there and were left out`);

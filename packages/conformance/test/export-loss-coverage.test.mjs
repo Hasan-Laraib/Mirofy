@@ -41,3 +41,14 @@ for (const file of fs.readdirSync(EXAMPLES).filter((name) => name.endsWith('.jso
     });
   }
 }
+
+// No class example carries cards, but the schema allows them; the class path
+// of each exporter returns early, so it is checked on its own.
+test('[6.25] every exporter names cards it drops from a class diagram', async () => {
+  const document = JSON.parse(fs.readFileSync(path.join(EXAMPLES, 'payments-domain.class.json'), 'utf8'));
+  document.cards = [{ id: 'note', title: 'Note', body: 'x' }];
+  for (const [format, exporter] of Object.entries(EXPORTERS)) {
+    const { dropped } = await exporter(document, 'class');
+    assert.ok(dropped.some((line) => /\bcard/.test(line)), `${format}: ${JSON.stringify(dropped)}`);
+  }
+});

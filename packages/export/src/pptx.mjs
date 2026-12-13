@@ -31,6 +31,7 @@
 import { toGraph, lossReport, structureLoss, escapeXml } from './drawio.mjs';
 import { zipStore } from './zip.mjs';
 import { resolveTokens } from '../../viewer/src/tokens/tokens.mjs';
+import { memberText } from '../../core/renderers/shared/class-layout.mjs';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
@@ -345,10 +346,15 @@ export function toPptx(document, diagramType) {
   if (diagramType === 'erd') {
     graph.edges = graph.edges.map((edge) => ({ ...edge, label: `${edge.label ? `${edge.label} ` : ''}(${edge.raw.cardinality})` }));
   }
+  // DrawingML's line ends are all filled, so a hollow triangle and a filled
+  // diamond would read the same: a class relation carries its kind as text.
+  if (diagramType === 'class') {
+    graph.edges = graph.edges.map((edge) => ({ ...edge, label: `${edge.label ? `${edge.label} ` : ''}(${edge.raw.kind})` }));
+  }
   const { edges, relationships } = graph;
   // Each node learns its preset geometry and, per slide, the id its connectors bind to.
   // An ERD entity is a table card, not a datastore drum: its rows are the point.
-  const nodes = graph.nodes.map((node) => ({ ...node, geometry: node.kind === 'database' && diagramType !== 'erd' ? 'can' : 'roundRect', shapeId: 0 }));
+  const nodes = graph.nodes.map((node) => ({ ...node, geometry: node.kind === 'database' && diagramType !== 'erd' && diagramType !== 'class' ? 'can' : 'roundRect', shapeId: 0 }));
   const meta = document.meta ?? {};
   const extra = [];
   const palette = paletteFor(document, extra);
@@ -411,6 +417,9 @@ export function toPptx(document, diagramType) {
   if (lanes > 0) extra.push(`${lanes} lane(s) are not drawn`);
   if (diagramType === 'erd' && drawable.length > 0) {
     extra.push(`crow's-foot notation is not drawn: each of ${drawable.length} relationship(s) carries its cardinality in its label instead, and connectors join tables, not column rows`);
+  }
+  if (diagramType === 'class' && drawable.length > 0) {
+    extra.push(`UML end notation is not drawn: each of ${drawable.length} relation(s) carries its kind in its label instead, and multiplicities are not written`);
   }
   const cards = asArray(document.cards).length;
   if (cards > 0) extra.push(`${cards} card(s) have no counterpart on a slide`);
@@ -486,7 +495,12 @@ export function toPptx(document, diagramType) {
         const keys = column.badges.length ? `${column.badges.join(',')} ` : '';
         lines.push({ text: `${keys}${column.name}: ${column.type}${column.nullable ? '?' : ''}`, size: 800, bold: Boolean(column.pk), colour: palette.text });
       }
-      const table = diagramType === 'erd';
+      // Class compartments as paragraphs: stereotype, then members.
+      if (diagramType === 'class' && node.card) {
+        if (node.card.stereotypeLine) lines.splice(0, 0, { text: node.card.stereotypeLine, size: 800, colour: palette.muted });
+        for (const member of [...node.card.fields, ...node.card.methods]) lines.push({ text: memberText(member), size: 800, colour: palette.text });
+      }
+      const table = diagramType === 'erd' || diagramType === 'class';
       return shape({
         id: node.shapeId, name: node.id, descr: `${node.kind}: ${node.label}`, x: node.x, y: node.y, width: node.width,
         height: node.height, geometry: node.geometry, fillHex, line: { hex: stroke, width: 2 }, faded: !inFocus(node.id), lines,

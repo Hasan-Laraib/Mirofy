@@ -1482,6 +1482,36 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '1.25',
+    name: 'Class diagrams (UML compartments and end notation, supertypes above subtypes, hierarchy from code)',
+    // The tenth type. Like the ERD nothing is authored as geometry:
+    // shared/class-layout.mjs layers classes so every supertype sits above
+    // its subtypes. What makes a class diagram trustworthy is its notation --
+    // a triangle on the wrong end says the opposite -- so the proof reads the
+    // SVG back and checks every relation's glyph is its kind's, at the right
+    // end, touching the card edge, with dashes exactly on implements and
+    // dependency, and every supertype's card above its subtypes'.
+    //
+    // From code, `mirofy class` reads supertype clauses lexically from TS/JS,
+    // Java, Kotlin and C#, after the scanner's own comment and string
+    // stripping; the test builds a repository with a declaration in a comment,
+    // a supertype nothing declares (external), one declared twice and a
+    // Kotlin supertype the syntax cannot classify (both Gaps), and checks
+    // every citation at the pinned revision.
+    //
+    // Observed failing before it passed: drawing the extends triangle at the
+    // subtype end failed with "to end"; reading TS `extends mixin(Base)` as a
+    // supertype named `mixin` failed the gap list.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'class-diagram.test.mjs',
+    testTitle: [
+      '[1.25] a class diagram draws UML compartments, end notation and supertypes above subtypes, and exports classDiagram',
+      // No '#' in the title: TAP escapes it, and the title check reads TAP.
+      '[1.25] mirofy class reads supertypes from TS, Java, Kotlin and C-sharp declarations, citing each line at the pinned revision',
+    ],
+  },
+  {
     id: '1.11',
     name: 'Authored positions honoured as hard constraints',
     // Row 1.11 says explicit pos:[x,y] authoring is "replaced by intent +
