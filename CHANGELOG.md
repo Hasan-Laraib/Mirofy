@@ -79,6 +79,57 @@ existing render: the golden manifest gains six ERD digests (one per preset,
 new baseline for a new type) and no existing digest moved. The self-scan figure in `assets/pipeline.svg`
 was redrawn from the scan.
 
+### The viewer chrome and the gallery get a design pass
+
+The diagram itself does not move: its labels are still set in the mono face the
+layout measured, and no diagram colour token changed, so row 4.18's contrast
+proof stands as it was. What changed is everything around it.
+
+- **No new network request.** The chrome names IBM Plex Sans first (the face
+  the project site uses) and uses it only if the reader already has it
+  installed. It is never fetched: the artifact's only external reference is
+  still the optional JetBrains Mono webfont it had before. Everyone else gets
+  their platform's own interface font, and that is what the screenshots were
+  checked in.
+- **Toolbar: one grouped bar, on purpose.** The toolbar used to be free-standing
+  pills, each with its own shadow, and a test forbade separators between them.
+  That decision is reversed: the controls now sit in one bar grouped as
+  appearance, playback and output, with a hairline between groups. Every
+  control is still its own button with its own state, and tap targets stay
+  44 px. Export, the one control that leaves the page with a file, is the only
+  filled one, in the theme's own ink rather than a decorative hue. The bar is
+  defined once, in `01-structure.css`, and the tests now assert that design
+  rather than the old one. Under 420 px wide, theme and present show only their
+  icons (their accessible names keep the words), so Export does not wrap onto a
+  row of its own.
+- **Type.** Chrome text that was 8 to 10 px (the dock's zoom detail, the guided
+  views' play and all controls, the chapter deltas, panel eyebrows) is now at
+  least 11 px. Tracked-capitals eyebrows read in sentence case. Some
+  less-visited panels (the export menu hints, passport metadata) still carry
+  smaller text; they are the next pass, not this one.
+- **A collision fixed.** The fixed toolbar used to sit over the right end of
+  the guided-views strip on every artifact that had one. The title and the
+  toolbar now share one band and the strip starts below both.
+- **Attribution.** It referenced `--border`, `--muted` and `--accent`, none of
+  which the palette defines. The border never drew and, worse, the focus
+  outlines were invalid, so a keyboard reader tabbing to "Create yours" or the
+  dismiss button saw no ring at all. A browser test now checks the computed
+  outline.
+- **Surfaces and motion.** One radius per level and two elevations instead of a
+  shadow per component; hover and pressed states are the theme's text colour
+  at low strength. Chrome transitions stop under `prefers-reduced-motion`; row
+  4.6's census moves from 34 to 35 for that reset. The Print / PDF export item
+  gained the icon it was missing.
+
+The site's "five types, six presets" section is now a grid of every gallery
+artifact, each card showing its own `svg-static` preview in the preset it
+names, with a type badge. Filters for diagram type and style are revealed by
+script, so without script every card shows. In the dark scheme the light
+previews sit on a dimmer plate instead of glaring.
+
+Golden digests and the core manifest were re-baselined (viewer chrome design
+pass), and the README screenshots were recaptured from the real viewer.
+
 ### A timeline diagram type, and one built from git history
 
 `timeline` is a sixth typed diagram: dated events (`milestone`, `release`,

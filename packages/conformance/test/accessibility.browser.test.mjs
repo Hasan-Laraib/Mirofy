@@ -158,3 +158,36 @@ test('the rendered SVG declares a role that permits interactive descendants, bef
     + 'so it is what a JS-disabled reader and any non-viewer consumer actually get.');
   assert.match(svgTag, /role="graphics-document"/);
 });
+
+// The attribution's focus rings were declared with var(--accent), a token the
+// palette never defined. An outline shorthand holding an undefined variable is
+// invalid at computed-value time, so the ring silently computed to `none` and a
+// keyboard reader tabbing to "Create yours" or the dismiss button saw nothing.
+// Measured on the computed style, because the bug was invisible in the source.
+test('[5.19] the attribution controls draw a visible focus ring', async (t) => {
+  if (!chromeAvailable()) {
+    t.skip('no Chrome; set MIROFY_CHROME to run the accessibility gate');
+    return;
+  }
+  const out = path.join(tmp, 'attribution-focus.html');
+  renderFixture('architecture', path.join(fixturesRoot, 'web-app.architecture.json'), out);
+  const page = await openArtifact(out);
+  try {
+    const rings = JSON.parse(await page.evaluate(`JSON.stringify(['attribution-create', 'btn-attribution-dismiss'].map(function (id) {
+      var el = document.getElementById(id);
+      if (!el) return { id: id, missing: true };
+      el.hidden = false;
+      el.focus();
+      var cs = getComputedStyle(el);
+      return { id: id, focusVisible: el.matches(':focus-visible'), style: cs.outlineStyle, width: cs.outlineWidth };
+    }))`));
+    for (const ring of rings) {
+      assert.ok(!ring.missing, `${ring.id} is not in the artifact`);
+      assert.ok(ring.focusVisible, `${ring.id} did not take keyboard-style focus`);
+      assert.equal(ring.style, 'solid', `${ring.id} focus outline computed to ${ring.style}`);
+      assert.equal(ring.width, '2px', `${ring.id} focus outline is ${ring.width}`);
+    }
+  } finally {
+    await page.close();
+  }
+});
