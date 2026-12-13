@@ -201,6 +201,10 @@ test('the built template prints the stage with the viewer chrome stripped, light
   const svgRule = rules.find((r) => r.selector === '.diagram-container svg' && /transform\s*:\s*none\s*!important/.test(r.body));
   assert.ok(svgRule, 'print does not neutralise the camera transform on the stage');
 
+  // Nor does a keyboard-focused node print with its focus glow.
+  assert.ok(rules.some((r) => r.selector === '.diagram-container svg [data-node-id]:focus-visible'
+    && /filter\s*:\s*none\s*!important/.test(r.body)), 'print keeps the focus glow on a keyboard-focused node');
+
   // The repository and revision survive onto paper as a small caption.
   const caption = rules.find((r) => r.selector === '.print-evidence-caption:not([hidden])' && /display\s*:\s*block/.test(r.body));
   assert.ok(caption, 'print media does not show the evidence caption');
