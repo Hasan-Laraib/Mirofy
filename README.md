@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-91%20rows%20proved-3b82f6?style=flat-square" alt="91 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-92%20rows%20proved-3b82f6?style=flat-square" alt="92 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -581,6 +581,10 @@ model — not a worse one, a different one. Ours is the second kind.
   - **Export → Share Card** — a 1200×630 PNG in the current theme and preset
   - **Export → Route Share Card** — the exact route a Route Probe resolved
   - **Export → Reach Share Card** — the set a reachability query returned
+- **Export → Print / PDF** (or Ctrl/⌘+P) — the diagram, legend and cards on
+  a landscape page with every viewer control stripped and the light theme
+  forced. The browser's "Save as PDF" keeps it vector; a diagram built with
+  verified evidence carries its repository and full revision as a caption
 
 A card shows what the reader actually did. None of them claim validation, and
 none are produced from a query that returned nothing.
@@ -631,8 +635,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **111 rows**. **91 are proved without a browser**;
-19 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 110.
+The conformance matrix has **112 rows**. **92 are proved without a browser**;
+19 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 111.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit

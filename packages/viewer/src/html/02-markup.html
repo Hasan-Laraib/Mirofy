@@ -99,6 +99,14 @@
           <button data-format="svg" type="button" role="menuitem" tabindex="-1"><span class="export-item-copy"><strong>SVG</strong><small class="hint">{{i18n:viewer.export.editable}}</small></span></button>
           <button data-format="webm" type="button" role="menuitem" tabindex="-1"><span class="export-item-copy"><strong>WebM</strong><small class="hint">{{i18n:viewer.export.motion6s}}</small></span></button>
         </div>
+        <!-- Print / PDF hands the live page to the browser's own print
+             pipeline, so "Save as PDF" there yields vector text and shapes.
+             data-action, not data-format: it produces no file of ours, and
+             the format receipt would otherwise claim one. -->
+        <div class="export-menu-section" role="group" aria-label="{{i18n:viewer.export.document}}">
+          <span class="export-menu-heading" aria-hidden="true">{{i18n:viewer.export.document}}</span>
+          <button data-action="print" type="button" role="menuitem" tabindex="-1"><span class="export-item-copy"><strong>{{i18n:viewer.export.print}}</strong><small class="hint">{{i18n:viewer.export.print.hint}}</small></span></button>
+        </div>
       </div>
     </div>
   </div>
@@ -364,7 +372,7 @@
           </button>
         </div>
         <div class="diagram-guide-shortcuts" aria-label="{{i18n:viewer.guide.shortcuts}}">
-          <span><kbd>E</kbd> {{i18n:viewer.guide.shortcut.export}}</span><span><kbd>T</kbd> {{i18n:viewer.guide.shortcut.theme}}</span><span><kbd>S</kbd> {{i18n:viewer.guide.shortcut.style}}</span><span><kbd>0</kbd> {{i18n:viewer.guide.shortcut.reset}}</span><span><kbd>+</kbd> {{i18n:viewer.guide.shortcut.zoomIn}}</span><span><kbd>-</kbd> {{i18n:viewer.guide.shortcut.zoomOut}}</span><span><kbd>Esc</kbd> {{i18n:viewer.guide.shortcut.close}}</span>
+          <span><kbd>E</kbd> {{i18n:viewer.guide.shortcut.export}}</span><span><kbd>T</kbd> {{i18n:viewer.guide.shortcut.theme}}</span><span><kbd>S</kbd> {{i18n:viewer.guide.shortcut.style}}</span><span><kbd>0</kbd> {{i18n:viewer.guide.shortcut.reset}}</span><span><kbd>+</kbd> {{i18n:viewer.guide.shortcut.zoomIn}}</span><span><kbd>-</kbd> {{i18n:viewer.guide.shortcut.zoomOut}}</span><span><kbd>Esc</kbd> {{i18n:viewer.guide.shortcut.close}}</span><span><kbd>Ctrl</kbd>/<kbd>&#8984;</kbd>+<kbd>P</kbd> {{i18n:viewer.guide.shortcut.print}}</span>
         </div>
         <p class="diagram-guide-feedback" id="diagram-guide-feedback" aria-live="polite"></p>
       </div>
@@ -493,6 +501,13 @@
         <button data-view="in" type="button" aria-label="{{i18n:viewer.nav.zoomIn}}" title="{{i18n:viewer.nav.zoomIn.title}}"><span class="diagram-nav-icon plus" aria-hidden="true"></span></button>
       </div>
     </div>
+
+    <!-- Print-only evidence caption: which repository, at which revision.
+         On screen the Semantic Passport carries this per node; paper has no
+         passport, and a printed diagram that cannot name its commit is an
+         unsourced claim. Filled only from verified evidence, never guessed,
+         so an artifact without it prints without a caption. -->
+    <p class="print-evidence-caption" id="print-evidence-caption" hidden></p>
 
     <!-- MIROFY:CARDS_SLOT_START -->
     <div class="cards">

@@ -67,6 +67,7 @@ let watcher;
 let fileUrl;
 let evidenceFileUrl;
 let evidenceNodeId;
+let evidenceRevision;
 
 // Watches for uncaught exceptions and console.error calls for the whole
 // run. Built on the same cdp.waitFor primitive visual-check.mjs exposes,
@@ -135,6 +136,7 @@ before(async () => {
   git(['add', '.']);
   git(['commit', '-q', '-m', 'initial']);
   const revision = git(['rev-parse', 'HEAD']);
+  evidenceRevision = revision;
   const evidenceDoc = {
     schema_version: 1,
     diagram_type: 'architecture',
@@ -436,10 +438,89 @@ test('[5.13] a hash-based focus deep link restores the Semantic Passport on load
 });
 
 test('[5.14b] print media emulation hides the toolbar chrome', { skip }, async () => {
+  // A camera transform the reader left behind, written inline exactly as
+  // Mirofy.view does, so the print rule has something real to undo. The
+  // finder and radar are opened for the same reason: closed, they are
+  // already display:none through [hidden], and the assertions below would
+  // pass with no print rule at all.
+  await evaluate(`(function () {
+    document.querySelector('.diagram-container svg').style.transform = 'translate(-40px,-40px) scale(3)';
+    Mirofy.radar.open();
+    Mirofy.finder.open();
+  })()`);
+  const openOnScreen = await evaluate(`(function () {
+    return {
+      finder: getComputedStyle(document.querySelector('.node-finder')).display,
+      radar: getComputedStyle(document.querySelector('.overview-map')).display,
+    };
+  })()`);
+  assert.notEqual(openOnScreen.finder, 'none', 'precondition: the node finder did not open on screen');
+  assert.notEqual(openOnScreen.radar, 'none', 'precondition: the radar did not open on screen');
   await browser.cdp.send('Emulation.setEmulatedMedia', { media: 'print' }, sessionId);
-  const toolbarDisplay = await evaluate(`getComputedStyle(document.querySelector('.toolbar')).display`);
-  assert.equal(toolbarDisplay, 'none', 'emulated print media did not hide .toolbar');
-  await browser.cdp.send('Emulation.setEmulatedMedia', { media: 'screen' }, sessionId);
+  try {
+    const printed = await evaluate(`(function () {
+      function display(selector) {
+        var element = document.querySelector(selector);
+        return element ? getComputedStyle(element).display : 'absent';
+      }
+      var svg = document.querySelector('.diagram-container svg');
+      return {
+        toolbar: display('.toolbar'),
+        nav: display('.diagram-nav'),
+        finder: display('.node-finder'),
+        radar: display('.overview-map'),
+        passport: display('.focus-chip'),
+        stage: display('.diagram-container'),
+        svg: display('.diagram-container svg'),
+        svgTransform: getComputedStyle(svg).transform,
+        svgHeight: svg.getBoundingClientRect().height,
+      };
+    })()`);
+    assert.equal(printed.toolbar, 'none', 'emulated print media did not hide .toolbar');
+    // The rest of the chrome, including the passport the #focus deep link
+    // above left open on screen.
+    assert.equal(printed.nav, 'none', 'emulated print media did not hide the navigation dock');
+    assert.equal(printed.finder, 'none', 'emulated print media did not hide the node finder');
+    assert.equal(printed.radar, 'none', 'emulated print media did not hide the radar minimap');
+    assert.equal(printed.passport, 'none', 'emulated print media did not hide the open semantic passport');
+    assert.notEqual(printed.stage, 'none', 'print media hid the diagram stage itself');
+    assert.notEqual(printed.svg, 'none', 'print media hid the diagram svg itself');
+    assert.equal(printed.svgTransform, 'none', 'print media kept the camera transform, so a zoomed reader prints a cropped diagram');
+    assert.ok(printed.svgHeight > 0, 'the printed diagram has no height');
+  } finally {
+    await browser.cdp.send('Emulation.setEmulatedMedia', { media: 'screen' }, sessionId);
+    await evaluate(`(function () {
+      document.querySelector('.diagram-container svg').style.removeProperty('transform');
+      Mirofy.finder.close();
+      Mirofy.radar.close();
+    })()`);
+  }
+});
+
+// Not a conformance row of its own: 6.28 is proved statically in
+// viewer-modules.test.mjs. This is the click path that proof cannot reach --
+// the item is in the menu, the dispatcher routes it, and the browser's print
+// is what runs. window.print is stubbed because headless Chrome's real one
+// is a no-op with nothing to observe.
+test('Export -> Print / PDF closes the menu and hands the page to window.print', { skip }, async () => {
+  const result = await evaluate(`(function () {
+    var original = window.print;
+    var calls = 0;
+    window.print = function () { calls += 1; };
+    try {
+      Mirofy.exportMenu.open();
+      var item = document.querySelector('#export-menu button[data-action="print"]');
+      var label = item ? item.textContent.trim() : null;
+      if (item) item.click();
+      return { present: Boolean(item), label: label, calls: calls, menuOpen: Mirofy.exportMenu.isOpen() };
+    } finally {
+      window.print = original;
+    }
+  })()`);
+  assert.equal(result.present, true, 'the export menu has no Print / PDF item');
+  assert.match(result.label || '', /Print \/ PDF/, 'the Print / PDF item lost its label');
+  assert.equal(result.calls, 1, 'clicking Print / PDF did not call window.print exactly once');
+  assert.equal(result.menuOpen, false, 'the export menu stayed open behind the print dialog');
 });
 
 // ---------------------------------------------------------------------
@@ -488,6 +569,25 @@ test('[2.2] Verified Source Beacon renders "SRC n" on a node and on a relationsh
   assert.equal(edge.text, 'SRC 1', 'the edge beacon did not render the expected "SRC n" marker text');
   assert.match(edge.ariaLabel || '', /source/i, "the relationship's aria-label was not updated to mention the source evidence");
   assert.equal(edge.absentOnUnrelatedEdge, true, 'a beacon was installed on a relationship with no sources at all');
+});
+
+// Same artifact as [2.2]: the only one in this suite with verified
+// repository evidence, which is the only thing that may fill the caption.
+test('printing keeps the repository and full revision as a caption under the diagram, and screen never shows it', { skip }, async () => {
+  const onScreen = await evaluate(`getComputedStyle(document.getElementById('print-evidence-caption')).display`);
+  assert.equal(onScreen, 'none', 'the print-only evidence caption shows on screen');
+  await browser.cdp.send('Emulation.setEmulatedMedia', { media: 'print' }, sessionId);
+  try {
+    const caption = await evaluate(`(function () {
+      var element = document.getElementById('print-evidence-caption');
+      return { display: getComputedStyle(element).display, text: element.textContent };
+    })()`);
+    assert.equal(caption.display, 'block', 'print media did not show the evidence caption');
+    assert.ok(caption.text.includes('acme/widgets'), `the caption does not name the repository: ${caption.text}`);
+    assert.ok(caption.text.includes(evidenceRevision), `the caption does not carry the full revision: ${caption.text}`);
+  } finally {
+    await browser.cdp.send('Emulation.setEmulatedMedia', { media: 'screen' }, sessionId);
+  }
 });
 
 test('viewer raised no uncaught exceptions or console.error calls during the whole run', { skip }, async () => {

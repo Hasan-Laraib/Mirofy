@@ -55,6 +55,35 @@ pull request is made inert in the comment (no mentions, links or HTML), the
 sticky comment is matched by author as well as marker, and the fork-safe
 comment half escapes the attacker-authored report it posts.
 
+### Print / PDF from the viewer
+
+Archify could print a diagram and Mirofy could not, not cleanly: Ctrl+P
+already hid the toolbar, but a reader zoomed in kept the camera's inline
+transform on paper (it outranked the print stylesheet), Presentation Stage's
+viewport-high, overflow-hidden page was never undone for print, and the
+blueprint preset printed its 48px shadow as a grey smear under the stage.
+
+**Export → Print / PDF** now calls `window.print()` and nothing else. The
+browser's own "Save as PDF" keeps text and paths as vectors, which no canvas
+export can, and it needs no headless browser and no dependency. Everything
+that makes the page fit for paper is the `@media print` stylesheet, so the menu
+item and Ctrl/⌘+P print the same page: landscape on whichever paper the reader
+picked (naming A4 would make a Letter printer scale it, and the reverse), light
+palette forced, legend kept because it is part of the SVG, every viewer panel
+hidden by name rather than only through a `.no-print` class a future panel
+could forget. P is taken by story playback, so there is no new single-key
+shortcut; the guide lists Ctrl/⌘+P.
+
+Paper has no Semantic Passport, so a printed diagram could not say which
+commit it was drawn from. A diagram with verified repository evidence now
+prints a small caption under the stage naming the repository and the full
+revision: seven characters on paper is a lookup, not a citation. Without
+verified evidence there is no caption, rather than one that looks sourced.
+
+Conformance row 6.28 reads the built template. The golden digests and the core
+manifest were re-baselined: the template gained a print stylesheet and a
+Print/PDF action, and nothing else in them changed.
+
 ### Repository evidence on unrecognised forges: merged forward onto main
 
 No behaviour change from this entry. The branch was brought up to date with main,
