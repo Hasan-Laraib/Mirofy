@@ -206,6 +206,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "id",
           "from",
           "to",
           "cardinality"
@@ -218,7 +219,8 @@
             "$ref": "common.schema.json#/$defs/sources"
           },
           "id": {
-            "$ref": "common.schema.json#/$defs/id"
+            "$ref": "common.schema.json#/$defs/id",
+            "description": "Required: an ERD has no geometry to tell two relationships between the same pair of tables apart, so the id is the stable identity links, focus and exports use."
           },
           "from": {
             "$ref": "common.schema.json#/$defs/id"
@@ -233,7 +235,7 @@
               "N:1",
               "N:M"
             ],
-            "description": "Read from -> to: \"1:N\" is one `from` to many `to`."
+            "description": "Read from -> to: \"1:N\" is one `from` to many `to`, and the many side (`to`) must hold the foreign key; \"N:1\" is the same with the sides swapped, so `from` holds it. A key found only on the one side is the error erd/cardinality-contradicts-fk, never silently reversed. \"1:1\" and \"N:M\" may find the key on either side, or none."
           },
           "label": {
             "type": "string"

@@ -269,3 +269,120 @@ test('ERD: draw.io writes tables with row cells and binds edges to the joined ro
   const { dropped } = toPptx(example('saas-billing.erd.json'), 'erd');
   assert.ok(dropped.some((loss) => loss.includes("crow's-foot")), 'the deck says the notation became labels');
 });
+
+const pk = { name: 'id', type: 'uuid', pk: true };
+const fkTo = (name, entity, extra = {}) => ({ name, type: 'uuid', fk: { entity, column: 'id' }, ...extra });
+const doc = (entities, relationships) => ({ schema_version: 1, diagram_type: 'erd', meta: { title: 'case' }, entities, relationships });
+
+test('ERD: a cardinality that puts the many side opposite the key is an error, never drawn reversed', () => {
+  // orders holds customer_id, so orders is the many side; "orders 1:N
+  // customers" says the opposite. Drawing it either way would show one of
+  // the two claims as true.
+  const contradiction = doc([
+    { id: 'customers', label: 'customers', columns: [pk] },
+    { id: 'orders', label: 'orders', columns: [pk, fkTo('customer_id', 'customers')] },
+  ], [{ id: 'r1', from: 'orders', to: 'customers', cardinality: '1:N' }]);
+  const result = render(contradiction, 'contradiction');
+  assert.notEqual(result.status, 0);
+  const [problem] = diagnosticsOf(result);
+  assert.equal(problem.code, 'erd/cardinality-contradicts-fk');
+  assert.equal(problem.subject.path, '/relationships/0/cardinality');
+  assert.match(problem.message, /orders\.customer_id/);
+  // The same pair read the way the key says renders.
+  const fixed = { ...contradiction, relationships: [{ id: 'r1', from: 'orders', to: 'customers', cardinality: 'N:1' }] };
+  assert.equal(render(fixed, 'contradiction-fixed').status, 0);
+  // Two relationships over one key: the second has no key to stand for.
+  const doubled = doc(contradiction.entities, [
+    { id: 'a', from: 'customers', to: 'orders', cardinality: '1:N' },
+    { id: 'b', from: 'customers', to: 'orders', cardinality: '1:N' },
+  ]);
+  const codes = erdModel(doubled).problems.map((entry) => [entry.code, entry.subject.path]);
+  assert.deepEqual(codes, [['erd/relationship-without-key', '/relationships/1']]);
+});
+
+/** Label rects and route end glyph boxes, read back from the rendered SVG. */
+function labelsAndGlyphs(html) {
+  const labels = [...html.matchAll(/<g data-detail="context"[^>]*>\s*<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.]+)" height="([\d.]+)"/g)]
+    .map((m) => ({ x: +m[1], y: +m[2], width: +m[3], height: +m[4] }));
+  const glyphs = [];
+  const routes = [];
+  for (const m of html.matchAll(/data-composition-points="([^"]+)"/g)) {
+    const points = m[1].trim().split(';').map((pair) => pair.split(',').map(Number));
+    routes.push(points);
+    for (const [end, next] of [[points[0], points[1]], [points.at(-1), points.at(-2)]]) {
+      const out = Math.sign(next[0] - end[0]) || 1;
+      glyphs.push({ x: out > 0 ? end[0] : end[0] - 20, y: end[1] - 6, width: 20, height: 12 });
+    }
+  }
+  return { labels, glyphs, routes };
+}
+
+const hit = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+test('ERD: relationship labels never cover a crow\'s foot and sit beside their own route', () => {
+  // Two labelled relationships into one table, one beside a self reference:
+  // the case where a label's mask used to erase the "many" glyph.
+  const crowded = doc([
+    { id: 'employees', label: 'employees', columns: [pk, { name: 'name', type: 'text' }, fkTo('manager_id', 'employees', { nullable: true })] },
+    { id: 'addresses', label: 'addresses', columns: [pk, { name: 'line1', type: 'text' }] },
+    { id: 'orders', label: 'orders', columns: [pk, fkTo('billing_address_id', 'addresses'), fkTo('shipping_address_id', 'addresses'), fkTo('placed_by', 'employees')] },
+  ], [
+    { id: 'mgr', from: 'employees', to: 'employees', cardinality: '1:N', label: 'manages' },
+    { id: 'bill', from: 'addresses', to: 'orders', cardinality: '1:N', label: 'billed to' },
+    { id: 'ship', from: 'addresses', to: 'orders', cardinality: '1:N', label: 'shipped to' },
+    { id: 'emp', from: 'employees', to: 'orders', cardinality: '1:N' },
+  ]);
+  for (const [name, document] of [['crowded', crowded], ...examples.map((file) => [file, example(file)])]) {
+    const result = render(document, `labels-${name}`);
+    assert.equal(result.status, 0, result.stderr);
+    const { labels, glyphs, routes } = labelsAndGlyphs(result.html);
+    assert.equal(labels.length, document.relationships.filter((rel) => rel.label).length, `${name}: a label went missing`);
+    for (const label of labels) {
+      for (const glyph of glyphs) assert.ok(!hit(label, glyph), `${name}: label at ${label.x},${label.y} covers a glyph`);
+      // Within 4px of some route segment: a label never floats free.
+      const grown = { x: label.x - 4, y: label.y - 4, width: label.width + 8, height: label.height + 8 };
+      const near = routes.some((points) => points.slice(1).some(([x2, y2], k) => {
+        const [x1, y1] = points[k];
+        return Math.max(x1, x2) >= grown.x && Math.min(x1, x2) <= grown.x + grown.width
+          && Math.max(y1, y2) >= grown.y && Math.min(y1, y2) <= grown.y + grown.height;
+      }));
+      assert.ok(near, `${name}: label at ${label.x},${label.y} is not beside any route`);
+    }
+  }
+});
+
+test('ERD: 25 tables with a label on every relationship still find each label a place', () => {
+  const entities = Array.from({ length: 25 }, (_, n) => ({
+    id: `t${n}`, label: `table_${n}`,
+    columns: [pk, ...(n ? [fkTo(`t${Math.floor((n - 1) / 2)}_id`, `t${Math.floor((n - 1) / 2)}`)] : []), { name: 'value', type: 'text' }],
+  }));
+  const relationships = entities.slice(1).map((entity, k) => ({
+    id: `r${k}`, from: `t${Math.floor(k / 2)}`, to: entity.id, cardinality: '1:N', label: `rel ${k}`,
+  }));
+  const { labels, unplaced } = layoutErd(doc(entities, relationships));
+  assert.deepEqual(unplaced, []);
+  assert.equal(labels.size, 24);
+});
+
+test('ERD: rows and relationships carry spoken names, localized, with Arabic isolates', () => {
+  const english = render(example('ecommerce.erd.json'), 'a11y-en').html;
+  assert.match(english, /<g data-erd-column="customer_id" data-erd-row="\d+">\s*<title>customer_id, [^,<]+, references customers\.id<\/title>/);
+  assert.match(english, /<title>id, [^,<]+, primary key<\/title>/);
+  assert.match(english, /<title>[^<]*\(exactly one\) → [^<]*\(zero or many\)[^<]*<\/title><\/path>/);
+  const arabicDocument = example('ecommerce.erd.json');
+  arabicDocument.meta = { ...arabicDocument.meta, locale: 'ar' };
+  const arabic = render(arabicDocument, 'a11y-ar').html;
+  assert.match(arabic, /<title>\u2068[^\u2069<]+\u2069 \(\u2068واحد بالضبط\u2069\) ← \u2068[^\u2069<]+\u2069/);
+  assert.match(arabic, /يشير إلى \u2068customers\.id\u2069/);
+});
+
+test('ERD: draw.io keeps type text such as ARRAY<STRING> literal', () => {
+  const document = doc([
+    { id: 'events', label: 'events', columns: [pk, { name: 'tags', type: 'ARRAY<STRING>' }] },
+  ], []);
+  const xml = toDrawio(document, 'erd').content;
+  assert.match(xml, /value="tags: ARRAY&lt;STRING&gt;"/);
+  // html=0: draw.io shows the value as text, so the escaped angle brackets
+  // come back as brackets rather than being parsed as a tag and lost.
+  for (const style of xml.matchAll(/style="([^"]*)"/g)) assert.doesNotMatch(style[1], /html=1/);
+});

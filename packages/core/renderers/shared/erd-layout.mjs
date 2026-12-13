@@ -224,13 +224,35 @@ export function erdModel(document) {
     if (missing) continue;
     const from = byId.get(rel.from);
     const to = byId.get(rel.to);
-    // The cardinality says which side should hold the key: the N side of a
-    // 1:N. Look there first, then the other way round.
-    const order = rel.cardinality === 'N:1' ? [[from, to], [to, from]] : [[to, from], [from, to]];
+    // The cardinality says which side must hold the key: the N side of a
+    // 1:N or N:1. A key found only on the other side contradicts it, and is
+    // an error rather than something to reverse quietly: drawn either way,
+    // one of the two claims in the document would be shown as true and the
+    // other silently discarded. 1:1 and N:M name no side, so either is fine.
+    const directed = rel.cardinality === '1:N' || rel.cardinality === 'N:1';
+    const manySide = rel.cardinality === 'N:1' ? from : to;
+    const oneSide = manySide === from ? to : from;
+    const order = directed ? [[manySide, oneSide]] : [[to, from], [from, to]];
     let join = null;
     for (const [child, parent] of order) {
       join = findJoin(child, parent);
       if (join) break;
+    }
+    const keysBetween = (child, parent) => child.columns.filter((column) => validFk(child, column, parent.id));
+    if (!join && directed && from !== to && keysBetween(oneSide, manySide).length) {
+      const column = keysBetween(oneSide, manySide)[0];
+      problems.push(problem('erd/cardinality-contradicts-fk',
+        `Relationship ${rel.id ? `"${rel.id}" ` : ''}says "${rel.from}" ${rel.cardinality} "${rel.to}", so "${manySide.id}" is the many side and should hold the key, but the key is ${oneSide.id}.${column.name} -> ${manySide.id}.${column.fk.column}. Swap from and to, or change the cardinality.`,
+        `/relationships/${index}/cardinality`, { from: rel.from, to: rel.to, cardinality: rel.cardinality, key: `${oneSide.id}.${column.name}` }));
+      continue;
+    }
+    if (!join && (keysBetween(from, to).length || keysBetween(to, from).length)) {
+      // The pair has keys, all taken by earlier relationships: this one would
+      // be drawn as a second line over a key that already has one.
+      problems.push(problem('erd/relationship-without-key',
+        `Relationship ${rel.id ? `"${rel.id}" ` : ''}"${rel.from}" -> "${rel.to}" has no foreign key left to stand for: every key between these tables already belongs to an earlier relationship. Add the key column, or remove the duplicate relationship.`,
+        `/relationships/${index}`, { from: rel.from, to: rel.to }));
+      continue;
     }
     // A self reference whose FK points at its own row has nowhere distinct to
     // attach the parent end; fall back to the header for that end.
@@ -329,7 +351,7 @@ function assignLayers(entities, edges) {
  * the routes keyed by relationship index, and the canvas size.
  *
  * @param {any} document
- * @returns {{model: ReturnType<typeof erdModel>, cards: Map<string, any>, routes: Map<number, any>, layers: string[][], width: number, height: number, contentBottom: number}}
+ * @returns {{model: ReturnType<typeof erdModel>, cards: Map<string, any>, routes: Map<number, any>, layers: string[][], width: number, height: number, contentBottom: number, labels: Map<number, any>, unplaced: number[]}}
  */
 export function layoutErd(document, { legendHeight = 0 } = {}) {
   const model = erdModel(document);
@@ -423,10 +445,11 @@ export function layoutErd(document, { legendHeight = 0 } = {}) {
   const channelWidth = channelItems.map((list) => {
     if (!list.length) return 0;
     const lanes = (list.length - 1) * M.laneGap;
-    // A label sits centred on its lane's vertical run, so the widest one
-    // decides how far apart the layers on either side must stand.
+    // Room for the widest label on a straight run between the layers, with
+    // a glyph's reach kept clear at each end: the label placer will not
+    // cover a crow's foot, so the layout must leave it somewhere to go.
     const widest = Math.max(0, ...list.map((entry) => labelled(entry.item)));
-    return Math.max(M.minChannel, 2 * M.markerRun + lanes, widest + lanes + 2 * 12);
+    return Math.max(M.minChannel, 2 * M.markerRun + lanes, widest ? widest + lanes + 2 * (GLYPH_REACH + 4) : 0);
   });
   // The last layer only needs a channel if something loops back on it.
   const layerX = [];
@@ -647,7 +670,116 @@ export function layoutErd(document, { legendHeight = 0 } = {}) {
     ...[...routes.values()].flatMap((route) => route.points.map((point) => point[1] + M.corridorGap)));
   const width = Math.max(560, Math.ceil(contentRight + M.marginX));
   const height = Math.ceil(bottom + M.marginBottom + legendHeight);
-  return { model, cards, routes, layers, width, height, contentBottom: Math.ceil(bottom) };
+  const { labels, unplaced } = placeLabels(model, cards, routes, width, Math.ceil(bottom));
+  return { model, cards, routes, layers, width, height, contentBottom: Math.ceil(bottom), labels, unplaced };
+}
+
+/** How far a crow's-foot glyph reaches out from the card edge, and how tall it is. */
+export const GLYPH_REACH = 22;
+const GLYPH_HALF = 7;
+
+/** The box each end glyph occupies, for labels and for the gate that checks them. */
+export function erdGlyphBoxes(routes) {
+  const boxes = [];
+  for (const [index, route] of routes) {
+    const ends = [[route.points[0], route.fromSide], [route.points[route.points.length - 1], route.toSide]];
+    for (const [[x, y], side] of ends) {
+      boxes.push({ index, x: side === 'right' ? x : x - GLYPH_REACH, y: y - GLYPH_HALF, width: GLYPH_REACH, height: 2 * GLYPH_HALF });
+    }
+  }
+  return boxes;
+}
+
+const overlaps = (a, b, gap = 0) => a.x < b.x + b.width + gap && b.x < a.x + a.width + gap
+  && a.y < b.y + b.height + gap && b.y < a.y + a.height + gap;
+
+function segmentHitsRect([x1, y1], [x2, y2], r) {
+  const minX = Math.min(x1, x2);
+  const maxX = Math.max(x1, x2);
+  const minY = Math.min(y1, y2);
+  const maxY = Math.max(y1, y2);
+  return maxX >= r.x && minX <= r.x + r.width && maxY >= r.y && minY <= r.y + r.height;
+}
+
+/**
+ * Where each relationship label goes.
+ *
+ * Labels are placed here rather than by the shared solver because an ERD has
+ * two things the solver does not know about: the notation glyphs at each end,
+ * which a label's mask would erase (the reading of the whole line), and the
+ * fact that the route is derived, so there is no author to ask. Candidates
+ * run along the route itself -- on it, then beside it -- never within a
+ * glyph's reach of either end, nearest the middle first. A candidate may not
+ * touch a card, any glyph, or a label already placed, and one that crosses
+ * no other route beats one that does. A label with no free candidate is
+ * returned in `unplaced` for the renderer to report, not dropped or stacked.
+ */
+function placeLabels(model, cards, routes, width, bottom) {
+  const labels = new Map();
+  const unplaced = [];
+  const glyphs = erdGlyphBoxes(routes);
+  const cardList = [...cards.values()];
+  const placed = [];
+  for (const r of model.relationships) {
+    const label = r.rel.label;
+    if (!label) continue;
+    const route = routes.get(r.index);
+    const { width: w, height: h } = erdLabelSize(label);
+    const points = route.points;
+    const total = points.slice(1).reduce((sum, point, k) => sum + Math.abs(point[0] - points[k][0]) + Math.abs(point[1] - points[k][1]), 0);
+    const candidates = [];
+    let walked = 0;
+    for (let k = 0; k < points.length - 1; k += 1) {
+      const [a, b] = [points[k], points[k + 1]];
+      const length = Math.abs(b[0] - a[0]) + Math.abs(b[1] - a[1]);
+      const vertical = a[0] === b[0];
+      const step = vertical ? 8 : 10;
+      const stops = [];
+      for (let t = 0; t <= length; t += step) stops.push(t);
+      stops.push(length / 2);
+      for (const t of stops) {
+        const along = walked + t;
+        // Keep a glyph's length (plus the label's own half-extent along the
+        // line) clear of both ends.
+        const half = vertical ? h / 2 : w / 2;
+        if (along < GLYPH_REACH + half + 2 || total - along < GLYPH_REACH + half + 2) continue;
+        const dir = vertical ? Math.sign(b[1] - a[1]) : Math.sign(b[0] - a[0]);
+        const x = vertical ? a[0] : a[0] + dir * t;
+        const y = vertical ? a[1] + dir * t : a[1];
+        const distance = Math.abs(along - total / 2);
+        const shapes = vertical
+          ? [[x - w / 2, y - h / 2, 0], [x + 3, y - h / 2, 1], [x - w - 3, y - h / 2, 1]]
+          : [[x - w / 2, y - h / 2, 0], [x - w / 2, y - h - 2, 1], [x - w / 2, y + 2, 1]];
+        for (const [rx, ry, beside] of shapes) candidates.push({ x: rx, y: ry, width: w, height: h, distance, beside });
+      }
+      walked += length;
+    }
+    let best = null;
+    for (const c of candidates) {
+      if (c.x < 4 || c.y < 4 || c.x + c.width > width - 4 || c.y + c.height > bottom) continue;
+      if (cardList.some((card) => overlaps(c, card, 2))) continue;
+      if (glyphs.some((g) => overlaps(c, g, 1))) continue;
+      if (placed.some((other) => overlaps(c, other, 2))) continue;
+      let crossings = 0;
+      for (const [index, other] of routes) {
+        if (index === r.index) continue;
+        for (let k = 0; k < other.points.length - 1; k += 1) {
+          if (segmentHitsRect(other.points[k], other.points[k + 1], c)) crossings += 1;
+        }
+      }
+      const score = crossings * 10000 + c.beside * 40 + c.distance;
+      if (!best || score < best.score) best = { ...c, score };
+    }
+    if (!best) {
+      unplaced.push(r.index);
+      continue;
+    }
+    const rect = { x: best.x, y: best.y, width: w, height: h };
+    placed.push(rect);
+    // lx/ly are the text anchor the renderer writes: centre, baseline.
+    labels.set(r.index, { ...rect, lx: rect.x + w / 2, ly: rect.y + 11 });
+  }
+  return { labels, unplaced };
 }
 
 function dedupe(points) {

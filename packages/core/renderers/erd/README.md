@@ -38,6 +38,16 @@ or falls back to `erd.html` in the current working directory.
 
 - `kind` on an entity picks its palette role; the default is `database`.
 - `cardinality` reads from `from` to `to`: `1:1`, `1:N`, `N:1` or `N:M`.
+  The many side holds the foreign key: in `1:N` that is `to`, in `N:1` it
+  is `from`. A key found only on the one side is the error
+  `erd/cardinality-contradicts-fk`; the relationship is never drawn reversed.
+  `1:1` and `N:M` may find their key on either side, or none.
+- Every relationship has an `id`. Two relationships between the same pair of
+  tables (billing and shipping address) have identical endpoints, so the id is
+  the only stable thing focus, links and exports can name them by.
+- A relationship between tables that do have keys, all of them already taken
+  by earlier relationships, is `erd/relationship-without-key`: it would be a
+  second line over a key that already has one.
 - A foreign key, or a relationship, that names an entity or column the
   document does not declare is an error with a code
   (`erd/fk-unknown-entity`, `erd/fk-unknown-column`,
@@ -51,6 +61,19 @@ reference it), orders each layer by barycentre, and lines each card's key row
 up with the row it joins. Every vertical run of a route sits in a channel
 between layers, and a route that skips a layer crosses it through a gap no
 card occupies.
+
+### Labels
+
+Relationship labels are placed by the layout, along their own route: on the
+line, or just beside it, nearest the middle, never within a glyph's reach
+(22px) of either end, and never over a card, a glyph or another label. Each
+channel between layers is widened so the widest label in it fits on a
+straight run with that clearance at both ends. A dense schema can still run
+out of room; the render then fails with `erd/label-no-room`, naming the
+labels, rather than stacking them. The fix it suggests is the real one: drop
+labels whose meaning the key column already says, or split the schema into
+several diagrams. The conformance tests render 25 tables with a label on
+every relationship.
 
 ## Notation
 

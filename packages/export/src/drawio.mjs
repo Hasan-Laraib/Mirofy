@@ -245,7 +245,7 @@ function erdCells(nodes, edges) {
     const { fill, stroke } = colourFor(node.kind);
     const card = node.card;
     const style = `swimlane;fontStyle=1;childLayout=stackLayout;horizontal=1;startSize=${ERD_METRICS.headerH};horizontalStack=0;`
-      + `resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;html=1;rounded=1;arcSize=6;`
+      + `resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;html=0;rounded=1;arcSize=6;`
       + `fillColor=${fill};strokeColor=${stroke};strokeWidth=2;`;
     cells.push(
       `        <mxCell id="${escapeXml(node.id)}" value="${escapeXml(node.label)}" style="${style}" vertex="1" parent="1">`
@@ -256,7 +256,7 @@ function erdCells(nodes, edges) {
       const keys = column.badges.length ? `${column.badges.join(',')} ` : '';
       const value = `${keys}${column.name}: ${column.type}${column.nullable ? '?' : ''}`;
       const rowStyle = `text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=8;spacingRight=8;`
-        + `overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;html=1;${column.pk ? 'fontStyle=1;' : ''}`;
+        + `overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;html=0;${column.pk ? 'fontStyle=1;' : ''}`;
       cells.push(
         `        <mxCell id="${escapeXml(rowId(node.id, column.row))}" value="${escapeXml(value)}" style="${rowStyle}" vertex="1" parent="${escapeXml(node.id)}">`
         + `\n          <mxGeometry y="${ERD_METRICS.headerH + column.row * ERD_METRICS.rowH}" width="${node.width}" height="${ERD_METRICS.rowH}" as="geometry" />`
@@ -269,7 +269,7 @@ function erdCells(nodes, edges) {
     if (!r) continue;
     const source = r.fromRow >= 0 ? rowId(edge.from, r.fromRow) : edge.from;
     const target = r.toRow >= 0 ? rowId(edge.to, r.toRow) : edge.to;
-    const style = `edgeStyle=entityRelationEdgeStyle;html=1;strokeColor=#5c6672;strokeWidth=1.5;endFill=0;startFill=0;`
+    const style = `edgeStyle=entityRelationEdgeStyle;html=0;strokeColor=#5c6672;strokeWidth=1.5;endFill=0;startFill=0;`
       + `startArrow=${DRAWIO_ER_END[r.fromEnd]};endArrow=${DRAWIO_ER_END[r.toEnd]};startSize=10;endSize=10;`;
     cells.push(
       `        <mxCell id="${escapeXml(edge.id)}" value="${escapeXml(edge.label)}" style="${style}" edge="1" parent="1"`

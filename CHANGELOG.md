@@ -50,9 +50,24 @@ column the document does not declare, or a relationship naming a missing
 table, fails with `erd/fk-unknown-entity`, `erd/fk-unknown-column` or
 `erd/relationship-unknown-entity` and the JSON pointer of the offending field.
 
+**A cardinality that contradicts the key is an error.** The many side holds
+the foreign key; `orders 1:N customers` with the key on `orders` fails with
+`erd/cardinality-contradicts-fk` instead of being drawn the way the key
+says, and a relationship with no key left to stand for fails with
+`erd/relationship-without-key`. Relationship `id` is required.
+
+**Labels never cover a crow's foot.** The layout places relationship labels
+along their own route, a glyph's reach clear of both ends, and widens each
+channel so they fit; the render gate fails a label over a glyph
+(`erd/label-covers-notation`) or away from its route, and a schema too dense
+for its labels fails with `erd/label-no-room`, which says to drop labels or
+split the diagram. Rows have spoken names (name, type, keys spelled out) and
+each relationship a localized description with the legend's notation words.
+
 Exports: Mermaid writes `erDiagram` (the importer does not read it yet, so the
 test checks the grammar's shape rather than a round trip); draw.io writes
-real tables with a cell per column and edges bound to the joined rows, using
+real tables with a cell per column, as plain text (`html=0`) so a type
+like `ARRAY<STRING>` survives, and edges bound to the joined rows, using
 draw.io's own ER arrows; Excalidraw and PowerPoint draw grouped table shapes
 and carry each cardinality in the relationship's label, and say so in
 `dropped`, since neither has a crow's-foot line end. Entity `sources` are

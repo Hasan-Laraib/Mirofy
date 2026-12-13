@@ -4,11 +4,10 @@ import { esc, renderDefinitions, renderSemanticSigil } from '../shared/utils.mjs
 import { animateAttr, focusEdgeAttrs, focusNodeAttrs, focusNodeTitle, loadDiagram, writeDiagram, svgAccessibleText, svgRootAttrs } from '../shared/cli.mjs';
 import { resolveProvenance } from '../shared/evidence-provenance.mjs';
 import { throwDiagnosticError, throwDiagnosticProblems } from '../shared/diagnostics.mjs';
-import { applyLabelPlacements } from '../shared/label-placement.mjs';
 import { legendFootprint, relationshipLegendObstacles, resolveLegend, renderLegend as renderResolvedLegend } from '../shared/legend.mjs';
 import { fittedNodeFontSize } from '../shared/text-fit.mjs';
 import { translateCount, translateMessage as i18nText } from '../shared/i18n.mjs';
-import { ERD_METRICS as M, erdLabelSize, erdTextWidth, layoutErd } from '../shared/erd-layout.mjs';
+import { ERD_METRICS as M, erdGlyphBoxes, erdTextWidth, layoutErd } from '../shared/erd-layout.mjs';
 import {
   asArray,
   isFinitePoint,
@@ -22,7 +21,7 @@ import {
   cleanLabelRouteClearanceProblems,
   roundedPath,
   routePointsValue,
-  labelPoint,
+  segmentIntersectsRect,
 } from '../shared/geometry.mjs';
 
 // The ERD renderer. Unlike the other five types there is no authored
@@ -50,7 +49,7 @@ if (preflight.model.problems.length) {
     preflight.model.problems,
   );
 }
-const { model, cards, routes, contentBottom } = preflight;
+const { model, cards, routes, contentBottom, labels, unplaced } = preflight;
 
 const KINDS = ['frontend', 'backend', 'database', 'cloud', 'security', 'messagebus', 'module', 'external'];
 const NOTATIONS = ['one', 'zero-or-one', 'zero-or-many'];
@@ -74,34 +73,17 @@ const legendBand = legendRows ? 40 + legendRows * 22 : 0;
 const height = Math.ceil(contentBottom + M.marginBottom + legendBand);
 
 const relations = asArray(erd.relationships);
-// The label solver writes its choice onto the relation it is given. Hand it a
-// copy so the document itself is never edited by drawing it.
-const labelState = new Map(model.relationships.map((r) => [r.index, {
-  ...r.rel,
-  labelSegment: routes.get(r.index).labelSegment,
-}]));
 
 function pathFor(relation) {
   const index = relations.indexOf(relation);
   return routes.get(index) ?? null;
 }
 
+/** The label boxes the layout placed, in the shape the shared gates read. */
 function labelRects() {
-  const rects = [];
-  for (const r of model.relationships) {
-    if (!r.rel.label) continue;
-    const route = routes.get(r.index);
-    const state = labelState.get(r.index);
-    const [lx, ly] = labelPoint(state, route.points);
-    const { width: w, height: h } = erdLabelSize(r.rel.label);
-    rects.push({ relation: state, relationIndex: r.index, label: r.rel.label, x: lx - w / 2, y: ly - 11, width: w, height: h, lx, ly });
-  }
-  return rects;
-}
-
-function solveLabels() {
-  const routesForSolver = model.relationships.map((r) => ({ key: String(r.index), points: routes.get(r.index).points }));
-  applyLabelPlacements(labelRects(), cards.values(), { width, height }, routesForSolver);
+  return [...labels.entries()].map(([index, rect]) => ({
+    ...rect, relation: relations[index], relationIndex: index, label: relations[index].label,
+  }));
 }
 
 function validate() {
@@ -150,7 +132,30 @@ function validate() {
   problems.push(...cleanRouteRhythmProblems({
     relations, endpointIds, pathFor, diagramType: 'erd', relationCollection: 'relationships', profile: erd.meta?.quality_profile,
   }));
+  if (unplaced.length) {
+    // The layout already tried every spot along each route; what remains is
+    // a schema too dense for every label to have one. Say what to do.
+    const names = unplaced.map((index) => `"${relations[index].label}" (${relations[index].id})`).join(', ');
+    problems.push(`[erd/label-no-room] ${unplaced.length} relationship label(s) have no clear spot on their route: ${names}. `
+      + `This schema has ${cards.size} entities and ${labels.size + unplaced.length} labelled relationships; `
+      + 'drop the label from relationships whose meaning the key already says, or split the schema into several diagrams.');
+  }
   const rects = labelRects();
+  // A label's mask must never erase a crow's foot: the glyph IS the
+  // relationship's meaning, and the label only names it.
+  for (const glyph of erdGlyphBoxes(routes)) {
+    for (const rect of rects) {
+      if (rectsOverlap(rect, glyph, 0)) {
+        problems.push(`[erd/label-covers-notation] Label "${rect.label}" covers the cardinality glyph of relationship "${relations[glyph.index].id}" — this is a layout defect: report it with the document.`);
+      }
+    }
+  }
+  // And it must sit on, or right beside, its own route.
+  for (const rect of rects) {
+    const points = routes.get(rect.relationIndex).points;
+    const near = points.slice(1).some((point, k) => segmentIntersectsRect({ start: points[k], end: point }, rect, 3));
+    if (!near) problems.push(`[erd/label-detached] Label "${rect.label}" is not beside its own route — this is a layout defect: report it with the document.`);
+  }
   for (const rect of rects) {
     for (const card of cards.values()) {
       if (rectsOverlap(rect, card, -2)) problems.push(`Label "${rect.label}" overlaps entity "${card.id}" — shorten the label.`);
@@ -198,6 +203,19 @@ function renderBadge(card, x, y, text) {
             <text x="${x + M.badgeW / 2}" y="${y + 8.2}" class="t-${esc(card.kind)}" font-size="${M.badgeFont}" font-weight="700" text-anchor="middle">${text}</text>`;
 }
 
+/**
+ * What a screen reader says for one row: the badges are drawn as two-letter
+ * abbreviations, which read aloud as noise, so they are spelled out here.
+ */
+function rowName(column) {
+  const facts = [column.name, column.type];
+  if (column.pk) facts.push(i18nText(locale, 'node.erd.row.primaryKey'));
+  if (column.fk) facts.push(i18nText(locale, 'node.erd.row.references', { target: `${column.fk.entity}.${column.fk.column}` }));
+  if (column.unique) facts.push(i18nText(locale, 'node.erd.row.unique'));
+  if (column.nullable) facts.push(i18nText(locale, 'node.erd.row.nullable'));
+  return facts.join(', ');
+}
+
 function renderColumn(card, column) {
   const top = card.y + M.headerH + column.row * M.rowH;
   const baseline = top + M.rowH / 2 + 3.4;
@@ -219,6 +237,7 @@ function renderColumn(card, column) {
   // colour, which still clears AA on every preset's card fill.
   parts.push(`<text x="${card.x + card.width - M.padX}" y="${baseline}" class="t-muted" font-size="${M.typeFont}" text-anchor="end"${column.nullable ? ' font-style="italic"' : ''}>${esc(typeText)}</text>`);
   return `<g data-erd-column="${esc(column.name)}" data-erd-row="${column.row}">
+            <title>${esc(rowName(column))}</title>
             ${parts.join('\n            ')}
           </g>`;
 }
@@ -267,8 +286,6 @@ function glyph(notation, x0, y, dir, h = 5) {
   return parts.join('');
 }
 
-const NOTATION_TEXT = { one: '1', 'zero-or-one': '0..1', 'zero-or-many': '0..N' };
-
 function renderRelationship(r) {
   const route = routes.get(r.index);
   const rel = r.rel;
@@ -282,13 +299,20 @@ function renderRelationship(r) {
   const to = cards.get(rel.to);
   const fromColumn = from.columns[r.fromRow]?.name;
   const toColumn = to.columns[r.toRow]?.name;
-  const describe = `${from.label}${fromColumn ? `.${fromColumn}` : ''} (${NOTATION_TEXT[r.fromEnd]}) — ${to.label}${toColumn ? `.${toColumn}` : ''} (${NOTATION_TEXT[r.toEnd]})${rel.label ? `: ${rel.label}` : ''}`;
+  // Spoken and hovered: the same notation words the legend uses, in the
+  // document's language, with the joining columns named.
+  const describe = i18nText(locale, 'edge.erd.describe', {
+    from: `${from.label}${fromColumn ? `.${fromColumn}` : ''}`,
+    fromEnd: i18nText(locale, `legend.erd.${r.fromEnd}`),
+    to: `${to.label}${toColumn ? `.${toColumn}` : ''}`,
+    toEnd: i18nText(locale, `legend.erd.${r.toEnd}`),
+  }) + (rel.label ? ` · ${rel.label}` : '');
   const rows = [
     r.fromRow >= 0 ? ` data-erd-from-row="${r.fromRow}"` : '',
     r.toRow >= 0 ? ` data-erd-to-row="${r.toRow}"` : '',
   ].join('');
   return {
-    path: `        <path ${attrs} data-composition-points="${routePointsValue(points)}" d="${roundedPath(points, 6)}" class="a-default"${animateAttr(erd.meta, 'edge', r.index)} stroke-width="1.3"/>`,
+    path: `        <path ${attrs} data-composition-points="${routePointsValue(points)}" d="${roundedPath(points, 6)}" class="a-default"${animateAttr(erd.meta, 'edge', r.index)} stroke-width="1.3"><title>${esc(describe)}</title></path>`,
     ends: `        <g ${attrs} data-erd-from-end="${r.fromEnd}" data-erd-to-end="${r.toEnd}"${rows}>
           <title>${esc(describe)}</title>
           ${glyph(r.fromEnd, start[0], start[1], fromDir, r.fromFanned ? 4 : 5)}
@@ -299,13 +323,11 @@ function renderRelationship(r) {
 
 function renderLabel(r) {
   const rel = r.rel;
-  if (!rel.label) return '';
-  const route = routes.get(r.index);
-  const [lx, ly] = labelPoint(labelState.get(r.index), route.points);
-  const { width: w, height: h } = erdLabelSize(rel.label);
+  const rect = labels.get(r.index);
+  if (!rel.label || !rect) return '';
   return `        <g data-detail="context" ${focusEdgeAttrs(rel.from, rel.to, rel.label, r.index, rel.id, resolveProvenance(rel))}>
-          <rect x="${lx - w / 2}" y="${ly - 11}" width="${w}" height="${h}" rx="4" class="c-mask"/>
-          <text x="${lx}" y="${ly}" class="t-muted" font-size="${M.relationLabelFont}" text-anchor="middle">${esc(rel.label)}</text>
+          <rect x="${rect.x}" y="${rect.y}" width="${rect.width}" height="${rect.height}" rx="4" class="c-mask"/>
+          <text x="${rect.lx}" y="${rect.ly}" class="t-muted" font-size="${M.relationLabelFont}" text-anchor="middle">${esc(rel.label)}</text>
         </g>`;
 }
 
@@ -327,11 +349,12 @@ function renderLegend() {
       if (!NOTATIONS.includes(entry.kind)) {
         return `<rect x="${entry.x}" y="${entry.baseline - 8}" width="14" height="9" rx="2" class="c-${entry.kind}" stroke-width="1"/>`;
       }
-      // A stub of route meeting a card edge, glyph on it: the notation as it
-      // appears in the diagram, not a re-drawing of it.
+      // A stub of route meeting the corner of a card, glyph on it: the
+      // notation as it appears in the diagram. The card is a filled block,
+      // not a line, so "exactly one" still reads as two bars, not three.
       const edgeX = entry.x + 26;
       const y = entry.baseline - 3.5;
-      return `<path d="M ${entry.x} ${y} L ${edgeX} ${y}" class="a-default" stroke-width="1.3"/><path d="M ${edgeX} ${y - 7} L ${edgeX} ${y + 7}" class="c-database" stroke-width="1.5"/>${glyph(entry.kind, edgeX, y, -1)}`;
+      return `<path d="M ${entry.x} ${y} L ${edgeX} ${y}" class="a-default" stroke-width="1.3"/><rect x="${edgeX}" y="${y - 7}" width="6" height="14" rx="1.5" class="c-database" stroke-width="1"/>${glyph(entry.kind, edgeX, y, -1)}`;
     },
   });
 }
@@ -362,7 +385,6 @@ ${renderLegend()}
       </svg>`;
 }
 
-solveLabels();
 validate();
 writeDiagram({
   outPath,
