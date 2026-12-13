@@ -59,6 +59,16 @@ if (writeMode) {
 
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 let failures = 0;
+let unbaselined = 0;
+// The manifest is what gets checked, so a registered type with no entries
+// would pass by never being rendered. MODES comes from the type registry;
+// every one of them must have been baselined.
+for (const { mode } of MODES) {
+  if (!manifest.entries.some((entry) => entry.mode === mode)) {
+    unbaselined += 1;
+    console.error(`  FAIL  ${mode}: registered, but has no golden digest (run --update locally, with a reason)`);
+  }
+}
 for (const entry of manifest.entries) {
   const { sha256, out } = digestOf(entry.mode, entry.fixture, entry.preset);
   if (sha256 === entry.sha256) {
@@ -71,5 +81,6 @@ for (const entry of manifest.entries) {
     console.error(`        fresh render: ${out}`);
   }
 }
-console.log(`\ngolden: ${manifest.entries.length - failures}/${manifest.entries.length} passed`);
-process.exit(failures === 0 ? 0 : 1);
+console.log(`\ngolden: ${manifest.entries.length - failures}/${manifest.entries.length} passed`
+  + (unbaselined ? `; ${unbaselined} registered type(s) never baselined` : ''));
+process.exit(failures === 0 && unbaselined === 0 ? 0 : 1);

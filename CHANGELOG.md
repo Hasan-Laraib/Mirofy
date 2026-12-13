@@ -17,6 +17,46 @@ stops being one.
 
 ## 2026-12-13
 
+### Diagram types are declared once, in a registry
+
+No rendering change: every golden digest and built artifact is byte-identical.
+One visible difference: `doctor` now reports the registry as a file of its own,
+and an installation missing it is told so by name. The five diagram types were spelled out at eleven sites -- the CLI's accepted
+set, its `init` and `doctor` lists, the preview server, the library's
+`DIAGRAM_TYPES`, `writeDiagram`'s guard, the composition table, the validator
+generator, the example renderer, the golden matrix, the usage text -- plus
+copies of "which array holds a type's nodes or relationships" (CLI, brand marks,
+repository evidence, the model, both exporters). They disagreed on order and
+nothing checked them against each other, so the next type would have had to
+find all of them, and the one it missed would surface later as "unknown
+diagram type".
+
+`packages/core/renderers/shared/diagram-types.mjs` now holds one entry per
+type: its id, reference example, node and relationship arrays, Mermaid
+grammar and whether it carries repository evidence. Schema and renderer paths
+are derived from the id, so a misnamed file fails a test rather than falling
+back. `packages/core/test/diagram-types.test.mjs` holds every entry to its own
+files: a schema that names it, a regenerated standalone validator, a renderer
+that calls `writeDiagram` with its id, and an example that validates and
+renders. `test:golden` now also fails when a registered type has no golden
+digest, since a check that only walks the manifest passes a type it was never
+told about.
+
+It lives in packages/core because that is the only package published; the
+model and the exporters import it the way they already reach into core. Lists
+that mean something narrower keep their own copy and say so: the view
+compiler's derivable types, geometry repair's per-type axis readers, the
+benchmark prompts, scenario recipe counts and the site's per-type copy.
+`generated-validators.mjs` was regenerated in registry order (same schemas,
+same checks, renumbered functions), and `scripts/core-manifest.json` was
+re-baselined because diagram types are listed once.
+The model and the exporters now import the registry from core, so the
+self-scan finds two more relationships (export and model on core) and more
+facts: the README figures and the hero (`node scripts/build-hero.mjs`, which
+now draws `export`) were updated from the measured scan.
+
+## 2026-12-13
+
 ### Repository evidence on unrecognised forges: merged forward onto main
 
 No behaviour change from this entry. The branch was brought up to date with main,
@@ -1577,7 +1617,8 @@ patterns in the Python adapter end that way. On a Windows clone of a real
 it: no error, no warning, just a nearly empty diagram that looked like a correct
 answer. Every Windows checkout of every Python project would have hit it.
 
-Splitting on `/?
+Splitting on `/
+?
 /` instead of `'
 '` fixes it. On that same repository:
 

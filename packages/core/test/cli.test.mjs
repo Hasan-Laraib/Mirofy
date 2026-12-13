@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extractSvgs, parseXml } from './helpers/xml.mjs';
+import { DIAGRAM_TYPE_DESCRIPTORS } from '../renderers/shared/diagram-types.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const skillRoot = path.resolve(__dirname, '..');
@@ -134,7 +135,9 @@ test('cli: doctor identifies an incomplete installation', () => {
   assert.equal(result.status, 1);
   assert.match(result.stdout, /\[missing\] Core template/);
   assert.match(result.stdout, /\[missing\] Scenario recipe guide/);
-  assert.match(result.stdout, /\[missing\] workflow renderer, schema, and example/);
+  // The per-type checks read the registry; without it, doctor names the
+  // registry itself rather than guessing which types should be there.
+  assert.match(result.stdout, /\[missing\] Diagram type registry/);
   assert.match(result.stderr, /Mirofy is not ready: \d+ required files? missing\./);
 });
 
@@ -179,6 +182,8 @@ test('cli: guide lists all scenario recipes by diagram type', () => {
 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Mirofy scenario recipes \(11\)/);
+  // The five types the scenario recipes cover, not the registry: a newly
+  // registered type has no recipe until one is written for it.
   for (const type of ['architecture', 'workflow', 'sequence', 'dataflow', 'lifecycle']) {
     assert.match(result.stdout, new RegExp(`\\[${type}\\]`));
   }
@@ -410,10 +415,10 @@ test('cli: deliver works from an installed skill without node_modules', () => {
   const cases = [
     ['architecture-boundaries', 'architecture', 'production-deployment.architecture.json'],
     ['architecture-issue-110', 'architecture', 'brand-aware-delivery.architecture.json'],
-    ['workflow', 'workflow', 'agent-tool-call.workflow.json'],
-    ['sequence', 'sequence', 'cache-miss-request.sequence.json'],
-    ['dataflow', 'dataflow', 'product-analytics.dataflow.json'],
-    ['lifecycle', 'lifecycle', 'agent-run.lifecycle.json'],
+    // Every other registered type, from its reference example. Architecture
+    // is covered by the two harder documents above instead.
+    ...DIAGRAM_TYPE_DESCRIPTORS.filter((entry) => entry.id !== 'architecture')
+      .map((entry) => [entry.id, entry.id, entry.example]),
   ];
 
   for (const [label, type, example] of cases) {

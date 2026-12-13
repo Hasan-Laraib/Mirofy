@@ -7,7 +7,14 @@
 // than a rendering afterthought, and exceeding it is impossible by
 // construction: the compiler omits, and records what it omitted.
 
-/** The diagram types a view can be compiled into — the five the renderers know. */
+/**
+ * The diagram types a view can be compiled into from the system model.
+ *
+ * Deliberately NOT the type registry (packages/core/renderers/shared/
+ * diagram-types.mjs): this is the narrower set of types the deterministic
+ * planner and constraint layout can derive from a model. A type can be
+ * registered, and render authored documents, long before it is derivable.
+ */
 export const VIEW_TYPES = Object.freeze(['architecture', 'dataflow', 'lifecycle', 'sequence', 'workflow']);
 
 /**
