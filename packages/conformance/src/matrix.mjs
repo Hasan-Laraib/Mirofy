@@ -1102,6 +1102,34 @@ export const IMPORTED_ROWS = [
     testTitle: '[6.25] the export says what it could not carry, computed from the document',
   },
   {
+    id: '6.28',
+    name: 'Print / PDF (viewer chrome stripped)',
+    // Export -> Print / PDF calls window.print() and nothing else; the
+    // browser's "Save as PDF" then keeps text as text and paths as paths, a
+    // vector document no canvas export can produce, with no dependency and
+    // no headless browser of ours. That makes the @media print stylesheet
+    // the actual export, so this row reads the BUILT template: a print rule
+    // that never reached template.html would print the toolbar, the finder
+    // and the radar over the diagram.
+    //
+    // Stronger than 6.4-6.6 on one point: the click branch that routes
+    // data-action="print" to window.print() is asserted, not only the
+    // button. The click itself runs in viewer.browser.test.mjs (stubbed
+    // print, real menu), which this row does not wait on.
+    //
+    // Observed failing before the change: no print item in the menu, and
+    // the finder and radar hidden only through a .no-print class rather
+    // than by name. In the browser suite, dropping the camera-transform
+    // override failed [5.14b] on a stage zoomed to 300%.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'viewer-modules.test.mjs',
+    testTitle: [
+      'the export menu offers Print / PDF and dispatches it to window.print (6.28)',
+      'the built template prints the stage with the viewer chrome stripped, light, landscape, evidence kept (6.28)',
+    ],
+  },
+  {
     id: '2.12',
     name: 'Docker Compose adapter',
     // A compose file is the closest thing most repositories have to a written

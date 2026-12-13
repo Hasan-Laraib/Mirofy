@@ -28,6 +28,10 @@ Story transitions classify only the exact relationship between adjacent authored
 
 The export menu can copy/download full-diagram PNG, download JPEG/WebP, download a dual-theme SVG, and record a trace-enabled WebM. Viewer state—Guide, Lens, finder, focus, route, story, camera, radar, presentation, motion ownership, and temporary overlays—must be removed from canonical export.
 
+### Print / PDF
+
+**Export → Print / PDF** calls `window.print()`; the browser's own "Save as PDF" produces the vector document, with no headless browser or dependency. Ctrl/⌘+P gives the identical result, because everything is the `@media print` stylesheet: viewer chrome (toolbar, navigation dock, finder, radar, lens, route probe, guide, passport, guided views, attribution) is hidden by name, the light palette is forced, the camera transform is undone, the page is landscape on whichever paper the reader chose (A4 or Letter), and the legend stays because it is part of the SVG. When the artifact carries verified repository evidence, a small caption under the diagram names the repository and the full revision; without verified evidence there is no caption.
+
 ### Share Card
 
 The optional 1200×630 Share Card PNG is for README, release, social, or launch previews. It uses the current theme and visual preset, contains the complete canonical diagram without cropping, and never claims validation. Copy Share Card reuses the same canonical PNG when clipboard image writes are supported.
