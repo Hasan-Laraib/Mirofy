@@ -68,20 +68,30 @@ repository owns the name. A grouped `use App\Models\{User, Post}` is one fact
 per name, and `use function` and `use const` are read too (PSR-4 never applies
 to them).
 
-A name outside every prefix is looked up in what the repository's own files
-declare (`namespace` plus `class`, `interface`, `trait`, `enum`, `function`,
-`const`) before it is called external, so a classmap or PSR-0 project, or one
-with no composer.json at all, still resolves. A name in a namespace this
-repository declares that nothing here declares is a gap. Anything else is a
-dependency, named at its first two segments (`package:Illuminate\Support`);
+With an autoload map, the map alone says which namespaces this repository
+owns. A name outside every prefix that some file here nonetheless declares is a
+gap ("declared here in ..., but outside the autoload map"), never an edge: a
+committed `_ide_helper.php` declares hundreds of Laravel facades, and trusting
+it drew edges into the stub and made every `Illuminate` import "ours". With no
+composer.json, what the files declare (`namespace` plus `class`, `interface`,
+`trait`, `enum`, `function`, `const`) is the only statement there is, so it is
+used: a declared name resolves to its file, and a name in a namespace the files
+declare but nothing declares is a gap. Anything else is a dependency, named at
+its first two segments (`package:Illuminate\Support`);
 an unqualified `use DateTime;` that nothing here declares is PHP's own, counted
 and named as `package:php:DateTime` and not drawn.
 
 `require` and `include` are edges only when the path is a literal:
-`__DIR__ . '/x.php'` is relative to the file's directory, and a bare
-`'lib/x.php'` is looked for beside the file, then at the repository root. A
-literal found in neither is a gap; any other expression is a computed include,
-and a gap. Comments, heredoc and nowdoc bodies and the HTML outside
+`__DIR__ . '/x.php'` (or `dirname(__FILE__)`, the same directory) is relative
+to the file's directory, `dirname(__DIR__)` to its parent, and a bare
+`'lib/x.php'` is looked for beside the file, then at the repository root.
+`__DIR__ . 'x.php'` with no leading slash is a gap: PHP makes it `<dir>x.php`.
+A literal found nowhere is a gap; any other expression is a computed include,
+and a gap. Composer's generated `<vendor-dir>/autoload.php` (from
+`config.vendor-dir`, default `vendor`) is counted as
+`package:php:composer-autoload`, not reported missing. Under one composer.json
+a class found in two of a prefix's directories resolves to the first, as
+Composer's loader does; two composer.json files claiming it is a gap. Comments, heredoc and nowdoc bodies and the HTML outside
 `<?php ... ?>` are blanked before anything is read, and a `use` inside a class
 body (a trait) or a closure's `use ($x)` is not an import. A short `<? ` open
 tag is a gap: whether it opens PHP is `short_open_tag`, which is

@@ -370,10 +370,11 @@ export const IMPORTED_ROWS = [
     // namespace prefixes to directories (PSR-4), and a `use` names a class by
     // its fully qualified name. A name under a declared prefix resolves to the
     // file the map places it at, or it is a Gap -- the prefix says this
-    // repository owns it. A name outside every prefix is looked up in what the
-    // repository's files declare before it is called a dependency, grouped at
-    // vendor\package. An unqualified name nothing here declares is the
-    // language's own.
+    // repository owns it. With a map, the map alone says which namespaces are
+    // ours: a declaration outside it (a committed IDE stub) is a Gap, never an
+    // edge. Without one, what the files declare stands in. Anything else is a
+    // dependency grouped at vendor\package; an unqualified name nothing here
+    // declares is the language's own.
     //
     // `require` and `include` are edges only when the path is a literal,
     // `__DIR__ . '/x.php'` or a bare string; anything else is a computed

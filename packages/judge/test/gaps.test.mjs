@@ -126,6 +126,11 @@ test('a PHP use that resolves nowhere keeps its fully qualified name', () => {
   assert.ok(fn);
   assert.equal(fn.line, 7);
   assert.equal(fn.specifier, 'Acme\\Util\\slug');
+  const outside = readGap({ path: 'routes/web.php', reason: phpUse('use', 6, 'Illuminate\\Support\\Facades\\Cache',
+    'which is declared here in _ide_helper.php, but outside the autoload map') });
+  assert.ok(outside);
+  assert.equal(outside.kind, 'unresolved-named');
+  assert.equal(outside.specifier, 'Illuminate\\Support\\Facades\\Cache');
   // A use this adapter could not parse names nothing.
   assert.equal(readGap({ path: 'a.php', reason: 'use at line 2 is not in a form this adapter reads' }), null);
 });
@@ -136,6 +141,12 @@ test('a PHP include keeps its path, and a computed one has none', () => {
   assert.equal(missing.kind, 'unresolved-relative');
   assert.equal(missing.line, 6);
   assert.equal(missing.specifier, 'lib/"x".php', 'the JSON quoting does not survive into the question');
+
+  const unjoined = readGap({ path: 'app/boot.php', reason: 'require at line 2 names "x.php", which is joined to '
+    + '__DIR__ without a separating /, so it does not name a file inside app' });
+  assert.ok(unjoined);
+  assert.equal(unjoined.kind, 'unresolved-relative');
+  assert.equal(unjoined.specifier, 'x.php');
 
   const computed = readGap({ path: 'src/boot.php', reason: phpComputed('include', 4, '$path') });
   assert.ok(computed);
