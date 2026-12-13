@@ -137,7 +137,7 @@
   <g class="stage s1">
     <rect class="box edge e1" x="8" y="42" width="150" height="62" rx="5"/>
     <text class="lbl" x="24" y="68">repository</text>
-    <text class="sub" x="24" y="86">234 files</text>
+    <text class="sub" x="24" y="86">278 files</text>
   </g>
   <path class="link l1" d="M164 73 L188 73"/>
   <polygon class="tip p1" points="188,73 181,69 181,77" fill="#4f46e5"/>
