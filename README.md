@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-95%20rows%20proved-3b82f6?style=flat-square" alt="95 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-96%20rows%20proved-3b82f6?style=flat-square" alt="96 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -332,12 +332,12 @@ and static export are not covered.
 </td>
 <td width="50%" valign="top">
 <img src="assets/sequence.png" alt="A sequence diagram with lifelines and messages" width="100%">
-<p><strong>Six diagram types, one schema, one validator.</strong>
-architecture · workflow · sequence · dataflow · lifecycle · timeline — the same
-typed IR behind all of them.
+<p><strong>Seven diagram types, one schema, one validator.</strong>
+architecture · workflow · sequence · dataflow · lifecycle · timeline · erd — the
+same typed IR behind all of them.
 <br>
 <sub>Proved by conformance row 1.1, which renders every registered type from its
-fixture in one pass, and row 1.22 for the timeline · <a href="https://hasan-laraib.github.io/Mirofy/gallery/sequence--meridian.html">open this exact artifact ↗</a></sub></p>
+fixture in one pass, row 1.22 for the timeline and row 1.23 for the ERD · <a href="https://hasan-laraib.github.io/Mirofy/gallery/sequence--meridian.html">open this exact artifact ↗</a></sub></p>
 </td>
 </tr>
 </table>
@@ -362,7 +362,7 @@ fixture in one pass, and row 1.22 for the timeline · <a href="https://hasan-lar
 </p>
 
 <p align="center">
-  <strong><a href="https://hasan-laraib.github.io/Mirofy/">All thirty-six are live ↗</a></strong> — six types × six
+  <strong><a href="https://hasan-laraib.github.io/Mirofy/">All forty-two are live ↗</a></strong> — seven types × six
   presets, rebuilt from every commit.
 </p>
 
@@ -647,8 +647,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **115 rows**. **95 are proved without a browser**;
-19 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 114.
+The conformance matrix has **116 rows**. **96 are proved without a browser**;
+19 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 115.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit

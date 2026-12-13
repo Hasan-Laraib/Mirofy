@@ -52,6 +52,7 @@ const PREVIEW_PRESET = {
   sequence: 'blueprint',
   dataflow: 'editorial',
   lifecycle: 'okabe-ito',
+  erd: 'classic',
 };
 /** @param {string} mode */
 const previewPresetFor = (mode) => PREVIEW_PRESET[mode] ?? 'classic';
@@ -64,6 +65,7 @@ const ABOUT = {
   dataflow: 'Where data comes from, what transforms it, and who consumes it.',
   lifecycle: 'States, retries, waits, and the outcomes that end a run.',
   timeline: 'Dated events and spans on one time axis, lane by lane.',
+  erd: 'Tables, their keys, and which column every relationship joins on.',
 };
 
 /** @param {string[]} argv @param {string} label */

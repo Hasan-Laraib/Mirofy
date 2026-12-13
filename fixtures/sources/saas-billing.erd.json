@@ -1,0 +1,241 @@
+{
+  "schema_version": 1,
+  "diagram_type": "erd",
+  "meta": {
+    "title": "SaaS Billing Schema",
+    "subtitle": "Accounts, plans, subscriptions, invoices and the payments that settle them"
+  },
+  "entities": [
+    {
+      "id": "accounts",
+      "label": "accounts",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "pk": true
+        },
+        {
+          "name": "name",
+          "type": "text"
+        },
+        {
+          "name": "billing_email",
+          "type": "citext",
+          "unique": true
+        },
+        {
+          "name": "created_at",
+          "type": "timestamptz"
+        }
+      ]
+    },
+    {
+      "id": "plans",
+      "label": "plans",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "pk": true
+        },
+        {
+          "name": "code",
+          "type": "text",
+          "unique": true
+        },
+        {
+          "name": "monthly_cents",
+          "type": "integer"
+        },
+        {
+          "name": "currency",
+          "type": "char(3)"
+        }
+      ]
+    },
+    {
+      "id": "subscriptions",
+      "label": "subscriptions",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "pk": true
+        },
+        {
+          "name": "account_id",
+          "type": "uuid",
+          "fk": {
+            "entity": "accounts",
+            "column": "id"
+          }
+        },
+        {
+          "name": "plan_id",
+          "type": "uuid",
+          "fk": {
+            "entity": "plans",
+            "column": "id"
+          }
+        },
+        {
+          "name": "status",
+          "type": "text"
+        },
+        {
+          "name": "trial_ends_at",
+          "type": "timestamptz",
+          "nullable": true
+        }
+      ]
+    },
+    {
+      "id": "invoices",
+      "label": "invoices",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "pk": true
+        },
+        {
+          "name": "subscription_id",
+          "type": "uuid",
+          "fk": {
+            "entity": "subscriptions",
+            "column": "id"
+          }
+        },
+        {
+          "name": "number",
+          "type": "text",
+          "unique": true
+        },
+        {
+          "name": "total_cents",
+          "type": "integer"
+        },
+        {
+          "name": "issued_at",
+          "type": "timestamptz"
+        }
+      ]
+    },
+    {
+      "id": "invoice_lines",
+      "label": "invoice_lines",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "pk": true
+        },
+        {
+          "name": "invoice_id",
+          "type": "uuid",
+          "fk": {
+            "entity": "invoices",
+            "column": "id"
+          }
+        },
+        {
+          "name": "description",
+          "type": "text"
+        },
+        {
+          "name": "amount_cents",
+          "type": "integer"
+        }
+      ]
+    },
+    {
+      "id": "payments",
+      "label": "payments",
+      "columns": [
+        {
+          "name": "id",
+          "type": "uuid",
+          "pk": true
+        },
+        {
+          "name": "invoice_id",
+          "type": "uuid",
+          "fk": {
+            "entity": "invoices",
+            "column": "id"
+          }
+        },
+        {
+          "name": "provider_ref",
+          "type": "text",
+          "unique": true
+        },
+        {
+          "name": "amount_cents",
+          "type": "integer"
+        },
+        {
+          "name": "settled_at",
+          "type": "timestamptz",
+          "nullable": true
+        }
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "id": "account-subscriptions",
+      "from": "accounts",
+      "to": "subscriptions",
+      "cardinality": "1:N",
+      "label": "holds"
+    },
+    {
+      "id": "plan-subscriptions",
+      "from": "plans",
+      "to": "subscriptions",
+      "cardinality": "1:N",
+      "label": "priced by"
+    },
+    {
+      "id": "subscription-invoices",
+      "from": "subscriptions",
+      "to": "invoices",
+      "cardinality": "1:N",
+      "label": "bills"
+    },
+    {
+      "id": "invoice-lines",
+      "from": "invoices",
+      "to": "invoice_lines",
+      "cardinality": "1:N",
+      "label": "itemises"
+    },
+    {
+      "id": "invoice-payments",
+      "from": "invoices",
+      "to": "payments",
+      "cardinality": "1:N",
+      "label": "settled by"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "violet",
+      "title": "Money is integer cents",
+      "items": [
+        "Every amount is an integer of the smallest currency unit",
+        "Currency lives on the plan, not on each row"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Reading the notation",
+      "items": [
+        "Bars mean exactly one; a ring means it may be absent",
+        "The crow’s foot marks the many side, at the foreign-key row"
+      ]
+    }
+  ]
+}
