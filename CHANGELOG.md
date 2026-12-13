@@ -17,6 +17,33 @@ stops being one.
 
 ## 2026-12-13
 
+### A GitHub Action that reports drift and rules on pull requests
+
+`action.yml` at the repository root is a composite action. On a pull request it
+scans the base and the head and posts one comment, found by a
+`<!-- mirofy:pr-report -->` marker and edited in place on every push, holding
+the `architecture-rules.json` results, the architecture drift, and a link to
+the rendered head diagram uploaded as a workflow artifact. The report is built
+by `packages/explain/src/pr-report.mjs` and always goes to the job summary too.
+
+The two halves are deliberately unequal. **Drift never fails a build**, as the
+evidence-drift workflow already argued; only a violated rule is counted, and
+only `fail-on: rule-violation` turns that count into a red build. An unproven
+rule is listed as unproven: not a violation, so it fails nothing, and not a
+pass. A missing rules file is said out loud, because a comment silent about
+rules reads as "the rules passed". A rules file that cannot be evaluated fails
+an opted-in gate rather than passing it.
+
+The trust model: never `pull_request_target`. Same-repository pull requests get
+the comment directly; a fork's read-only token gets the job summary and a
+notice, and `examples/workflows/` ships the two-workflow split (a read-only
+`pull_request` run uploads the report, a `workflow_run` run posts it after
+checking the pull request's head is the commit the report was for). Mirofy runs
+from the action's own checkout at the pinned ref, so nothing is installed in
+the caller's repository. `evidence-drift.yml` now runs the action itself
+(`uses: ./`, `comment: false`, still read-only). Row 6.27; docs in
+`docs/github-action.md`.
+
 ### Repository evidence on unrecognised forges: merged forward onto main
 
 No behaviour change from this entry. The branch was brought up to date with main,

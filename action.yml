@@ -1,0 +1,233 @@
+name: Mirofy architecture report
+description: >-
+  Scans the base and head of a pull request and reports what the evidence says
+  differently, plus your architecture rules, as one sticky PR comment. Drift
+  never fails a build; only a violated rule can, and only if you opt in.
+author: Hasan-Laraib
+branding:
+  icon: git-pull-request
+  color: blue
+
+# Mirofy runs from this action's own checkout (GITHUB_ACTION_PATH), at the ref
+# the caller pinned. It has zero runtime dependencies, so plain `node` runs it:
+# nothing is installed into the caller's repository, and the caller's own
+# package.json is never read or run.
+#
+# Nothing here executes code from the repository under review. Scanning reads
+# files; it does not run them. That is what makes the read-only `pull_request`
+# half of the fork-safe pair safe (docs/github-action.md, "Trust model").
+
+inputs:
+  rules:
+    description: Path to the architecture rules file, relative to the repository root. A missing file is reported as "rules not checked", never as passing.
+    required: false
+    default: architecture-rules.json
+  fail-on:
+    description: "`none` (default): never fail. `rule-violation`: fail when a rule is violated, or when the rule file cannot be evaluated. Drift and unproven rules never fail."
+    required: false
+    default: none
+  comment:
+    description: Post or update the sticky PR comment. Needs `pull-requests: write`. Without it the report still goes to the job summary.
+    required: false
+    default: 'true'
+  github-token:
+    description: Token used to post the comment.
+    required: false
+    default: ${{ github.token }}
+  base:
+    description: Commit to compare against. Default is the base of the pull request.
+    required: false
+    default: ''
+  artifact-name:
+    description: Name of the workflow artifact holding the rendered head diagram. Change it if the action runs twice in one workflow.
+    required: false
+    default: mirofy-architecture
+
+outputs:
+  violations:
+    description: Number of violated rules. Unproven rules are not counted.
+    value: ${{ steps.report.outputs.violations }}
+  unproven:
+    description: Number of rules that found no violation over a scan with unread files.
+    value: ${{ steps.report.outputs.unproven }}
+  report-path:
+    description: Absolute path of the markdown report.
+    value: ${{ steps.report.outputs.report-path }}
+  artifact-url:
+    description: URL of the uploaded head diagram artifact, when one was rendered.
+    value: ${{ steps.upload.outputs.artifact-url }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 22
+
+    - name: Prepare the base worktree
+      id: prepare
+      shell: bash
+      env:
+        FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_BASE: ${{ inputs.base }}
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: |
+        set -euo pipefail
+        case "$FAIL_ON" in
+          none|rule-violation) ;;
+          *) echo "::error::fail-on must be 'none' or 'rule-violation', not '$FAIL_ON'."; exit 2 ;;
+        esac
+
+        out="$RUNNER_TEMP/mirofy"
+        rm -rf "$out"
+        mkdir -p "$out"
+        echo "out=$out" >> "$GITHUB_OUTPUT"
+        echo "head-sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+        # On pull_request, actions/checkout checks out the merge commit, whose
+        # first parent is the current tip of the base branch. Comparing with
+        # that, rather than pull_request.base.sha, keeps commits that landed on
+        # the base since the PR was opened out of the report. The parents are
+        # read from the raw commit, which a shallow clone still has.
+        base="$INPUT_BASE"
+        if [ -z "$base" ]; then
+          parents=$(git cat-file -p HEAD | sed -n 's/^parent //p')
+          if [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ] && [ "$(printf '%s\n' "$parents" | wc -l)" -eq 2 ] \
+             && [ -n "$PR_BASE_SHA" ]; then
+            base=$(printf '%s\n' "$parents" | head -n 1)
+          else
+            base="$PR_BASE_SHA"
+          fi
+        fi
+        if [ -z "$base" ]; then
+          echo "::error::No base commit: this is not a pull_request event. Pass the 'base' input."
+          exit 2
+        fi
+        if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+          git fetch --no-tags --depth=1 origin "$base"
+        fi
+        git worktree add --detach "$out/base-src" "$base"
+        echo "base-sha=$base" >> "$GITHUB_OUTPUT"
+
+    - name: Scan head and render its diagram
+      shell: bash
+      env:
+        OUT: ${{ steps.prepare.outputs.out }}
+        HEAD_SHA: ${{ steps.prepare.outputs.head-sha }}
+      run: |
+        set -euo pipefail
+        # `map` is scan -> model -> compile -> layout -> render. It refuses to
+        # render an empty diagram, which is a real answer about a repository,
+        # so a failure after the model step leaves the scan usable for drift
+        # and rules. Only a missing scan stops the report.
+        node "$GITHUB_ACTION_PATH/packages/core/bin/mirofy.mjs" map . "$OUT/head/architecture.html" \
+          --out "$OUT/head" --repo-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --revision "$HEAD_SHA" \
+          || echo "::notice::Mirofy rendered no head diagram; the report still covers drift and rules."
+        for file in evidence-graph.json model.json; do
+          if [ ! -f "$OUT/head/$file" ]; then
+            echo "::error::The head scan produced no $file. The log above says why."
+            exit 2
+          fi
+        done
+
+    - name: Scan base
+      shell: bash
+      env:
+        OUT: ${{ steps.prepare.outputs.out }}
+      run: |
+        set -euo pipefail
+        node "$GITHUB_ACTION_PATH/packages/scanner/bin/scan.mjs" "$OUT/base-src" --out "$OUT/base"
+
+    - name: Upload the head diagram
+      id: upload
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: |
+          ${{ steps.prepare.outputs.out }}/head/architecture.html
+          ${{ steps.prepare.outputs.out }}/head/coverage.md
+        if-no-files-found: ignore
+
+    - name: Build the report
+      id: report
+      shell: bash
+      env:
+        OUT: ${{ steps.prepare.outputs.out }}
+        RULES: ${{ inputs.rules }}
+        ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+      run: |
+        set -euo pipefail
+        node "$GITHUB_ACTION_PATH/packages/explain/bin/pr-report.mjs" \
+          --base "$OUT/base" --head "$OUT/head" --rules "$RULES" \
+          --artifact-url "$ARTIFACT_URL" --out "$OUT/report.md" --github-output "$GITHUB_OUTPUT"
+        cat "$OUT/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Post the sticky comment
+      if: inputs.comment == 'true'
+      shell: bash
+      env:
+        OUT: ${{ steps.prepare.outputs.out }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      run: |
+        set -uo pipefail
+        fork_safe="https://github.com/Hasan-Laraib/Mirofy/blob/main/examples/workflows/mirofy-pr-fork-safe.yml"
+        if [ -z "$PR_NUMBER" ]; then
+          echo "::notice::Not a pull request; the report is in the job summary only."
+          exit 0
+        fi
+        if [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then
+          # A fork's pull_request run gets a read-only token by design. Trying
+          # anyway would only print a 403.
+          echo "::notice::Fork pull request: the token is read-only, so the report is in the job summary only. To comment on fork PRs, use the two-workflow pattern in $fork_safe"
+          exit 0
+        fi
+
+        node -e 'const fs = require("fs"); fs.writeFileSync(process.argv[2], JSON.stringify({ body: fs.readFileSync(process.argv[1], "utf8") }));' \
+          "$OUT/report.md" "$OUT/comment.json"
+
+        # One comment per pull request, edited in place. It is found by the
+        # marker on its first line, and only among comments a bot wrote, so a
+        # person quoting the marker never has their comment overwritten.
+        upsert() {
+          local ids id
+          ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
+            --jq '.[] | select(.user.type == "Bot" and (.body | startswith("<!-- mirofy:pr-report -->"))) | .id') || return 1
+          id=$(printf '%s\n' "$ids" | sed -n '1p')
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" --input "$OUT/comment.json" > /dev/null || return 1
+            echo "Updated comment $id."
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" --input "$OUT/comment.json" > /dev/null || return 1
+            echo "Posted a new comment."
+          fi
+        }
+        if ! upsert; then
+          echo "::notice::Could not write the PR comment; the token probably lacks 'pull-requests: write'. The report is in the job summary. For fork PRs, see $fork_safe"
+        fi
+
+    - name: Apply fail-on
+      shell: bash
+      env:
+        FAIL_ON: ${{ inputs.fail-on }}
+        VIOLATIONS: ${{ steps.report.outputs.violations }}
+        RULES_ERROR: ${{ steps.report.outputs.rules-error }}
+      run: |
+        # The only deliberate failure in this action. Drift never reaches here,
+        # and neither does an unproven rule.
+        if [ "$FAIL_ON" = "rule-violation" ] && { [ "${VIOLATIONS:-0}" -gt 0 ] || [ "$RULES_ERROR" = "true" ]; }; then
+          if [ "$RULES_ERROR" = "true" ]; then
+            echo "::error::The rule file could not be evaluated, so the rule gate cannot pass. See the report."
+          else
+            echo "::error::$VIOLATIONS architecture rule(s) violated. See the report."
+          fi
+          exit 1
+        fi
+
+    - name: Remove the base worktree
+      if: always() && steps.prepare.outputs.out != ''
+      shell: bash
+      env:
+        OUT: ${{ steps.prepare.outputs.out }}
+      run: git worktree remove --force "$OUT/base-src" 2>/dev/null || true

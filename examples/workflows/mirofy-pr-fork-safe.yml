@@ -1,0 +1,58 @@
+# Mirofy on pull requests from forks: the read-only half.
+#
+# A fork's pull_request run gets a read-only token, so it cannot comment. The
+# fix is never pull_request_target, which hands a write token to a run that
+# reads fork code. It is two workflows:
+#
+#   1. this one (on: pull_request, read-only) scans and builds the report, and
+#      uploads it with the pull request number as an artifact;
+#   2. mirofy-pr-fork-safe-comment.yml (on: workflow_run) runs in the base
+#      repository with a write token, downloads that artifact and posts it.
+#      It never checks out or runs the pull request's code.
+#
+# Copy both to .github/workflows/. The `name:` below is how the second one
+# finds this one, so keep them in step.
+name: mirofy-report
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+      - id: mirofy
+        uses: Hasan-Laraib/Mirofy@v0.7.0
+        with:
+          comment: false   # this half cannot write; the other half posts
+          fail-on: none    # gate below, after the report is uploaded
+
+      - name: Keep the report for the comment workflow
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPORT: ${{ steps.mirofy.outputs.report-path }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/mirofy-pr-report"
+          cp "$REPORT" "$RUNNER_TEMP/mirofy-pr-report/report.md"
+          echo "$PR_NUMBER" > "$RUNNER_TEMP/mirofy-pr-report/pr-number"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mirofy-pr-report
+          path: ${{ runner.temp }}/mirofy-pr-report/
+
+      # Optional: fail on a violated rule. It runs after the upload so a
+      # failing run still gets its comment. Drift never fails.
+      - name: Fail on a violated rule
+        env:
+          VIOLATIONS: ${{ steps.mirofy.outputs.violations }}
+        run: |
+          if [ "${VIOLATIONS:-0}" -gt 0 ]; then
+            echo "::error::$VIOLATIONS architecture rule(s) violated."
+            exit 1
+          fi

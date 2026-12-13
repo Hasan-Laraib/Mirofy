@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-87%20rows%20proved-3b82f6?style=flat-square" alt="87 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-88%20rows%20proved-3b82f6?style=flat-square" alt="88 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -476,6 +476,27 @@ mirofy drift --base a.json --head b.json       # what two scans say differently
 Drift reports changed facts and nothing else — no score, no risk label, no merge
 recommendation. It runs on every pull request and can never fail one.
 
+### In CI
+
+A GitHub Action posts the drift and the rule results as one pull-request
+comment, edited in place on every push, with a link to the rendered head
+diagram:
+
+```yaml
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: Hasan-Laraib/Mirofy@v0.7.0   # needs pull-requests: write to comment
+        with:
+          fail-on: rule-violation           # optional; the default, none, never fails
+```
+
+Drift never fails a build; only a violated rule can, and only when you opt in.
+An unproven rule is listed as unproven, never as passing. It runs Mirofy from
+the action's own checkout, installs nothing in your repository, and never needs
+`pull_request_target`: fork pull requests get a two-workflow example instead.
+See [docs/github-action.md](docs/github-action.md).
+
 ---
 
 ## The number we would rather not publish
@@ -583,8 +604,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **107 rows**. **87 are proved without a browser**;
-19 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 106.
+The conformance matrix has **108 rows**. **88 are proved without a browser**;
+19 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 107.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit
