@@ -46,6 +46,18 @@ export const COMPOSITION_EXEMPTIONS = Object.freeze({
       + 'There is no fromSide/toSide to honour -- the schema has no such field and the '
       + 'renderer never reads one -- so the gate would have nothing to check.',
   }),
+  waterfall: (() => {
+    // Every gate below judges authored ROUTES: paths an author placed, which
+    // can be placed badly. A waterfall has none. Bars sit where their start
+    // and end times put them and are never relationships; the only drawn
+    // relationships are span links, whose elbow route the renderer derives
+    // from those two bars alone, with no route, side or label field in the
+    // schema to author. A gate would be checking the renderer's arithmetic
+    // against itself -- the gate that cannot fail AGENTS.md warns about.
+    const reason = (gate) => `Waterfall span links are routed by the renderer from the two bars' times alone; `
+      + `the schema has no route, side or label placement to author, so ${gate} has nothing authored to judge.`;
+    return Object.freeze(Object.fromEntries(COMPOSITION_GATES.map((gate) => [gate, reason(gate)])));
+  })(),
 });
 
 /**

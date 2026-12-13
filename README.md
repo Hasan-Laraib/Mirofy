@@ -332,12 +332,12 @@ and static export are not covered.
 </td>
 <td width="50%" valign="top">
 <img src="assets/sequence.png" alt="A sequence diagram with lifelines and messages" width="100%">
-<p><strong>Five diagram types, one schema, one validator.</strong>
-architecture · workflow · sequence · dataflow · lifecycle — the same typed IR
+<p><strong>Six diagram types, one schema, one validator.</strong>
+architecture · workflow · sequence · dataflow · lifecycle · waterfall — the same typed IR
 behind all of them.
 <br>
-<sub>Proved by conformance row 1.1, which renders all five from their baseline
-fixtures in one pass · <a href="https://hasan-laraib.github.io/Mirofy/gallery/sequence--meridian.html">open this exact artifact ↗</a></sub></p>
+<sub>Proved by conformance row 1.1, which renders every type from its baseline
+fixture in one pass · <a href="https://hasan-laraib.github.io/Mirofy/gallery/sequence--meridian.html">open this exact artifact ↗</a></sub></p>
 </td>
 </tr>
 </table>
@@ -361,7 +361,7 @@ fixtures in one pass · <a href="https://hasan-laraib.github.io/Mirofy/gallery/s
 </p>
 
 <p align="center">
-  <strong><a href="https://hasan-laraib.github.io/Mirofy/">All thirty are live ↗</a></strong> — five types × six
+  <strong><a href="https://hasan-laraib.github.io/Mirofy/">All thirty-six are live ↗</a></strong> — six types × six
   presets, rebuilt from every commit.
 </p>
 

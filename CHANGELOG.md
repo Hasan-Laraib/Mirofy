@@ -17,6 +17,60 @@ stops being one.
 
 ## 2026-12-13
 
+### Waterfall diagrams: a trace over time, with the path the end waited on
+
+A sixth diagram type, `waterfall`: one row per span, nested under its parent
+in depth-first order, drawn against a time axis that steps in 1, 2 or 5 times
+a power of ten and ends at the trace's end (rounding the end up to the next
+tick spent up to a fifth of the timeline on nothing). Bars take their
+service's palette role. An error span gets a warning glyph and a dashed
+outline as well as its colour, so it survives greyscale print and every
+colour-vision type. A span that outlives its parent is allowed -- fire-and-
+forget work really does -- and its overrun is drawn with a dotted outline and
+a tick where the parent returned. Refused, as diagnostics: a span that ends
+before it starts, an unknown parent or service, a parent loop, and a child
+that starts before its parent.
+
+The critical path is the backward walk trace viewers use, documented in
+`packages/core/renderers/waterfall/waterfall-model.mjs`: from the root that ends last, take
+the child that finished last before the cursor, walk into it, move the cursor
+to its start, repeat. Sequential calls are all on it; of parallel calls only
+the one that finished last is; a child that outlived its parent never is,
+because nothing waited for it. A literal "follow the last-finishing child
+down" chain was tried first and marked only four spans of a checkout whose
+cart, stock and payment calls ran one after another.
+
+Spans are the type's nodes; its relationships are `links` (OpenTelemetry span
+links, Jaeger FOLLOWS_FROM), because a parent is a field on the span and the
+hierarchy is the row order. Span `sources` resolve against `--repo-root`:
+repository evidence now walks each type's registered node array rather than
+only `components`, which changes nothing for the five existing types (their
+nodes cannot carry sources).
+
+Exports: Mermaid has no trace grammar, so a waterfall leaves as a `gantt` with
+`dateFormat x`, times shifted to start at 0, the critical path as `crit`
+tags; it is one-way, and the loss report says so. draw.io, Excalidraw and
+PowerPoint get each span as a box at its start and length; error spans keep a
+⚠ prefix there, and the loss report names the axis, the critical path and
+the service text as dropped. All seven composition gates are declared exempt
+with a reason: they judge authored routes, and a waterfall has none to author.
+
+`mirofy import trace <trace.json>` reads an OpenTelemetry (OTLP JSON) or
+Jaeger JSON export into a waterfall. Everything it does not map -- attributes,
+events, span kinds, resource and process tags, an absent parent, a link out of
+the trace -- comes back as a gap naming where it was. It does not guess a
+service's kind, adopt an orphan, or shift a skewed clock: a child that starts
+before its parent is reported as probable clock skew and left as exported.
+
+Two examples (a checkout request; a slow page load whose timed-out call
+decides when the page is done), conformance row 4.18, and UI strings in all
+nine locales, with Arabic isolating the durations it interpolates. Golden
+digests were recorded for the new type only (`test:golden --update`): the
+thirty existing digests are unchanged. `scripts/core-manifest.json` was
+re-baselined for the new files and the repository-evidence change. README:
+six types, thirty-six gallery artifacts, and the matrix counts the new row;
+the pipeline figure's fact count was updated from the measured self-scan.
+
 ### Released as 0.7.0: four more languages, a pull-request gate, and three more ways out
 
 `mirofy-cli` 0.7.0 is everything below this line that landed on 2026-12-13:

@@ -52,6 +52,7 @@ const PREVIEW_PRESET = {
   sequence: 'blueprint',
   dataflow: 'editorial',
   lifecycle: 'okabe-ito',
+  waterfall: 'classic',
 };
 /** @param {string} mode */
 const previewPresetFor = (mode) => PREVIEW_PRESET[mode] ?? 'classic';
@@ -63,6 +64,7 @@ const ABOUT = {
   sequence: 'One interaction over time, with returns and async traces.',
   dataflow: 'Where data comes from, what transforms it, and who consumes it.',
   lifecycle: 'States, retries, waits, and the outcomes that end a run.',
+  waterfall: 'One request over time: its spans, where they ran, and what the end waited on.',
 };
 
 /** @param {string[]} argv @param {string} label */

@@ -21,6 +21,7 @@
 // learn that from the tool rather than from a surprise three weeks later.
 
 import { diagramType as describeType } from '../../core/renderers/shared/diagram-types.mjs';
+import { criticalPath, spanKind, waterfallBars } from '../../core/renderers/waterfall/waterfall-model.mjs';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
@@ -62,7 +63,7 @@ export function escapeXml(value) {
  *
  * @param {object} document
  * @param {object[]} relationships
- * @param {{citations?: boolean, views?: boolean, repository?: boolean}} [carried]
+ * @param {{citations?: boolean, views?: boolean, repository?: boolean, timeAxis?: boolean, critical?: boolean}} [carried]
  */
 export function lossReport(document, relationships, carried = {}) {
   const dropped = [];
@@ -70,6 +71,8 @@ export function lossReport(document, relationships, carried = {}) {
 
   const cited = carried.citations ? 0 : components.filter((c) => asArray(c.sources).length > 0).length;
   if (cited > 0) dropped.push(`${cited} component(s) carry source citations; the exported format cannot hold them`);
+  const citedSpans = carried.citations ? 0 : asArray(document.spans).filter((s) => asArray(s.sources).length > 0).length;
+  if (citedSpans > 0) dropped.push(`${citedSpans} span(s) carry source citations; the exported format cannot hold them`);
 
   // Citations sit on relationships too (a connection, message, flow or
   // transition can cite the line that established it), and were not counted
@@ -77,6 +80,27 @@ export function lossReport(document, relationships, carried = {}) {
   const citedRelationships = carried.citations ? 0 : relationships.filter((r) => asArray(r.sources).length > 0).length;
   if (citedRelationships > 0) {
     dropped.push(`${citedRelationships} relationship(s) carry source citations; the exported format cannot hold them`);
+  }
+
+  // A waterfall leaves as boxes on a time grid. What made it a waterfall
+  // beyond that -- the axis, the critical path, the marks -- stays behind,
+  // unless the target has a counterpart (`carried.timeAxis`: a gantt chart
+  // has an axis and a `crit` tag).
+  if (document.diagram_type === 'waterfall') {
+    const spans = asArray(document.spans);
+    if (!carried.timeAxis) {
+      dropped.push('the time axis, duration labels, nesting guides and overrun marks are not carried: each span is a box at its start and length, one row per span in parent order');
+    }
+    const critical = carried.critical ? 0 : criticalPath(document).length;
+    if (critical > 0) dropped.push(`the critical path (${critical} span(s)) is not marked`);
+    const errors = spans.filter((span) => span.status === 'error').length;
+    if (errors > 0) dropped.push(`${errors} error span(s) keep a ⚠ prefix on their label in place of the error outline`);
+    const services = spans.filter((span) => span.service !== undefined).length;
+    if (services > 0) {
+      dropped.push(carried.timeAxis
+        ? `${services} span(s) name a service, which a gantt task cannot hold`
+        : `${services} span(s) name a service: it survives only as the box colour, not as text`);
+    }
   }
 
   const boundaries = asArray(document.boundaries).length;
@@ -110,6 +134,8 @@ export function toGraph(document, diagramType) {
 
   const relationships = asArray((entry ? document[entry.relationships] : undefined) ?? document.connections);
 
+  if (diagramType === 'waterfall') return waterfallGraph(document, nodes, relationships);
+
   return {
     nodes: nodes.map((node, index) => ({
       id: node.id ?? `node-${index}`,
@@ -126,6 +152,42 @@ export function toGraph(document, diagramType) {
       // geometry (the deck writes its citations into speaker notes).
       raw: node,
     })),
+    relationships,
+    edges: relationships.map((relationship, index) => ({
+      id: relationship.id ?? `edge-${index}`,
+      from: relationship.from,
+      to: relationship.to,
+      label: relationship.label ?? '',
+      raw: relationship,
+    })),
+  };
+}
+
+/**
+ * A waterfall's spans as boxes on a time grid, in row order. Coloured by the
+ * same palette role the renderer gives them (the span's kind, else its
+ * service's), so an exported trace still reads by service. An error span's
+ * label carries a ⚠ prefix: error is never marked by colour alone, and these
+ * formats have no dashed error outline to borrow.
+ */
+function waterfallGraph(document, spans, relationships) {
+  const bars = waterfallBars(document);
+  const services = new Map(asArray(document.services).map((service) => [service.id, service]));
+  const ordered = [...spans].sort((a, b) => (bars.get(a.id)?.y ?? 0) - (bars.get(b.id)?.y ?? 0));
+  return {
+    nodes: ordered.map((span, index) => {
+      const bar = bars.get(span.id) ?? { x: 40, y: 40 + index * 40, width: 12, height: 28 };
+      return {
+        id: span.id ?? `node-${index}`,
+        label: `${span.status === 'error' ? '⚠ ' : ''}${span.label ?? span.id}`,
+        kind: spanKind(span, services),
+        x: bar.x,
+        y: bar.y,
+        width: bar.width,
+        height: bar.height,
+        raw: span,
+      };
+    }),
     relationships,
     edges: relationships.map((relationship, index) => ({
       id: relationship.id ?? `edge-${index}`,
@@ -189,7 +251,7 @@ ${cells.join('\n')}
  */
 export function toExcalidraw(document, diagramType) {
   const { nodes, edges, relationships } = toGraph(document, diagramType);
-  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const byId = new Map(nodes.map((node) => /** @type {[string, typeof node]} */ ([node.id, node])));
   const elements = [];
 
   const base = (id, extra) => ({

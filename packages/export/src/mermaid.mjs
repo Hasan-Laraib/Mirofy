@@ -18,6 +18,9 @@
 //
 //   sequence   -> sequenceDiagram  (messages in `y` order: order is meaning)
 //   lifecycle  -> stateDiagram-v2
+//   waterfall  -> gantt, dateFormat x (Mermaid has no trace grammar; a gantt
+//       is time on one axis and a row per task, which is the closest thing).
+//       One way only: the importer does not read gantt.
 //
 // Like the draw.io and Excalidraw exporters this is LOSSY and says so, from
 // the document, every time. Mermaid lays a diagram out itself and has no
@@ -26,6 +29,7 @@
 
 import { toGraph, lossReport } from './drawio.mjs';
 import { diagramType as describeType } from '../../core/renderers/shared/diagram-types.mjs';
+import { criticalPath } from '../../core/renderers/waterfall/waterfall-model.mjs';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
@@ -67,6 +71,9 @@ const RESERVED = {
     'left', 'right', 'of', 'critical', 'break', 'option', 'activate', 'deactivate', 'autonumber', 'title', 'box', 'create',
     'destroy', 'link', 'links', 'properties', 'details']),
   state: new Set(['state', 'end', 'note', 'direction', 'classDef', 'class', 'style']),
+  // Gantt reads these as task tags or directives when they stand where an id goes.
+  gantt: new Set(['crit', 'done', 'active', 'milestone', 'after', 'until', 'section', 'title', 'dateFormat', 'axisFormat',
+    'tickInterval', 'excludes', 'includes', 'todayMarker', 'weekday']),
 };
 
 // What each grammar cannot hold inside an id. A flowchart reads `--` as the
@@ -78,6 +85,7 @@ const UNSAFE = {
   flowchart: /--|-$|^(end|graph|style|class|click|default|subgraph|linkStyle|classDef|direction|flowchart)-/,
   sequence: /--|-x|-$|^(loop|alt|opt|par|note|end|rect|critical|break|activate|deactivate|participant|actor|autonumber)-/,
   state: /-/,
+  gantt: /-$/,
 };
 
 /**
@@ -247,6 +255,43 @@ function stateDiagram(document, nodes, edges, losses) {
   return lines;
 }
 
+/** Milliseconds per unit of a waterfall's `unit`. */
+const MS_PER = { us: 0.001, ms: 1, s: 1000 };
+
+function ganttChart(document, nodes, edges, losses) {
+  const { ids, renamed } = mermaidIds(nodes, 'gantt');
+  const perMs = MS_PER[document.unit] ?? 1;
+  const spans = nodes.map((node) => node.raw);
+  const origin = Math.min(...spans.map((span) => span.start));
+  const extentMs = (Math.max(...spans.map((span) => span.end)) - origin) * perMs;
+  // dateFormat x reads each time as a millisecond epoch, so the trace is
+  // shifted to start at 0 and the axis printed as elapsed time.
+  const axisFormat = extentMs < 1000 ? '%L ms' : extentMs < 60000 ? '%S.%L s' : '%M:%S';
+  const critical = new Set(criticalPath(document));
+  const lines = ['gantt', '  dateFormat x', `  axisFormat ${axisFormat}`];
+  let rounded = 0;
+  for (const node of nodes) {
+    const span = node.raw;
+    const exactStart = (span.start - origin) * perMs;
+    const exactEnd = (span.end - origin) * perMs;
+    const start = Math.round(exactStart);
+    const end = Math.round(exactEnd);
+    if (start !== exactStart || end !== exactEnd) rounded += 1;
+    // A colon ends a gantt task's name; everything after it is read as data.
+    const name = escapeMermaid(node.label).replace(/:/g, '#58;');
+    const tag = critical.has(span.id) ? 'crit, ' : '';
+    lines.push(`  ${name} :${tag}${ids.get(node.id)}, ${start}, ${end}`);
+  }
+  if (renamed.length) losses.push(`${renamed.length} id(s) renamed to be valid Mermaid, so they will not round-trip: ${renamed.join(', ')}`);
+  if (rounded) losses.push(`${rounded} span(s) had start or end times finer than a millisecond, rounded to whole milliseconds`);
+  losses.push('parent/child nesting is carried by row order only: gantt has no indentation');
+  if (edges.length) losses.push(`${edges.length} span link(s) have no counterpart in a gantt chart`);
+  const detailed = spans.filter((span) => span.detail).length;
+  if (detailed) losses.push(`${detailed} span detail(s) are not carried`);
+  losses.push('a gantt chart does not come back through `mirofy import mermaid`');
+  return lines;
+}
+
 /** What Mermaid in particular cannot hold, beyond what every export loses. */
 function structureLosses(document) {
   const losses = [];
@@ -296,7 +341,8 @@ export function toMermaid(document, diagramType) {
   const grammar = describeType(diagramType)?.mermaid ?? 'flowchart';
   const body = grammar === 'sequence' ? sequenceDiagram(document, nodes, edges, losses)
     : grammar === 'state' ? stateDiagram(document, nodes, edges, losses)
-      : flowchart(document, diagramType, nodes, edges, losses);
+      : grammar === 'gantt' ? ganttChart(document, nodes, edges, losses)
+        : flowchart(document, diagramType, nodes, edges, losses);
 
   if (dangling) losses.push(`${dangling} relationship(s) point at a node that is not there and were left out`);
   if (rawNodes(document, diagramType).some((node) => Array.isArray(node.pos))) {
@@ -312,6 +358,11 @@ export function toMermaid(document, diagramType) {
   return {
     content,
     extension: '.mmd',
-    dropped: [...lossReport(document, graph.relationships), ...structureLosses(document), ...losses],
+    // A gantt chart has a time axis and a `crit` tag, so those are carried.
+    dropped: [
+      ...lossReport(document, graph.relationships, grammar === 'gantt' ? { timeAxis: true, critical: true } : {}),
+      ...structureLosses(document),
+      ...losses,
+    ],
   };
 }
