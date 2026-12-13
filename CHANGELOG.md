@@ -17,6 +17,14 @@ stops being one.
 
 ## 2026-12-13
 
+### The publish guard walks `mirofy tree`
+
+The first 0.8.0 publish was refused by `prepublish-guard.mjs`: the CLI
+advertises `tree`, and the guard runs every advertised command from the packed
+tarball before anything reaches npm. `tree` now runs there with explicit
+output paths, so it does not write into the probe repository's `scan/`
+directory that the drift step reads.
+
 ### Released as 0.8.0: nine diagram types, an audited palette, and a design pass
 
 `mirofy-cli` 0.8.0 is everything that landed on 2026-12-13 after 0.7.0.
