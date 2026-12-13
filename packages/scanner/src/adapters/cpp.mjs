@@ -24,8 +24,10 @@
 // lookup this adapter can justify would find it.
 //
 // Include directories come from `CMakeLists.txt` and `compile_commands.json`
-// (see includeDirs). Only literal relative paths are read. A path built from a
-// variable or a generator expression is skipped, which narrows lookup and is
+// (see includeSearchPaths). Only literal relative paths are read, plus the
+// directory of the CMakeLists.txt itself when a path is spelled through
+// `${CMAKE_CURRENT_SOURCE_DIR}`. Any other variable or generator expression is
+// skipped, which narrows lookup and is
 // not itself a Gap -- an include that then fails to resolve is the Gap, at the
 // line that names it, which is where a reader can act on it.
 import fs from 'node:fs';
@@ -173,9 +175,43 @@ function commandWords(command) {
     .map((m) => m[1] ?? m[2] ?? m[3]);
 }
 
+// The two variables that mean "the directory of this CMakeLists.txt" outside a
+// function or macro body. Inside one, they mean the CALLER's directory (or the
+// file that defined it), which only evaluating CMake can say -- so calls there
+// are skipped. PROJECT_SOURCE_DIR and CMAKE_SOURCE_DIR are not on this list:
+// they depend on which project() and which top-level build is in effect.
+const CMAKE_HERE = /^\$\{(?:CMAKE_CURRENT_SOURCE_DIR|CMAKE_CURRENT_LIST_DIR)\}([^$]*)$/;
+const CMAKE_BLOCK = /\b(function|macro|endfunction|endmacro)\s*\(/gi;
+
 /**
- * The include directories the build files in this repository name, as
- * repository-relative POSIX paths ('' is the root).
+ * The [start, end) offsets of every function() and macro() body, so an include
+ * call written inside one can be told apart from one CMake runs where it sits.
+ *
+ * @param {string} text comment-stripped CMake
+ */
+function cmakeBodies(text) {
+  const spans = [];
+  let depth = 0;
+  let start = 0;
+  for (const match of text.matchAll(CMAKE_BLOCK)) {
+    const word = match[1].toLowerCase();
+    if (word === 'function' || word === 'macro') {
+      if (depth === 0) start = match.index;
+      depth += 1;
+    } else if (depth > 0) {
+      depth -= 1;
+      if (depth === 0) spans.push([start, match.index]);
+    }
+  }
+  // An unclosed body runs to the end of the file, which is what CMake would
+  // reject; skipping its calls is the cautious reading.
+  if (depth > 0) spans.push([start, text.length]);
+  return spans;
+}
+
+/**
+ * Where includes are looked up, as repository-relative POSIX paths ('' is the
+ * root): `dirs` for both forms, and `quoteDirs` for the quoted form only.
  *
  * Read from two places, and only what they state literally:
  *
@@ -183,26 +219,36 @@ function commandWords(command) {
  *                          target_include_directories(<target> ... <dirs>),
  *                          relative to the directory of that CMakeLists.txt,
  *                          which is how CMake resolves a relative path
- *   compile_commands.json  -I flags, resolved against each entry's
- *                          `directory`, kept only if inside the repository
+ *   compile_commands.json  -I and -isystem (both forms) and -iquote (the
+ *                          quoted form only, as the compiler applies it),
+ *                          resolved against each entry's `directory`, kept
+ *                          only if inside the repository
  *
- * Anything built from `${...}` or `$<...>` is skipped rather than expanded:
- * evaluating CMake is configuration, not source, and a half-evaluated variable
- * is a guess. Absolute paths are skipped in CMake (they point at the machine,
- * not the repository). An unreadable or malformed file contributes nothing --
- * that only narrows lookup, and an include that then does not resolve is
- * reported as a Gap at its own line.
+ * Anything else built from `${...}` or `$<...>` is skipped rather than
+ * expanded: evaluating CMake is configuration, not source, and a half-evaluated
+ * variable is a guess. The one exception is a word that is exactly
+ * `${CMAKE_CURRENT_SOURCE_DIR}` or `${CMAKE_CURRENT_LIST_DIR}` followed by a
+ * literal tail, outside any function or macro: there both name the directory
+ * the CMakeLists.txt is in, which the repository states. Absolute paths are
+ * skipped in CMake (they point at the machine, not the repository). An
+ * unreadable or malformed file contributes nothing -- that only narrows
+ * lookup, and an include that then does not resolve is a Gap at its own line.
+ *
+ * These are POOLED across every build file in the repository rather than kept
+ * per target, which is why a header found in two of them is a Gap.
  *
  * @param {string} repoRoot
  * @param {string[]} files repository-relative paths
- * @returns {string[]}
+ * @returns {{dirs: string[], quoteDirs: string[]}}
  */
-export function includeDirs(repoRoot, files) {
+export function includeSearchPaths(repoRoot, files) {
   const dirs = [];
-  const add = (rel) => {
-    const clean = rel === '.' ? '' : rel;
+  const quoteDirs = [];
+  const add = (list, rel) => {
+    const trimmed = rel.length > 1 ? rel.replace(/\/+$/, '') : rel;
+    const clean = trimmed === '.' || trimmed === './' ? '' : trimmed;
     if (clean === '..' || clean.startsWith('../') || path.posix.isAbsolute(clean)) return;
-    if (!dirs.includes(clean)) dirs.push(clean);
+    if (!list.includes(clean)) list.push(clean);
   };
   for (const rel of files) {
     const base = path.posix.basename(rel);
@@ -216,16 +262,25 @@ export function includeDirs(repoRoot, files) {
     }
     if (base === 'CMakeLists.txt') {
       const clean = stripCmakeComments(text);
+      const bodies = cmakeBodies(clean);
       for (const call of clean.matchAll(CMAKE_INCLUDE_CALL)) {
+        if (bodies.some(([from, to]) => call.index >= from && call.index < to)) continue;
         const open = call.index + call[0].length;
         const close = clean.indexOf(')', open);
         if (close < 0) continue;
         let words = cmakeWords(clean.slice(open, close));
         if (call[1].toLowerCase() === 'target_include_directories') words = words.slice(1);
         for (const word of words) {
-          if (CMAKE_KEYWORDS.has(word) || word.includes('$') || !word) continue;
+          if (CMAKE_KEYWORDS.has(word) || !word) continue;
+          const local = word.match(CMAKE_HERE);
+          if (local) {
+            // `${CMAKE_CURRENT_SOURCE_DIR}/include` is `include`, here.
+            add(dirs, path.posix.normalize(path.posix.join(here || '.', `./${posixPath(local[1])}`)));
+            continue;
+          }
+          if (word.includes('$')) continue;
           if (path.posix.isAbsolute(word) || path.win32.isAbsolute(word)) continue;
-          add(path.posix.normalize(path.posix.join(here, posixPath(word))));
+          add(dirs, path.posix.normalize(path.posix.join(here, posixPath(word))));
         }
       }
       continue;
@@ -244,16 +299,30 @@ export function includeDirs(repoRoot, files) {
         : (typeof entry.command === 'string' ? commandWords(entry.command) : []);
       const workDir = typeof entry.directory === 'string' ? path.resolve(ccDir, entry.directory) : ccDir;
       for (let i = 0; i < args.length; i += 1) {
-        let value = null;
-        if (args[i] === '-I') { value = args[i + 1] ?? null; i += 1; } else if (args[i].startsWith('-I')) value = args[i].slice(2);
+        const flag = ['-isystem', '-iquote', '-I'].find((name) => args[i].startsWith(name));
+        if (!flag) continue;
+        let value = args[i].slice(flag.length);
+        if (!value) { value = args[i + 1] ?? ''; i += 1; }
         if (!value) continue;
         const relative = path.relative(repoRoot, path.resolve(workDir, value));
         if (path.isAbsolute(relative)) continue; // another drive entirely
-        add(posixPath(relative));
+        add(flag === '-iquote' ? quoteDirs : dirs, posixPath(relative));
       }
     }
   }
-  return dirs;
+  return { dirs, quoteDirs };
+}
+
+/**
+ * The include directories that apply to BOTH include forms -- every source
+ * includeSearchPaths reads except `-iquote`.
+ *
+ * @param {string} repoRoot
+ * @param {string[]} files repository-relative paths
+ * @returns {string[]}
+ */
+export function includeDirs(repoRoot, files) {
+  return includeSearchPaths(repoRoot, files).dirs;
 }
 
 const INCLUDE = /^\s*#\s*include(_next)?\b\s*(.*)$/;
@@ -278,8 +347,11 @@ export const cppAdapter = {
     // Any file can be included -- `.def`, `.inc`, generated tables -- so the
     // lookup is against every file in the repository, not only the inventory.
     const present = new Set(all);
-    const dirs = includeDirs(repoRoot, all);
-    const inIncludeDirs = (specifier) => [...new Set(dirs
+    const { dirs, quoteDirs } = includeSearchPaths(repoRoot, all);
+    // -iquote directories are searched for the quoted form only, as the
+    // compiler does; the angle form never sees them.
+    const inIncludeDirs = (specifier, quotedForm) => [...new Set(
+      (quotedForm ? [...quoteDirs, ...dirs] : dirs)
       .map((dir) => inRepo(dir, specifier))
       .filter((candidate) => candidate !== null && present.has(candidate)))];
 
@@ -331,7 +403,7 @@ export const cppAdapter = {
           const beside = inRepo(here, specifier);
           if (beside !== null && present.has(beside)) { record(beside); return; }
         }
-        const hits = inIncludeDirs(specifier);
+        const hits = inIncludeDirs(specifier, Boolean(quoted));
         if (hits.length === 1) { record(hits[0]); return; }
         if (hits.length > 1) {
           // Which wins is decided by the order of -I flags, and the union of

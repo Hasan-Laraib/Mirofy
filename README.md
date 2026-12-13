@@ -177,7 +177,8 @@ extension reports a real edge to the other as a missing type.
 
 C and C++ resolve an `#include` only against what is in the repository: a quoted
 include looks beside the including file, then in the include directories that
-`CMakeLists.txt` and `compile_commands.json` name as literal paths. An
+`CMakeLists.txt` and `compile_commands.json` name (literal paths, plus
+`${CMAKE_CURRENT_SOURCE_DIR}`, which is the CMakeLists.txt's own directory). An
 angle-bracket include that no include directory holds is a system or
 third-party header, named and not drawn. A quoted include found nowhere, and a
 computed `#include MACRO`, are gaps — the include path is compiler flags, and

@@ -17,7 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {
-  cppAdapter, CPP_EXTENSIONS, includeDirs, stripComments,
+  cppAdapter, CPP_EXTENSIONS, includeDirs, includeSearchPaths, stripComments,
 } from '../../scanner/src/adapters/cpp.mjs';
 import { runAdapter } from '../../scanner/src/adapter.mjs';
 import { classifyTarget } from '../../model/src/derive.mjs';
@@ -221,6 +221,11 @@ test('[2.22] headers are inventoried and scanned for their own includes', async 
   assert.deepEqual(facts.map((fact) => `${fact.subject} -> ${fact.object}`), ['lib/a.h -> lib/b.h']);
 });
 
+test('[2.22] an empty repository reads nothing and reports nothing', async () => {
+  const result = await scan(makeRepo({}));
+  assert.deepEqual(result, { facts: [], gaps: [], inventory: [] });
+});
+
 test('[2.22] a repository with no C or C++ reads nothing and reports nothing', async () => {
   const repoRoot = makeRepo({ 'index.js': 'export const x = 1;' + NL });
   const result = await scan(repoRoot);
@@ -246,7 +251,6 @@ test('[2.22] includeDirs reads literal relative paths from CMake and compile_com
       'target_include_directories(core',
       '  PUBLIC',
       '    public',
-      '    ${CMAKE_CURRENT_SOURCE_DIR}/skipped',
       '    $<INSTALL_INTERFACE:also/skipped>',
       '    /usr/include',
       '  PRIVATE ../shared)',
@@ -267,5 +271,65 @@ test('[2.22] includeDirs reads literal relative paths from CMake and compile_com
   const files = ['CMakeLists.txt', 'lib/CMakeLists.txt', 'compile_commands.json'];
   assert.deepEqual(includeDirs(repoRoot, files).sort(), [
     'gen', 'include', 'lib/public', 'quoted dir', 'shared', 'third_party', 'tools/inc',
+  ]);
+});
+
+test('[2.22] ${CMAKE_CURRENT_SOURCE_DIR} and ${CMAKE_CURRENT_LIST_DIR} are this CMakeLists.txt\'s directory', () => {
+  // Outside a function or macro both name the directory the file is in, which
+  // the repository states. Any other variable is configuration and stays
+  // skipped -- PROJECT_SOURCE_DIR depends on which project() is in effect.
+  const repoRoot = makeRepo({
+    'lib/CMakeLists.txt': [
+      'target_include_directories(core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)',
+      'include_directories(${CMAKE_CURRENT_LIST_DIR})',
+      'include_directories(${CMAKE_CURRENT_SOURCE_DIR}/${SUBDIR})',
+      'include_directories(${PROJECT_SOURCE_DIR}/proj ${CMAKE_SOURCE_DIR}/top)',
+      'include_directories(prefix${CMAKE_CURRENT_SOURCE_DIR}/odd)',
+      '',
+    ].join(NL),
+  });
+  assert.deepEqual(includeDirs(repoRoot, ['lib/CMakeLists.txt']).sort(), ['lib', 'lib/include']);
+});
+
+test('[2.22] include calls inside a function() or macro() body are not read', () => {
+  // There ${CMAKE_CURRENT_SOURCE_DIR} is the CALLER's directory, and even a
+  // literal path is relative to it. Only running CMake can say which that is.
+  const repoRoot = makeRepo({
+    'CMakeLists.txt': [
+      'function(add_lib name)',
+      '  target_include_directories(${name} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/fn_expanded)',
+      '  include_directories(fn_literal)',
+      'endfunction()',
+      'MACRO(setup)',
+      '  include_directories(macro_literal)',
+      'ENDMACRO()',
+      'include_directories(top)',
+      '',
+    ].join(NL),
+  });
+  assert.deepEqual(includeDirs(repoRoot, ['CMakeLists.txt']), ['top']);
+});
+
+test('[2.22] -isystem serves both include forms, and -iquote serves the quoted form only', async () => {
+  const repoRoot = makeRepo({
+    'src/a.c': ['#include "q.h"', '#include <q.h>', '#include <s.h>', '#include "s.h"', ''].join(NL),
+    'quote/q.h': '' + NL,
+    'sys/s.h': '' + NL,
+  });
+  fs.writeFileSync(path.join(repoRoot, 'compile_commands.json'), JSON.stringify([
+    { directory: repoRoot, file: 'src/a.c', command: 'cc -iquote quote -isystem sys -c src/a.c' },
+    { directory: repoRoot, file: 'src/b.c', arguments: ['cc', '-iquotequote', '-isystemsys', '-c', 'src/b.c'] },
+  ]));
+  execFileSync('git', ['add', '-A'], { cwd: repoRoot, stdio: 'ignore' });
+  assert.deepEqual(includeSearchPaths(repoRoot, ['compile_commands.json']),
+    { dirs: ['sys'], quoteDirs: ['quote'] });
+
+  const { facts, gaps } = await scan(repoRoot);
+  assert.deepEqual(gaps, []);
+  assert.deepEqual(facts.map((fact) => `${fact.location.lines[0]} ${fact.object}`), [
+    '1 quote/q.h',      // -iquote: the quoted form finds it
+    '2 package:cpp:q.h', // and the angle form does not look there
+    '3 sys/s.h',        // -isystem: both forms
+    '4 sys/s.h',
   ]);
 });
