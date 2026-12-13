@@ -16,7 +16,8 @@ Zero runtime dependencies. The artifact opens from disk, with no server.
 ## What it reads
 
 JavaScript and TypeScript imports · Python imports · Go imports · Java imports ·
-Rust imports · Kotlin imports · `package.json` workspaces · Express and Next
+Rust imports · Kotlin imports · C# usings and project references ·
+`package.json` workspaces · Express and Next
 routes · `docker-compose`.
 
 That is the whole list, and the list is the point. Everything else is
