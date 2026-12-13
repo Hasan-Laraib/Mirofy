@@ -380,6 +380,57 @@ test('[6.27] with fail-on none the action cannot fail the job, and never uses pu
   }
 });
 
+// The fork-safe comment half posts a report the fork wrote, and its only
+// defence is one jq program. Asserting on the program's text proves nothing
+// about what jq does with it, so the program is pulled out of the workflow
+// and run. jq ships on every GitHub-hosted runner; a machine without it skips.
+const jqMissing = spawnSync('jq', ['--version'], { encoding: 'utf8' }).status !== 0;
+
+test('[6.27] the fork-safe sanitiser neutralises mentions and raw HTML when jq runs it', {
+  skip: jqMissing ? 'jq is not installed on this machine; GitHub-hosted runners have it, so CI runs this' : false,
+}, () => {
+  const workflow = fs.readFileSync(path.join(repoRoot, 'examples/workflows/mirofy-pr-fork-safe-comment.yml'), 'utf8');
+  const program = workflow.match(/jq -n --rawfile body "[^"]+" --arg m "\$marker" '\n([\s\S]*?)' > /);
+  assert.ok(program, 'could not find the jq program in the comment workflow');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-jq-'));
+  try {
+    const fixture = path.join(dir, 'report.md');
+    fs.writeFileSync(fixture, [
+      PR_REPORT_MARKER,
+      '## Report @octocat and &#64;octocat and &#x40;team',
+      '<img src=x onerror=alert(1)> <script>x</script> <a href="https://evil.test">a</a>',
+      `${PR_REPORT_MARKER} planted again`,
+      '<details><summary>Added (1)</summary>',
+      '',
+      '- `a` **imports** `b`',
+      '',
+      '</details>',
+      '<sub>footer</sub>',
+      'a@b.test',
+    ].join('\n'));
+    const ran = spawnSync('jq', ['-n', '--rawfile', 'body', fixture, '--arg', 'm', PR_REPORT_MARKER, program[1]],
+      { encoding: 'utf8' });
+    assert.equal(ran.status, 0, ran.stderr);
+    const { body } = JSON.parse(ran.stdout);
+
+    assert.ok(body.startsWith(`${PR_REPORT_MARKER}\n`), 'the marker the comment is found by is gone');
+    const rest = body.slice(PR_REPORT_MARKER.length);
+    assert.doesNotMatch(rest, /@octocat|@team/, 'a mention survived');
+    assert.match(rest, /@\u200Doctocat/);
+    assert.doesNotMatch(rest, /&#64;|&#x40;/, 'an entity mention survived');
+    assert.match(rest, /&amp;#64;octocat/);
+    assert.doesNotMatch(rest, /<img|<script|<a |<!--/, 'raw HTML survived');
+    assert.match(rest, /&lt;img src=x/);
+    for (const tag of ['<details>', '<summary>', '</summary>', '</details>', '<sub>', '</sub>']) {
+      assert.ok(rest.includes(tag), `${tag} was escaped; the report needs it`);
+    }
+    assert.ok(body.length <= 65000);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('[6.27] the dogfood workflow uses this action, read-only and without a comment', () => {
   const workflow = fs.readFileSync(path.join(repoRoot, '.github/workflows/evidence-drift.yml'), 'utf8');
   assert.match(workflow, /uses: \.\//);

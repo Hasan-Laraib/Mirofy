@@ -117,13 +117,18 @@ runs:
           *) echo "::error::fail-on must be 'none' or 'rule-violation', not '$FAIL_ON'."; exit 2 ;;
         esac
 
-        # Per step instance, so two uses of the action in one job do not share
-        # (or delete) each other's scans.
-        suffix=$(printf '%s' "${GITHUB_ACTION:-run}" | tr -c 'A-Za-z0-9_-' '_')
-        out="$RUNNER_TEMP/mirofy-$suffix"
+        # A fresh directory per use, so two uses of the action in one job never
+        # share (or delete) each other's scans. Stale worktree entries from an
+        # earlier run on a self-hosted runner are pruned first.
         git worktree prune 2>/dev/null
-        rm -rf "$out"
-        mkdir -p "$out"
+        out=$(mktemp -d "$RUNNER_TEMP/mirofy-XXXXXX")
+        if [ -z "$out" ] || [ ! -d "$out" ]; then
+          # Nowhere to record a reason, so say it here; the gate still sees no
+          # report and fails only under fail-on: rule-violation.
+          printf '%s\n' "Mirofy could not produce a report: could not create a work directory under RUNNER_TEMP." >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning::Mirofy could not produce a report: could not create a work directory under RUNNER_TEMP."
+          exit 0
+        fi
         echo "out=$out" >> "$GITHUB_OUTPUT"
         fail() { printf '%s\n' "$1" > "$out/failure"; exit 0; }
 

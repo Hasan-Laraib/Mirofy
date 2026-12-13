@@ -151,7 +151,8 @@ route by which a fork pull request gets hold of a write token.
 
   **The comment that half posts is untrusted content.** The report run used
   the fork's copy of the first workflow, which the fork can change to upload
-  anything. The comment half therefore entity-escapes every raw HTML tag except
+  anything. The comment half therefore entity-escapes every `&` (so
+  `&#64;user` cannot become a mention) and every raw HTML tag except
   `<details>`, `<summary>` and `<sub>`, and breaks `@` mentions so the bot
   cannot be made to ping anyone. Markdown links and images are not removed.
   Read that comment as text written by the pull request's author.

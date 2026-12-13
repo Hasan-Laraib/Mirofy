@@ -11,8 +11,9 @@
 #   * the pull request number in the artifact is accepted only if that pull
 #     request's head is the commit the report run was for, so a report cannot
 #     be steered onto another pull request;
-#   * every `<` that does not open or close <details>, <summary> or <sub> is
-#     entity-escaped, so no raw HTML survives;
+#   * every `&` is entity-escaped, so `&#64;user` cannot become a mention,
+#     and every `<` that does not open or close <details>, <summary> or <sub>
+#     is entity-escaped, so no raw HTML survives;
 #   * every `@` before a name gets a zero-width joiner, so the comment cannot
 #     ping users or teams from the bot's account;
 #   * the body is capped below GitHub's comment limit, and always starts with
@@ -67,9 +68,13 @@ jobs:
           fi
 
           marker='<!-- mirofy:pr-report -->'
+          # `&` first: left alone, `&#64;user` renders as a mention and
+          # `&lt;` tricks survive. packages/conformance/test/pr-report.test.mjs
+          # runs this exact program through jq.
           jq -n --rawfile body "$RUNNER_TEMP/report/report.md" --arg m "$marker" '
             ($body
               | ltrimstr($m)
+              | gsub("&"; "&amp;")
               | gsub("<(?!/?(details|summary|sub)>)"; "&lt;")
               | gsub("@(?=[A-Za-z0-9])"; "@\u200d")) as $clean
             | {body: ($m + "\n" + ($clean | ltrimstr("\n")))[0:65000]}' > "$RUNNER_TEMP/comment.json"
