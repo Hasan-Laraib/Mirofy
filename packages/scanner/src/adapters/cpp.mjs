@@ -180,7 +180,10 @@ function commandWords(command) {
 // file that defined it), which only evaluating CMake can say -- so calls there
 // are skipped. PROJECT_SOURCE_DIR and CMAKE_SOURCE_DIR are not on this list:
 // they depend on which project() and which top-level build is in effect.
-const CMAKE_HERE = /^\$\{(?:CMAKE_CURRENT_SOURCE_DIR|CMAKE_CURRENT_LIST_DIR)\}([^$]*)$/;
+// The tail must be empty or start with `/`: CMake concatenates, so
+// `${CMAKE_CURRENT_SOURCE_DIR}include` is `libinclude`, a directory beside
+// this one rather than inside it, and is skipped rather than reinterpreted.
+const CMAKE_HERE = /^\$\{(?:CMAKE_CURRENT_SOURCE_DIR|CMAKE_CURRENT_LIST_DIR)\}((?:\/[^$]*)?)$/;
 const CMAKE_BLOCK = /\b(function|macro|endfunction|endmacro)\s*\(/gi;
 
 /**

@@ -285,6 +285,8 @@ test('[2.22] ${CMAKE_CURRENT_SOURCE_DIR} and ${CMAKE_CURRENT_LIST_DIR} are this 
       'include_directories(${CMAKE_CURRENT_SOURCE_DIR}/${SUBDIR})',
       'include_directories(${PROJECT_SOURCE_DIR}/proj ${CMAKE_SOURCE_DIR}/top)',
       'include_directories(prefix${CMAKE_CURRENT_SOURCE_DIR}/odd)',
+      // CMake concatenates: this is `libinclude` and `lib-x`, not lib/include.
+      'include_directories(${CMAKE_CURRENT_SOURCE_DIR}include ${CMAKE_CURRENT_LIST_DIR}-x)',
       '',
     ].join(NL),
   });
