@@ -345,6 +345,25 @@ export const IMPORTED_ROWS = [
     testTitle: '[2.21] a type is found by its DECLARATION, not by the file name',
   },
   {
+    id: '2.22',
+    name: 'Scanner: C and C++ includes',
+    // Seventh language, and the first whose resolution rule is not in the
+    // source: where `#include "x.h"` lands is decided by -I flags. So lookup
+    // is pinned to what the repository itself states -- the including file's
+    // directory for the quoted form, then the include directories that
+    // CMakeLists.txt and compile_commands.json name as literal paths.
+    //
+    // An angle-bracket header no include directory holds is system or
+    // third-party by the language's own lookup rule, and is named rather than
+    // drawn. A quoted include found nowhere is a Gap: the quotes say the
+    // author expected a file they control. A computed `#include MACRO` is a
+    // Gap, because the header is whatever the preprocessor makes of it.
+    origin: 'N',
+    phase: 'P1c',
+    proof: 'cpp-scanner.test.mjs',
+    testTitle: '[2.22] a quoted include resolves to a file that is there, or it is a Gap',
+  },
+  {
     id: '2.24',
     name: 'Scanner: PHP uses and includes',
     // PHP writes its resolution rule into the repository: composer.json maps

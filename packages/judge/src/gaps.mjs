@@ -58,6 +58,22 @@ const UNRESOLVED = Object.freeze([
     re: /^import at line (\d+) names (\S+?),/,
     from: 'java.mjs, kotlin.mjs',
   },
+  // cpp.mjs: a quoted include found nowhere, or a header found in more than
+  // one include directory. The quoted one carries its quotes, the ambiguous
+  // one does not; neither is JSON, so the quotes are kept out of the capture.
+  // `#include_next` gaps are deliberately not matched: their answer is the
+  // compiler's search order, which a reader of the source cannot supply.
+  {
+    kind: 'unresolved-named',
+    re: /^#include at line (\d+) names "?([^",]+)"?, which /,
+    from: 'cpp.mjs',
+  },
+  // cpp.mjs: `#include MACRO`.
+  {
+    kind: 'computed',
+    re: /^#include at line (\d+) is a computed include/,
+    from: 'cpp.mjs',
+  },
   // php.mjs: a `use` (or `use function`, `use const`) naming something this
   // repository owns -- by autoload prefix or by namespace -- that no file
   // holds, or that more than one file declares. A PHP name has no commas.

@@ -17,6 +17,41 @@ stops being one.
 
 ## 2026-12-13
 
+### C and C++ includes
+
+Pointed at a C or C++ repository, Mirofy drew nothing and named every `.c`,
+`.h` and `.cpp` file as unread. `packages/scanner/src/adapters/cpp.mjs` reads
+`#include` now, headers included — a header's own includes are edges too.
+
+C is the first language here whose resolution rule is not in the source. Where
+`#include "x.h"` lands is decided by `-I` flags, so lookup is pinned to what the
+repository itself states: a quoted include is looked for beside the including
+file, then in the include directories `CMakeLists.txt` and
+`compile_commands.json` name. CMake paths are read when literal, or when they
+are spelled `${CMAKE_CURRENT_SOURCE_DIR}/...` or `${CMAKE_CURRENT_LIST_DIR}/...`
+outside a `function()` or `macro()` body, where both mean the directory the
+CMakeLists.txt is in. Any other variable or generator expression is skipped
+rather than half-evaluated, and so is every include call inside a function or
+macro body, where even a literal path is relative to the caller. From
+`compile_commands.json` it reads `-I` and `-isystem`, and `-iquote` for the
+quoted form only, as the compiler applies it. A skip only narrows lookup; an
+include that then resolves nowhere is a gap at its own line.
+
+Include directories are **pooled across every build file in the repository**,
+not kept per target. A file in one target can therefore resolve through a
+directory another target declares, and a header that two of the pooled
+directories both hold is a gap rather than a pick: the flag order that would
+decide it belongs to one compile command, and the pool has none.
+
+An angle-bracket header no include directory holds is system or third-party
+by the language's own lookup rule, and is counted and named as
+`package:cpp:<header>` rather than drawn. A quoted include found nowhere, a
+computed `#include MACRO`, `#include_next`, and a header found in two include
+directories are all gaps: each depends on compiler flags this tool does not
+have, and picking one would be the guess it exists to refuse. The judge reads
+the first two and the computed include back as questions
+(`packages/judge/src/gaps.mjs`). Conformance row 2.22.
+
 ### PHP uses and includes
 
 Pointed at a PHP repository, Mirofy drew nothing and named every `.php` file as
@@ -1314,8 +1349,7 @@ patterns in the Python adapter end that way. On a Windows clone of a real
 it: no error, no warning, just a nearly empty diagram that looked like a correct
 answer. Every Windows checkout of every Python project would have hit it.
 
-Splitting on `/
-?
+Splitting on `/?
 /` instead of `'
 '` fixes it. On that same repository:
 

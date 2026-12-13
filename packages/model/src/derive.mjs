@@ -152,6 +152,11 @@ export function classifyTarget(object) {
   if (text.startsWith('package:jdk:')) return { kind: 'node-builtin', name: text.slice('package:'.length) };
   if (text.startsWith('package:rust:')) return { kind: 'node-builtin', name: text.slice('package:'.length) };
   if (text.startsWith('package:kotlin:')) return { kind: 'node-builtin', name: text.slice('package:'.length) };
+  // C and C++ angle-bracket headers not found in the repository. The source
+  // cannot say whether <boost/asio.hpp> is the system's or a vendored
+  // library's -- that is the include path, which is compiler flags -- so they
+  // are all counted and named together rather than drawn.
+  if (text.startsWith('package:cpp:')) return { kind: 'node-builtin', name: text.slice('package:'.length) };
   // PHP's own classes and functions: an unqualified `use DateTime;` or
   // `use function strlen;` that nothing in the repository declares.
   if (text.startsWith('package:php:')) return { kind: 'node-builtin', name: text.slice('package:'.length) };
