@@ -167,6 +167,14 @@ const RELATIONSHIP_ARRAY = Object.freeze(Object.fromEntries(DIAGRAM_TYPE_DESCRIP
   .filter((entry) => entry.evidence)
   .map((entry) => [entry.id, entry.relationships])));
 
+// The node array that may carry `sources`. Architecture components always
+// could; ERD entities cite the migration or model that declares them. Read
+// from the registry so a type's own node collection is walked, not only
+// `components`.
+const NODE_ARRAY = Object.freeze(Object.fromEntries(DIAGRAM_TYPE_DESCRIPTORS
+  .filter((entry) => entry.evidence)
+  .map((entry) => [entry.id, entry.nodes])));
+
 // "Which diagram types can carry evidence" is the registry's `evidence` flag.
 // The CLI's --repo-root guard reads this rather than keeping its own list, so
 // a type registered without evidence support is rejected loudly instead of
@@ -182,7 +190,8 @@ function carriesSources(list) {
 export function hasRepositoryEvidence(diagramType, diagram) {
   if (!RELATIONSHIP_ARRAY[diagramType]) return false;
   if (diagram?.meta?.repository || diagram?.meta?.repositories) return true;
-  return carriesSources(diagram?.components) || carriesSources(diagram?.[RELATIONSHIP_ARRAY[diagramType]]);
+  return carriesSources(diagram?.components) || carriesSources(diagram?.[NODE_ARRAY[diagramType]])
+    || carriesSources(diagram?.[RELATIONSHIP_ARRAY[diagramType]]);
 }
 
 /**
@@ -464,10 +473,11 @@ export function verifyRepositoryEvidence(diagramType, diagram, repoRootInput) {
   const sourceTotals = Object.create(null);
   let referenceCount = 0;
 
-  const components = Array.isArray(diagram.components) ? diagram.components : [];
+  const nodeArray = Array.isArray(diagram[NODE_ARRAY[diagramType]]) ? NODE_ARRAY[diagramType] : 'components';
+  const components = Array.isArray(diagram[nodeArray]) ? diagram[nodeArray] : [];
   for (const [componentIndex, component] of components.entries()) {
     if (!Array.isArray(component.sources) || component.sources.length === 0) continue;
-    const verified = verifySources(component.sources, `/components/${componentIndex}/sources`, { componentId: component.id });
+    const verified = verifySources(component.sources, `/${nodeArray}/${componentIndex}/sources`, { componentId: component.id });
     referenceCount += verified.length;
     nodes[component.id] = verified;
     if (Number.isInteger(component.source_count) && component.source_count > verified.length) {

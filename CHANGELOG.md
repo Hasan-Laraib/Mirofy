@@ -17,6 +17,52 @@ stops being one.
 
 ## 2026-12-13
 
+### Entity-relationship diagrams, the sixth type
+
+`diagram_type: "erd"`: entities with typed columns (`pk`, `fk`, `unique`,
+`nullable`), and relationships with a cardinality (`1:1`, `1:N`, `N:1`,
+`N:M`). Two examples ship with it, a SaaS billing schema and an e-commerce
+schema, and the billing one is the golden fixture (conformance row 1.22).
+
+**No coordinates.** Every other type is authored with positions; nobody wants
+to place twenty tables by hand, and a schema already says where they go. So
+`packages/core/renderers/shared/erd-layout.mjs` derives the layout: layers by foreign-key
+direction, cycles broken at the first back edge in declaration order, sources
+pulled next to their nearest child, barycentre ordering, and each card's key row
+lined up with the row it joins. Vertical runs live only in the channels between
+layers, and a route that skips a layer crosses it through a gap no card
+occupies, so a route cannot pass through an unrelated table by construction.
+The shared clean-flow gate still checks it, because "by construction" is a
+claim. The layout is a shared module rather than renderer code because the
+draw.io, Excalidraw and PowerPoint exporters need the same geometry: an export
+laid out differently from the artifact would be a second diagram.
+
+**The line ends on the row that joins.** Crow's-foot glyphs sit on the card
+edge at the foreign-key row on one side and the referenced column's row on the
+other, which is the part of an ERD a reader actually needs. The "1" end is
+`||` unless the key is nullable (`o|`); the "N" end is always `o<`, because
+a schema can require a child to have a parent but never a parent to have
+children, and drawing `|<` would claim one. The conformance test reads the SVG
+back and checks each glyph's row; moving the attach points one row down fails it.
+
+**A bad reference is an error, not a missing line.** A key naming a table or
+column the document does not declare, or a relationship naming a missing
+table, fails with `erd/fk-unknown-entity`, `erd/fk-unknown-column` or
+`erd/relationship-unknown-entity` and the JSON pointer of the offending field.
+
+Exports: Mermaid writes `erDiagram` (the importer does not read it yet, so the
+test checks the grammar's shape rather than a round trip); draw.io writes
+real tables with a cell per column and edges bound to the joined rows, using
+draw.io's own ER arrows; Excalidraw and PowerPoint draw grouped table shapes
+and carry each cardinality in the relationship's label, and say so in
+`dropped`, since neither has a crow's-foot line end. Entity `sources` are
+verified by `--repo-root` like component sources: evidence now walks each
+type's own node array from the registry rather than only `components`.
+
+New viewer strings in all nine locales. No change to the template or to any
+existing render: the golden manifest gains six ERD digests (one per preset,
+new baseline for a new type) and no existing digest moved.
+
 ### Diagram types are declared once, in a registry
 
 No rendering change: every golden digest and built artifact is byte-identical.

@@ -1,0 +1,307 @@
+{
+  "schema_version": 1,
+  "diagram_type": "erd",
+  "meta": {
+    "title": "E-commerce Schema",
+    "subtitle": "Customers, orders, products and the inventory behind them",
+    "output": "examples/erd-ecommerce.html"
+  },
+  "entities": [
+    {
+      "id": "customers",
+      "label": "customers",
+      "columns": [
+        {
+          "name": "id",
+          "type": "bigint",
+          "pk": true
+        },
+        {
+          "name": "email",
+          "type": "citext",
+          "unique": true
+        },
+        {
+          "name": "full_name",
+          "type": "text"
+        },
+        {
+          "name": "referred_by",
+          "type": "bigint",
+          "fk": {
+            "entity": "customers",
+            "column": "id"
+          },
+          "nullable": true
+        }
+      ]
+    },
+    {
+      "id": "addresses",
+      "label": "addresses",
+      "columns": [
+        {
+          "name": "id",
+          "type": "bigint",
+          "pk": true
+        },
+        {
+          "name": "customer_id",
+          "type": "bigint",
+          "fk": {
+            "entity": "customers",
+            "column": "id"
+          }
+        },
+        {
+          "name": "line1",
+          "type": "text"
+        },
+        {
+          "name": "city",
+          "type": "text"
+        },
+        {
+          "name": "postcode",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "id": "categories",
+      "label": "categories",
+      "columns": [
+        {
+          "name": "id",
+          "type": "bigint",
+          "pk": true
+        },
+        {
+          "name": "slug",
+          "type": "text",
+          "unique": true
+        },
+        {
+          "name": "parent_id",
+          "type": "bigint",
+          "fk": {
+            "entity": "categories",
+            "column": "id"
+          },
+          "nullable": true
+        }
+      ]
+    },
+    {
+      "id": "products",
+      "label": "products",
+      "columns": [
+        {
+          "name": "id",
+          "type": "bigint",
+          "pk": true
+        },
+        {
+          "name": "sku",
+          "type": "text",
+          "unique": true
+        },
+        {
+          "name": "title",
+          "type": "text"
+        },
+        {
+          "name": "category_id",
+          "type": "bigint",
+          "fk": {
+            "entity": "categories",
+            "column": "id"
+          }
+        },
+        {
+          "name": "price_cents",
+          "type": "integer"
+        }
+      ]
+    },
+    {
+      "id": "inventory",
+      "label": "inventory",
+      "columns": [
+        {
+          "name": "product_id",
+          "type": "bigint",
+          "pk": true,
+          "fk": {
+            "entity": "products",
+            "column": "id"
+          }
+        },
+        {
+          "name": "on_hand",
+          "type": "integer"
+        },
+        {
+          "name": "reserved",
+          "type": "integer"
+        }
+      ]
+    },
+    {
+      "id": "orders",
+      "label": "orders",
+      "columns": [
+        {
+          "name": "id",
+          "type": "bigint",
+          "pk": true
+        },
+        {
+          "name": "customer_id",
+          "type": "bigint",
+          "fk": {
+            "entity": "customers",
+            "column": "id"
+          }
+        },
+        {
+          "name": "shipping_address_id",
+          "type": "bigint",
+          "fk": {
+            "entity": "addresses",
+            "column": "id"
+          },
+          "nullable": true
+        },
+        {
+          "name": "status",
+          "type": "text"
+        },
+        {
+          "name": "placed_at",
+          "type": "timestamptz"
+        }
+      ]
+    },
+    {
+      "id": "order_items",
+      "label": "order_items",
+      "columns": [
+        {
+          "name": "order_id",
+          "type": "bigint",
+          "pk": true,
+          "fk": {
+            "entity": "orders",
+            "column": "id"
+          }
+        },
+        {
+          "name": "product_id",
+          "type": "bigint",
+          "pk": true,
+          "fk": {
+            "entity": "products",
+            "column": "id"
+          }
+        },
+        {
+          "name": "quantity",
+          "type": "integer"
+        },
+        {
+          "name": "unit_price_cents",
+          "type": "integer"
+        }
+      ]
+    },
+    {
+      "id": "tags",
+      "label": "tags",
+      "columns": [
+        {
+          "name": "id",
+          "type": "bigint",
+          "pk": true
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "unique": true
+        }
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "id": "customer-referrals",
+      "from": "customers",
+      "to": "customers",
+      "cardinality": "1:N",
+      "label": "refers"
+    },
+    {
+      "id": "customer-addresses",
+      "from": "customers",
+      "to": "addresses",
+      "cardinality": "1:N",
+      "label": "ships to"
+    },
+    {
+      "id": "customer-orders",
+      "from": "customers",
+      "to": "orders",
+      "cardinality": "1:N",
+      "label": "places"
+    },
+    {
+      "id": "address-orders",
+      "from": "addresses",
+      "to": "orders",
+      "cardinality": "1:N",
+      "label": "delivered to"
+    },
+    {
+      "id": "category-tree",
+      "from": "categories",
+      "to": "categories",
+      "cardinality": "1:N",
+      "label": "parent of"
+    },
+    {
+      "id": "category-products",
+      "from": "categories",
+      "to": "products",
+      "cardinality": "1:N",
+      "label": "groups"
+    },
+    {
+      "id": "product-inventory",
+      "from": "products",
+      "to": "inventory",
+      "cardinality": "1:1",
+      "label": "stocked as"
+    },
+    {
+      "id": "order-items",
+      "from": "orders",
+      "to": "order_items",
+      "cardinality": "1:N",
+      "label": "contains"
+    },
+    {
+      "id": "product-items",
+      "from": "products",
+      "to": "order_items",
+      "cardinality": "1:N",
+      "label": "sold as"
+    },
+    {
+      "id": "product-tags",
+      "from": "products",
+      "to": "tags",
+      "cardinality": "N:M",
+      "label": "tagged"
+    }
+  ]
+}

@@ -1387,6 +1387,24 @@ export const IMPORTED_ROWS = [
     testTitle: '[1.21] the total reaches the artifact, not just the document',
   },
   {
+    id: '1.22',
+    name: 'Entity-relationship diagrams (tables, keys, crow\'s-foot cardinality)',
+    // The sixth type, and the first with no authored geometry: entities carry
+    // columns, not coordinates, and shared/erd-layout.mjs derives layers from
+    // foreign-key direction. What makes an ERD readable is knowing WHICH
+    // column joins, so the proof does not stop at "it rendered": it reads the
+    // SVG back and checks every crow's-foot glyph sits on the card edge at
+    // the row that declares the key (or the row the key names), with the
+    // notation the cardinality and the key's nullability imply.
+    //
+    // Observed failing before it passed: moving each attach point one row
+    // down failed this test with "attaches outside its row".
+    origin: 'N',
+    phase: 'P5',
+    proof: 'erd-diagram.test.mjs',
+    testTitle: '[1.22] ERD renders entities, columns and crow\'s-foot cardinality',
+  },
+  {
     id: '1.11',
     name: 'Authored positions honoured as hard constraints',
     // Row 1.11 says explicit pos:[x,y] authoring is "replaced by intent +

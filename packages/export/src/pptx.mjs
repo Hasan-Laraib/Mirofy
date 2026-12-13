@@ -340,9 +340,15 @@ const rels = (list) => `${DECL}<Relationships xmlns="http://schemas.openxmlforma
  */
 export function toPptx(document, diagramType) {
   const graph = toGraph(document, diagramType);
+  // DrawingML has no crow's-foot line end, so an ERD relationship carries its
+  // cardinality in its label rather than losing it.
+  if (diagramType === 'erd') {
+    graph.edges = graph.edges.map((edge) => ({ ...edge, label: `${edge.label ? `${edge.label} ` : ''}(${edge.raw.cardinality})` }));
+  }
   const { edges, relationships } = graph;
   // Each node learns its preset geometry and, per slide, the id its connectors bind to.
-  const nodes = graph.nodes.map((node) => ({ ...node, geometry: node.kind === 'database' ? 'can' : 'roundRect', shapeId: 0 }));
+  // An ERD entity is a table card, not a datastore drum: its rows are the point.
+  const nodes = graph.nodes.map((node) => ({ ...node, geometry: node.kind === 'database' && diagramType !== 'erd' ? 'can' : 'roundRect', shapeId: 0 }));
   const meta = document.meta ?? {};
   const extra = [];
   const palette = paletteFor(document, extra);
@@ -403,6 +409,9 @@ export function toPptx(document, diagramType) {
   }
   const lanes = asArray(document.lanes).length;
   if (lanes > 0) extra.push(`${lanes} lane(s) are not drawn`);
+  if (diagramType === 'erd' && drawable.length > 0) {
+    extra.push(`crow's-foot notation is not drawn: each of ${drawable.length} relationship(s) carries its cardinality in its label instead, and connectors join tables, not column rows`);
+  }
   const cards = asArray(document.cards).length;
   if (cards > 0) extra.push(`${cards} card(s) have no counterpart on a slide`);
   const branded = nodes.filter((node) => node.raw?.brand).length;
@@ -471,9 +480,16 @@ export function toPptx(document, diagramType) {
       /** @type {Line[]} */
       const lines = [{ text: node.label, size: 1100, bold: true, colour: palette.text }];
       if (node.raw?.sublabel) lines.push({ text: node.raw.sublabel, size: 900, colour: palette.muted });
+      // ERD rows as paragraphs, keys first, so the table reads as a table.
+      for (const column of node.card?.columns ?? []) {
+        const keys = column.badges.length ? `${column.badges.join(',')} ` : '';
+        lines.push({ text: `${keys}${column.name}: ${column.type}${column.nullable ? '?' : ''}`, size: 800, bold: Boolean(column.pk), colour: palette.text });
+      }
+      const table = diagramType === 'erd';
       return shape({
         id: node.shapeId, name: node.id, descr: `${node.kind}: ${node.label}`, x: node.x, y: node.y, width: node.width,
         height: node.height, geometry: node.geometry, fillHex, line: { hex: stroke, width: 2 }, faded: !inFocus(node.id), lines,
+        ...(table ? { anchor: 't', align: 'l', autofit: false } : {}),
       });
     });
     // Boundaries at the back, then connectors, then the boxes they join, then edge labels on top.

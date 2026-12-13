@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-93%20rows%20proved-3b82f6?style=flat-square" alt="93 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-94%20rows%20proved-3b82f6?style=flat-square" alt="94 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -328,11 +328,11 @@ so hue is never doing two jobs at once.
 </td>
 <td width="50%" valign="top">
 <img src="assets/sequence.png" alt="A sequence diagram with lifelines and messages" width="100%">
-<p><strong>Five diagram types, one schema, one validator.</strong>
-architecture · workflow · sequence · dataflow · lifecycle — the same typed IR
+<p><strong>Six diagram types, one schema, one validator.</strong>
+architecture · workflow · sequence · dataflow · lifecycle · erd — the same typed IR
 behind all of them.
 <br>
-<sub>Proved by conformance row 1.1, which renders all five from their baseline
+<sub>Proved by conformance row 1.1, which renders all six from their baseline
 fixtures in one pass · <a href="https://hasan-laraib.github.io/Mirofy/gallery/sequence--meridian.html">open this exact artifact ↗</a></sub></p>
 </td>
 </tr>
@@ -357,7 +357,7 @@ fixtures in one pass · <a href="https://hasan-laraib.github.io/Mirofy/gallery/s
 </p>
 
 <p align="center">
-  <strong><a href="https://hasan-laraib.github.io/Mirofy/">All thirty are live ↗</a></strong> — five types × six
+  <strong><a href="https://hasan-laraib.github.io/Mirofy/">All thirty-six are live ↗</a></strong> — six types × six
   presets, rebuilt from every commit.
 </p>
 
@@ -642,8 +642,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **113 rows**. **93 are proved without a browser**;
-19 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 112.
+The conformance matrix has **114 rows**. **94 are proved without a browser**;
+19 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 113.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit
