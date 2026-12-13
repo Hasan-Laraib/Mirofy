@@ -157,6 +157,10 @@ export function classifyTarget(object) {
   // library's -- that is the include path, which is compiler flags -- so they
   // are all counted and named together rather than drawn.
   if (text.startsWith('package:cpp:')) return { kind: 'node-builtin', name: text.slice('package:'.length) };
+  // .NET namespaces under System and Microsoft that this repository does not
+  // declare itself: they ship with the runtime or the SDK, so they are counted
+  // and named rather than drawn, like the JDK.
+  if (text.startsWith('package:dotnet:')) return { kind: 'node-builtin', name: text.slice('package:'.length) };
   // PHP's own classes and functions: an unqualified `use DateTime;` or
   // `use function strlen;` that nothing in the repository declares.
   if (text.startsWith('package:php:')) return { kind: 'node-builtin', name: text.slice('package:'.length) };

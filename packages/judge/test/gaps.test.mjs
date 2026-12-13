@@ -101,6 +101,44 @@ test('a computed C or C++ include is a question with no specifier', () => {
     + 'continues a search whose order is set by compiler flags, not by the source' }), null);
 });
 
+// packages/scanner/src/adapters/csharp.mjs, the using and ProjectReference gap reasons.
+const csUsing = (lineNumber, why) => `using at line ${lineNumber} ${why}`;
+const csMissingType = (lineNumber, name, owner) => csUsing(lineNumber, `names ${name}, and namespace `
+  + `${owner} is declared in this repository but that type is not`);
+const csPrefixOnly = (lineNumber, name) => csUsing(lineNumber, `names ${name}, which this repository `
+  + 'declares only as part of a longer namespace; no file here puts anything in it');
+const csAlias = (lineNumber, target) => csUsing(lineNumber,
+  `aliases ${target}, which is not a name this adapter reads`);
+const csProject = (lineNumber, raw, why) => `ProjectReference at line ${lineNumber} names ${raw}, ${why}`;
+
+test('a C# using that names something unresolved keeps the name', () => {
+  const read = readGap({ path: 'a.cs', reason: csMissingType(7, 'Acme.Billing.Missing', 'Acme.Billing'),
+    adapter: 'csharp' });
+  assert.ok(read, 'the csharp wording must be readable as a question');
+  assert.equal(read.kind, 'unresolved-named');
+  assert.equal(read.line, 7);
+  assert.equal(read.specifier, 'Acme.Billing.Missing');
+  assert.equal(read.adapter, 'csharp');
+
+  const prefix = readGap({ path: 'a.cs', reason: csPrefixOnly(1, 'Acme') });
+  assert.ok(prefix);
+  assert.equal(prefix.line, 1);
+  assert.equal(prefix.specifier, 'Acme');
+});
+
+test('a C# alias of a non-name and every ProjectReference gap are NOT questions', () => {
+  // The alias names a tuple or pointer type, not a dependency; a project
+  // reference is answered by the build system or the file system, not the source.
+  assert.equal(readGap({ path: 'a.cs', reason: csAlias(2, '(int x, int y)') }), null);
+  for (const why of [
+    'which resolves to Missing/Missing.csproj and is not in this repository',
+    'which resolves to core/core.csproj and differs only in case from Core/Core.csproj',
+    'which is built from an MSBuild property this adapter does not evaluate',
+  ]) {
+    assert.equal(readGap({ path: 'App/App.csproj', reason: csProject(3, '..\\Core\\Core.csproj', why) }), null);
+  }
+});
+
 // packages/scanner/src/adapters/php.mjs: `unresolved(...)` and the two include gaps.
 const phpUse = (label, lineNumber, name, why) => `${label} at line ${lineNumber} names ${name}, ${why}`;
 const phpIncludeMissing = (keyword, lineNumber, specifier, rel) => `${keyword} at line ${lineNumber} names `

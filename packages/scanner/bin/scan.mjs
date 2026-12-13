@@ -25,12 +25,13 @@ import { javaAdapter } from '../src/adapters/java.mjs';
 import { rustAdapter } from '../src/adapters/rust.mjs';
 import { kotlinAdapter } from '../src/adapters/kotlin.mjs';
 import { cppAdapter } from '../src/adapters/cpp.mjs';
+import { csharpAdapter } from '../src/adapters/csharp.mjs';
 import { phpAdapter } from '../src/adapters/php.mjs';
 import { routesAdapter } from '../src/adapters/routes.mjs';
 import { composeAdapter } from '../src/adapters/compose.mjs';
 
 const ADAPTERS = [workspaceAdapter, importsAdapter, pythonAdapter, goAdapter, javaAdapter,
-  rustAdapter, kotlinAdapter, cppAdapter, phpAdapter, routesAdapter, composeAdapter];
+  rustAdapter, kotlinAdapter, cppAdapter, csharpAdapter, phpAdapter, routesAdapter, composeAdapter];
 
 function parseArgs(argv) {
   const args = { repoRoot: process.cwd(), out: null };

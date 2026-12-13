@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-87%20rows%20proved-3b82f6?style=flat-square" alt="87 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-88%20rows%20proved-3b82f6?style=flat-square" alt="88 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -139,7 +139,7 @@ rather than failing further down.
 
 **JavaScript and TypeScript** imports · **Python** imports · **Go** imports ·
 **Java** imports · **Rust** imports · **Kotlin** imports · **C and C++** includes ·
-**PHP** uses and includes ·
+**C#** usings and project references · **PHP** uses and includes ·
 `package.json` workspaces · Express and Next routes · `docker-compose`.
 
 That is the whole list, and the list is the point. Everything else is
@@ -184,6 +184,14 @@ angle-bracket include that no include directory holds is a system or
 third-party header, named and not drawn. A quoted include found nowhere, and a
 computed `#include MACRO`, are gaps — the include path is compiler flags, and
 guessing it would be the error this tool exists to refuse.
+
+C# builds its index from the namespaces files **declare** — block and
+file-scoped alike — because a namespace is not a directory and most are spread
+over many files. A `using` resolves to every file that declares the namespace it
+names. A namespace this repository declares always wins; otherwise `System` and
+`Microsoft` are the runtime and the SDK, named rather than drawn, and anything
+else is a package. `.csproj` `ProjectReference` entries are edges between
+project files, and one naming a project that is not there is a gap.
 
 PHP resolves a `use` through the PSR-4 map that `composer.json` **declares**
 (`autoload` and `autoload-dev`): `use App\Http\Kernel` with `"App\\": "src/"` is
@@ -588,8 +596,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **107 rows**. **87 are proved without a browser**;
-19 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 106.
+The conformance matrix has **108 rows**. **88 are proved without a browser**;
+19 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 107.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit

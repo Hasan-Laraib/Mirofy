@@ -52,6 +52,46 @@ have, and picking one would be the guess it exists to refuse. The judge reads
 the first two and the computed include back as questions
 (`packages/judge/src/gaps.mjs`). Conformance row 2.22.
 
+### C# usings and project references
+
+Pointed at a .NET repository, Mirofy drew nothing and named every `.cs` file as
+unread. `packages/scanner/src/adapters/csharp.mjs` reads `using` directives and
+`.csproj` project references now.
+
+A `using` names a namespace, and a namespace is neither a file nor a directory:
+any file may declare any namespace, and most are declared by many files. So the
+index is read from the `namespace` declarations themselves — block, file-scoped
+and nested — and a using resolves to every file that declares what it names,
+one fact per declaring file, each cited at the using line. That is more edges
+than Java draws for one import, and it is what the using says: which of those
+files the code needs is only known once the compiler binds names.
+
+A namespace declared in this repository always wins. Otherwise one whose first
+segment is `System` or `Microsoft` is the runtime or the SDK and is recorded as
+`package:dotnet:<namespace>`, counted and named but not drawn; anything else is
+`package:<namespace>`. `using static` names a type and resolves to the file that
+declares it; an alias resolves as a namespace when one is declared and as a type
+otherwise. A static using of a type our own namespace does not hold, a using of
+a namespace that exists here only as the prefix of a longer one, and an alias of
+something that is not a name are gaps.
+
+A using written inside a namespace resolves the way the compiler resolves it:
+its first identifier is looked up in the enclosing namespaces, innermost first,
+then outward, then at the top level, so `namespace Acme { using Billing; }` is
+Acme.Billing. Read as a top-level name, it would have been a package called
+Billing: the repository depending on a copy of itself. `System` and `Microsoft`
+stay runtime namespaces even when the repository declares a corner of them,
+because almost every project on an older framework declares the
+`System.Runtime.CompilerServices.IsExternalInit` polyfill. Before that rule,
+`using System;` in every file was a gap claiming System belonged to the
+repository. The judge reads the two `using ... names` gaps as questions. It
+does not read the alias gap or any `ProjectReference` gap: their answers are in
+the build system and the file system, not in source.
+
+`ProjectReference` entries are `config-derived` edges between project files. A
+reference to a `.csproj` that is not in the repository, or one built from an
+MSBuild property this tool does not evaluate, is a gap. Conformance row 2.23.
+
 ### PHP uses and includes
 
 Pointed at a PHP repository, Mirofy drew nothing and named every `.php` file as
