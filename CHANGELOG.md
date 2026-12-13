@@ -63,6 +63,7 @@ module, its styles and its live region, and `tree` is a new golden mode), and
 the core drift manifest (the new schema, renderer, layout, examples, and the
 evidence resolver now reading a tree's node citations as node evidence).
 Rows 1.22 and 5.21.
+
 ### Released as 0.7.0: four more languages, a pull-request gate, and three more ways out
 
 `mirofy-cli` 0.7.0 is everything below this line that landed on 2026-12-13:
