@@ -32,11 +32,19 @@ Architecture, workflow and dataflow become `flowchart LR`, with each component
 type carried by node shape (the importer's shape table, read backwards);
 sequence becomes `sequenceDiagram` with messages in `y` order; lifecycle becomes
 `stateDiagram-v2`. Boundaries become subgraphs, nested where one boundary's
-members all sit inside another. The importer does not read subgraphs yet, so
-that part does not round-trip, and the round-trip test leaves it out rather than
-claim it does. Labels are written with Mermaid entity codes (`#quot;`, `#91;`,
-`#lt;` and so on), in one pass, because a second pass escapes the codes
-themselves.
+members all sit inside another. Start, success and failure states are written
+as `[*]` transitions. Labels are written with Mermaid entity codes (`#quot;`,
+`#91;`, `#lt;` and so on), in one pass, because a second pass escapes the codes
+themselves. An id that is a keyword, or starts with one followed by a hyphen
+(`end-user`, `default`), is renamed.
+
+The importer changed to meet it. It read every `end` line as a component called
+`end` and every `subgraph` line as a gap; it now reads subgraphs as boundaries
+(kind `region`, since Mermaid has none, and nested membership carried outward),
+skips `direction` lines, and records a stray `end`, an unclosed subgraph or an
+empty one as a gap. It also decodes `#quot;`, `#amp;`, `#lt;`, `#gt;` and
+`#NN;` in every label, so an escaped label comes back as written. Boundaries
+and escaped labels now survive export and import.
 
 Like the draw.io and Excalidraw exports it reports what it lost, computed from
 the document: citations, lanes, stages, authored positions, state and

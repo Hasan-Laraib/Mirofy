@@ -1112,8 +1112,10 @@ export const IMPORTED_ROWS = [
     // edges, and with no Gap. A Mermaid file that renders but does not come
     // back is a one-way door nobody notices until they try it.
     //
-    // Subgraphs are asserted on the export side only, because the importer
-    // does not read them yet. An id Mermaid's grammar cannot hold (`end`,
+    // Boundaries round-trip too: the importer reads subgraphs back as
+    // boundaries, and before it did, every subgraph `end` came back as a
+    // component called `end`. Entity codes are decoded on the way in, so a
+    // label like `API <prod> "v2"` survives both directions. An id Mermaid's grammar cannot hold (`end`,
     // `a--b`, any hyphen in a state id) is renamed and the rename reported,
     // and an edge to a missing node is left out rather than drawn as an
     // invented one. Labels are escaped as entity codes in ONE pass: a first

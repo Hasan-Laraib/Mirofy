@@ -102,7 +102,10 @@ test('[6.26] lifecycle becomes a state diagram and sequence a sequence diagram',
     'stateDiagram-v2',
     'pending : Pending',
     'paid : Paid',
+    // Start and terminal state types are what `[*]` means in Mermaid.
+    '[*] --> pending',
     'pending --> paid : charge',
+    'paid --> [*]',
   ]);
 
   // Messages are written in the order their `y` puts them, because in a
@@ -163,6 +166,10 @@ test('[6.26] labels are escaped with Mermaid entity codes, never passed raw', ()
 
 test('[6.26] a flowchart export round-trips through the Mermaid importer', () => {
   const doc = flowchart();
+  // Labels that need escaping come back as written: the importer decodes
+  // the entity codes the exporter writes.
+  doc.components[1].label = 'API <prod> "v2" [beta]';
+  doc.connections[0].label = 'a|b';
   const { document: back, gaps, diagramType } = importMermaid(toMermaid(doc, 'architecture').content);
   assert.equal(diagramType, 'architecture');
   assert.deepEqual(gaps, [], 'the importer could not read a line the exporter wrote');
@@ -173,6 +180,21 @@ test('[6.26] a flowchart export round-trips through the Mermaid importer', () =>
     back.connections.map(({ from, to, label }) => ({ from, to, label })),
     doc.connections.map(({ from, to, label }) => ({ from, to, label })),
   );
+});
+
+test('[6.26] boundaries survive the round trip, and no `end` becomes a component', () => {
+  const doc = flowchart();
+  doc.boundaries = [
+    { kind: 'region', label: 'us-east-1', wraps: ['api', 'orders-db', 'bus'] },
+    { kind: 'region', label: 'data tier', wraps: ['orders-db'] },
+  ];
+  const { document: back, gaps } = importMermaid(toMermaid(doc, 'architecture').content);
+  assert.deepEqual(gaps, []);
+  assert.ok(!back.components.some((c) => c.id === 'end'), 'a subgraph `end` came back as a component');
+  assert.deepEqual(back.components.map((c) => c.id).sort(), doc.components.map((c) => c.id).sort());
+  const asSets = (boundaries) => boundaries.map((b) => ({ kind: b.kind, label: b.label, wraps: [...b.wraps].sort() }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  assert.deepEqual(asSets(back.boundaries), asSets(doc.boundaries));
 });
 
 test('[6.26] sequence and state exports read back without a gap', () => {
@@ -216,6 +238,17 @@ test('[6.26] the export names the evidence it could not carry', () => {
   }, 'lifecycle').dropped;
   assert.ok(lanes.some((line) => /lane/.test(line)), 'lanes lost silently');
 
+  // An untyped or unshaped node is named by the type the document gave it.
+  const untyped = toMermaid({
+    nodes: [{ id: 'a', label: 'A' }, { id: 'b', type: 'cloud', label: 'B' }],
+    edges: [],
+  }, 'workflow');
+  assert.ok(untyped.dropped.some((line) => /2 node\(s\) of type \(none\), cloud/.test(line)));
+  assert.ok(bodyLines(untyped.content).includes('a["A"]'), 'an untyped node was drawn as an outside actor');
+
+  // A title starting with `{` would open a `%%{...}%%` directive.
+  assert.match(toMermaid({ meta: { title: '{init}' }, components: [] }, 'architecture').content, /^%% #123;init}\n/);
+
   // Nothing to lose, nothing reported: a disclaimer printed every time is
   // noise, and noise gets skipped on the day it matters.
   assert.deepEqual(toMermaid(flowchart(), 'architecture').dropped, []);
@@ -239,6 +272,20 @@ test('[6.26] an id Mermaid cannot hold is renamed and reported, a dangling edge 
   // Mermaid would draw `ghost` as a node of its own: an invented component.
   assert.ok(!content.includes('ghost'));
   assert.ok(dropped.some((line) => /not there/.test(line)));
+
+  // `default` is a flowchart keyword, and a keyword followed by a hyphen can
+  // lex as the keyword: `end-user` would close a subgraph.
+  const keywords = toMermaid({
+    components: [{ id: 'default', type: 'backend', label: 'D' }, { id: 'end-user', type: 'external', label: 'U' }],
+    connections: [{ from: 'end-user', to: 'default' }],
+  }, 'architecture');
+  assert.ok(bodyLines(keywords.content).includes('end_user --> default_'));
+  assert.ok(keywords.dropped.some((line) => /default → default_/.test(line) && /end-user → end_user/.test(line)));
+  const actors = toMermaid({
+    participants: [{ id: 'note-taker', label: 'N' }, { id: 'api', label: 'A' }],
+    messages: [{ from: 'note-taker', to: 'api', y: 100, label: 'hi' }],
+  }, 'sequence');
+  assert.ok(bodyLines(actors.content).includes('note_taker ->> api: hi'));
 
   // State ids cannot hold a hyphen at all.
   const state = toMermaid({ states: [{ id: 'in-review', label: 'In review' }], transitions: [] }, 'lifecycle');

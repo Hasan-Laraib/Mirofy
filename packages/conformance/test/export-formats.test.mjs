@@ -166,3 +166,31 @@ test('[6.25] an edge pointing at a node that is not there is dropped, not export
   // makes the file fail to load, which is worse than an absent edge.
   assert.equal(parsed.elements.filter((el) => el.type === 'arrow').length, 0);
 });
+
+test('[6.25] citations on relationships are reported, not only on components', () => {
+  // A connection can cite the line that established it. Counting only
+  // component citations dropped those without a word.
+  const cited = {
+    meta: { title: 'Cited' },
+    components: [{ id: 'a', type: 'backend', label: 'A' }, { id: 'b', type: 'backend', label: 'B' }],
+    connections: [{ from: 'a', to: 'b', sources: [{ path: 'src/a.js', line: 3 }] }],
+  };
+  for (const exporter of [toDrawio, toExcalidraw]) {
+    assert.ok(exporter(cited, 'architecture').dropped.some((line) => /1 relationship\(s\) carry source citations/.test(line)),
+      `${exporter.name} dropped relationship citations silently`);
+  }
+});
+
+test('[6.25] a schema-shaped dataflow exports its nodes', () => {
+  // The dataflow schema keeps nodes under `nodes`. Reading `components` for
+  // it exported every valid dataflow as an empty canvas.
+  const dataflow = {
+    meta: { title: 'Data' },
+    stages: [{ label: 'In' }],
+    nodes: [{ id: 'a', type: 'backend', label: 'A', stage: 0 }, { id: 'b', type: 'database', label: 'B', stage: 0 }],
+    flows: [{ from: 'a', to: 'b' }],
+  };
+  assert.equal((toDrawio(dataflow, 'dataflow').content.match(/vertex="1"/g) || []).length, 2);
+  const parsed = JSON.parse(toExcalidraw(dataflow, 'dataflow').content);
+  assert.equal(parsed.elements.filter((el) => el.type === 'rectangle').length, 2);
+});

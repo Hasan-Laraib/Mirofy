@@ -13,11 +13,11 @@
 //   architecture / workflow / dataflow  -> flowchart LR
 //       Component type is carried by node SHAPE, using the importer's own
 //       shape table inverted, so `database` leaves as a cylinder and comes
-//       back as `database`. Boundaries become subgraphs; the importer does not
-//       read subgraphs yet, which the round-trip test admits by leaving them out.
+//       back as `database`. Boundaries become subgraphs, which the importer
+//       reads back as boundaries (kind `region`: Mermaid has no kinds).
 //
 //   sequence   -> sequenceDiagram  (messages in `y` order: order is meaning)
-//   lifecycle  -> stateDiagram-v2
+//   lifecycle  -> stateDiagram-v2  (start/success/failure states as `[*]`)
 //
 // Like the draw.io and Excalidraw exporters this is LOSSY and says so, from
 // the document, every time. Mermaid lays a diagram out itself and has no
@@ -60,7 +60,8 @@ const SHAPE = {
 // statement keywords of each grammar, which a node of that name would collide
 // with at the start of a line.
 const RESERVED = {
-  flowchart: new Set(['end', 'subgraph', 'graph', 'flowchart', 'style', 'linkStyle', 'classDef', 'class', 'click', 'direction']),
+  flowchart: new Set(['end', 'subgraph', 'graph', 'flowchart', 'style', 'linkStyle', 'classDef', 'class', 'click', 'direction',
+    'default']),
   sequence: new Set(['participant', 'actor', 'as', 'loop', 'alt', 'else', 'opt', 'par', 'and', 'rect', 'end', 'note', 'over',
     'left', 'right', 'of', 'critical', 'break', 'option', 'activate', 'deactivate', 'autonumber', 'title', 'box', 'create',
     'destroy', 'link', 'links', 'properties', 'details']),
@@ -69,10 +70,12 @@ const RESERVED = {
 
 // What each grammar cannot hold inside an id. A flowchart reads `--` as the
 // start of an arrow; a sequence diagram reads `-x` as a cross arrow; a state
-// diagram reads any hyphen as part of `-->`.
+// diagram reads any hyphen as part of `-->`. And a keyword followed by a
+// hyphen (`end-user`) can lex as the keyword with the rest left over, so a
+// keyword prefix is renamed too.
 const UNSAFE = {
-  flowchart: /--|-$/,
-  sequence: /--|-x|-$/,
+  flowchart: /--|-$|^(end|graph|style|class|click|default|subgraph|linkStyle|classDef|direction|flowchart)-/,
+  sequence: /--|-x|-$|^(loop|alt|opt|par|note|end|rect|critical|break|activate|deactivate|participant|actor|autonumber)-/,
   state: /-/,
 };
 
@@ -160,7 +163,10 @@ function flowchart(document, diagramType, nodes, edges, losses) {
     : { live: [], home: new Map(), empty: 0, overlapping: 0 };
 
   const nodeLine = (node) => {
-    const [open, close] = SHAPE[node.kind] ?? SHAPE.backend;
+    // The document's own type, not toGraph's `external` default for a node
+    // with none: drawing an untyped node as a circle would read back as an
+    // outside actor, a type nobody wrote.
+    const [open, close] = SHAPE[node.rawType] ?? SHAPE.backend;
     return `${ids.get(node.id)}${open}"${escapeMermaid(node.label)}"${close}`;
   };
 
@@ -191,9 +197,9 @@ function flowchart(document, diagramType, nodes, edges, losses) {
   if (renamed.length) losses.push(`${renamed.length} id(s) renamed to be valid Mermaid, so they will not round-trip: ${renamed.join(', ')}`);
   if (overlapping) losses.push(`${overlapping} component(s) sit in more than one boundary; Mermaid puts each in one subgraph`);
   if (empty) losses.push(`${empty} boundary/boundaries wrap no component that is there and were left out`);
-  const untyped = nodes.filter((node) => !SHAPE[node.kind]).map((node) => node.kind);
+  const untyped = nodes.filter((node) => !SHAPE[node.rawType]).map((node) => node.rawType ?? '(none)');
   if (untyped.length) {
-    losses.push(`${untyped.length} node(s) of type ${[...new Set(untyped)].join(', ')} have no Mermaid shape and are drawn as rectangles`);
+    losses.push(`${untyped.length} node(s) of type ${[...new Set(untyped)].join(', ')} have no Mermaid shape and are drawn as rectangles (read back as backend)`);
   }
   const sublabels = nodes.filter((node) => raw.get(node.id)?.sublabel).length;
   if (sublabels) losses.push(`${sublabels} sublabel(s) are not carried`);
@@ -225,13 +231,25 @@ function stateDiagram(document, nodes, edges, losses) {
   // `id : label` rather than `state "label" as id`: both are Mermaid, and this
   // one is the form the importer reads.
   for (const node of nodes) lines.push(`  ${ids.get(node.id)} : ${escapeMermaid(node.label)}`);
+  // Start and terminal states are what Mermaid's `[*]` means, so those types
+  // are carried as `[*]` transitions rather than lost.
+  for (const node of nodes) {
+    if (node.rawType === 'start') lines.push(`  [*] --> ${ids.get(node.id)}`);
+  }
   for (const edge of edges) {
     const label = edge.label ? ` : ${escapeMermaid(edge.label)}` : '';
     lines.push(`  ${ids.get(edge.from)} --> ${ids.get(edge.to)}${label}`);
   }
+  for (const node of nodes) {
+    if (node.rawType === 'success' || node.rawType === 'failure') lines.push(`  ${ids.get(node.id)} --> [*]`);
+  }
   if (renamed.length) losses.push(`${renamed.length} id(s) renamed to be valid Mermaid, so they will not round-trip: ${renamed.join(', ')}`);
-  const typed = nodes.filter((node) => node.typed).length;
-  if (typed) losses.push(`${typed} state type(s) (start, success, failure...) have no counterpart in a state diagram`);
+  const failures = nodes.filter((node) => node.rawType === 'failure').length;
+  if (failures) losses.push(`${failures} failure state(s) end at [*], which Mermaid does not tell apart from success`);
+  const other = nodes.filter((node) => node.rawType && !['start', 'success', 'failure', 'active'].includes(node.rawType));
+  if (other.length) {
+    losses.push(`${other.length} state type(s) (${[...new Set(other.map((node) => node.rawType))].join(', ')}) have no counterpart in a state diagram`);
+  }
   return lines;
 }
 
@@ -260,7 +278,10 @@ function structureLosses(document) {
 export function toMermaid(document, diagramType) {
   const graph = toGraph(document, diagramType);
   const raw = new Map(rawNodes(document, diagramType).map((node) => [node.id, node]));
-  const nodes = graph.nodes.map((node) => ({ ...node, typed: Boolean(raw.get(node.id)?.type) }));
+  const nodes = graph.nodes.map((node) => {
+    const rawType = raw.get(node.id)?.type ?? raw.get(node.id)?.kind;
+    return { ...node, rawType, typed: Boolean(rawType) };
+  });
   const known = new Set(nodes.map((node) => node.id));
 
   // An edge to a node that is not there would make Mermaid draw the missing
@@ -287,7 +308,9 @@ export function toMermaid(document, diagramType) {
 
   // The title rides in a comment: Mermaid's own title syntax is front matter,
   // which the importer would read as an unknown diagram kind.
-  const title = escapeMermaid(document.meta?.title ?? '');
+  // A leading `{` is escaped too: `%%{` opens a Mermaid directive, and a
+  // title must never be read as configuration.
+  const title = escapeMermaid(document.meta?.title ?? '').replace(/^\{/, '#123;');
   const content = `${title ? `%% ${title}\n` : ''}${body.join('\n')}\n`;
   return {
     content,
