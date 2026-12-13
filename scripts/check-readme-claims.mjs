@@ -572,6 +572,14 @@ mirofyCell('UI locales match the catalogue', 'UI locales',
   (cell, row) => cell === `✅ ${SUPPORTED_LOCALES.length}` && row[3].includes(`Mirofy: ${localeList}.`),
   `the catalogue has ${SUPPORTED_LOCALES.length}: ${SUPPORTED_LOCALES.join(', ')}`);
 
+// The palette row rests on conformance row 4.18, so that row must exist and
+// name a proof, or the cell is citing a test that is not there.
+const paletteRow = rows.find((row) => row.id === '4.18');
+mirofyCell('the WCAG palette row cites a proved conformance row', 'WCAG-audited palette',
+  (cell, row) => cell === '✅' && row[3].includes('conformance row 4.18')
+    && paletteRow !== undefined && Boolean(paletteRow.proof),
+  paletteRow ? `row 4.18 proof: ${paletteRow.proof ?? 'none'}` : 'the matrix has no row 4.18');
+
 const rootLicense = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')).license
   ?? manifest.license;
 mirofyCell('licence matches the manifest', 'licence',

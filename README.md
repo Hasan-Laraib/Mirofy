@@ -587,6 +587,8 @@ project's own README states. Where archify is ahead, it says so.
     explainer            "Ask a question, get a one-page answer"
     locales              "How it works" > settings (en, zh-CN, zh-TW, es, ko, ar, ru);
                          archify/locales/manifest.json on main also lists th, not yet released
+    contrast             not in its README; its CHANGELOG ("Readable light presets", #1042, #1055)
+                         reports 4.5:1 for some light-preset text
     RTL                  archify/locales/README.md: Arabic "localizes copy only"; RTL tracked in its issue #935
     exports              "Preview" (Export menu, Route/Reach Share Card); "Ask a question" (PNG, WebP or
                          JPG long image, print to PDF); "Walk through it" (Story video, 1080p 60 fps WebM or MP4);
@@ -612,6 +614,7 @@ project's own README states. Where archify is ahead, it says so.
 | one-page explainer answers | — | ✅ | archify answers a question as a page in four styles. |
 | MCP server | ✅ | — | 11 tools over the same engine as the CLI. |
 | UI locales | ✅ 9 | ✅ 7 | Mirofy: `en`, `zh-CN`, `ja`, `ko`, `es`, `de`, `fr`, `pt-BR`, `ar`. archify: `en`, `zh-CN`, `zh-TW`, `es`, `ko`, `ar`, `ru`, and any other language through `meta.translations`. Only archify has `zh-TW` and `ru`. |
+| WCAG-audited palette | ✅ | partial | Mirofy: every preset's diagram colours meet WCAG AA in both themes, proved by conformance row 4.18. Viewer chrome, print, delta views and static export are not covered. archify's changelog reports that some light-preset text meets 4.5:1. Its README makes no WCAG claim. |
 | right-to-left chrome | ✅ | — | archify's Arabic catalogue translates the copy. Its locale notes say full RTL support is tracked as an open issue. |
 | export: draw.io | ✅ | — | Mirofy's four editor exports run from a checkout. They are not bundled into the published CLI. |
 | export: Excalidraw | ✅ | — | |

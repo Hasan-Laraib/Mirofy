@@ -37,8 +37,8 @@ README nor its repository has them, so the table does not claim them.
 
 Mirofy's column is checked by `check:readme`: the diagram-type count against
 the registry, the languages against the scanner adapters, the locale count and
-list against the catalogue, the MCP tool count against the server, and the
-licence against the manifest. The diagram-type cell says 5, the merged count,
+list against the catalogue, the MCP tool count against the server, the WCAG
+palette row against conformance row 4.18, and the licence against the manifest. The diagram-type cell says 5, the merged count,
 while four more types wait in open pull requests. When they merge, the check
 fails until the README says so.
 
