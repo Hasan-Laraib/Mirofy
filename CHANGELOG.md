@@ -20,7 +20,7 @@ stops being one.
 ### Repository evidence on unrecognised forges: merged forward onto main
 
 No behaviour change from this entry. The branch was brought up to date with main,
-`scripts/core-manifest.json` was re-baselined for `assets/template.html` only (the
+`scripts/core-manifest.json` was re-baselined for the built template only (the
 viewer change in this branch alters the built template), and the 2026-09-22 entry
 below describes the actual change.
 
