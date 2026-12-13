@@ -1153,6 +1153,43 @@ export const IMPORTED_ROWS = [
     testTitle: '[4.16] every meridian stroke and text pair clears its legibility floor',
   },
   {
+    id: '4.18',
+    name: 'Accessible palette, measured for every preset and theme',
+    // Six presets in two themes is twelve palettes, and before this row only
+    // two had any contrast check at all. Run against all twelve, 175 of 1,094
+    // contrast pairs failed, in every one of them: classic light's amber and
+    // orange strokes as node-tag text at 2.89 and 3.16:1, --text-dim at 2.31
+    // to 4.02:1 in every theme, the classic light arrow at 2.50:1. 20 kind
+    // pairs were under 15 dE00, and 54 were under 8 with simulated colour
+    // vision deficiency, worst cloud against messagebus at 1.6 under
+    // deuteranopia -- the same colour.
+    //
+    // What is measured is what is painted. Translucent fills are composited
+    // over the opaque mask a node really sits on, the canvas is the
+    // container's panel over the page (and both ends of signal-flow's
+    // gradient, and editorial's tinted edge), and each pairing cites the
+    // renderer or CSS rule that draws it. No renderer draws text at WCAG's
+    // large size, so every text pair needs 4.5:1; boundaries and edges need
+    // 3:1 against the canvas, and it is the STROKE that draws a node's
+    // boundary, so the stroke is what is held to it.
+    //
+    // Fixed in the tokens, lightness and chroma first. Node kinds
+    // stay 15 dE00 apart for typical vision and 8 under protanopia and
+    // deuteranopia, except four named pairs (three okabe-ito, one editorial);
+    // each must still be below the floor and must draw different sigils, or
+    // the test fails. A companion test feeds the
+    // audit the old amber stroke and an opaque fill and requires it to fail.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'palette-audit.test.mjs',
+    testTitle: [
+      '[4.18] every preset clears WCAG AA text and non-text contrast in both themes, translucent fills composited',
+      '[4.18] the seven node kinds stay at least 15 dE00 apart in every preset and theme',
+      '[4.18] under protanopia and deuteranopia each kind pair stays 8 dE00 apart or differs by its sigil',
+      '[4.18] the audit rejects a palette that fails it',
+    ],
+  },
+  {
     id: '6.25',
     name: 'draw.io / Excalidraw export (escape hatch)',
     // Every diagram tool eventually asks its users to trust it will still be
