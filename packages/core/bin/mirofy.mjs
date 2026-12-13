@@ -2189,7 +2189,7 @@ function coverageNote(outDir) {
     '  Mirofy currently reads JavaScript and TypeScript imports, Python imports,',
     '  Go imports, Java imports, Rust imports, Kotlin imports, C and C++ includes,',
     '  C# usings and project references,',
-    '  PHP uses and includes,',
+    '  PHP uses and includes, Ruby requires,',
     '  package.json workspaces, Express and Next routes, and docker-compose.',
     '  Nothing else.',
     `  Every unread file is named in ${coveragePath}.`,

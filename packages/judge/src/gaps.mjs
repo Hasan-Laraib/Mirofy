@@ -108,6 +108,23 @@ const UNRESOLVED = Object.freeze([
     re: /^(?:require|include)(?:_once)? at line (\d+) is a computed include/,
     from: 'php.mjs',
   },
+  // ruby.mjs: a require or require_relative naming a fixed path that resolves
+  // to no file, climbs out, depends on the working directory, sits in two
+  // load-path directories, or sits in the repository off the declared load
+  // path. Each names its target, JSON-quoted, and leaves open where it lands.
+  // A Ruby `require at line N names ...` meets php.mjs's pattern above first
+  // and reads as unresolved-relative; the line and specifier are the same.
+  {
+    kind: 'unresolved-named',
+    re: /^(?:require|require_relative) at line (\d+) names ("(?:[^"\\]|\\.)*"), which /,
+    from: 'ruby.mjs',
+  },
+  // ruby.mjs: `require some_var`, an interpolated string, and the like.
+  {
+    kind: 'computed',
+    re: /^(?:require|require_relative) at line (\d+) is a computed require/,
+    from: 'ruby.mjs',
+  },
 ]);
 
 /**

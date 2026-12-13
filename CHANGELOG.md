@@ -59,6 +59,44 @@ now draws `export`) were updated from the measured scan.
 
 ## 2026-12-13
 
+### A GitHub Action that reports drift and rules on pull requests
+
+`action.yml` at the repository root is a composite action. On a pull request it
+scans the base and the head and posts one comment, found by a
+`<!-- mirofy:pr-report -->` marker and edited in place on every push, holding
+the `architecture-rules.json` results, the architecture drift, and a link to
+the rendered head diagram uploaded as a workflow artifact. The report is built
+by `packages/explain/src/pr-report.mjs` and always goes to the job summary too.
+
+The two halves are deliberately unequal. **Drift never fails a build**, as the
+evidence-drift workflow already argued; only a violated rule is counted, and
+only `fail-on: rule-violation` turns that count into a red build. An unproven
+rule is listed as unproven: not a violation, so it fails nothing, and not a
+pass. A missing rules file is said out loud, because a comment silent about
+rules reads as "the rules passed". A rules file that cannot be evaluated fails
+an opted-in gate rather than passing it.
+
+The trust model: never `pull_request_target`. Same-repository pull requests get
+the comment directly; a fork's read-only token gets the job summary and a
+notice, and `examples/workflows/` ships the two-workflow split (a read-only
+`pull_request` run uploads the report, a `workflow_run` run posts it after
+checking the pull request's head is the commit the report was for). Mirofy runs
+from the action's own checkout at the pinned ref, so nothing is installed in
+the caller's repository. `evidence-drift.yml` now runs the action itself
+(`uses: ./`, `comment: false`, still read-only). Row 6.27; docs in
+`docs/github-action.md`.
+
+Hardened after review, before it shipped. The rules that gate are now the
+**base's** (`rules-from: base`, the default), evaluated against the head's
+model: read from the head, a pull request could delete or loosen the rules
+judging it. A changed file is still evaluated and shown as "Proposed rules
+(not gating)". `fail-on: none` now holds even when Mirofy itself breaks: no
+step runs under `bash -e`, a failure is reported as "Mirofy could not produce a
+report" with a warning, and only the opt-in gate exits non-zero. Text from the
+pull request is made inert in the comment (no mentions, links or HTML), the
+sticky comment is matched by author as well as marker, and the fork-safe
+comment half escapes the attacker-authored report it posts.
+
 ### Repository evidence on unrecognised forges: merged forward onto main
 
 No behaviour change from this entry. The branch was brought up to date with main,
@@ -256,6 +294,53 @@ tag is a gap: whether it opens PHP is `short_open_tag`, which is
 configuration. The judge reads the unresolved `use`, the missing include and
 the computed include back as questions (`packages/judge/src/gaps.mjs`).
 Conformance row 2.24.
+
+### Ruby requires
+
+Pointed at a Ruby repository, Mirofy drew nothing and named every `.rb` file
+as unread. `packages/scanner/src/adapters/ruby.mjs` reads `require` and
+`require_relative` now, in `.rb`, `.rake` and `.gemspec` files, the
+Rakefile, the Gemfile and `config.ru`. `Kernel.require` counts;
+`send(:require, ...)` is a computed gap.
+
+Ruby has two lookups and only one of them is in the source.
+`require_relative` is relative to the requiring file, so it resolves to a
+file that is there or it is a gap. `require` walks `$LOAD_PATH`, which is
+run-time state, so it is resolved only against the directories the repository
+declares: lib, the literal `require_paths` of every gemspec (RubyGems'
+default, lib beside the gemspec, when one states none), `-I` and
+`--default-path` in `.rspec`, the literal `libs` of a Rake test task, and the
+conventional spec and test directories, which RSpec and Rake add as surely as
+lib. A name found in two of those directories is a gap naming both. A name on
+none of them is `package:gem:<first segment>` -- `require 'net/http'` is
+`package:gem:net`. The `gem:` prefix is not decoration: a bare `package:net`
+or `package:http` matched Node's builtin list and hid a real gem as a
+builtin.
+
+There is deliberately no Ruby standard-library list. `json`, `set` and
+`net/http` ship with Ruby and are also gems, and which copy loads depends on
+the Gemfile and the installed Ruby; a list kept here would be a guess that goes
+stale. So the standard library and gems are both external packages. A file
+deeper in the repository that shares a gem's name is not that gem:
+`require 'logger'` stays Ruby's logger even beside a namespaced logger.rb,
+which is reached by its own longer name. A name with a slash is different:
+`require 'billing/charge'` with a billing/charge.rb under app/services is
+the repository's own code on a load path added at run time, so it is a gap
+naming that file, never a gem.
+
+A require relative to the working directory
+(`'./x'`), an absolute path, and any non-literal argument -- a variable, an
+interpolated string, a concatenation -- are gaps too. The two
+`File.expand_path` spellings whose answer is in the source, against
+`__dir__` or `__FILE__`, resolve like `require_relative`. Comments,
+`=begin`/`=end` blocks, heredoc bodies, string and regex literals are not
+read as code. A literal that never closes -- an unterminated string, a heredoc
+whose tag never comes -- is a gap at the line it opened, because everything
+after it was read as text; a `/` read as a regex ends at its line, so a
+division misread as one cannot swallow the file. `load` and `autoload` are not
+read yet. The judge reads the
+named and computed gaps back as questions (`packages/judge/src/gaps.mjs`).
+Conformance row 2.25.
 
 ## 2026-10-11
 
