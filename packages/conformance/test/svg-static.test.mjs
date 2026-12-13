@@ -372,7 +372,9 @@ test('[6.13] every preset exports its own colours', () => {
 test('[6.13] classic resolves to the base palette, with no preset block of its own', () => {
   const { tokens, matchedPreset } = resolveTokens('classic', 'light');
   assert.equal(matchedPreset, false, 'classic should match no preset block');
-  assert.equal(tokens['--arrow'], '#94a3b8');
+  // #94a3b8 until row 4.18 darkened it: 2.5:1 against the canvas, under the
+  // 3:1 an edge needs to be seen.
+  assert.equal(tokens['--arrow'], '#8291a6');
   assert.equal(Object.keys(tokens).length, 32, 'the base palette is 32 properties');
 });
 

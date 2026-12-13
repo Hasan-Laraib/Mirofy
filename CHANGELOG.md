@@ -17,6 +17,41 @@ stops being one.
 
 ## 2026-12-13
 
+### The palette meets WCAG AA in every preset and theme, and a test says so
+
+Six presets in two themes are twelve palettes, and only okabe-ito and meridian
+had any contrast check. `packages/conformance/src/palette-audit.mjs` now
+measures every colour a diagram paints against what is really behind it: node
+label, sublabel and tag on the node's fill, kind-coloured labels on their mask,
+legend text and `--text-dim` annotations on the canvas, workflow lane titles,
+Semantic Lens chips, the editorial plate badge, every node stroke and edge
+against the canvas, and each kind's sigil on its fill. Translucent fills are
+composited first: over the opaque mask a node sits on, and over the panel and
+page for the canvas, including both ends of signal-flow's gradient and
+editorial's tinted edge. No renderer draws large text, so no text pair gets
+the 3:1 allowance.
+
+Run against the old palette, 163 of 1,082 pairs failed, in all twelve. The
+worst were classic light's amber stroke as tag text at 2.89:1, `--text-dim`
+at 2.31:1, and cloud against messagebus 1.6 dE00 apart under simulated
+deuteranopia. The tokens were re-tuned in lightness and chroma, hue kept, until
+none fail; for example the classic light cloud stroke moved from `#d97706` to
+`#9e5a00` (2.89 to 4.86:1 on its fill) and the classic light arrow from
+`#94a3b8` to `#8291a6`. Node kinds are now at least 15 dE00 apart in every
+palette, and 8 apart under protanopia and deuteranopia except two okabe-ito
+pairs, which keep a published Okabe-Ito hue and are told apart by their sigils;
+the test requires both conditions to stay true.
+
+Two okabe-ito dark hues are no longer the published values: vermilion
+`#d55e00` and blue `#0072b2` fall under 4.5:1 as text on the dark ground, so
+they are lightened at the same hue. Row 4.13 now asserts the hue angle for
+those two and the exact value for the other five. Every golden render with a
+palette moved, and the golden manifest was re-baselined for that reason.
+
+Proved by conformance row 4.18.
+
+## 2026-12-13
+
 ### A GitHub Action that reports drift and rules on pull requests
 
 `action.yml` at the repository root is a composite action. On a pull request it
