@@ -1,4 +1,4 @@
-// Row 4.18. The waterfall diagram type: trace spans over time.
+// Row 4.19. The waterfall diagram type: trace spans over time.
 //
 // A waterfall is read for three things -- where the time went, what failed,
 // and what the end of the request waited on -- so those are what this row
@@ -40,7 +40,7 @@ function renderExample(name) {
 
 const attr = (tag, name) => Number(tag.match(new RegExp(`\\b${name}="([^"]+)"`))?.[1]);
 
-test('[4.18] a waterfall draws spans on a time axis, marks errors by shape and highlights the critical path', () => {
+test('[4.19] a waterfall draws spans on a time axis, marks errors by shape and highlights the critical path', () => {
   for (const name of ['checkout-request.waterfall.json', 'slow-page-load.waterfall.json']) {
     const document = load(name);
     const html = renderExample(name);
@@ -89,7 +89,7 @@ test('[4.18] a waterfall draws spans on a time axis, marks errors by shape and h
   }
 });
 
-test('[4.18] a waterfall exports as a gantt chart, and as boxes at their start and length', () => {
+test('[4.19] a waterfall exports as a gantt chart, and as boxes at their start and length', () => {
   const document = load('slow-page-load.waterfall.json');
 
   const mermaid = EXPORTERS.mermaid(document, 'waterfall');

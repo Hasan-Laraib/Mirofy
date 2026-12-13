@@ -1755,7 +1755,7 @@ export const IMPORTED_ROWS = [
     testTitle: '[4.17] and the two classes resolve to visibly different paint',
   },
   {
-    id: '4.18',
+    id: '4.19',
     name: 'Waterfall diagrams (trace spans over time, critical path marked)',
     // A trace is read for three things: where the time went, what failed, and
     // what the end of the request waited on. So the row proves those from the
@@ -1773,8 +1773,8 @@ export const IMPORTED_ROWS = [
     phase: 'P5',
     proof: 'waterfall.test.mjs',
     testTitle: [
-      '[4.18] a waterfall draws spans on a time axis, marks errors by shape and highlights the critical path',
-      '[4.18] a waterfall exports as a gantt chart, and as boxes at their start and length',
+      '[4.19] a waterfall draws spans on a time axis, marks errors by shape and highlights the critical path',
+      '[4.19] a waterfall exports as a gantt chart, and as boxes at their start and length',
     ],
   },
 

@@ -81,10 +81,10 @@ export const RESERVED = {
   'data-semantic-sigil': 'semantic icon kind; test/animation.test.mjs and test/geometry.test.mjs assert it. The viewer styles the sigil via its .semantic-sigil class, not this attribute.',
   // Waterfall marks. Each names one visual claim the waterfall makes, so the
   // tests can find that claim in the artifact; the viewer reads none of them.
-  'data-waterfall-tick': 'waterfall axis tick value; test/waterfall.test.mjs and conformance waterfall.test.mjs (row 4.18) assert ticks are 1/2/5 steps. No runtime surface reads it.',
-  'data-waterfall-critical': 'waterfall critical-path rule under a span; row 4.18 asserts it marks exactly the spans the documented walk picks. No runtime surface reads it.',
-  'data-waterfall-error': 'waterfall error glyph; row 4.18 asserts every error span carries it, so error is never marked by colour alone. No runtime surface reads it.',
-  'data-waterfall-error-outline': 'waterfall error outline; row 4.18 asserts it accompanies the glyph on every error span and on no other. No runtime surface reads it.',
+  'data-waterfall-tick': 'waterfall axis tick value; test/waterfall.test.mjs and conformance waterfall.test.mjs (row 4.19) assert ticks are 1/2/5 steps. No runtime surface reads it.',
+  'data-waterfall-critical': 'waterfall critical-path rule under a span; row 4.19 asserts it marks exactly the spans the documented walk picks. No runtime surface reads it.',
+  'data-waterfall-error': 'waterfall error glyph; row 4.19 asserts every error span carries it, so error is never marked by colour alone. No runtime surface reads it.',
+  'data-waterfall-error-outline': 'waterfall error outline; row 4.19 asserts it accompanies the glyph on every error span and on no other. No runtime surface reads it.',
   'data-waterfall-duration': 'waterfall duration label placement (inside or beside the bar); test/waterfall.test.mjs asserts the placement rule. No runtime surface reads it.',
   'data-waterfall-overrun': 'waterfall mark on a span that outlives its parent; test/waterfall.test.mjs asserts it. No runtime surface reads it.',
   'data-flow': 'not an attribute: a regex false-positive matching the prose substring "data-flow" ("data-flow diagram") in render-dataflow.mjs and i18n.mjs.',

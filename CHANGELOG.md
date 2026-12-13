@@ -63,13 +63,14 @@ service's kind, adopt an orphan, or shift a skewed clock: a child that starts
 before its parent is reported as probable clock skew and left as exported.
 
 Two examples (a checkout request; a slow page load whose timed-out call
-decides when the page is done), conformance row 4.18, and UI strings in all
+decides when the page is done), conformance row 4.19, and UI strings in all
 nine locales, with Arabic isolating the durations it interpolates. Golden
 digests were recorded for the new type only (`test:golden --update`): the
 thirty existing digests are unchanged. `scripts/core-manifest.json` was
 re-baselined for the new files and the repository-evidence change. README:
 six types, thirty-six gallery artifacts, and the matrix counts the new row;
-the pipeline figure's fact count was updated from the measured self-scan.
+the pipeline figure's fact count and the README's count of Node builtin
+imports were updated from the measured self-scan.
 
 ### Released as 0.7.0: four more languages, a pull-request gate, and three more ways out
 
