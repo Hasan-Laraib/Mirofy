@@ -20,6 +20,8 @@
 //   lifecycle  -> stateDiagram-v2
 //   timeline   -> timeline  (one time period per distinct date, in time order;
 //                 a span becomes a period of its own, "from to to")
+//   erd        -> erDiagram  (export only: the importer does not read it yet,
+//                              so the test checks the grammar's shape instead)
 //
 // Like the draw.io and Excalidraw exporters this is LOSSY and says so, from
 // the document, every time. Mermaid lays a diagram out itself and has no
@@ -30,6 +32,7 @@ import { toGraph, lossReport } from './drawio.mjs';
 import { diagramType as describeType } from '../../core/renderers/shared/diagram-types.mjs';
 import { layoutTree, treeStructureProblems } from '../../core/renderers/tree/tree-layout.mjs';
 import { parseInstant } from '../../core/renderers/timeline/layout.mjs';
+import { erdModel } from '../../core/renderers/shared/erd-layout.mjs';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
@@ -71,6 +74,7 @@ const RESERVED = {
     'left', 'right', 'of', 'critical', 'break', 'option', 'activate', 'deactivate', 'autonumber', 'title', 'box', 'create',
     'destroy', 'link', 'links', 'properties', 'details']),
   state: new Set(['state', 'end', 'note', 'direction', 'classDef', 'class', 'style']),
+  er: new Set(['erDiagram', 'title', 'direction', 'style', 'classDef', 'class', 'accTitle', 'accDescr']),
 };
 
 // What each grammar cannot hold inside an id. A flowchart reads `--` as the
@@ -82,6 +86,9 @@ const UNSAFE = {
   flowchart: /--|-$|^(end|graph|style|class|click|default|subgraph|linkStyle|classDef|direction|flowchart)-/,
   sequence: /--|-x|-$|^(loop|alt|opt|par|note|end|rect|critical|break|activate|deactivate|participant|actor|autonumber)-/,
   state: /-/,
+  // Entity names take letters, digits, `_` and `-`, which every schema id
+  // already is; only the keywords above need renaming.
+  er: /^$/,
 };
 
 /**
@@ -313,6 +320,59 @@ function timelineDiagram(document, losses) {
   return lines;
 }
 
+// Crow's-foot ends in Mermaid's ER grammar, written on the left and on the
+// right of the line.
+const ER_LEFT = { one: '||', 'zero-or-one': '|o', 'zero-or-many': '}o' };
+const ER_RIGHT = { one: '||', 'zero-or-one': 'o|', 'zero-or-many': 'o{' };
+// What an attribute's type and name may hold. Anything else is replaced and
+// the replacement reported.
+const ER_TOKEN = /^[A-Za-z_*][A-Za-z0-9_\-[\]()]*$/;
+const erToken = (value) => {
+  const raw = String(value ?? '');
+  if (ER_TOKEN.test(raw)) return { token: raw, changed: false };
+  let token = raw.replace(/[^A-Za-z0-9_\-[\]()]+/g, '_');
+  if (!/^[A-Za-z_*]/.test(token)) token = `_${token}`;
+  return { token, changed: true };
+};
+
+function erDiagram(document, nodes, losses) {
+  const model = erdModel(document);
+  const { ids, renamed } = mermaidIds(nodes, 'er');
+  const lines = ['erDiagram'];
+  let rewritten = 0;
+  for (const entity of model.entities) {
+    if (!ids.has(entity.id)) continue;
+    if (!entity.columns.length) {
+      lines.push(`  ${ids.get(entity.id)} {`, '  }');
+      continue;
+    }
+    lines.push(`  ${ids.get(entity.id)} {`);
+    for (const column of entity.columns) {
+      const type = erToken(column.type);
+      const name = erToken(column.name);
+      if (type.changed || name.changed) rewritten += 1;
+      const keys = column.badges.map((badge) => (badge === 'UQ' ? 'UK' : badge));
+      // Mermaid has no nullability; the attribute comment carries it.
+      const comment = column.nullable ? ' "nullable"' : '';
+      lines.push(`    ${type.token} ${name.token}${keys.length ? ` ${keys.join(', ')}` : ''}${comment}`);
+    }
+    lines.push('  }');
+  }
+  for (const r of model.relationships) {
+    // `--` is identifying (the key is part of the child's primary key),
+    // `..` is not: Mermaid's own distinction, and the schema says which.
+    const line = r.identifying ? '--' : '..';
+    lines.push(`  ${ids.get(r.from)} ${ER_LEFT[r.fromEnd]}${line}${ER_RIGHT[r.toEnd]} ${ids.get(r.to)} : "${escapeMermaid(r.rel.label ?? '')}"`);
+  }
+  if (renamed.length) losses.push(`${renamed.length} id(s) renamed to be valid Mermaid: ${renamed.join(', ')}`);
+  if (rewritten) losses.push(`${rewritten} column name(s) or type(s) held characters Mermaid's ER grammar cannot, and were rewritten with _`);
+  const relabelled = model.entities.filter((entity) => entity.label !== entity.id).length;
+  if (relabelled) losses.push(`${relabelled} entity label(s) differ from the id; Mermaid shows the id`);
+  const fkTargets = model.entities.flatMap((entity) => entity.columns.filter((column) => column.fk)).length;
+  if (fkTargets) losses.push(`${fkTargets} foreign key target(s) (which column a key references) are not carried; the FK marker and the relationship line are`);
+  return lines;
+}
+
 /** What Mermaid in particular cannot hold, beyond what every export loses. */
 function structureLosses(document) {
   const losses = [];
@@ -363,6 +423,7 @@ export function toMermaid(document, diagramType) {
   const body = grammar === 'timeline' ? timelineDiagram(document, losses)
     : grammar === 'sequence' ? sequenceDiagram(document, nodes, edges, losses)
     : grammar === 'state' ? stateDiagram(document, nodes, edges, losses)
+    : grammar === 'er' ? erDiagram(document, nodes, losses)
       : flowchart(document, diagramType, nodes, edges, losses);
 
   if (dangling && grammar !== 'timeline') losses.push(`${dangling} relationship(s) point at a node that is not there and were left out`);

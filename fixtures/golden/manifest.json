@@ -252,6 +252,42 @@
       "fixture": "product-releases.timeline.json",
       "preset": "meridian",
       "sha256": "c51f2e0b2df5e5249f726a9ccba4d3303459bfc04bcb82cf9e3f64db64eca1c4"
+    },
+    {
+      "mode": "erd",
+      "fixture": "saas-billing.erd.json",
+      "preset": "classic",
+      "sha256": "98ae8e3df1b8dd71701ab229524ff709901861cb9e5ce4817ce0c0e83ae7732a"
+    },
+    {
+      "mode": "erd",
+      "fixture": "saas-billing.erd.json",
+      "preset": "signal-flow",
+      "sha256": "e576d74aac26fe0d3fe106341ef1a2ea86243c5ea1f7fb08ac701fffb6f0ae34"
+    },
+    {
+      "mode": "erd",
+      "fixture": "saas-billing.erd.json",
+      "preset": "blueprint",
+      "sha256": "84b9c4e35b249fc7dcf8583423cd11a896e5f0f1f7f94305441925346610fa8b"
+    },
+    {
+      "mode": "erd",
+      "fixture": "saas-billing.erd.json",
+      "preset": "editorial",
+      "sha256": "048233e9275f193186558fd745fcced252561ec2232480b51382ce3822f64e84"
+    },
+    {
+      "mode": "erd",
+      "fixture": "saas-billing.erd.json",
+      "preset": "okabe-ito",
+      "sha256": "63133cc52e4ab3019e51c8a1f049d876459145fc872a776bd0fd7e5f334dc865"
+    },
+    {
+      "mode": "erd",
+      "fixture": "saas-billing.erd.json",
+      "preset": "meridian",
+      "sha256": "0487082a65cc305c851c00dd93a96dd6062f3d305f99c1706e5a60d97593edac"
     }
   ]
 }

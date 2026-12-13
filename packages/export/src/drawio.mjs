@@ -22,6 +22,7 @@
 
 import { diagramType as describeType } from '../../core/renderers/shared/diagram-types.mjs';
 import { layoutTree, treeEdges, treeStructureProblems } from '../../core/renderers/tree/tree-layout.mjs';
+import { ERD_METRICS, layoutErd } from '../../core/renderers/shared/erd-layout.mjs';
 import { layoutTimeline } from '../../core/renderers/timeline/layout.mjs';
 import { resolveLocale, translateMessage } from '../../core/renderers/shared/i18n.mjs';
 
@@ -84,6 +85,9 @@ export function lossReport(document, relationships, carried = {}) {
   const cited = carried.citations ? 0 : components.filter((c) => asArray(c.sources).length > 0).length;
   const subject = document.diagram_type === 'timeline' ? 'event(s)' : (document.diagram_type === 'tree' ? 'node(s)' : 'component(s)');
   if (cited > 0) dropped.push(`${cited} ${subject} carry source citations; the exported format cannot hold them`);
+  // ERD entities cite the migration or model file that declares them.
+  const citedEntities = carried.citations ? 0 : asArray(document.entities).filter((e) => asArray(e?.sources).length > 0).length;
+  if (citedEntities > 0) dropped.push(`${citedEntities} entity/entities carry source citations; the exported format cannot hold them`);
 
   // Citations sit on relationships too (a connection, message, flow or
   // transition can cite the line that established it), and were not counted
@@ -201,6 +205,38 @@ export function toGraph(document, diagramType, { grid = false } = {}) {
 
   const relationships = asArray((entry ? document[entry.relationships] : undefined) ?? document.connections);
 
+  // An ERD has no authored positions: the renderer derives them, and an
+  // export laid out on a different grid would be a different diagram. So the
+  // exporters take the renderer's own layout, card sizes included.
+  const erd = diagramType === 'erd' ? layoutErd(document) : null;
+  if (erd) {
+    return {
+      nodes: nodes.map((node, index) => {
+        const card = erd.cards.get(node.id);
+        return {
+          id: node.id ?? `node-${index}`,
+          label: node.label ?? node.id ?? `node-${index}`,
+          kind: node.kind ?? 'database',
+          x: card?.x ?? 80 + (index % 4) * 240,
+          y: card?.y ?? 80 + Math.floor(index / 4) * 140,
+          width: card?.width ?? DEFAULT_SIZE[0],
+          height: card?.height ?? DEFAULT_SIZE[1],
+          raw: node,
+          card,
+        };
+      }),
+      relationships,
+      edges: relationships.map((relationship, index) => ({
+        id: relationship.id ?? `edge-${index}`,
+        from: relationship.from,
+        to: relationship.to,
+        label: relationship.label ?? '',
+        raw: relationship,
+        resolved: erd.model.relationships.find((r) => r.index === index),
+      })),
+    };
+  }
+
   return {
     nodes: nodes.map((node, index) => ({
       id: node.id ?? `node-${index}`,
@@ -216,6 +252,8 @@ export function toGraph(document, diagramType, { grid = false } = {}) {
       // The authored node itself, for an exporter that carries more than
       // geometry (the deck writes its citations into speaker notes).
       raw: node,
+      /** @type {any} */
+      card: undefined,
     })),
     relationships,
     edges: relationships.map((relationship, index) => ({
@@ -224,6 +262,8 @@ export function toGraph(document, diagramType, { grid = false } = {}) {
       to: relationship.to,
       label: relationship.label ?? '',
       raw: relationship,
+      /** @type {any} */
+      resolved: undefined,
     })),
   };
 }
@@ -281,6 +321,10 @@ export function toDrawio(document, diagramType) {
   const title = escapeXml(document.meta?.title ?? diagramType);
 
   const cells = [];
+  if (diagramType === 'erd') {
+    cells.push(...erdCells(nodes, edges));
+    return { content: mxfile(title, cells), extension: '.drawio', dropped: [...lossReport(document, relationships, { layout: graph.layout }), ...(graph.dropped ?? [])] };
+  }
   for (const node of nodes) {
     const { fill, stroke } = colourFor(node.kind);
     const style = `rounded=1;whiteSpace=wrap;html=1;fillColor=${fill};strokeColor=${stroke};strokeWidth=2;`;
@@ -300,7 +344,11 @@ export function toDrawio(document, diagramType) {
     );
   }
 
-  const content = `<?xml version="1.0" encoding="UTF-8"?>
+  return { content: mxfile(title, cells), extension: '.drawio', dropped: [...lossReport(document, relationships, { layout: graph.layout }), ...(graph.dropped ?? [])] };
+}
+
+function mxfile(title, cells) {
+  return `<?xml version="1.0" encoding="UTF-8"?>
 <mxfile host="mirofy">
   <diagram name="${title}">
     <mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" page="1" pageWidth="1600" pageHeight="1200">
@@ -313,7 +361,58 @@ ${cells.join('\n')}
   </diagram>
 </mxfile>
 `;
-  return { content, extension: '.drawio', dropped: [...lossReport(document, relationships, { layout: graph.layout }), ...(graph.dropped ?? [])] };
+}
+
+/** draw.io's own ER arrow for each end notation. */
+const DRAWIO_ER_END = { one: 'ERmandOne', 'zero-or-one': 'ERzeroToOne', 'zero-or-many': 'ERzeroToMany' };
+
+/**
+ * An ERD as draw.io tables: one container per entity with a child cell per
+ * column row, the shape draw.io's own "Entity Relation" palette draws. Each
+ * edge binds to the ROW cells it joins, so a table moved in draw.io keeps its
+ * lines on the key column, and the crow's-foot ends are draw.io's ER arrows.
+ */
+function erdCells(nodes, edges) {
+  const cells = [];
+  const rowId = (entityId, row) => `${entityId}__row${row}`;
+  for (const node of nodes) {
+    const { fill, stroke } = colourFor(node.kind);
+    const card = node.card;
+    const style = `swimlane;fontStyle=1;childLayout=stackLayout;horizontal=1;startSize=${ERD_METRICS.headerH};horizontalStack=0;`
+      + `resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=1;marginBottom=0;html=0;rounded=1;arcSize=6;`
+      + `fillColor=${fill};strokeColor=${stroke};strokeWidth=2;`;
+    cells.push(
+      `        <mxCell id="${escapeXml(node.id)}" value="${escapeXml(node.label)}" style="${style}" vertex="1" parent="1">`
+      + `\n          <mxGeometry x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}" as="geometry" />`
+      + '\n        </mxCell>',
+    );
+    for (const column of card?.columns ?? []) {
+      const keys = column.badges.length ? `${column.badges.join(',')} ` : '';
+      const value = `${keys}${column.name}: ${column.type}${column.nullable ? '?' : ''}`;
+      const rowStyle = `text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=8;spacingRight=8;`
+        + `overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;html=0;${column.pk ? 'fontStyle=1;' : ''}`;
+      cells.push(
+        `        <mxCell id="${escapeXml(rowId(node.id, column.row))}" value="${escapeXml(value)}" style="${rowStyle}" vertex="1" parent="${escapeXml(node.id)}">`
+        + `\n          <mxGeometry y="${ERD_METRICS.headerH + column.row * ERD_METRICS.rowH}" width="${node.width}" height="${ERD_METRICS.rowH}" as="geometry" />`
+        + '\n        </mxCell>',
+      );
+    }
+  }
+  for (const edge of edges) {
+    const r = edge.resolved;
+    if (!r) continue;
+    const source = r.fromRow >= 0 ? rowId(edge.from, r.fromRow) : edge.from;
+    const target = r.toRow >= 0 ? rowId(edge.to, r.toRow) : edge.to;
+    const style = `edgeStyle=entityRelationEdgeStyle;html=0;strokeColor=#5c6672;strokeWidth=1.5;endFill=0;startFill=0;`
+      + `startArrow=${DRAWIO_ER_END[r.fromEnd]};endArrow=${DRAWIO_ER_END[r.toEnd]};startSize=10;endSize=10;`;
+    cells.push(
+      `        <mxCell id="${escapeXml(edge.id)}" value="${escapeXml(edge.label)}" style="${style}" edge="1" parent="1"`
+      + ` source="${escapeXml(source)}" target="${escapeXml(target)}">`
+      + '\n          <mxGeometry relative="1" as="geometry" />'
+      + '\n        </mxCell>',
+    );
+  }
+  return cells;
 }
 
 /**
@@ -349,8 +448,40 @@ export function toExcalidraw(document, diagramType) {
     ...extra,
   });
 
+  const erd = diagramType === 'erd';
+  const extraLoss = [];
   for (const node of nodes) {
     const { fill, stroke } = colourFor(node.kind);
+    if (erd) {
+      // A table is a rectangle, a header line and one text per column row,
+      // grouped, so it moves as one table and each row stays editable text.
+      const group = [`${node.id}-table`];
+      elements.push(base(node.id, {
+        type: 'rectangle', x: node.x, y: node.y, width: node.width, height: node.height,
+        strokeColor: stroke, backgroundColor: fill, roundness: { type: 3 }, groupIds: group,
+      }));
+      elements.push(base(`${node.id}-header`, {
+        type: 'line', x: node.x, y: node.y + ERD_METRICS.headerH, width: node.width, height: 0,
+        strokeColor: stroke, backgroundColor: 'transparent', strokeWidth: 1, groupIds: group,
+        points: [[0, 0], [node.width, 0]], startArrowhead: null, endArrowhead: null,
+      }));
+      const rows = [{ id: `${node.id}-label`, text: node.label, y: node.y + 8, size: 16 },
+        ...(node.card?.columns ?? []).map((column) => ({
+          id: `${node.id}-row${column.row}`,
+          text: `${column.badges.length ? `${column.badges.join(',')} ` : ''}${column.name}: ${column.type}${column.nullable ? '?' : ''}`,
+          y: node.y + ERD_METRICS.headerH + column.row * ERD_METRICS.rowH + 3,
+          size: 12,
+        }))];
+      for (const row of rows) {
+        elements.push(base(row.id, {
+          type: 'text', x: node.x + 10, y: row.y, width: node.width - 20, height: row.size * 1.25,
+          strokeColor: '#1b1f24', backgroundColor: 'transparent', text: row.text, originalText: row.text,
+          fontSize: row.size, fontFamily: 3, textAlign: 'left', verticalAlign: 'top', containerId: null,
+          lineHeight: 1.25, groupIds: group,
+        }));
+      }
+      continue;
+    }
     elements.push(base(node.id, {
       type: 'rectangle',
       x: node.x,
@@ -384,6 +515,29 @@ export function toExcalidraw(document, diagramType) {
     const from = byId.get(edge.from);
     const to = byId.get(edge.to);
     if (!from || !to) continue;
+    if (erd && edge.resolved) {
+      // Start and end on the joined rows, with the cardinality in the text:
+      // Excalidraw's arrowheads have no crow's foot every version reads.
+      const r = edge.resolved;
+      const rowY = (node, row) => (row >= 0 ? node.y + ERD_METRICS.headerH + row * ERD_METRICS.rowH + ERD_METRICS.rowH / 2 : node.y + ERD_METRICS.headerH / 2);
+      const sx = from.x + (to.x >= from.x + from.width ? from.width : 0);
+      const ex = to.x + (to.x >= from.x + from.width ? 0 : to.width);
+      const sy = rowY(from, r.fromRow);
+      const ey = rowY(to, r.toRow);
+      const label = `${edge.label ? `${edge.label} ` : ''}(${edge.raw.cardinality})`;
+      elements.push(base(edge.id, {
+        type: 'arrow', x: sx, y: sy, width: ex - sx, height: ey - sy,
+        strokeColor: '#5c6672', backgroundColor: 'transparent', strokeWidth: 1.5,
+        points: [[0, 0], [ex - sx, ey - sy]], startBinding: null, endBinding: null,
+        startArrowhead: null, endArrowhead: null,
+      }));
+      elements.push(base(`${edge.id}-label`, {
+        type: 'text', x: (sx + ex) / 2 - label.length * 3.5, y: (sy + ey) / 2 - 18, width: label.length * 7, height: 15,
+        strokeColor: '#5c6672', backgroundColor: 'transparent', text: label, originalText: label,
+        fontSize: 12, fontFamily: 3, textAlign: 'center', verticalAlign: 'top', containerId: null, lineHeight: 1.25,
+      }));
+      continue;
+    }
     const startX = from.x + from.width / 2;
     const startY = from.y + from.height / 2;
     elements.push(base(edge.id, {
@@ -411,5 +565,8 @@ export function toExcalidraw(document, diagramType) {
     files: {},
   }, null, 2)}\n`;
 
-  return { content, extension: '.excalidraw', dropped: [...lossReport(document, relationships, { layout: graph.layout }), ...(graph.dropped ?? [])] };
+  if (erd && edges.length) {
+    extraLoss.push(`crow's-foot notation is not drawn: Excalidraw has no such arrowhead, so each of ${edges.length} relationship(s) carries its cardinality in its label instead`);
+  }
+  return { content, extension: '.excalidraw', dropped: [...lossReport(document, relationships, { layout: graph.layout }), ...(graph.dropped ?? []), ...extraLoss] };
 }
