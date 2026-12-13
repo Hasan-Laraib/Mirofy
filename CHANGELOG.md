@@ -61,6 +61,70 @@ now draws `export`) were updated from the measured scan.
 
 ## 2026-12-13
 
+### Seven more Viewer locales, and real right-to-left
+
+`meta.locale` now accepts `ja`, `ko`, `es`, `de`, `fr`, `pt-BR` and `ar`
+alongside `en` and `zh-CN`: nine in all. Japanese was among the most requested
+languages for this kind of viewer, and Arabic is the one that proves the chrome
+can actually mirror rather than merely translate.
+
+The catalogue keeps its one-tuple-per-key shape, so every key now carries nine
+strings and a short tuple still throws at import. The tests check that every
+translation keeps exactly the placeholders of its English source, that every
+locale renders all five modes with its own `lang`, and that no locale is
+English in disguise (at most 5% of strings identical to the source).
+
+Arabic writes `dir="rtl"` on the page. The chrome mirrors because its
+placement now uses CSS logical properties (`inset-inline-*`,
+`padding-inline-*`, `text-align: start`), which change nothing for a
+left-to-right page. The diagram does not mirror: its SVG carries
+`direction="ltr"`, because a diagram's left-to-right flow is the author's
+layout, not text direction. A Chrome test renders the same example in `en` and
+`ar` and asserts the toolbar, dock and Node Finder swap sides while the SVG and
+a node inside it stay where they were. Panels docked by measured geometry (the
+Radar and the Lens) keep choosing their side by measurement.
+
+CJK and Arabic get per-language system font stacks; nothing is bundled. The
+Japanese stack names Japanese faces before the Chinese ones, because Han
+characters are shared and the first face decides the glyph shapes.
+
+The new translations were machine-drafted and reviewed for terminology
+consistency, not by native speakers. `docs/locales.md` says so, asks for
+corrections, and explains how to add a locale.
+
+The golden digests and `scripts/core-manifest.json` were re-baselined for one
+reason: the built template's stylesheet changed (physical left/right replaced
+by logical properties, plus the font stacks and the RTL arrow flip). The
+rendered SVG for `en` and `zh-CN` is byte-identical; `dir` and `direction` are
+written only for a right-to-left locale.
+
+Review follow-up. Browsers count `scrollLeft` from the right edge of a
+right-to-left box and go negative leftwards, so every scroll target computed
+from the left edge clamped to zero: a narrow Arabic stage opened at the end of
+the diagram and the camera could not reveal anything. Scrolling now goes
+through two small helpers that translate to and from a physical offset, the
+chapter, story and route strips centre by measured boxes, and a narrow Arabic
+stage opens at the diagram's left edge. The chapter list and the route journey
+step with the arrow keys in reading order. A 390px Chrome test covers all of
+it and fails on the previous code.
+
+Accessible names that differ from a button's visible text now start with that
+text (`Link kopieren: fokussierter Knoten`), in every locale, including five
+English names that never did (`Show all`, the route Find buttons, the radar
+open and close names). A test reads the label/name pairs from the template and
+checks every locale. Another checks that edge whitespace matches English,
+because two messages are joined to the next string. Arabic arrows now point
+the reading way, with each name isolated by U+2068/U+2069 so that two Latin
+node names cannot reverse them. Japanese and Korean editorial headings get
+their own serif stacks. The goldens and the manifest move again for the same
+reason as above: the built template changed.
+
+Merged forward onto main, which added Print / PDF and the PowerPoint export.
+Their six new catalogue keys are translated into all nine locales, and the
+print stylesheet drops the toolbar reserve with `padding-inline-end` so it
+also clears it on an Arabic page. Goldens and the manifest were re-baselined
+once more after the merge, for the built template.
+
 ### A GitHub Action that reports drift and rules on pull requests
 
 `action.yml` at the repository root is a composite action. On a pull request it
@@ -1767,7 +1831,8 @@ patterns in the Python adapter end that way. On a Windows clone of a real
 it: no error, no warning, just a nearly empty diagram that looked like a correct
 answer. Every Windows checkout of every Python project would have hit it.
 
-Splitting on `/?
+Splitting on `/
+?
 /` instead of `'
 '` fixes it. On that same repository:
 

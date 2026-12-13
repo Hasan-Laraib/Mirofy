@@ -76,7 +76,7 @@ test('Route Probe turns a two-node question into a readable route receipt and st
 
 test('Route Probe hands large-diagram endpoint selection to a reachability-aware Finder', () => {
   const html = render('dataflow', CASES.dataflow);
-  assert.match(html, /id="route-probe-find"[^>]+aria-label="Find a route start"[^>]+data-node-finder-trigger/);
+  assert.match(html, /id="route-probe-find"[^>]+aria-label="Find start node for a route"[^>]+data-node-finder-trigger/);
   assert.match(html, /function hopDistancesFrom\(source\)/);
   assert.match(html, /kind: 'route-source'/);
   assert.match(html, /outgoing\[id\] && outgoing\[id\]\.length/);

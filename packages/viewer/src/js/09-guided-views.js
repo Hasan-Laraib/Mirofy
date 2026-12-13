@@ -278,10 +278,7 @@
 
       function centerChapterButton(button) {
         if (!button || !chapterList) return false;
-        var target = Math.max(0, button.offsetLeft - (chapterList.clientWidth - button.offsetWidth) / 2);
-        if (typeof chapterList.scrollTo === 'function') chapterList.scrollTo({ left: target, behavior: 'auto' });
-        else chapterList.scrollLeft = target;
-        return true;
+        return centerInStrip(chapterList, button, 'auto');
       }
 
       function focusChapterButton(index) {
@@ -910,9 +907,7 @@
 
       function centerStoryStop(stop) {
         if (!stop || !trail) return false;
-        var target = Math.max(0, stop.offsetLeft - (trail.clientWidth - stop.offsetWidth) / 2);
-        trail.scrollLeft = target;
-        return true;
+        return centerInStrip(trail, stop, 'auto');
       }
 
       function storyBeatDwell(total) {
@@ -1548,8 +1543,8 @@
         var index = chapterButtons.indexOf(button);
         if (index < 0) return;
         var target = null;
-        if (event.key === 'ArrowRight') target = Math.min(chapterButtons.length - 1, index + 1);
-        else if (event.key === 'ArrowLeft') target = Math.max(0, index - 1);
+        var step = readingStep(chapterList, event.key);
+        if (step) target = Math.max(0, Math.min(chapterButtons.length - 1, index + step));
         else if (event.key === 'Home') target = 0;
         else if (event.key === 'End') target = chapterButtons.length - 1;
         if (target === null) return;

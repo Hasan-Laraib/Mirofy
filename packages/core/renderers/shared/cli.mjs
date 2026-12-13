@@ -7,7 +7,7 @@ import { installRendererDiagnosticBoundary, throwDiagnosticProblems } from './di
 import { validateEngineeringProfile } from './engineering-profiles.mjs';
 import { resolveOutputPath } from './output-path.mjs';
 import { prepareDiagramBrandMarks } from './brand-marks.mjs';
-import { resolveLocale, translateMessage } from './i18n.mjs';
+import { localeDirection, resolveLocale, translateMessage } from './i18n.mjs';
 import { diagramType as describeType, isDiagramType } from './diagram-types.mjs';
 
 installRendererDiagnosticBoundary();
@@ -156,7 +156,14 @@ export function svgRootAttrs(meta, kind) {
   const requestedProfile = process.env.MIROFY_QUALITY_PROFILE || meta.quality_profile;
   const qualityProfile = requestedProfile === 'showcase' ? 'showcase' : 'standard';
   const advisory = requestedProfile ? '' : ' data-quality-gates="advisory"';
-  return `role="graphics-document" lang="${esc(resolveLocale(meta.locale))}" aria-labelledby="mirofy-diagram-title mirofy-diagram-description"${animation}${preset}${engineeringProfile} data-quality-profile="${esc(qualityProfile)}"${advisory}`;
+  // Under an rtl page the diagram is pinned ltr: its left-to-right flow is
+  // the author's layout, not text direction, so it must not mirror with the
+  // chrome. The SVG presentation attribute `direction`, not HTML `dir`, is
+  // what an inline svg element honours, and it survives standalone export.
+  // Written only for rtl locales, so ltr output is byte-identical.
+  const locale = resolveLocale(meta.locale);
+  const direction = localeDirection(locale) === 'rtl' ? ' direction="ltr"' : '';
+  return `role="graphics-document" lang="${esc(locale)}"${direction} aria-labelledby="mirofy-diagram-title mirofy-diagram-description"${animation}${preset}${engineeringProfile} data-quality-profile="${esc(qualityProfile)}"${advisory}`;
 }
 
 // Keep the accessible name inside the SVG so it survives standalone SVG

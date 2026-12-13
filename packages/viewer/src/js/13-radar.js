@@ -298,7 +298,8 @@
         panel.removeAttribute('data-placement-unavailable');
         trigger.setAttribute('aria-expanded', 'true');
         trigger.removeAttribute('data-radar-space-limited');
-        trigger.setAttribute('aria-label', viewerText('viewer.radar.close'));
+        // The button shows the MAP label; its accessible name has to start with it.
+        trigger.setAttribute('aria-label', viewerText('viewer.nav.radar.short') + ': ' + viewerText('viewer.radar.close'));
         trigger.title = viewerText('viewer.nav.radar.title');
         feedback.hidden = true;
       }
@@ -315,7 +316,8 @@
         panel.hidden = true;
         panel.setAttribute('data-placement-unavailable', 'true');
         trigger.setAttribute('aria-expanded', 'false');
-        trigger.setAttribute('aria-label', viewerText('viewer.radar.cancelWaiting'));
+        // The button shows the MAP label; its accessible name has to start with it.
+        trigger.setAttribute('aria-label', viewerText('viewer.nav.radar.short') + ': ' + viewerText('viewer.radar.cancelWaiting'));
         trigger.setAttribute('data-radar-space-limited', 'true');
         trigger.title = viewerText('viewer.radar.needsSpace');
         feedback.hidden = false;

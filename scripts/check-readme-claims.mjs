@@ -26,6 +26,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IMPORTED_ROWS } from '../packages/conformance/src/matrix.mjs';
 import { TOOLS } from '../packages/mcp/src/server.mjs';
+import { SUPPORTED_LOCALES } from '../packages/core/renderers/shared/i18n.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const readme = fs.readFileSync(path.join(repoRoot, 'README.md'), 'utf8');
@@ -494,6 +495,12 @@ assertThat(
   packageReadme.includes(pinExample) ? `pins ${shipped}`
     : `packages/core/README.md does not contain: "${pinExample}"`,
 );
+
+// The locale line names a count and a list. Both come from the catalogue the
+// renderer loads, so adding a locale without saying so here fails, and so does
+// a README that advertises one the renderer would reject.
+mustContain('viewer locale count', `**${SUPPORTED_LOCALES.length} Viewer locales**`);
+mustContain('viewer locale list', SUPPORTED_LOCALES.map((locale) => `\`${locale}\``).join(', '));
 
 const i18nSource = fs.readFileSync(
   path.join(repoRoot, 'packages/core/renderers/shared/i18n.mjs'), 'utf8');
