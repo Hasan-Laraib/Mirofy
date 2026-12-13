@@ -2342,8 +2342,12 @@ async function commandTree(argv) {
   const target = path.resolve(positional[0] ?? '.');
   if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) fail(`No such directory: ${target}`);
 
+  // Resolved like a pipeline step, so a checkout reads the workspace scanner
+  // and never a stale bundled copy of it.
+  const inventory = pipelineStep('scanner/src/files.mjs');
+  if (!inventory) fail('This build has no scanner. Run it from a checkout, or reinstall mirofy-cli.');
   const [{ repositoryFiles }, { repositoryTree }] = await Promise.all([
-    import(bundledModule('scanner/src/files.mjs')),
+    import(pathToFileURL(inventory).href),
     import('../renderers/tree/repository-tree.mjs'),
   ]);
   const files = repositoryFiles(target);
