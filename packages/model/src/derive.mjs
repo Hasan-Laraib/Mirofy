@@ -161,6 +161,9 @@ export function classifyTarget(object) {
   // declare itself: they ship with the runtime or the SDK, so they are counted
   // and named rather than drawn, like the JDK.
   if (text.startsWith('package:dotnet:')) return { kind: 'node-builtin', name: text.slice('package:'.length) };
+  // PHP's own classes and functions: an unqualified `use DateTime;` or
+  // `use function strlen;` that nothing in the repository declares.
+  if (text.startsWith('package:php:')) return { kind: 'node-builtin', name: text.slice('package:'.length) };
   if (text.startsWith('package:')) {
     const name = text.slice('package:'.length);
     // `import fs from 'fs'` is the same builtin as `import fs from 'node:fs'`,

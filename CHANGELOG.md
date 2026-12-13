@@ -120,6 +120,56 @@ visible text, set both in `packages/viewer/src/html/02-markup.html` and where th
 viewer rewrites it at runtime. One node, the attribution dismiss button whose only text is a lone `x` glyph, is reported by axe as undecidable rather than failing, so it is listed with its reason in `EXPECTED_INCOMPLETE` in `packages/conformance/test/accessibility.browser.test.mjs`. The accessibility gate was not loosened. The built
 template was rebuilt and the core manifest re-baselined for that file alone.
 
+### PHP uses and includes
+
+Pointed at a PHP repository, Mirofy drew nothing and named every `.php` file as
+unread. `packages/scanner/src/adapters/php.mjs` reads `use` and `require` /
+`include` now.
+
+PHP writes its resolution rule into the repository, so nothing here is
+inferred from layout. A `use` is resolved through the PSR-4 map every
+`composer.json` declares, under `autoload` and `autoload-dev`, array values
+included, longest prefix first as Composer's own loader tries them:
+`use App\Http\Kernel` with `"App\\": "src/"` is the file Kernel.php under src/Http. If that
+file is not there it is a gap, not a dependency — the prefix says this
+repository owns the name. A grouped `use App\Models\{User, Post}` is one fact
+per name, and `use function` and `use const` are read too (PSR-4 never applies
+to them).
+
+With an autoload map, the map alone says which namespaces this repository
+owns, and Composer loads a file only through an autoload entry. A name outside
+every PSR-4 prefix that is declared only in files no entry covers is external:
+a committed `_ide_helper.php` declares hundreds of Laravel facades, but the
+class that runs is the vendor's, and trusting the stub drew edges into it and
+made every `Illuminate` import "ours". Declared in a file a `classmap`, `files`
+or PSR-0 entry covers, it is a gap naming that entry, never an edge: that is
+what runs, and those entries are not resolved here. With no
+composer.json, what the files declare (`namespace` plus `class`, `interface`,
+`trait`, `enum`, `function`, `const`) is the only statement there is, so it is
+used: a declared name resolves to its file, and a name in a namespace the files
+declare but nothing declares is a gap. Anything else is a dependency, named at
+its first two segments (`package:Illuminate\Support`);
+an unqualified `use DateTime;` that nothing here declares is PHP's own, counted
+and named as `package:php:DateTime` and not drawn.
+
+`require` and `include` are edges only when the path is a literal:
+`__DIR__ . '/x.php'` (or `dirname(__FILE__)`, the same directory) is relative
+to the file's directory, `dirname(__DIR__)` to its parent, and a bare
+`'lib/x.php'` is looked for beside the file, then at the repository root.
+`__DIR__ . 'x.php'` with no leading slash is a gap: PHP makes it `<dir>x.php`.
+A literal found nowhere is a gap; any other expression is a computed include,
+and a gap. Composer's generated `<vendor-dir>/autoload.php` (from
+`config.vendor-dir`, default `vendor`) is counted as
+`package:php:composer-autoload`, not reported missing. Under one composer.json
+a class found in two of a prefix's directories resolves to the first, as
+Composer's loader does; two composer.json files claiming it is a gap. Comments, heredoc and nowdoc bodies and the HTML outside
+`<?php ... ?>` are blanked before anything is read, and a `use` inside a class
+body (a trait) or a closure's `use ($x)` is not an import. A short `<? ` open
+tag is a gap: whether it opens PHP is `short_open_tag`, which is
+configuration. The judge reads the unresolved `use`, the missing include and
+the computed include back as questions (`packages/judge/src/gaps.mjs`).
+Conformance row 2.24.
+
 ## 2026-10-11
 
 ### `mirofy-cli/api`: the renderers are callable now
@@ -1482,8 +1532,7 @@ patterns in the Python adapter end that way. On a Windows clone of a real
 it: no error, no warning, just a nearly empty diagram that looked like a correct
 answer. Every Windows checkout of every Python project would have hit it.
 
-Splitting on `/
-?
+Splitting on `/?
 /` instead of `'
 '` fixes it. On that same repository:
 
