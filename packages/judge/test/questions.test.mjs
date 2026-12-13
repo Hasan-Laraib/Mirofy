@@ -185,3 +185,17 @@ test('a pair is asked about once, however many gapped lines suggest it', () => {
   // The surviving candidate still cites a real line.
   assert.equal(candidates[0].gap.line, 3);
 });
+
+test('the repository-root module owns root files, and only those', () => {
+  // derive.mjs emits the root as modulePath '' (id `.`). Read as "no
+  // directory", the judge skipped it, so a gap in hiredis.c had no owner.
+  const root = {
+    id: '.', kind: 'module', labels: ['hiredis'], sources: [{ path: 'hiredis.h' }],
+    provenance: 'statically-derived', metadata: { modulePath: '', repositoryRoot: true },
+  };
+  const components = [root, moduleComponent('examples')];
+  assert.equal(componentDir(root), '');
+  assert.equal(ownerOf('hiredis.c', components)?.id, '.');
+  assert.equal(ownerOf('examples/a.c', components)?.id, 'examples');
+  assert.equal(ownerOf('docs/a.md', components), null, 'a file in an unmodelled directory is not the root\'s');
+});

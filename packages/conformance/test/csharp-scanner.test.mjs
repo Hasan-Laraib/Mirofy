@@ -451,3 +451,64 @@ test('[2.23] a global using of a shared framework namespace is a gap for the dec
   assert.equal(gaps.length, 1);
   assert.match(gaps[0].reason, /global using at line 1 .*A\/Ext\.cs/);
 });
+
+test('[2.23] a package id this repository builds itself is never a shared namespace', async () => {
+  // A sample that consumes the library's own NuGet package made `MyLib` a
+  // referenced package id for the WHOLE repository, so the library's own
+  // `using MyLib.Core;` became `package:MyLib.Core` and lost its real edge.
+  const repoRoot = makeRepo({
+    'src/MyLib/MyLib.csproj': '<Project>' + NL + '  <PropertyGroup><PackageId>Acme.MyLib</PackageId></PropertyGroup>' + NL + '</Project>' + NL,
+    'src/MyLib/Core/X.cs': 'namespace MyLib.Core;' + NL + 'public class X { }' + NL,
+    'src/MyLib/Api.cs': 'using MyLib.Core;' + NL + 'namespace MyLib;' + NL + 'class Api { }' + NL,
+    'samples/S.csproj': '<Project>' + NL + '  <PackageReference Include="MyLib" Version="1.0.0" />' + NL + '</Project>' + NL,
+    'samples/Use.cs': 'using MyLib.Core;' + NL + 'namespace S;' + NL + 'class U { }' + NL,
+  });
+  const { facts, gaps } = await runAdapter(csharpAdapter, { repoRoot, revision: REVISION });
+  assert.deepEqual(gaps, []);
+  const from = (file) => objects(facts.filter((fact) => fact.subject === file));
+  assert.deepEqual(from('src/MyLib/Api.cs'), ['src/MyLib/Core/X.cs']);
+  assert.deepEqual(from('samples/Use.cs'), ['src/MyLib/Core/X.cs']);
+});
+
+test('[2.23] whether a namespace is shared is decided by the project that owns the using file', async () => {
+  // Serilog is referenced by App only. Lib's `using Serilog;` is not in a
+  // project that has that package, so the in-repo declarer is all it can mean.
+  const repoRoot = makeRepo({
+    'App/App.csproj': '<Project>' + NL + '  <PackageReference Include="Serilog" Version="3.0.0" />' + NL + '</Project>' + NL,
+    'App/A.cs': 'using Serilog;' + NL + 'namespace App;' + NL + 'class A { }' + NL,
+    'Lib/Lib.csproj': '<Project />' + NL,
+    'Lib/LogExt.cs': 'namespace Serilog;' + NL + 'public static class LogExt { }' + NL,
+    'Lib/B.cs': 'using Serilog;' + NL + 'namespace Lib;' + NL + 'class B { }' + NL,
+  });
+  const { facts } = await runAdapter(csharpAdapter, { repoRoot, revision: REVISION });
+  const from = (file) => objects(facts.filter((fact) => fact.subject === file));
+  assert.deepEqual(from('App/A.cs'), ['package:Serilog']);
+  assert.deepEqual(from('Lib/B.cs'), ['Lib/LogExt.cs']);
+});
+
+test('[2.23] only extension methods inside the shared namespace make its declarer reachable', async () => {
+  // One file, two namespaces: `AddOther` lives in Acme.Other, so calling it
+  // is no use of what the file puts in Microsoft.Extensions.DependencyInjection.
+  const repoRoot = makeRepo({
+    'A/Ext.cs': [
+      'namespace Microsoft.Extensions.DependencyInjection',
+      '{',
+      '    public static class DiExt { public static void AddDi(this object o) { } }',
+      '}',
+      'namespace Acme.Other',
+      '{',
+      '    public static class OtherExt { public static void AddOther(this object o) { } }',
+      '}',
+      '',
+    ].join(NL),
+    'C/Use.cs': [
+      'using Microsoft.Extensions.DependencyInjection;',
+      'namespace C;',
+      'class U { void M(object s) { s.AddOther(); } }',
+      '',
+    ].join(NL),
+  });
+  const { facts } = await runAdapter(csharpAdapter, { repoRoot, revision: REVISION });
+  assert.deepEqual(objects(facts.filter((fact) => fact.subject === 'C/Use.cs')),
+    ['package:dotnet:Microsoft.Extensions.DependencyInjection']);
+});

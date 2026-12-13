@@ -777,3 +777,27 @@ test('[1.19] a root that holds only configuration forms no component', () => {
   }, { rootLabel: 'web' });
   assert.deepEqual(components.filter((c) => c.kind === 'module').map((c) => c.id).sort(), ['src/app', 'src/lib']);
 });
+
+test('[1.19] the root component owns real root files only, never a bare name a config fact points at', () => {
+  // Compose writes `depends_on: db`, a service name with no slash in it. With
+  // a root component, "no slash" read as "a file at the root" and drew
+  // deploy -> . from deploy/docker-compose.yml, an edge nothing in the
+  // repository states.
+  const graphWithCompose = rootLibraryGraph();
+  graphWithCompose.facts.push({
+    subject: 'deploy/docker-compose.yml#web', predicate: 'depends-on', object: 'db',
+    provenance: 'config-derived', location: { path: 'deploy/docker-compose.yml', lines: [7, 7] },
+  }, {
+    subject: 'deploy/docker-compose.yml#web', predicate: 'depends-on', object: 'hiredis.h',
+    provenance: 'config-derived', location: { path: 'deploy/docker-compose.yml', lines: [8, 8] },
+  }, {
+    // A bare name a statically-derived fact never named as a file is not one either.
+    subject: 'examples/example.c', predicate: 'depends-on', object: 'nowhere.h',
+    provenance: 'config-derived', location: { path: 'examples/example.c', lines: [9, 9] },
+  });
+  const { relationships } = deriveFromGraph(graphWithCompose, { rootLabel: 'hiredis' });
+  assert.ok(!relationships.some((r) => r.from === 'deploy'),
+    JSON.stringify(relationships.map((r) => `${r.from} -> ${r.to}`)));
+  const intoRoot = relationships.filter((r) => r.to === '.');
+  assert.deepEqual(intoRoot.map((r) => `${r.from} x${r.metadata.importCount}`).sort(), ['adapters x1', 'examples x1']);
+});

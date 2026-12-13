@@ -81,6 +81,12 @@ export function moduleIndex(facts) {
   // is the one thing this pipeline is built to refuse. The prepublish guard
   // caught it on a two-module repository.
   let rootManifest = null;
+  // Root-level paths known to be FILES: the file a statically-derived fact was
+  // read from, or the file an adapter resolved an import to. Only these can
+  // belong to the root component. "Has no slash" is not enough: Compose's
+  // `depends_on: db` names a service, and reading it as a root file drew
+  // deploy -> . from deploy/docker-compose.yml.
+  const rootFiles = new Set();
   const consider = (file) => {
     if (!file) return;
     const cut = String(file).lastIndexOf('/');
@@ -95,6 +101,9 @@ export function moduleIndex(facts) {
     if (fact.predicate !== 'depends-on') continue;
     const from = String(fact.location?.path ?? '');
     const to = String(fact.object ?? '');
+    const isStatic = fact.provenance === 'statically-derived';
+    if (isStatic && from && !from.includes('/')) rootFiles.add(from);
+    if (isStatic && to && !to.includes('/') && !to.startsWith('package:')) rootFiles.add(to);
     consider(from);
     // `package:...` targets are the repository's dependencies, not a directory in this tree.
     if (to.startsWith('package:')) continue;
@@ -106,19 +115,19 @@ export function moduleIndex(facts) {
     // holding only configuration never meets this -- vite.config.ts is
     // imported by nothing below it -- and reading `../package.json` for a
     // version string is data, not code, so data files do not count.
-    if (!rootManifest && from.includes('/') && !to.includes('/') && fact.provenance === 'statically-derived'
+    if (!rootManifest && from.includes('/') && !to.includes('/') && isStatic
       && !ROOT_DATA.test(to)) {
       rootManifest = to;
     }
   }
-  /** @type {{name: string, dir: string, manifest: string, root?: boolean}[]} */
+  /** @type {{name: string, dir: string, manifest: string, root?: boolean, files?: Set<string>}[]} */
   const modules = [...dirs.entries()]
     .map(([dir, file]) => ({ name: dir, dir: `${dir}/`, manifest: file }))
     .sort((a, b) => b.dir.length - a.dir.length);
   // Id `.`: no directory is called that, so it cannot collide with a module
   // (a repository named hiredis may well hold a hiredis/ directory). Last,
   // because it is the shortest; it owns only files with no directory at all.
-  if (rootManifest) modules.push({ name: '.', dir: '', manifest: rootManifest, root: true });
+  if (rootManifest) modules.push({ name: '.', dir: '', manifest: rootManifest, root: true, files: rootFiles });
   return modules;
 }
 
@@ -130,9 +139,10 @@ const ROOT_DATA = /\.(?:json|jsonc|json5|ya?ml|toml|ini|txt|md|xml|lock|csv|env)
 export function ownerOf(filePath, packages) {
   const text = String(filePath ?? '');
   for (const entry of packages) {
-    // The root module owns the files at the root and nothing else: a file in
-    // a directory no module was derived for is still unowned, not the root's.
-    if (entry.root ? !text.includes('/') : (entry.dir && text.startsWith(entry.dir))) return entry;
+    // The root module owns the root files the evidence names as files and
+    // nothing else: a file in a directory no module was derived for, or a
+    // bare name like a Compose service, is still unowned.
+    if (entry.root ? Boolean(entry.files?.has(text)) : (entry.dir && text.startsWith(entry.dir))) return entry;
   }
   return null;
 }
@@ -270,6 +280,11 @@ export function deriveFromGraph(graph, { includeExternal = true, rootLabel = '(r
     if (fact.predicate !== 'depends-on') continue;
     const from = ownerOf(fact.location?.path ?? fact.subject, packages);
     if (!from) { unowned += 1; continue; }
+    // The root component rests on statically-derived imports alone. A config
+    // fact (a Compose `depends_on: hiredis.h`, say) may name a root file, but
+    // it is not an import of it, so neither end of one resolves to the root.
+    const notStatic = fact.provenance !== 'statically-derived';
+    if (notStatic && from.root) { unowned += 1; continue; }
 
     const target = classifyTarget(fact.object);
     if (target.kind === 'node-builtin') { nodeBuiltins += 1; continue; }
@@ -306,7 +321,7 @@ export function deriveFromGraph(graph, { includeExternal = true, rootLabel = '(r
       }
     } else {
       const owner = ownerOf(target.name, packages);
-      if (!owner) { unowned += 1; continue; }
+      if (!owner || (notStatic && owner.root)) { unowned += 1; continue; }
       // A package importing its own files is not an architecture edge; it is
       // the inside of one component.
       if (owner.name === from.name) { internal += 1; continue; }

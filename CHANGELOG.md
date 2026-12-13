@@ -39,11 +39,16 @@ first and a fix.
   three projects to host `AddX` extension methods, so every
   `using Microsoft.Extensions.DependencyInjection;` linked to all three and the
   diagram drew Infrastructure/Data depending on Web. When the namespace has a
-  runtime root or is a referenced package's id, the using is recorded as that
-  package, and an in-repo declarer is an edge only from a file that writes one
-  of its type or extension-method names -- the only ways C# reaches a member
-  of another file. A `global using` of such a namespace cannot say which file
-  uses which declarer, so it is a gap for them, not N edges.
+  runtime root, or is a package id that the using file's own project
+  references, and no project in the repository builds under that name, the
+  using is recorded as that package. An in-repo declarer is then an edge only
+  from a file that writes one of its type names or of the extension methods
+  it declares in that namespace. A written name is a necessary condition, not
+  proof: the word may bind elsewhere, and members the compiler calls by
+  pattern with no name written (a collection-initializer `Add`, `GetAwaiter`,
+  `Deconstruct`, `GetEnumerator`, query syntax) are missed. A `global using`
+  of such a namespace cannot say which file uses which declarer, so it is a
+  gap for them, not N edges.
 - **Ruby: each sub-project has its own conventional load path.** The file's
   nearest directory with a Gemfile, Rakefile or gemspec contributes its
   `spec/`, `test/` and `lib/`, so `require 'spec_helper'` in
@@ -55,7 +60,9 @@ first and a fix.
   hiredis keeps its library at the root, so its diagram had two boxes, neither
   of them hiredis, and 186 edges were dropped as outside any package. The root
   becomes a module (id `.`, labelled with the repository's directory name)
-  only when a file in a subdirectory imports a root-level code file; a root of
+  only when a file in a subdirectory imports a root-level code file, and it
+  owns only root files that statically-derived facts name, so a Compose
+  `depends_on: db` never resolves to it; a root of
   configuration, or a `package.json` read from a subdirectory for a version, does not qualify.
   No golden digest moved.
 - **`mirofy map` in a checkout runs the workspace packages.** The git-ignored

@@ -29,8 +29,9 @@ function write(file, content) {
  * sibling `scanner/` that is either the workspace package or something else
  * that happens to have that name (as node_modules/scanner would, installed).
  */
-function layout({ workspace }) {
+function layout(t, { workspace }) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-step-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const pkgCore = path.join(root, 'packages', 'core');
   write(path.join(pkgCore, 'bin', 'mirofy.mjs'), fs.readFileSync(path.join(core, 'bin', 'mirofy.mjs')));
   write(path.join(pkgCore, 'api.mjs'), fs.readFileSync(path.join(core, 'api.mjs')));
@@ -56,8 +57,8 @@ function viaApi(pkgCore, target) {
 
 const which = (target) => fs.readFileSync(path.join(target, 'which.txt'), 'utf8');
 
-test('in a checkout, map runs the workspace step, not the stale pipeline copy', () => {
-  const { pkgCore, target } = layout({ workspace: true });
+test('in a checkout, map runs the workspace step, not the stale pipeline copy', (t) => {
+  const { pkgCore, target } = layout(t, { workspace: true });
   const cli = spawnSync(process.execPath, [path.join(pkgCore, 'bin', 'mirofy.mjs'), 'map', target, '--quiet'],
     { encoding: 'utf8' });
   assert.notEqual(cli.status, 0);
@@ -68,8 +69,8 @@ test('in a checkout, map runs the workspace step, not the stale pipeline copy', 
   assert.equal(which(target), 'sibling');
 });
 
-test('installed, map runs the pipeline copy, never a same-named stranger beside it', () => {
-  const { pkgCore, target } = layout({ workspace: false });
+test('installed, map runs the pipeline copy, never a same-named stranger beside it', (t) => {
+  const { pkgCore, target } = layout(t, { workspace: false });
   spawnSync(process.execPath, [path.join(pkgCore, 'bin', 'mirofy.mjs'), 'map', target, '--quiet'],
     { encoding: 'utf8' });
   assert.equal(which(target), 'pipeline');
