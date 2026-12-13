@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-94%20rows%20proved-3b82f6?style=flat-square" alt="94 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-95%20rows%20proved-3b82f6?style=flat-square" alt="95 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -332,12 +332,12 @@ and static export are not covered.
 </td>
 <td width="50%" valign="top">
 <img src="assets/sequence.png" alt="A sequence diagram with lifelines and messages" width="100%">
-<p><strong>Five diagram types, one schema, one validator.</strong>
-architecture · workflow · sequence · dataflow · lifecycle — the same typed IR
-behind all of them.
+<p><strong>Six diagram types, one schema, one validator.</strong>
+architecture · workflow · sequence · dataflow · lifecycle · timeline — the same
+typed IR behind all of them.
 <br>
-<sub>Proved by conformance row 1.1, which renders all five from their baseline
-fixtures in one pass · <a href="https://hasan-laraib.github.io/Mirofy/gallery/sequence--meridian.html">open this exact artifact ↗</a></sub></p>
+<sub>Proved by conformance row 1.1, which renders every registered type from its
+fixture in one pass, and row 1.22 for the timeline · <a href="https://hasan-laraib.github.io/Mirofy/gallery/sequence--meridian.html">open this exact artifact ↗</a></sub></p>
 </td>
 </tr>
 </table>
@@ -361,7 +361,7 @@ fixtures in one pass · <a href="https://hasan-laraib.github.io/Mirofy/gallery/s
 </p>
 
 <p align="center">
-  <strong><a href="https://hasan-laraib.github.io/Mirofy/">All thirty are live ↗</a></strong> — five types × six
+  <strong><a href="https://hasan-laraib.github.io/Mirofy/">All thirty-six are live ↗</a></strong> — six types × six
   presets, rebuilt from every commit.
 </p>
 
@@ -418,7 +418,7 @@ omission. Every fact is labelled with one of six provenance classes, so
 
 The same rule holds where a decision has to be made that evidence cannot
 settle. A derived component's kind is `package` — the scanner knows a manifest
-exists, not whether something is a "backend". 878 imports of Node builtins are
+exists, not whether something is a "backend". 979 imports of Node builtins are
 *counted and named*, not drawn and not dropped in silence. In Python a computed
 `importlib.import_module(name)` is a gap with its line, and docstrings are
 blanked before parsing — a docstring full of example imports would otherwise
@@ -646,8 +646,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **114 rows**. **94 are proved without a browser**;
-19 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 113.
+The conformance matrix has **115 rows**. **95 are proved without a browser**;
+19 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 114.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit
