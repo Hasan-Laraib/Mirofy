@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-90%20rows%20proved-3b82f6?style=flat-square" alt="90 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-93%20rows%20proved-3b82f6?style=flat-square" alt="93 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -279,8 +279,8 @@ npm run layout                  # view        → positioned document
 node packages/core/bin/mirofy.mjs render architecture scan/diagram.json out.html --repo-root .
 ```
 
-Against **this repository** it records **1,227 facts** across **248 files**,
-with **17 gaps** it could not read; derives **19 components and 21
+Against **this repository** it records **1,372 facts** across **248 files**,
+with **17 gaps** it could not read; derives **19 components and 22
 relationships** — every one citing the file and line it came from — and draws
 **twelve**, recording what it left out and why.
 
@@ -500,6 +500,28 @@ mirofy drift --base a.json --head b.json       # what two scans say differently
 Drift reports changed facts and nothing else — no score, no risk label, no merge
 recommendation. It runs on every pull request and can never fail one.
 
+### In CI
+
+A GitHub Action posts the drift and the rule results as one pull-request
+comment, edited in place on every push, with a link to the rendered head
+diagram:
+
+```yaml
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: Hasan-Laraib/Mirofy@v0.7.0   # needs pull-requests: write to comment
+        with:
+          fail-on: rule-violation           # optional; the default, none, never fails
+```
+
+Drift never fails a build; only a violated rule can, and only when you opt in.
+The rules that gate are the base branch's, so a pull request cannot loosen the
+rules that judge it. An unproven rule is listed as unproven, never as passing. It runs Mirofy from
+the action's own checkout, installs nothing in your repository, and never needs
+`pull_request_target`: fork pull requests get a two-workflow example instead.
+See [docs/github-action.md](docs/github-action.md).
+
 ---
 
 ## The number we would rather not publish
@@ -559,6 +581,10 @@ model — not a worse one, a different one. Ours is the second kind.
   - **Export → Share Card** — a 1200×630 PNG in the current theme and preset
   - **Export → Route Share Card** — the exact route a Route Probe resolved
   - **Export → Reach Share Card** — the set a reachability query returned
+- **Export → Print / PDF** (or Ctrl/⌘+P) — the diagram, legend and cards on
+  a landscape page with every viewer control stripped and the light theme
+  forced. The browser's "Save as PDF" keeps it vector; a diagram built with
+  verified evidence carries its repository and full revision as a caption
 
 A card shows what the reader actually did. None of them claim validation, and
 none are produced from a query that returned nothing.
@@ -587,6 +613,7 @@ node packages/core/bin/mirofy.mjs render architecture in.json out.svg --format s
 npm run export -- drawio     architecture in.json
 npm run export -- excalidraw architecture in.json
 npm run export -- mermaid    architecture in.json
+npm run export -- pptx       architecture in.json
 ```
 
 | where it goes | how |
@@ -596,6 +623,7 @@ npm run export -- mermaid    architecture in.json
 | diagrams.net · draw.io VS Code extension | `drawio` — real shapes and connectors |
 | Excalidraw · Obsidian · VS Code | `excalidraw` — bound arrows, movable boxes |
 | GitHub and GitLab markdown, Notion, Obsidian | `mermaid` — `.mmd` text that renders in place, and reads back in through `import` |
+| PowerPoint · Keynote · Google Slides · LibreOffice Impress | `pptx` — editable shapes and bound connectors in the shipped palette, a slide per guided view, the evidence (`file:line@revision`) in the speaker notes |
 
 The SVG carries its styling **twice**: in a stylesheet and on the elements. In
 SVG a stylesheet outranks an attribute, so a browser renders from the CSS, and
@@ -603,14 +631,14 @@ the attributes speak only where the CSS is ignored — which is exactly what
 Figma, Canva and Illustrator do. Without them the diagram imports shape-correct
 and colour-dead.
 
-All three editor exports say exactly what they lost, computed from *your* document
+All four editor exports say exactly what they lost, computed from *your* document
 rather than recited as a disclaimer. A diagram you can only edit in the tool
 that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **110 rows**. **90 are proved without a browser**;
-19 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 109.
+The conformance matrix has **113 rows**. **93 are proved without a browser**;
+19 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 112.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit
@@ -668,7 +696,7 @@ a path from a sibling repo passes as evidence for this one.
 | `explain` | graph queries, architecture rules, drift, timeline |
 | `mcp` | the model as agent context |
 | `import` | Mermaid into typed documents |
-| `export` | draw.io, Excalidraw and Mermaid escape hatches |
+| `export` | draw.io, Excalidraw, Mermaid and PowerPoint escape hatches |
 | `layout` | constraint layout: intent to coordinates (dev-time) |
 | `judge` | opt-in: asks a System One model about the gaps, and keeps the receipt |
 | `core` | renderers, schemas, validators, CLI |

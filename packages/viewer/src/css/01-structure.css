@@ -2650,8 +2650,17 @@
        drop the grid so the diagram doesn't waste ink, use landscape
        so wide diagrams fit, pack summary cards into 2 columns to
        avoid an orphan card on a trailing page.
+
+       This block IS Export -> Print / PDF: the action only calls
+       window.print(), so Ctrl/Cmd+P and the menu item print the same
+       page. Orientation only, no paper size: naming A4 would make a
+       Letter printer scale the page, and the reverse.
        ========================================================== */
     @page { size: landscape; margin: 1.5cm; }
+
+    /* Screen never shows the evidence caption; the passport carries the
+       same facts per node there. */
+    .print-evidence-caption { display: none; }
 
     @media print {
       /* Force the FULL light palette — including component fills/strokes and
@@ -2699,11 +2708,61 @@
       body { background: #ffffff !important; padding: 0; }
       .container { max-width: none; }
       .toolbar, .diagram-nav, .focus-chip, .guided-views, .mirofy-toast, .no-print { display: none !important; }
+      /* Every floating panel by name, not only through .no-print: a panel
+         added later without that class would otherwise print on top of the
+         diagram, and viewer-modules.test.mjs checks these names. */
+      .node-finder, .overview-map, .overview-map-feedback, .semantic-lens,
+      .route-probe, .diagram-guide, .share-chapter-cue, .intent-trace-status,
+      .export-menu, .preset-menu { display: none !important; }
+      /* The right padding is the toolbar's reserve, and three presets
+         restate it at higher specificity; the toolbar is gone on paper. */
+      .header { padding-right: 0 !important; margin-bottom: 0.75rem; }
+      /* The stage as authored, not as the reader left it. The camera writes
+         an inline transform and clip-path, which beat any rule without
+         !important, so a reader zoomed to 300% would otherwise print a
+         cropped corner. The height cap keeps a tall diagram on the first
+         page with its title: landscape A4 and Letter both leave about 18cm
+         inside the margins, and the header and caption need the rest. The
+         viewBox letterboxes rather than distorts. */
+      .diagram-container { overflow: visible; }
+      .diagram-container svg {
+        transform: none !important;
+        clip-path: none !important;
+        width: 100% !important;
+        min-width: 0 !important;
+        height: auto !important;
+        max-height: 14.5cm;
+      }
+      /* A node the reader last tabbed to keeps :focus-visible while the
+         print dialog is open, and its glow would print as a halo on one
+         arbitrary node. */
+      .diagram-container svg [data-node-id]:focus-visible { filter: none !important; }
+      /* Presentation Stage sizes the page to the viewport with overflow
+         hidden; on paper that clips everything below the first screen. Print
+         lays out the same document whether or not the stage was on. */
+      html[data-present="true"]:not([data-embed="true"]) body { height: auto; overflow: visible; padding: 0; }
+      html[data-present="true"]:not([data-embed="true"]) .container { display: block; height: auto; }
+      html[data-present="true"]:not([data-embed="true"]) .diagram-container { display: block; padding: 1.5rem; }
+      html[data-present="true"]:not([data-embed="true"]) .cards { display: grid; }
+      /* Small, quiet, and directly under the diagram it sources. */
+      .print-evidence-caption:not([hidden]) {
+        display: block;
+        margin: 0.35rem 0 0;
+        break-before: avoid;
+        page-break-before: avoid;
+        font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+        font-size: 7.5pt;
+        line-height: 1.3;
+        color: #475569;
+        overflow-wrap: anywhere;
+      }
       .chapter-handoff-overlay { display: none !important; }
       svg [data-node-id][data-chapter-role] { opacity: 1 !important; }
       svg[data-chapter-preview] [data-node-id],
       svg[data-chapter-preview] [data-edge-from] { opacity: 1 !important; filter: none !important; }
-      .diagram-container, .card { box-shadow: none; border-color: #e2e8f0; }
+      /* !important because three presets restate the shadow at higher
+         specificity, and a 48px blur prints as a grey smear under the stage. */
+      .diagram-container, .card { box-shadow: none !important; border-color: #e2e8f0; }
       .diagram-container { --mirofy-nav-reserve: 0px !important; }
       html[data-preset="signal-flow"] .diagram-container,
       html[data-preset="signal-flow"] .card { background: #ffffff; }

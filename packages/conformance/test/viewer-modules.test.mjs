@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PARTS } from '../../viewer/src/parts.mjs';
-import { SRC_ROOT } from '../../viewer/build.mjs';
+import { SRC_ROOT, TEMPLATE_PATH } from '../../viewer/build.mjs';
 import { emitPalette } from '../../viewer/src/tokens/emit.mjs';
 
 const jsParts = PARTS.filter((p) => p.kind === 'file' && p.path.startsWith('js/') && p.path !== 'js/boot.js');
@@ -117,4 +117,105 @@ test('the palette file holds exactly the twelve preset/theme blocks (4.12)', () 
   assert.deepEqual(missing, [],
     'an allowlisted palette block is gone from 01-structure.css. If that is deliberate, '
     + 'remove its entry; if not, the print palette has been lost.');
+});
+
+// Row 6.28. Print / PDF is the one export that never builds a blob: it hands
+// the live page to the browser's own print pipeline, which is what makes the
+// result a vector PDF rather than a picture of one. So the stylesheet IS the
+// export, and these two tests read the BUILT template rather than the source
+// parts -- a print rule that exists under src/ but never reaches
+// template.html prints the whole viewer chrome onto paper, and check:template
+// is a separate gate a reader of this row should not have to remember.
+const PRINT_TEMPLATE = fs.readFileSync(TEMPLATE_PATH, 'utf8');
+
+// Every `@media print { ... }` body in the template, brace-matched. A regex
+// cannot find the end of a block that contains nested rules, and the first
+// print block nests dozens of them.
+function printBlocks(css) {
+  const blocks = [];
+  const opener = /@media\s+print\s*\{/g;
+  while (opener.exec(css) !== null) {
+    let depth = 1;
+    let i = opener.lastIndex;
+    while (i < css.length && depth > 0) {
+      if (css[i] === '{') depth += 1;
+      else if (css[i] === '}') depth -= 1;
+      i += 1;
+    }
+    blocks.push(css.slice(opener.lastIndex, i - 1));
+  }
+  return blocks;
+}
+
+// selector -> concatenated declarations, for every rule inside print media.
+function printRules(css) {
+  const rules = [];
+  for (const block of printBlocks(css.replace(/\/\*[\s\S]*?\*\//g, ''))) {
+    const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
+    let match;
+    while ((match = ruleRe.exec(block)) !== null) {
+      for (const selector of match[1].split(',')) {
+        rules.push({ selector: selector.trim().replace(/\s+/g, ' '), body: match[2] });
+      }
+    }
+  }
+  return rules;
+}
+
+test('the export menu offers Print / PDF and dispatches it to window.print (6.28)', () => {
+  const menuStart = PRINT_TEMPLATE.indexOf('id="export-menu"');
+  assert.ok(menuStart > 0, 'the built template has no export menu');
+  const menuEnd = PRINT_TEMPLATE.indexOf('<div class="container">', menuStart);
+  const menu = PRINT_TEMPLATE.slice(menuStart, menuEnd);
+  assert.match(menu, /<button[^>]*data-action="print"[^>]*role="menuitem"/,
+    'the export menu does not offer a Print / PDF item');
+  // Localised, not hard-coded: the zh-CN artifact gets its own label.
+  assert.match(menu, /\{\{i18n:viewer\.export\.print\}\}/, 'the Print / PDF label is not drawn from the catalog');
+
+  // The dispatcher. Markup alone would stay green with a dead button --
+  // that is the caveat rows 6.4-6.6 carry. This row asserts the click
+  // branch exists and that it is the browser's print, not a raster.
+  const exportJs = fs.readFileSync(path.join(SRC_ROOT, 'js/04-export.js'), 'utf8');
+  assert.match(exportJs, /closest\('button\[data-action="print"\]'\)/, 'no click branch handles data-action="print"');
+  assert.match(exportJs, /window\.print\(\)/, 'the print action does not call window.print()');
+  assert.ok(PRINT_TEMPLATE.includes('window.print()'), 'window.print() never reached the built template');
+});
+
+test('the built template prints the stage with the viewer chrome stripped, light, landscape, evidence kept (6.28)', () => {
+  const rules = printRules(PRINT_TEMPLATE);
+  assert.ok(rules.length > 0, 'the built template has no @media print rules at all');
+  const hidden = new Set(rules.filter((r) => /display\s*:\s*none/.test(r.body)).map((r) => r.selector));
+
+  // Named one by one rather than trusted to the .no-print class: a panel
+  // added later without that class would otherwise print over the diagram.
+  for (const chrome of ['.toolbar', '.diagram-nav', '.node-finder', '.overview-map', '.semantic-lens',
+    '.route-probe', '.diagram-guide', '.focus-chip', '.guided-views', '.attribution']) {
+    assert.ok(hidden.has(chrome), `print media does not hide ${chrome}`);
+  }
+  for (const stage of ['.container', '.diagram-container', '.diagram-container svg', 'svg', '.print-evidence-caption']) {
+    assert.ok(!hidden.has(stage), `print media hides ${stage}, which is the thing being printed`);
+  }
+
+  // The camera writes an inline transform; a zoomed reader would otherwise
+  // print a cropped, scaled diagram.
+  const svgRule = rules.find((r) => r.selector === '.diagram-container svg' && /transform\s*:\s*none\s*!important/.test(r.body));
+  assert.ok(svgRule, 'print does not neutralise the camera transform on the stage');
+
+  // Nor does a keyboard-focused node print with its focus glow.
+  assert.ok(rules.some((r) => r.selector === '.diagram-container svg [data-node-id]:focus-visible'
+    && /filter\s*:\s*none\s*!important/.test(r.body)), 'print keeps the focus glow on a keyboard-focused node');
+
+  // The repository and revision survive onto paper as a small caption.
+  const caption = rules.find((r) => r.selector === '.print-evidence-caption:not([hidden])' && /display\s*:\s*block/.test(r.body));
+  assert.ok(caption, 'print media does not show the evidence caption');
+  assert.match(PRINT_TEMPLATE, /<p class="print-evidence-caption" id="print-evidence-caption" hidden/,
+    'the template has no evidence caption element');
+
+  // Landscape on whatever paper the reader picked (A4 or Letter): naming a
+  // size would force one of them to scale.
+  assert.match(PRINT_TEMPLATE, /@page\s*\{\s*size:\s*landscape;/, 'the print page is not landscape');
+  // The light palette is forced (tokens.test.mjs proves it outranks every
+  // preset); this only guards that the block is still in the template.
+  assert.ok(rules.some((r) => r.selector === 'html[data-preset][data-theme]' && /--bg:\s*#ffffff/.test(r.body)),
+    'print media no longer forces the light palette');
 });
