@@ -146,3 +146,83 @@ test('mirofy import trace writes a waterfall that renders', () => {
 test('something that is not a trace export is refused, naming both formats', () => {
   assert.throws(() => importTrace('{"hello": 1}'), /OpenTelemetry .* Jaeger/);
 });
+
+test('mirofy import trace never overwrites its input: the default output is <stem>.waterfall.json', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-trace-default-'));
+  try {
+    const input = path.join(dir, 'trace.json');
+    const original = JSON.stringify(jaeger());
+    fs.writeFileSync(input, original);
+    const cli = path.join(repoRoot, 'packages/core/bin/mirofy.mjs');
+    const imported = spawnSync(process.execPath, [cli, 'import', 'trace', input, '--json'], { encoding: 'utf8' });
+    assert.equal(imported.status, 0, imported.stderr);
+    assert.equal(JSON.parse(imported.stdout).output, path.join(dir, 'trace.waterfall.json'));
+    assert.equal(fs.readFileSync(input, 'utf8'), original, 'the trace export was changed');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'trace.waterfall.json'), 'utf8')).diagram_type, 'waterfall');
+
+    // Naming the input as the output is refused, and the input survives.
+    const refused = spawnSync(process.execPath, [cli, 'import', 'trace', input, input], { encoding: 'utf8' });
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, /is the input file/);
+    assert.equal(fs.readFileSync(input, 'utf8'), original, 'the trace export was overwritten');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const oneSpanOtlp = (span, extra = {}) => ({
+  resourceSpans: [{ scopeSpans: [{ spans: [{ spanId: 'a', name: 'a', startTimeUnixNano: '1000', endTimeUnixNano: '5000', ...span }, ...(extra.more ?? [])] }] }],
+});
+const gapTexts = (input) => importTrace(input).gaps.map((gap) => `${gap.path}: ${gap.text}`).join('\n');
+
+test('a status the importer cannot read is a gap, never a guess', () => {
+  assert.match(gapTexts(oneSpanOtlp({ status: { code: 7 } })), /status\/code: status code 7 is not one OpenTelemetry defines/);
+  assert.match(gapTexts(oneSpanOtlp({ status: 'ERROR' })), /\/status: status is string "ERROR", not an object/);
+  assert.equal(importTrace(oneSpanOtlp({ status: { code: 7 } })).document.spans[0].status, undefined);
+
+  const jaegerSpan = (tags) => ({ data: [{ traceID: 't', spans: [{ spanID: 'a', operationName: 'a', startTime: 10, duration: 5, tags }] }] });
+  assert.match(gapTexts(jaegerSpan([{ key: 'otel.status_code', value: 'WEIRD' }])), /otel\.status_code "WEIRD" is not OK, ERROR or UNSET/);
+  assert.match(gapTexts(jaegerSpan([{ key: 'error', value: 'maybe' }])), /error tag "maybe" is neither true nor false/);
+  assert.equal(gapTexts(jaegerSpan([{ key: 'otel.status_code', value: 'UNSET' }])), '');
+});
+
+test('Jaeger references, processes and lists the importer cannot carry are gaps', () => {
+  const trace = {
+    data: [{
+      traceID: 't',
+      processes: { p1: { serviceName: 'web' } },
+      spans: [
+        { spanID: 'a', operationName: 'a', startTime: 10, duration: 50, processID: 'p1' },
+        { spanID: 'b', operationName: 'b', startTime: 20, duration: 10, processID: 'p1',
+          references: [{ refType: 'CHILD_OF', spanID: 'a' }, { refType: 'CHILD_OF', spanID: 'z' }, { refType: 'SPAWNED_BY', spanID: 'a' }] },
+        { spanID: 'c', operationName: 'c', startTime: 30, duration: 5, processID: 'nope', tags: 'x', references: [null] },
+      ],
+    }],
+  };
+  const texts = gapTexts(trace);
+  assert.match(texts, /span b has 2 CHILD_OF references; the first \(a\) is its parent/);
+  assert.match(texts, /references\/2: reference type "SPAWNED_BY" is neither CHILD_OF nor FOLLOWS_FROM/);
+  assert.match(texts, /processID: processID "nope" is not in the trace's processes/);
+  assert.match(texts, /spans\/2\/tags: expected a list, found string "x"/);
+  assert.match(texts, /spans\/2\/references\/0: expected an object, found null/);
+  assert.equal(importTrace(trace).document.spans.find((span) => span.id === 's-b').parent, 's-a');
+});
+
+test('duplicate and colliding span ids, unsafe nanosecond numbers, backwards spans and long labels are reported', () => {
+  const duplicate = oneSpanOtlp({}, { more: [{ spanId: 'a', name: 'again', startTimeUnixNano: '1000', endTimeUnixNano: '2000' }] });
+  assert.equal(importTrace(duplicate).document.spans.length, 1);
+  assert.match(gapTexts(duplicate), /span id a appears again/);
+
+  const colliding = oneSpanOtlp({ spanId: 'a.b' }, { more: [{ spanId: 'a_b', name: 'b', startTimeUnixNano: '1000', endTimeUnixNano: '2000' }] });
+  assert.deepEqual(importTrace(colliding).document.spans.map((span) => span.id), ['s-a_b', 's-a_b-2']);
+  assert.match(gapTexts(colliding), /span ids a\.b and a_b both become s-a_b as document ids; a_b is written as s-a_b-2/);
+
+  // 1702468800123456789 is not representable as a double; JSON.parse has already rounded it.
+  const unsafe = '{"resourceSpans":[{"scopeSpans":[{"spans":[{"spanId":"a","name":"a","startTimeUnixNano":"1702468800000000000","endTimeUnixNano":"1702468800500000000"},'
+    + '{"spanId":"b","name":"b","startTimeUnixNano":1702468800123456789,"endTimeUnixNano":"1702468800200000000"}]}]}]}';
+  assert.equal(importTrace(unsafe).document.spans.length, 1);
+  assert.match(gapTexts(unsafe), /span b was not imported: startTimeUnixNano \d+ is a JSON number past 2\^53, so the JSON parser has already rounded it/);
+
+  assert.match(gapTexts(oneSpanOtlp({ startTimeUnixNano: '9000' })), /span a ends 4 µs before it starts/);
+  assert.match(gapTexts(oneSpanOtlp({ name: 'x'.repeat(90) })), /label is 90 characters/);
+});

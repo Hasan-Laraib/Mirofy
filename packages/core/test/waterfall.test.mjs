@@ -212,3 +212,48 @@ test('Arabic isolates the durations it interpolates', () => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.html, /⁨\d+ ms⁩/);
 });
+
+test('a span\'s accessible name says its status and whether it is on the critical path', () => {
+  const { html } = render(example('slow-page-load.waterfall.json'));
+  const aria = (id) => html.match(new RegExp(`<g id="node-${id}"[^>]*aria-label="([^"]*)"`))?.[1] ?? '';
+  assert.match(aria('recommendations'), /error status/);
+  assert.match(aria('recommendations'), /on the critical path/);
+  for (const id of criticalPath(example('slow-page-load.waterfall.json'))) {
+    assert.match(aria(id), /on the critical path/, `${id} is critical but its name does not say so`);
+  }
+  assert.doesNotMatch(aria('beacon'), /on the critical path/);
+});
+
+test('a link is routed clear of every bar between its rows', () => {
+  // The source ends late and low; the target starts early and high; every row
+  // between holds a bar across the source's end. A route straight up from the
+  // source's end would cut through all of them.
+  const spans = [
+    { id: 'root', label: 'root', start: 0, end: 100 },
+    { id: 'target', label: 'target', start: 1, end: 3, parent: 'root' },
+  ];
+  for (let index = 0; index < 6; index += 1) spans.push({ id: `wall${index}`, label: `wall ${index}`, start: 40 + index, end: 85, parent: 'root' });
+  spans.push({ id: 'source', label: 'source', start: 50, end: 70, parent: 'root' });
+  const result = render(doc(spans, { links: [{ from: 'source', to: 'target' }] }));
+  assert.equal(result.status, 0, result.stderr);
+  const points = result.html.match(/data-composition-points="([^"]+)"/)[1].split(';').map((pair) => pair.split(',').map(Number));
+  const bars = [...result.html.matchAll(/<g id="node-([^"]+)"[\s\S]*?<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" rx="3" class="c-mask"/g)]
+    .map(([, id, x, y, w, h]) => ({ id, x: +x, y: +y, w: +w, h: +h }));
+  assert.equal(bars.length, spans.length);
+  for (const bar of bars.filter((entry) => entry.id !== 'source' && entry.id !== 'target')) {
+    for (let index = 0; index < points.length - 1; index += 1) {
+      const [[x0, y0], [x1, y1]] = [points[index], points[index + 1]];
+      const crosses = Math.max(x0, x1) > bar.x && Math.min(x0, x1) < bar.x + bar.w
+        && Math.max(y0, y1) > bar.y && Math.min(y0, y1) < bar.y + bar.h;
+      assert.ok(!crosses, `segment ${index} of the link crosses ${bar.id}`);
+    }
+  }
+});
+
+test('the gantt export says when its clock-style axis wraps', async () => {
+  const { toMermaid } = await import('../../export/src/mermaid.mjs');
+  const short = toMermaid(doc([{ id: 'a', label: 'a', start: 0, end: 5 }], { unit: 's' }), 'waterfall');
+  assert.ok(!short.dropped.some((line) => /wraps every 60 minutes/.test(line)));
+  const long = toMermaid(doc([{ id: 'a', label: 'a', start: 0, end: 5400 }], { unit: 's' }), 'waterfall');
+  assert.ok(long.dropped.some((line) => /wraps every 60 minutes/.test(line)), long.dropped.join('\n'));
+});

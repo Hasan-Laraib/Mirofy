@@ -167,10 +167,12 @@ const RELATIONSHIP_ARRAY = Object.freeze(Object.fromEntries(DIAGRAM_TYPE_DESCRIP
   .filter((entry) => entry.evidence)
   .map((entry) => [entry.id, entry.relationships])));
 
-// The array each type keeps its nodes in. Architecture's is `components`, the
-// one array that carried node citations first; a waterfall's spans cite the
-// code that opens them the same way. Read from the registry so a node array
-// that gains `sources` is walked rather than silently skipped.
+// The array each type keeps its nodes in, read from the registry. Architecture's
+// is `components`, the one array that carried node citations first; a
+// waterfall's `spans` cite the code that opens them the same way, and so do
+// an ERD's `entities` (the ERD change adds this same table: keep one copy).
+// Read from the registry so a node array that gains `sources` is walked
+// rather than silently skipped.
 const NODE_ARRAY = Object.freeze(Object.fromEntries(DIAGRAM_TYPE_DESCRIPTORS
   .filter((entry) => entry.evidence)
   .map((entry) => [entry.id, entry.nodes])));

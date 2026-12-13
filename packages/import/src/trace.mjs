@@ -21,13 +21,43 @@
 //                OTLP OK -> "ok"; unset stays unset
 //   links        OTLP links / Jaeger FOLLOWS_FROM references within the trace
 //
+// Malformed or unexpected input is reported, not skipped: a field that should
+// be a list and is not, a list entry that is not an object, a status code
+// OpenTelemetry does not define, a Jaeger reference type other than CHILD_OF
+// or FOLLOWS_FROM, a second CHILD_OF, a processID with no process, two spans
+// with one id, two ids that would become the same document id, and a
+// nanosecond time written as a JSON number past 2^53 (already rounded by the
+// JSON parser, so it is refused rather than drawn wrong).
+//
 // What is NOT guessed: a service's palette kind (a trace does not say whether
 // a service is a database), so services are written without one and drawn in
 // the neutral role until someone who knows sets it.
 
-const asArray = (value) => (Array.isArray(value) ? value : []);
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const describe = (value) => (value === null ? 'null' : Array.isArray(value) ? 'a list' : typeof value === 'object' ? 'an object' : `${typeof value} ${JSON.stringify(value)}`);
 
-/** A span id usable as a document id. */
+/**
+ * The object entries of a list, with their original indexes. A value that is
+ * not a list, and an entry that is not an object, become Gap notes: nothing
+ * under them is read, and the reader says so.
+ *
+ * @returns {Array<[object, number]>}
+ */
+function objectsAt(value, pointer, gaps) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) {
+    gaps.note(pointer, `expected a list, found ${describe(value)}; nothing under it was read`);
+    return [];
+  }
+  const out = [];
+  value.forEach((entry, index) => {
+    if (isObject(entry)) out.push([entry, index]);
+    else gaps.note(`${pointer}/${index}`, `expected an object, found ${describe(entry)}; it was skipped`);
+  });
+  return out;
+}
+
+/** A span id usable as a document id: letters, digits, `_` and `-` only. */
 const spanKey = (raw) => `s-${String(raw).replace(/[^A-Za-z0-9_-]/g, '_')}`;
 
 /** A service id from a service name. */
@@ -39,17 +69,28 @@ function serviceKey(name, taken) {
 }
 
 function otlpAttribute(attributes, key) {
-  const found = asArray(attributes).find((attribute) => attribute?.key === key);
+  const found = (Array.isArray(attributes) ? attributes : []).find((attribute) => attribute?.key === key);
   const value = found?.value;
   if (!value || typeof value !== 'object') return undefined;
   return value.stringValue ?? value.intValue ?? value.boolValue ?? value.doubleValue;
 }
 
-/** BigInt from an OTLP nanosecond field (a decimal string or a number). */
-function nanos(value) {
-  if (typeof value === 'string' && /^\d+$/.test(value)) return BigInt(value);
-  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return BigInt(value);
-  return null;
+/**
+ * BigInt from an OTLP nanosecond field (a decimal string or a number), or a
+ * reason it cannot be read.
+ *
+ * @returns {{value: bigint} | {problem: string}}
+ */
+function nanos(value, field) {
+  if (typeof value === 'string' && /^\d+$/.test(value)) return { value: BigInt(value) };
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return { value: BigInt(value) };
+  if (typeof value === 'number' && Number.isInteger(value) && value > 0) {
+    return { problem: `${field} ${value} is a JSON number past 2^53, so the JSON parser has already rounded it `
+      + `(to the nearest ${2 ** Math.max(0, Math.floor(Math.log2(value)) - 52)} ns) -- `
+      + 'export nanosecond times as strings, as the OTLP JSON encoding specifies' };
+  }
+  if (value === undefined || value === null) return { problem: `no ${field}` };
+  return { problem: `${field} ${JSON.stringify(value)} is not a whole number of nanoseconds` };
 }
 
 /**
@@ -78,91 +119,163 @@ function gapCollector() {
 // The fields each format's span carries that ARE mapped above; anything else
 // on a span is a Gap. A list of what is read, not of what is skipped, so a
 // field a future exporter adds is reported rather than silently ignored.
+/** Past this many characters a label may not fit the default label column. */
+const LONG_LABEL = 60;
+
 const OTLP_READ = new Set(['traceId', 'spanId', 'parentSpanId', 'name', 'startTimeUnixNano', 'endTimeUnixNano', 'status', 'links']);
 const JAEGER_READ = new Set(['traceID', 'spanID', 'operationName', 'references', 'startTime', 'duration', 'processID', 'tags']);
 
+// OpenTelemetry status codes: 0 unset, 1 ok, 2 error, in either encoding.
+const OTLP_STATUS = new Map([
+  [0, undefined], ['STATUS_CODE_UNSET', undefined],
+  [1, 'ok'], ['STATUS_CODE_OK', 'ok'],
+  [2, 'error'], ['STATUS_CODE_ERROR', 'error'],
+]);
+
+function otlpStatus(status, pointer, gaps) {
+  if (status === undefined || status === null) return undefined;
+  if (!isObject(status)) {
+    gaps.note(`${pointer}/status`, `status is ${describe(status)}, not an object with a code; the span's status was left unset`);
+    return undefined;
+  }
+  for (const key of Object.keys(status)) {
+    if (key !== 'code' && key !== 'message') gaps.field(`status.${key}`, `${pointer}/status/${key}`);
+  }
+  if (status.message) gaps.field('status.message', `${pointer}/status/message`);
+  if (status.code === undefined) return undefined;
+  if (!OTLP_STATUS.has(status.code)) {
+    gaps.note(`${pointer}/status/code`, `status code ${JSON.stringify(status.code)} is not one OpenTelemetry defines `
+      + '(0/STATUS_CODE_UNSET, 1/STATUS_CODE_OK, 2/STATUS_CODE_ERROR); the span\'s status was left unset');
+    return undefined;
+  }
+  return OTLP_STATUS.get(status.code);
+}
+
 function fromOtlp(input, gaps) {
   const raw = [];
-  const resources = asArray(input.resourceSpans);
-  resources.forEach((resource, resourceIndex) => {
-    const service = otlpAttribute(resource?.resource?.attributes, 'service.name');
-    const otherResource = asArray(resource?.resource?.attributes).filter((attribute) => attribute?.key !== 'service.name');
-    if (otherResource.length) gaps.field('resource attributes', `/resourceSpans/${resourceIndex}/resource/attributes`, 'resource');
-    const scopes = asArray(resource?.scopeSpans ?? resource?.instrumentationLibrarySpans);
-    scopes.forEach((scope, scopeIndex) => {
-      asArray(scope?.spans).forEach((span, spanIndex) => {
-        const pointer = `/resourceSpans/${resourceIndex}/scopeSpans/${scopeIndex}/spans/${spanIndex}`;
-        for (const key of Object.keys(span ?? {})) {
+  for (const [resource, resourceIndex] of objectsAt(input.resourceSpans, '/resourceSpans', gaps)) {
+    const attributesPointer = `/resourceSpans/${resourceIndex}/resource/attributes`;
+    const attributes = objectsAt(resource.resource?.attributes, attributesPointer, gaps).map(([attribute]) => attribute);
+    const service = otlpAttribute(attributes, 'service.name');
+    if (attributes.some((attribute) => attribute.key !== 'service.name')) gaps.field('resource attributes', attributesPointer, 'resource');
+    const scopeField = resource.scopeSpans !== undefined ? 'scopeSpans' : 'instrumentationLibrarySpans';
+    for (const [scope, scopeIndex] of objectsAt(resource[scopeField], `/resourceSpans/${resourceIndex}/${scopeField}`, gaps)) {
+      for (const [span, spanIndex] of objectsAt(scope.spans, `/resourceSpans/${resourceIndex}/${scopeField}/${scopeIndex}/spans`, gaps)) {
+        const pointer = `/resourceSpans/${resourceIndex}/${scopeField}/${scopeIndex}/spans/${spanIndex}`;
+        for (const key of Object.keys(span)) {
           if (OTLP_READ.has(key)) continue;
           const value = span[key];
           // Empty containers and zero counters carry nothing to lose.
-          if (value === 0 || value === '' || (Array.isArray(value) && value.length === 0)) continue;
+          if (value === 0 || value === '' || value === null || (Array.isArray(value) && value.length === 0)) continue;
           gaps.field(key, `${pointer}/${key}`);
         }
-        const code = span?.status?.code;
-        const status = code === 2 || code === 'STATUS_CODE_ERROR' ? 'error'
-          : code === 1 || code === 'STATUS_CODE_OK' ? 'ok' : undefined;
-        if (span?.status?.message) gaps.field('status.message', `${pointer}/status/message`);
+        const start = nanos(span.startTimeUnixNano, 'startTimeUnixNano');
+        const end = nanos(span.endTimeUnixNano, 'endTimeUnixNano');
         raw.push({
           pointer,
-          traceId: span?.traceId,
-          id: span?.spanId,
-          parent: span?.parentSpanId || undefined,
-          name: span?.name,
+          traceId: span.traceId,
+          id: span.spanId,
+          parent: span.parentSpanId || undefined,
+          name: span.name,
           service,
-          start: nanos(span?.startTimeUnixNano),
-          end: nanos(span?.endTimeUnixNano),
-          status,
-          links: asArray(span?.links).map((link) => ({ traceId: link?.traceId, id: link?.spanId })),
+          start: 'value' in start ? start.value : null,
+          end: 'value' in end ? end.value : null,
+          timeProblem: ['problem' in start ? start.problem : null, 'problem' in end ? end.problem : null].filter(Boolean).join('; ') || undefined,
+          status: otlpStatus(span.status, pointer, gaps),
+          links: objectsAt(span.links, `${pointer}/links`, gaps).map(([link]) => ({ traceId: link.traceId, id: link.spanId })),
         });
-      });
-    });
-  });
+      }
+    }
+  }
   // OTLP times are nanoseconds; the document is written in microseconds.
   return { raw, perMicro: 1000n };
 }
 
+// The values Jaeger's OpenTelemetry bridge writes for otel.status_code, and
+// the error tag's values. Anything else is reported, not interpreted.
+const JAEGER_OTEL_STATUS = new Map([['OK', 'ok'], ['ERROR', 'error'], ['UNSET', undefined]]);
+const JAEGER_ERROR_TAG = new Map([[true, true], ['true', true], [false, false], ['false', false]]);
+
 function fromJaeger(input, gaps) {
-  const traces = asArray(input.data);
+  const traces = objectsAt(input.data, '/data', gaps);
   if (traces.length > 1) {
-    gaps.note('/data', `${traces.length} traces in the file; only the first (${traces[0]?.traceID ?? 'unnamed'}) was imported`);
+    gaps.note('/data', `${traces.length} traces in the file; only the first (${traces[0][0].traceID ?? 'unnamed'}) was imported`);
   }
-  const trace = traces[0] ?? {};
-  const processes = trace.processes ?? {};
-  const raw = asArray(trace.spans).map((span, spanIndex) => {
-    const pointer = `/data/0/spans/${spanIndex}`;
-    for (const key of Object.keys(span ?? {})) {
+  const [trace, traceIndex] = traces[0] ?? [{}, 0];
+  const base = `/data/${traceIndex}`;
+  let processes = {};
+  if (trace.processes !== undefined && trace.processes !== null) {
+    if (isObject(trace.processes)) processes = trace.processes;
+    else gaps.note(`${base}/processes`, `processes is ${describe(trace.processes)}, not an object; no span has a service`);
+  }
+  const raw = objectsAt(trace.spans, `${base}/spans`, gaps).map(([span, spanIndex]) => {
+    const pointer = `${base}/spans/${spanIndex}`;
+    for (const key of Object.keys(span)) {
       if (JAEGER_READ.has(key)) continue;
       const value = span[key];
       if (value === null || value === '' || (Array.isArray(value) && value.length === 0)) continue;
       gaps.field(key, `${pointer}/${key}`);
     }
-    const tags = asArray(span?.tags);
-    const errorTag = tags.find((tag) => tag?.key === 'error');
-    const otelStatus = tags.find((tag) => tag?.key === 'otel.status_code');
-    const error = errorTag?.value === true || errorTag?.value === 'true' || otelStatus?.value === 'ERROR';
-    const ok = !error && otelStatus?.value === 'OK';
-    if (tags.some((tag) => tag?.key !== 'error' && tag?.key !== 'otel.status_code')) gaps.field('tags', `${pointer}/tags`);
-    const references = asArray(span?.references);
-    const childOf = references.find((reference) => reference?.refType === 'CHILD_OF');
-    const start = Number.isSafeInteger(span?.startTime) ? BigInt(span.startTime) : null;
-    const duration = Number.isSafeInteger(span?.duration) ? BigInt(span.duration) : null;
+
+    const tags = objectsAt(span.tags, `${pointer}/tags`, gaps).map(([tag]) => tag);
+    let status;
+    const errorTag = tags.find((tag) => tag.key === 'error');
+    if (errorTag) {
+      if (!JAEGER_ERROR_TAG.has(errorTag.value)) {
+        gaps.note(`${pointer}/tags`, `error tag ${JSON.stringify(errorTag.value)} is neither true nor false; it was not read as a status`);
+      } else if (JAEGER_ERROR_TAG.get(errorTag.value)) status = 'error';
+    }
+    const otelStatus = tags.find((tag) => tag.key === 'otel.status_code');
+    if (otelStatus) {
+      if (!JAEGER_OTEL_STATUS.has(otelStatus.value)) {
+        gaps.note(`${pointer}/tags`, `otel.status_code ${JSON.stringify(otelStatus.value)} is not OK, ERROR or UNSET; it was not read as a status`);
+      } else {
+        const mapped = JAEGER_OTEL_STATUS.get(otelStatus.value);
+        if (mapped === 'error') status = 'error';
+        else if (mapped === 'ok' && status === 'error') {
+          gaps.note(`${pointer}/tags`, 'the error tag says error and otel.status_code says OK; the span was imported as an error');
+        } else if (mapped === 'ok') status = 'ok';
+      }
+    }
+    if (tags.some((tag) => tag.key !== 'error' && tag.key !== 'otel.status_code')) gaps.field('tags', `${pointer}/tags`);
+
+    const references = objectsAt(span.references, `${pointer}/references`, gaps);
+    const childOf = references.filter(([reference]) => reference.refType === 'CHILD_OF');
+    if (childOf.length > 1) {
+      gaps.note(`${pointer}/references`, `span ${span.spanID} has ${childOf.length} CHILD_OF references; the first (${childOf[0][0].spanID}) `
+        + 'is its parent, and a waterfall has one parent per span, so the others are not carried');
+    }
+    for (const [reference, referenceIndex] of references) {
+      if (reference.refType !== 'CHILD_OF' && reference.refType !== 'FOLLOWS_FROM') {
+        gaps.note(`${pointer}/references/${referenceIndex}`, `reference type ${JSON.stringify(reference.refType)} is neither CHILD_OF nor FOLLOWS_FROM; it was not carried`);
+      }
+    }
+
+    let service;
+    if (span.processID !== undefined) {
+      if (Object.hasOwn(processes, span.processID) && isObject(processes[span.processID])) service = processes[span.processID].serviceName;
+      else gaps.note(`${pointer}/processID`, `processID ${JSON.stringify(span.processID)} is not in the trace's processes; the span has no service`);
+    }
+
+    const start = Number.isSafeInteger(span.startTime) ? BigInt(span.startTime) : null;
+    const duration = Number.isSafeInteger(span.duration) ? BigInt(span.duration) : null;
     return {
       pointer,
-      traceId: span?.traceID,
-      id: span?.spanID,
-      parent: childOf?.spanID,
-      name: span?.operationName,
-      service: processes[span?.processID]?.serviceName,
+      traceId: span.traceID,
+      id: span.spanID,
+      parent: childOf[0]?.[0].spanID,
+      name: span.operationName,
+      service,
       start,
       end: start !== null && duration !== null ? start + duration : null,
-      status: error ? 'error' : ok ? 'ok' : undefined,
-      links: references.filter((reference) => reference?.refType === 'FOLLOWS_FROM')
-        .map((reference) => ({ traceId: reference?.traceID, id: reference?.spanID })),
+      timeProblem: start === null || duration === null ? 'startTime and duration must be whole microseconds' : undefined,
+      status,
+      links: references.filter(([reference]) => reference.refType === 'FOLLOWS_FROM')
+        .map(([reference]) => ({ traceId: reference.traceID, id: reference.spanID })),
     };
   });
-  if (Object.values(processes).some((process) => asArray(process?.tags).length > 0)) {
-    gaps.field('process tags', '/data/0/processes', 'trace');
+  if (Object.values(processes).some((process) => Array.isArray(process?.tags) && process.tags.length > 0)) {
+    gaps.field('process tags', `${base}/processes`, 'trace');
   }
   // Jaeger times are already microseconds.
   return { raw, perMicro: 1n };
@@ -185,11 +298,22 @@ export function importTrace(input) {
   }
 
   const usable = [];
+  const firstSeen = new Map();
   for (const span of read.raw) {
-    if (span.id === undefined || span.id === null || span.id === '' || span.start === null || span.end === null) {
-      gaps.note(span.pointer, 'span without an id, a start or an end was not imported');
+    if (span.id === undefined || span.id === null || span.id === '') {
+      gaps.note(span.pointer, 'span without an id was not imported');
       continue;
     }
+    if (span.start === null || span.end === null) {
+      gaps.note(span.pointer, `span ${span.id} was not imported: ${span.timeProblem ?? 'it has no start or end'}`);
+      continue;
+    }
+    if (firstSeen.has(String(span.id))) {
+      gaps.note(span.pointer, `span id ${span.id} appears again (first at ${firstSeen.get(String(span.id))}); a waterfall needs one span per id, `
+        + 'so this copy was not imported');
+      continue;
+    }
+    firstSeen.set(String(span.id), span.pointer);
     usable.push(span);
   }
   if (usable.length === 0) throw new Error('import trace: the export holds no span with an id, a start and an end');
@@ -209,7 +333,22 @@ export function importTrace(input) {
     return Number(offset / read.perMicro) + Number(offset % read.perMicro) / Number(read.perMicro);
   };
 
-  const ids = new Map(usable.map((span) => [String(span.id), spanKey(span.id)]));
+  // Document ids allow letters, digits, `_` and `-`, so `a.b` and `a_b` would
+  // both become `s-a_b`. The second gets a numbered suffix, and the note
+  // says which, so a reader matching ids back to the trace is not misled.
+  const ids = new Map();
+  const keysTaken = new Map();
+  for (const span of usable) {
+    const base = spanKey(span.id);
+    let key = base;
+    for (let n = 2; keysTaken.has(key); n += 1) key = `${base}-${n}`;
+    if (key !== base) {
+      gaps.note(span.pointer, `span ids ${keysTaken.get(base)} and ${span.id} both become ${base} as document ids; `
+        + `${span.id} is written as ${key}`);
+    }
+    keysTaken.set(key, String(span.id));
+    ids.set(String(span.id), key);
+  }
   const services = new Map();
   const taken = new Set();
   for (const span of usable) {
@@ -239,6 +378,18 @@ export function importTrace(input) {
   // real trace it is nearly always clock skew between two hosts; the times are
   // the export's own and are not shifted to hide it.
   const byId = new Map(spans.map((span) => [span.id, span]));
+  for (const [index, span] of spans.entries()) {
+    if (span.end < span.start) {
+      gaps.note(usable[index].pointer, `span ${usable[index].id} ends ${span.start - span.end} µs before it starts; `
+        + 'the times are the export\'s own, and the waterfall refuses this span until they are corrected');
+    }
+    // The renderer shrinks a label down to 8px and refuses one that still
+    // does not fit; a long operation name is the usual cause.
+    if (span.label.length > LONG_LABEL) {
+      gaps.note(usable[index].pointer, `span ${usable[index].id}'s label is ${span.label.length} characters; past about ${LONG_LABEL} `
+        + 'it may not fit the label column -- shorten spans[].label or widen meta.viewBox[0]');
+    }
+  }
   for (const span of spans) {
     const parent = span.parent ? byId.get(span.parent) : undefined;
     if (parent && span.start < parent.start) {

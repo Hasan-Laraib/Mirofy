@@ -220,23 +220,34 @@ export function waterfallProblems(document) {
 /**
  * The critical path: the spans the end of the trace waited on.
  *
- * Algorithm (the backward walk trace viewers such as Jaeger use). Start at the
- * root that ends last (ties: the longer root, then document order), with a
- * cursor at its end. Repeatedly take the child that ends LAST AMONG THE
- * CHILDREN THAT END AT OR BEFORE THE CURSOR (ties: the longer child, then the
- * earlier row), put it on the path, walk into it the same way, then move the
- * cursor to that child's START and look again. A span with no child left
- * before the cursor ends its branch.
+ * Algorithm: a backward walk, after the one trace viewers such as Jaeger use.
+ * Start at the root that ends last (ties: the longer root, then document
+ * order), with a cursor at its end. Repeatedly take the child that ends LAST
+ * AMONG THE CHILDREN THAT END AT OR BEFORE THE CURSOR (ties: the longer child,
+ * then the earlier row), put it on the path, walk into it the same way, then
+ * move the cursor to that child's START and look again. A span with no child
+ * left before the cursor ends its branch.
  *
  * Read top-down, every step goes from a span to a child that ends at or
  * before it does; read left to right, the chosen children run one after
- * another, each finishing before the next one starts. So the path is the
- * longest such chain of waits through the trace: sequential calls are all on
- * it, and of parallel calls only the one that finished last is.
+ * another. So the path is a GREEDY LATEST-FINISHING CHAIN of waits, not the
+ * longest one: at each step it takes the child that finished last, which is
+ * what the parent was waiting on at that moment, even when an earlier,
+ * longer chain exists. For example, under a root r[0,100] with children
+ * a[0,45], c[50,90] and b[30,95], the walk takes b (it finished last) and
+ * then nothing before 30, although a then c would cover more time. Sequential
+ * calls are all on it; of parallel calls only the one that finished last is.
  *
- * Why a child that ends after its parent is never on the path: the parent
- * returned without it, so the trace's end did not wait for it. Putting it on
- * the path would claim a wait that never happened.
+ * Two deliberate differences from Jaeger's walk:
+ *
+ * 1. A child that ends after its parent (an overrun) is never on the path.
+ *    Jaeger clips such a child to its parent's end and may still walk into
+ *    it. Here the parent returned without it, so the trace's end did not wait
+ *    for it; putting it on the path would claim a wait that never happened.
+ * 2. A child is eligible when it ends AT OR BEFORE the cursor (`<=`), where
+ *    Jaeger requires strictly before (`<`). Back-to-back sequential calls
+ *    share an instant (one ends at 30, the next starts at 30), and with `<`
+ *    the earlier one would drop off the path.
  *
  * What this does not claim: that every instant of a critical span was spent
  * waiting. A parent's own work between its children is on the path too; the

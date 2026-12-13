@@ -283,6 +283,14 @@ function ganttChart(document, nodes, edges, losses) {
     lines.push(`  ${name} :${tag}${ids.get(node.id)}, ${start}, ${end}`);
   }
   if (renamed.length) losses.push(`${renamed.length} id(s) renamed to be valid Mermaid, so they will not round-trip: ${renamed.join(', ')}`);
+  // Mermaid formats the axis as a clock time in the viewer's time zone, not
+  // as elapsed time. Milliseconds and seconds never wrap or shift within a
+  // minute-long trace; past a minute the axis reads minutes, which wrap every
+  // hour and shift by half an hour in a time zone with a half-hour offset.
+  if (extentMs >= 60000) {
+    losses.push(`the axis prints elapsed time as minutes:seconds of a clock, which wraps every 60 minutes and shifts in time zones `
+      + `with a half-hour offset; this trace runs ${Math.round(extentMs / 1000)} s, so read long offsets from the task times`);
+  }
   if (rounded) losses.push(`${rounded} span(s) had start or end times finer than a millisecond, rounded to whole milliseconds`);
   losses.push('parent/child nesting is carried by row order only: gantt has no indentation');
   if (edges.length) losses.push(`${edges.length} span link(s) have no counterpart in a gantt chart`);

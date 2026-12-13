@@ -88,6 +88,7 @@ const MESSAGE_PAIRS = {
   'legend.waterfall.overrun': ['outlives its parent', '晚于父级结束', '親より後に終了', '부모보다 늦게 종료', 'termina después de su padre', 'endet nach dem Elternteil', 'se termine après son parent', 'termina depois do pai', 'ينتهي بعد الأصل'],
   'legend.waterfall.link': ['follows from', '后继关联', '後続リンク', '후속 링크', 'sigue a', 'folgt auf', 'fait suite à', 'segue de', 'يتبع'],
   'waterfall.span.critical': ['on the critical path', '位于关键路径上', 'クリティカルパス上', '임계 경로에 있음', 'en la ruta crítica', 'auf dem kritischen Pfad', 'sur le chemin critique', 'no caminho crítico', 'على المسار الحرج'],
+  'waterfall.span.ok': ['status OK', '状态正常', 'ステータス正常', '상태 정상', 'estado correcto', 'Status OK', 'statut OK', 'status OK', 'الحالة سليمة'],
   'waterfall.span.error': ['error status', '错误状态', 'エラー状態', '오류 상태', 'estado de error', 'Fehlerstatus', 'statut d’erreur', 'status de erro', 'حالة خطأ'],
   // Arabic isolates each interpolated duration: a Latin "12 ms" beside Arabic
   // text would otherwise join the neighbouring run and reorder around it.

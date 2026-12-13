@@ -1977,7 +1977,17 @@ async function commandImport(argv) {
     fail(error.message);
   }
 
-  const outPath = output || `${input.replace(/\.[^.]+$/, '')}.json`;
+  // A trace export is itself `.json`, so `<stem>.json` would be the input:
+  // a trace is written beside it as `<stem>.waterfall.json`. Whatever the
+  // format, an output that resolves to the input is refused -- an importer
+  // that overwrites the only copy of what it read has destroyed its evidence.
+  const stem = input.replace(/\.[^./\\]+$/, '');
+  const outPath = output || (format === 'trace' ? `${stem}.waterfall.json` : `${stem}.json`);
+  // Windows and macOS file systems are case-insensitive by default.
+  const fold = (value) => (process.platform === 'win32' || process.platform === 'darwin' ? value.toLowerCase() : value);
+  if (fold(path.resolve(outPath)) === fold(path.resolve(input))) {
+    fail(`import: the output ${JSON.stringify(outPath)} is the input file; name a different output path so the ${format === 'trace' ? 'trace' : 'Mermaid source'} is not overwritten`);
+  }
   fs.writeFileSync(outPath, `${JSON.stringify(result.document, null, 2)}
 `);
 

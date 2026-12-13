@@ -204,7 +204,9 @@ export function focusNodeAttrs(id, label, metadata = {}, locale) {
   ].filter(([, value]) => value !== undefined && value !== null && String(value).trim() !== '')
     .map(([name, value]) => ` ${name}="${esc(String(value))}"`)
     .join('');
-  const detail = [metadata.sublabel, metadata.context, metadata.brand]
+  // ariaDetail: what a renderer shows only by shape or weight (a waterfall's
+  // error glyph, its critical-path rule) and must therefore also say aloud.
+  const detail = [metadata.sublabel, metadata.context, metadata.brand, metadata.ariaDetail]
     .filter((value) => value !== undefined && value !== null && String(value).trim() !== '')
     .join(', ');
   const aria = detail

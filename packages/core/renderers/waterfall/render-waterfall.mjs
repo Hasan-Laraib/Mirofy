@@ -5,7 +5,7 @@ import { animateAttr, focusEdgeAttrs, focusNodeAttrs, focusNodeTitle, loadDiagra
 import { resolveProvenance } from '../shared/evidence-provenance.mjs';
 import { throwDiagnosticProblems } from '../shared/diagnostics.mjs';
 import { legendFootprint, resolveLegend, renderLegend as renderResolvedLegend } from '../shared/legend.mjs';
-import { componentFill, routePointsValue, asArray } from '../shared/geometry.mjs';
+import { asArray, cleanCrossingProblems, cleanRouteRhythmProblems, componentFill, routePointsValue } from '../shared/geometry.mjs';
 import { translateMessage as i18nText } from '../shared/i18n.mjs';
 import {
   axisTicks,
@@ -225,7 +225,12 @@ function renderSpan(row, rowIndex) {
   const dotX = MARGIN_X + row.depth * INDENT;
   const placement = durationPlacement(bar, duration);
   const parts = [
-    `        <g ${focusNodeAttrs(span.id, span.label, passport, locale)}>`,
+    // The accessible name carries what the drawing says by shape and weight:
+    // error status, an OK status, critical-path membership and an overrun.
+    `        <g ${focusNodeAttrs(span.id, span.label, {
+      ...passport,
+      ariaDetail: [passport.tag, span.status === 'ok' ? i18nText(locale, 'waterfall.span.ok') : undefined].filter(Boolean).join(', ') || undefined,
+    }, locale)}>`,
     `          ${focusNodeTitle(span.label, { ...passport, sublabel: duration, tag: [passport.tag, span.detail].filter(Boolean).join(' · ') || undefined })}`,
     `          <rect x="${dotX}" y="${bar.midY - DOT / 2}" width="${DOT}" height="${DOT}" rx="2" class="${fill}" stroke-width="1.2"/>`,
     `          <text data-node-label="" x="${labelX}" y="${labelY}" class="${isError ? 't-security' : 't-primary'}" font-size="${labelFontSize(row)}" font-weight="${isCritical ? 700 : 500}">${esc(span.label)}</text>`,
@@ -279,31 +284,238 @@ function treeRelationships() {
   return parts.join('\n');
 }
 
-function linkRoute(link) {
-  const fromRow = rowIndexById.get(link.from);
-  const toRow = rowIndexById.get(link.to);
-  const from = barGeometry(rows[fromRow], fromRow);
-  const to = barGeometry(rows[toRow], toRow);
-  // Out of the source bar's END, from its bottom or top edge rather than its
-  // side: the side is where the source's duration label sits.
-  const startX = Math.round((from.x + from.width - 1) * 100) / 100;
-  const down = toRow > fromRow;
-  const startY = down ? from.y + from.height : from.y;
-  const endX = to.x;
-  // Orthogonal, like every relationship Mirofy draws: down (or up) to the
-  // target's row, then into the target's start.
-  if (endX - startX >= 12) {
-    return [[startX, startY], [startX, to.midY], [endX, to.midY]];
+// ---------------------------------------------------------------------------
+// Link routing
+// ---------------------------------------------------------------------------
+// A span link runs between two bars that can be any number of rows apart,
+// and every row in between holds a bar of its own. A route that ignores them
+// draws through unrelated spans (a 200-span trace showed it). So a link is
+// routed around what each row actually draws -- its bar, a duration label
+// beside the bar, an error glyph, an overrun tick -- and refused, with a
+// diagnostic, when no clear route exists.
+//
+// Horizontal runs are allowed only on a row boundary (the gap between two
+// rows' bars, which no bar enters) or in the source's or target's own row.
+// A route that meets the route-rhythm floors (8px end stubs, 16px interior
+// segments) is preferred; two adjacent rows leave no room for one, and the
+// showcase-profile gate below then says so instead of the router hiding it.
+
+const OBSTACLE_PAD = 4;
+const STUB_MIN = 8;
+const INTERIOR_MIN = 16;
+const columnLo = timelineX0 - STATUS_W + 2;
+const columnHi = width - 8;
+
+/** What a row draws in the timeline, as inflated [x0, x1] intervals. */
+const rowObstacles = rows.map((row, rowIndex) => {
+  const bar = barGeometry(row, rowIndex);
+  const intervals = [[bar.x - OBSTACLE_PAD, bar.x + bar.width + OBSTACLE_PAD]];
+  const duration = formatDuration(row.span.end - row.span.start, unit);
+  const placement = durationPlacement(bar, duration);
+  if (!placement.inside) {
+    const textW = textWidth(duration, density.durationFont);
+    intervals.push(placement.anchor === 'start'
+      ? [placement.x - OBSTACLE_PAD, placement.x + textW + OBSTACLE_PAD]
+      : [placement.x - textW - OBSTACLE_PAD, placement.x + OBSTACLE_PAD]);
   }
-  // The target starts before (or barely after) the source ends: turn along
-  // the row boundary next to the target and enter it from 10px to its left.
-  const boundaryY = down ? rowTop(toRow) : rowTop(toRow + 1);
-  const inX = Math.round((endX - 10) * 100) / 100;
-  return [[startX, startY], [startX, boundaryY], [inX, boundaryY], [inX, to.midY], [endX, to.midY]];
+  if (row.span.status === 'error') {
+    const cx = timelineX0 - STATUS_W / 2 - 2;
+    intervals.push([cx - 7, cx + 7]);
+  }
+  return intervals;
+});
+
+/** Overrun ticks reach into the row boundaries above and below their bar. */
+const boundaryTicks = new Map();
+for (const [rowIndex, row] of rows.entries()) {
+  if (!overrun.has(row.span.id)) continue;
+  const x = timeX(overrun.get(row.span.id));
+  for (const boundary of [rowIndex, rowIndex + 1]) {
+    boundaryTicks.set(boundary, [...(boundaryTicks.get(boundary) ?? []), x]);
+  }
+}
+
+/** Free x intervals within [lo, hi] across the given rows. */
+function freeIntervals(rowIndexes, lo, hi, skip = () => false) {
+  let free = lo <= hi ? [[lo, hi]] : [];
+  for (const rowIndex of rowIndexes) {
+    for (const [index, [a, b]] of rowObstacles[rowIndex].entries()) {
+      if (skip(rowIndex, index)) continue;
+      free = free.flatMap(([x0, x1]) => {
+        if (b < x0 || a > x1) return [[x0, x1]];
+        const out = [];
+        if (a > x0) out.push([x0, a]);
+        if (b < x1) out.push([b, x1]);
+        return out;
+      });
+    }
+  }
+  return free;
+}
+
+/** The free x nearest `preferred`, or null. */
+function nearestFree(intervals, preferred) {
+  let best = null;
+  for (const [x0, x1] of intervals) {
+    const x = Math.min(x1, Math.max(x0, preferred));
+    if (best === null || Math.abs(x - preferred) < Math.abs(best - preferred)) best = x;
+  }
+  return best === null ? null : Math.round(best * 100) / 100;
+}
+
+const rowsBetween = (a, b) => {
+  const out = [];
+  for (let index = Math.min(a, b) + 1; index < Math.max(a, b); index += 1) out.push(index);
+  return out;
+};
+/** Rows a vertical between two y values passes through (open interval). */
+const rowsCrossed = (y0, y1) => rows.map((_, index) => index)
+  .filter((index) => rowTop(index) < Math.max(y0, y1) && rowTop(index + 1) > Math.min(y0, y1));
+const clearAt = (rowIndexes, x, skip) => freeIntervals(rowIndexes, x, x, skip).length > 0;
+const boundaryClear = (boundary, x0, x1) => (boundaryTicks.get(boundary) ?? [])
+  .every((tick) => tick < Math.min(x0, x1) - OBSTACLE_PAD || tick > Math.max(x0, x1) + OBSTACLE_PAD);
+
+function rhythmOk(points) {
+  const lengths = points.slice(1).map((point, index) => Math.abs(point[0] - points[index][0]) + Math.abs(point[1] - points[index][1]));
+  return lengths.every((length, index) => length >= ((index === 0 || index === lengths.length - 1) ? STUB_MIN : INTERIOR_MIN));
+}
+
+function linkRoute(link) {
+  const f = rowIndexById.get(link.from);
+  const t = rowIndexById.get(link.to);
+  const from = barGeometry(rows[f], f);
+  const to = barGeometry(rows[t], t);
+  const down = t > f;
+  const srcEdgeY = down ? from.y + from.height : from.y;
+  const tgtEdgeY = down ? to.y : to.y + to.height;
+  const srcRight = from.x + from.width;
+  const srcLo = from.x + Math.min(1, from.width / 2);
+  const srcHi = from.x + from.width - Math.min(1, from.width / 2);
+  const tgtLo = to.x + Math.min(1, to.width / 2);
+  const tgtHi = to.x + to.width - Math.min(1, to.width / 2);
+  const srcLabelRight = !durationPlacement(from, formatDuration(rows[f].span.end - rows[f].span.start, unit)).inside
+    && durationPlacement(from, formatDuration(rows[f].span.end - rows[f].span.start, unit)).anchor === 'start';
+  const tgtLabelLeft = !durationPlacement(to, formatDuration(rows[t].span.end - rows[t].span.start, unit)).inside
+    && durationPlacement(to, formatDuration(rows[t].span.end - rows[t].span.start, unit)).anchor === 'end';
+  // In the source's and target's own rows their own bar is the endpoint, not
+  // an obstacle.
+  const notEndpointBar = (rowIndex, index) => index === 0 && (rowIndex === f || rowIndex === t);
+  const between = rowsBetween(f, t);
+  const candidates = [];
+
+  // A. Straight down (or up), out of the source and into the target.
+  {
+    const x = nearestFree(freeIntervals(between, Math.max(srcLo, tgtLo), Math.min(srcHi, tgtHi)), Math.min(srcHi, tgtHi));
+    if (x !== null) candidates.push([[x, srcEdgeY], [x, tgtEdgeY]]);
+  }
+  // B. Out of the source's top or bottom, into the target's start from the left.
+  if (!tgtLabelLeft) {
+    const x = nearestFree(freeIntervals([...between, t], Math.max(srcLo, columnLo), Math.min(srcHi, to.x - STUB_MIN), notEndpointBar), srcHi);
+    if (x !== null) candidates.push([[x, srcEdgeY], [x, to.midY], [to.x, to.midY]]);
+  }
+  // C. Out of the source's end, into the target's top or bottom.
+  if (!srcLabelRight) {
+    const x = nearestFree(freeIntervals([f, ...between], Math.max(tgtLo, srcRight + STUB_MIN), tgtHi, notEndpointBar), tgtLo);
+    if (x !== null) candidates.push([[srcRight, from.midY], [x, from.midY], [x, tgtEdgeY]]);
+  }
+  // D. Out of the source's end, down a free column, into the target's start.
+  if (!srcLabelRight && !tgtLabelLeft) {
+    const x = nearestFree(freeIntervals([f, ...between, t], srcRight + STUB_MIN, to.x - STUB_MIN, notEndpointBar), (srcRight + to.x) / 2);
+    if (x !== null) candidates.push([[srcRight, from.midY], [x, from.midY], [x, to.midY], [to.x, to.midY]]);
+  }
+  // E. Along a row boundary -- between the two rows, or just beyond either:
+  // leave the source (its top or bottom, or its end), run along the
+  // boundary, enter the target (its top or bottom, or its start).
+  const firstBoundary = Math.max(0, Math.min(f, t) - 1);
+  const lastBoundary = Math.min(rows.length, Math.max(f, t) + 2);
+  for (let boundaryRow = firstBoundary; boundaryRow <= lastBoundary; boundaryRow += 1) {
+    const y = rowTop(boundaryRow);
+    const srcFaceY = y > from.midY ? from.y + from.height : from.y;
+    const tgtFaceY = y > to.midY ? to.y + to.height : to.y;
+    const heads = [];
+    {
+      const x = nearestFree(freeIntervals(rowsCrossed(srcFaceY, y).filter((r) => r !== f), srcLo, srcHi), srcHi);
+      if (x !== null) heads.push([[x, srcFaceY], [x, y]]);
+    }
+    if (!srcLabelRight) {
+      const x = nearestFree(freeIntervals(rowsCrossed(from.midY, y), srcRight + STUB_MIN, columnHi, notEndpointBar), srcRight + STUB_MIN);
+      if (x !== null) heads.push([[srcRight, from.midY], [x, from.midY], [x, y]]);
+    }
+    for (const head of heads) {
+      const x0 = head.at(-1)[0];
+      const tails = [];
+      {
+        const x = nearestFree(freeIntervals(rowsCrossed(y, tgtFaceY).filter((r) => r !== t), tgtLo, tgtHi), x0);
+        if (x !== null) tails.push([[x, y], [x, tgtFaceY]]);
+      }
+      if (!tgtLabelLeft) {
+        // Right of the target's own error glyph, so the run into the bar cannot cross it.
+        const lo = rows[t].span.status === 'error' ? timelineX0 - 2 : columnLo;
+        const x = nearestFree(freeIntervals(rowsCrossed(y, to.midY), lo, to.x - STUB_MIN, notEndpointBar), Math.min(x0, to.x - 2 * STUB_MIN));
+        if (x !== null) tails.push([[x, y], [x, to.midY], [to.x, to.midY]]);
+      }
+      for (const tail of tails) {
+        const x1 = tail[0][0];
+        if (!boundaryClear(boundaryRow, x0, x1)) continue;
+        candidates.push(Math.abs(x1 - x0) < 0.01 ? [...head, ...tail.slice(1)] : [...head, ...tail]);
+      }
+    }
+  }
+  const usable = candidates
+    .map((points) => points.map(([x, y]) => [Math.round(x * 100) / 100, Math.round(y * 100) / 100]))
+    .filter((points) => points.every(([x]) => x >= columnLo - 0.01 && x <= columnHi + 0.01))
+    // Drop zero-length segments a candidate can produce at a corner.
+    .map((points) => points.filter((point, index) => index === 0 || point[0] !== points[index - 1][0] || point[1] !== points[index - 1][1]))
+    .filter((points) => points.length >= 2);
+  if (!usable.length) return null;
+  // Routes that keep the rhythm floors first (the showcase gate refuses the
+  // rest), then the fewest turns, then the shortest. Every candidate is
+  // already clear of the bars; rhythm is a preference here and a gate below.
+  const length = (points) => points.slice(1).reduce((sum, point, index) => sum + Math.abs(point[0] - points[index][0]) + Math.abs(point[1] - points[index][1]), 0);
+  usable.sort((a, b) => Number(rhythmOk(b)) - Number(rhythmOk(a)) || a.length - b.length || length(a) - length(b));
+  return usable[0];
+}
+
+const linkRoutes = asArray(waterfall.links).map((link) => linkRoute(link));
+const unroutable = asArray(waterfall.links)
+  .map((link, index) => (linkRoutes[index] ? null : `Link links[${index}] "${link.from}" -> "${link.to}" has no route clear of the bars between its rows — every column between them is covered by another span's bar or duration label. Remove the link or widen meta.viewBox[0].`))
+  .filter(Boolean);
+if (unroutable.length) {
+  throwDiagnosticProblems('Waterfall layout validation failed', unroutable, { subject: { diagramType: 'waterfall' } });
+}
+
+// The composition gates that judge routes, run on the routes chosen above.
+// Both are showcase-profile gates, like every renderer's.
+{
+  const linkPath = (link) => ({ points: linkRoutes[asArray(waterfall.links).indexOf(link)] });
+  const endpointIds = new Set(rowIndexById.keys());
+  const compositionProblems = [
+    ...cleanCrossingProblems({
+      relations: waterfall.links,
+      endpointIds,
+      pathFor: linkPath,
+      diagramType: 'waterfall',
+      relationCollection: 'links',
+      profile: waterfall.meta?.quality_profile,
+      routeHint: 'links are routed from the spans\' times; drop one of the two crossing links or reorder the spans so their rows separate',
+    }),
+    ...cleanRouteRhythmProblems({
+      relations: waterfall.links,
+      endpointIds,
+      pathFor: linkPath,
+      diagramType: 'waterfall',
+      relationCollection: 'links',
+      profile: waterfall.meta?.quality_profile,
+      routeHint: 'links are routed from the spans\' times; widen meta.viewBox[0] so the route has room to turn',
+    }),
+  ];
+  if (compositionProblems.length) {
+    throwDiagnosticProblems('Waterfall composition validation failed', compositionProblems, { subject: { diagramType: 'waterfall' } });
+  }
 }
 
 function renderLink(link, index) {
-  const points = linkRoute(link);
+  const points = linkRoutes[index];
   const d = points.map(([x, y], pointIndex) => `${pointIndex === 0 ? 'M' : 'L'} ${x} ${y}`).join(' ');
   // The label is carried on the relationship (focus, passport, tooltip),
   // not drawn: between two rows of bars there is no gap a label fits in
