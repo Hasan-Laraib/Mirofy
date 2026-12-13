@@ -67,6 +67,7 @@ const SELF = invokedAs();
 function usage() {
   return `Usage:
   ${SELF} map [directory] [output.html] [--out dir] [--quiet]   map a repository end to end
+  ${SELF} tree [directory] [output.html] [--depth 3] [--out dir] [--repo-url url --revision sha]   draw a repository's directory tree
   ${SELF} render <type> <input.json> [output.html] [--quality standard|showcase] [--repo-root path]
   ${SELF} compare architecture <base.json> <head.json> [output.html] [--receipt path] [--json] [--quality standard|showcase] [--repo-root path]
   ${SELF} deliver <type> <input.json> [output.html] [--json] [--open] [--quality standard|showcase] [--repo-root path]
@@ -2313,6 +2314,102 @@ function commandMap(argv) {
   if (note) console.log(`${NEWLINE}WARNING: ${note}`);
 }
 
+// A repository's directory tree, drawn as a tree diagram.
+//
+// No pipeline: a directory tree needs the file inventory and nothing the
+// model or the layout adds, so this asks the scanner's own inventory function
+// -- the one the coverage report counts -- and groups it. Running the scan
+// for it would take a minute on a large repository to produce facts this
+// diagram never reads.
+async function commandTree(argv) {
+  const positional = [];
+  let depth = 3;
+  let outFlag = null;
+  let repoUrl = null;
+  let revision = null;
+  for (let i = 0; i < argv.length; i += 1) {
+    const value = argv[i];
+    if (value === '--depth') { depth = Number(argv[i + 1]); i += 1; continue; }
+    if (value === '--out') { outFlag = argv[i + 1]; i += 1; continue; }
+    if (value === '--repo-url') { repoUrl = argv[i + 1]; i += 1; continue; }
+    if (value === '--revision') { revision = argv[i + 1]; i += 1; continue; }
+    if (value.startsWith('--')) fail(`tree: unknown option ${value}`);
+    positional.push(value);
+  }
+  if (!Number.isInteger(depth) || depth < 1) fail('tree: --depth must be a whole number of at least 1.');
+  // Both or neither: a URL without a revision is a link to whatever the
+  // branch says tomorrow, which is not evidence of what was drawn today.
+  if (Boolean(repoUrl) !== Boolean(revision)) fail('tree: --repo-url and --revision go together; pass both or neither.');
+  const target = path.resolve(positional[0] ?? '.');
+  if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) fail(`No such directory: ${target}`);
+
+  // Resolved like a pipeline step, so a checkout reads the workspace scanner
+  // and never a stale bundled copy of it.
+  const inventory = pipelineStep('scanner/src/files.mjs');
+  if (!inventory) fail('This build has no scanner. Run it from a checkout, or reinstall mirofy-cli.');
+  const [{ repositoryFiles, SKIP_DIRS }, treeModule] = await Promise.all([
+    import(pathToFileURL(inventory).href),
+    import('../renderers/tree/repository-tree.mjs'),
+  ]);
+
+  // Pinned, the inventory is the revision's, because the citations are
+  // verified at that revision and the counts have to describe the same
+  // thing. Unpinned, it is the working tree, and the subtitle says so.
+  let pinned = null;
+  let listed;
+  if (revision) {
+    const git = (...gitArgs) => spawnSync('git', gitArgs, { cwd: target, encoding: 'utf8' });
+    const top = git('rev-parse', '--show-toplevel');
+    if (top.status !== 0) fail(`tree: --revision needs a git repository, and ${target} is not one.`);
+    // Asked of git rather than compared as paths: Windows short names
+    // (RUNNER~1) and symlinked temp dirs spell one directory two ways.
+    if (git('rev-parse', '--show-prefix').stdout.trim() !== '') {
+      fail(`tree: --revision draws a whole repository; run it on the repository root, ${top.stdout.trim()}.`);
+    }
+    const resolved = git('rev-parse', '--verify', '--quiet', `${revision}^{commit}`);
+    if (resolved.status !== 0) fail(`tree: ${revision} is not a commit in ${target}.`);
+    pinned = resolved.stdout.trim();
+    listed = treeModule.inventoryAtRevision(target, pinned, SKIP_DIRS);
+  } else {
+    listed = treeModule.inventoryOfWorkingTree(target, repositoryFiles(target), SKIP_DIRS);
+  }
+  if (!listed.files.length) {
+    fail(`Nothing to draw: ${target} holds no files the scanner reads${pinned ? ` at ${pinned.slice(0, 7)}` : ''}.`);
+  }
+  const { document, omitted, cause, drawnDepth } = treeModule.repositoryTree(listed.files, {
+    name: path.basename(target),
+    depth,
+    ...(pinned ? { repository: { url: repoUrl, revision: pinned }, source: 'revision' } : { source: 'working-tree' }),
+    excluded: listed.excluded,
+    dotDirectories: listed.dotDirectories,
+    skippedDirectories: listed.skippedDirectories,
+  });
+
+  // Both default to `<target>/scan`, which the scanner skips by name, so a
+  // second run never counts the first run's output as part of the repository.
+  const outDir = path.resolve(outFlag ?? path.join(target, 'scan'));
+  fs.mkdirSync(outDir, { recursive: true });
+  const input = path.join(outDir, 'tree.json');
+  fs.writeFileSync(input, `${JSON.stringify(document, null, 2)}${NEWLINE}`);
+  const output = path.resolve(positional[1] ?? path.join(outDir, 'tree.html'));
+  const result = runNode([rendererPath('tree'), input, output], {
+    env: rendererEnv(null, pinned ? target : null),
+  });
+  if (result.status !== 0) exitFrom(result);
+  const drawn = document.nodes.length;
+  console.log(`${NEWLINE}mirofy tree: ${drawn} director${drawn === 1 ? 'y' : 'ies'} from ${listed.files.length} file(s)`
+    + `${pinned ? ` at ${pinned.slice(0, 7)}` : ' in the working tree'} -> ${output}`);
+  if (cause === 'depth') {
+    console.log(`NOTE: ${omitted} deeper director${omitted === 1 ? 'y was' : 'ies were'} not drawn; raise --depth to include them.`);
+  } else if (cause === 'node-cap') {
+    // Raising --depth cannot help here: the cap is what cut the tree.
+    console.log(`NOTE: a tree holds at most 400 directories, so ${omitted} director${omitted === 1 ? 'y is' : 'ies are'} `
+      + `not drawn (complete to depth ${drawnDepth}). Point it at a subdirectory to see further down.`);
+  }
+  const gaps = Array.isArray(document.gaps) ? document.gaps.length : 0;
+  if (gaps) console.log(`NOTE: ${gaps} gap(s) recorded in ${input} and shown in the artifact.`);
+}
+
 if (registry === null && command !== 'doctor') {
   fail(`Mirofy is installed incompletely: renderers/shared/diagram-types.mjs, the diagram-type registry, `
     + `is missing, so no diagram type can be recognised. Run "${SELF} doctor" to list what else is missing, `
@@ -2328,6 +2425,9 @@ switch (command) {
     break;
   case 'map':
     commandMap(args);
+    break;
+  case 'tree':
+    await commandTree(args);
     break;
   case 'render':
     commandRender(args);

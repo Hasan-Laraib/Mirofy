@@ -167,6 +167,10 @@ const RELATIONSHIP_ARRAY = Object.freeze(Object.fromEntries(DIAGRAM_TYPE_DESCRIP
   .filter((entry) => entry.evidence)
   .map((entry) => [entry.id, entry.relationships])));
 
+const NODES_ARE_RELATIONSHIPS = new Set(DIAGRAM_TYPE_DESCRIPTORS
+  .filter((entry) => entry.evidence && entry.nodes === entry.relationships)
+  .map((entry) => entry.id));
+
 // "Which diagram types can carry evidence" is the registry's `evidence` flag.
 // The CLI's --repo-root guard reads this rather than keeping its own list, so
 // a type registered without evidence support is rejected loudly instead of
@@ -473,6 +477,10 @@ export function verifyRepositoryEvidence(diagramType, diagram, repoRootInput) {
   const sourceTotals = Object.create(null);
   let referenceCount = 0;
 
+  // A tree's relationships ARE its nodes (each `parent` is the one
+  // relationship), so its citations resolve once, as node evidence, below the
+  // node array, and the relationship walk further down skips them.
+  const nodesAreRelationships = NODES_ARE_RELATIONSHIPS.has(diagramType);
   const nodeArray = Array.isArray(diagram.components) ? 'components' : NODE_ARRAY[diagramType] ?? 'components';
   const components = Array.isArray(diagram[nodeArray]) ? diagram[nodeArray] : [];
   for (const [componentIndex, component] of components.entries()) {
@@ -490,7 +498,7 @@ export function verifyRepositoryEvidence(diagramType, diagram, repoRootInput) {
   // argument). Keying by `id` would cover only the edges that happen to
   // declare one -- most authored relationships do not.
   const relationshipArray = RELATIONSHIP_ARRAY[diagramType];
-  const relationships = Array.isArray(diagram[relationshipArray]) ? diagram[relationshipArray] : [];
+  const relationships = !nodesAreRelationships && Array.isArray(diagram[relationshipArray]) ? diagram[relationshipArray] : [];
   for (const [relationshipIndex, relationship] of relationships.entries()) {
     if (!Array.isArray(relationship.sources) || relationship.sources.length === 0) continue;
     const verified = verifySources(

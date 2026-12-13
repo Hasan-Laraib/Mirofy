@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "diagram_type": "tree",
+  "meta": {
+    "title": "Monorepo package layout",
+    "subtitle": "Workspaces in the repository, grouped by the directory that holds them.",
+    "orientation": "left-right"
+  },
+  "nodes": [
+    { "id": "repo", "label": "acme-monorepo", "kind": "module", "detail": "npm workspaces", "badge": "root" },
+    { "id": "apps", "parent": "repo", "label": "apps/", "kind": "module", "detail": "Deployables" },
+    { "id": "packages", "parent": "repo", "label": "packages/", "kind": "module", "detail": "Shared libraries" },
+    { "id": "tooling", "parent": "repo", "label": "tooling/", "kind": "module", "detail": "Build and lint" },
+    { "id": "app-web", "parent": "apps", "label": "@acme/web", "kind": "frontend", "detail": "Customer site", "badge": "TS" },
+    { "id": "app-admin", "parent": "apps", "label": "@acme/admin", "kind": "frontend", "detail": "Back office", "badge": "TS" },
+    { "id": "app-api", "parent": "apps", "label": "@acme/api", "kind": "backend", "detail": "REST + webhooks", "badge": "TS" },
+    { "id": "app-worker", "parent": "apps", "label": "@acme/worker", "kind": "messagebus", "detail": "Queue consumers", "badge": "TS" },
+    { "id": "pkg-ui", "parent": "packages", "label": "@acme/ui", "kind": "frontend", "detail": "Design system", "badge": "TSX" },
+    { "id": "pkg-db", "parent": "packages", "label": "@acme/db", "kind": "database", "detail": "Prisma schema", "badge": "TS" },
+    { "id": "pkg-auth", "parent": "packages", "label": "@acme/auth", "kind": "security", "detail": "Session helpers", "badge": "TS" },
+    { "id": "pkg-sdk", "parent": "packages", "label": "@acme/sdk", "kind": "module", "detail": "Typed API client", "badge": "TS" },
+    { "id": "pkg-config", "parent": "packages", "label": "@acme/config", "kind": "module", "detail": "Env schema", "badge": "TS" },
+    { "id": "tool-eslint", "parent": "tooling", "label": "eslint-config", "kind": "module", "detail": "Shared rules", "badge": "JS" },
+    { "id": "tool-tsconfig", "parent": "tooling", "label": "tsconfig", "kind": "module", "detail": "Base configs", "badge": "JSON" },
+    { "id": "tool-deploy", "parent": "tooling", "label": "deploy", "kind": "cloud", "detail": "Terraform modules", "badge": "HCL" }
+  ]
+}

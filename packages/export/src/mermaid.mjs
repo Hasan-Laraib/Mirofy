@@ -30,6 +30,7 @@
 
 import { toGraph, lossReport } from './drawio.mjs';
 import { diagramType as describeType } from '../../core/renderers/shared/diagram-types.mjs';
+import { layoutTree, treeStructureProblems } from '../../core/renderers/tree/tree-layout.mjs';
 import { parseInstant } from '../../core/renderers/timeline/layout.mjs';
 import { erdModel } from '../../core/renderers/shared/erd-layout.mjs';
 
@@ -164,6 +165,12 @@ function boundaryTree(document, known) {
 
 const ARROW = { dashed: '-.->', emphasis: '==>' };
 
+function treeDirection(document) {
+  const list = asArray(document.nodes);
+  if (!list.length || treeStructureProblems(list).length) return 'TD';
+  return layoutTree(list, { orientation: document.meta?.orientation }).orientation === 'left-right' ? 'LR' : 'TD';
+}
+
 function flowchart(document, diagramType, nodes, edges, losses) {
   const { ids, renamed } = mermaidIds(nodes, 'flowchart');
   const raw = new Map(rawNodes(document, diagramType).map((node) => [node.id, node]));
@@ -183,7 +190,9 @@ function flowchart(document, diagramType, nodes, edges, losses) {
   let prefix = 'boundary_';
   while ([...ids.values()].some((id) => id.startsWith(prefix))) prefix = `_${prefix}`;
 
-  const lines = ['flowchart LR'];
+  // Mermaid has no tree grammar, so a tree is a flowchart whose direction
+  // is the tree's own: top-down reads as TD, left-right as LR.
+  const lines = [diagramType === 'tree' ? `flowchart ${treeDirection(document)}` : 'flowchart LR'];
   const emit = (boundary, indent) => {
     const pad = '  '.repeat(indent);
     for (const node of nodes) {

@@ -21,6 +21,7 @@
 // learn that from the tool rather than from a surprise three weeks later.
 
 import { diagramType as describeType } from '../../core/renderers/shared/diagram-types.mjs';
+import { layoutTree, treeEdges, treeStructureProblems } from '../../core/renderers/tree/tree-layout.mjs';
 import { ERD_METRICS, layoutErd } from '../../core/renderers/shared/erd-layout.mjs';
 import { layoutTimeline } from '../../core/renderers/timeline/layout.mjs';
 import { resolveLocale, translateMessage } from '../../core/renderers/shared/i18n.mjs';
@@ -74,11 +75,15 @@ export function escapeXml(value) {
  */
 export function lossReport(document, relationships, carried = {}) {
   const dropped = [];
-  // A timeline keeps its cited subjects under `events`; no other type has one.
-  const components = [...asArray(document.components), ...asArray(document.events)];
+  // A timeline keeps its cited subjects under `events`, a tree under `nodes`.
+  const components = [
+    ...asArray(document.components),
+    ...asArray(document.events),
+    ...(document.diagram_type === 'tree' ? asArray(document.nodes) : []),
+  ];
 
   const cited = carried.citations ? 0 : components.filter((c) => asArray(c.sources).length > 0).length;
-  const subject = document.diagram_type === 'timeline' ? 'event(s)' : 'component(s)';
+  const subject = document.diagram_type === 'timeline' ? 'event(s)' : (document.diagram_type === 'tree' ? 'node(s)' : 'component(s)');
   if (cited > 0) dropped.push(`${cited} ${subject} carry source citations; the exported format cannot hold them`);
   // ERD entities cite the migration or model file that declares them.
   const citedEntities = carried.citations ? 0 : asArray(document.entities).filter((e) => asArray(e?.sources).length > 0).length;
@@ -90,6 +95,13 @@ export function lossReport(document, relationships, carried = {}) {
   const citedRelationships = carried.citations ? 0 : relationships.filter((r) => asArray(r.sources).length > 0).length;
   if (citedRelationships > 0) {
     dropped.push(`${citedRelationships} relationship(s) carry source citations; the exported format cannot hold them`);
+  }
+
+  // A tree card's second line and corner badge are text a reader relies on;
+  // every target here writes the label alone.
+  if (document.diagram_type === 'tree') {
+    const annotated = asArray(document.nodes).filter((node) => node.detail || node.badge).length;
+    if (annotated > 0) dropped.push(`${annotated} tree node(s) carry a detail or badge; only the label is exported`);
   }
 
   const boundaries = asArray(document.boundaries).length;
@@ -169,6 +181,7 @@ function timelineGraph(document) {
 
 /** The nodes and edges both exporters work from. */
 export function toGraph(document, diagramType, { grid = false } = {}) {
+  if (diagramType === 'tree') return treeGraph(document);
   if (diagramType === 'timeline' && !grid) {
     const graph = timelineGraph(document);
     if (graph) return graph;
@@ -251,6 +264,48 @@ export function toGraph(document, diagramType, { grid = false } = {}) {
       raw: relationship,
       /** @type {any} */
       resolved: undefined,
+    })),
+  };
+}
+
+/**
+ * A tree's graph: cards where the renderer puts them, one edge per parent
+ * pointer.
+ *
+ * The positions come from the renderer's own layout (tree-layout.mjs), so an
+ * exported tree opens looking like the one that was rendered rather than as
+ * the generic grid. Edges carry no `sources`: in a tree the citations sit on
+ * the nodes, and lossReport counts them there -- counting them again on the
+ * derived edges would report one loss twice.
+ */
+function treeGraph(document) {
+  const list = asArray(document.nodes);
+  const laidOut = list.length && treeStructureProblems(list).length === 0
+    ? layoutTree(list, { orientation: document.meta?.orientation })
+    : null;
+  const nodes = list.map((node, index) => {
+    const card = laidOut?.cards.get(node.id);
+    return {
+      id: node.id ?? `node-${index}`,
+      label: node.label ?? node.id ?? `node-${index}`,
+      kind: node.kind ?? 'module',
+      x: card ? card.x : 80 + (index % 4) * 240,
+      y: card ? card.y : 80 + Math.floor(index / 4) * 140,
+      width: card ? card.width : DEFAULT_SIZE[0],
+      height: card ? card.height : DEFAULT_SIZE[1],
+      raw: node,
+    };
+  });
+  const relationships = treeEdges(list).map((edge) => ({ from: edge.from, to: edge.to }));
+  return {
+    nodes,
+    relationships,
+    edges: relationships.map((relationship, index) => ({
+      id: `edge-${index}`,
+      from: relationship.from,
+      to: relationship.to,
+      label: '',
+      raw: relationship,
     })),
   };
 }
