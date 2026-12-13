@@ -4,7 +4,7 @@
 // The reason is prose, written for a human, and it is the only place the line
 // number survives -- `assertGap` keeps no structured location. So this module
 // reads the reason back. That is a real coupling to the adapters' wording, and
-// it is declared here rather than hidden: the patterns below quote the four
+// it is declared here rather than hidden: the patterns below quote the
 // shapes those adapters actually emit, and `test/gaps.test.mjs` pins each one
 // against the literal string its adapter constructs.
 //
@@ -57,6 +57,22 @@ const UNRESOLVED = Object.freeze([
     kind: 'unresolved-named',
     re: /^import at line (\d+) names (\S+?),/,
     from: 'java.mjs, kotlin.mjs',
+  },
+  // cpp.mjs: a quoted include found nowhere, or a header found in more than
+  // one include directory. The quoted one carries its quotes, the ambiguous
+  // one does not; neither is JSON, so the quotes are kept out of the capture.
+  // `#include_next` gaps are deliberately not matched: their answer is the
+  // compiler's search order, which a reader of the source cannot supply.
+  {
+    kind: 'unresolved-named',
+    re: /^#include at line (\d+) names "?([^",]+)"?, which /,
+    from: 'cpp.mjs',
+  },
+  // cpp.mjs: `#include MACRO`.
+  {
+    kind: 'computed',
+    re: /^#include at line (\d+) is a computed include/,
+    from: 'cpp.mjs',
   },
   // csharp.mjs: a static using of a type our own namespace does not hold, and
   // a using of a namespace that exists here only as the prefix of a longer
