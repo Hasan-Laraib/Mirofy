@@ -392,8 +392,7 @@
       }
       function centerJourneyButton(button) {
         if (!button) return;
-        var target = button.offsetLeft - Math.max(0, (path.clientWidth - button.offsetWidth) / 2);
-        path.scrollLeft = Math.max(0, target);
+        centerInStrip(path, button, 'auto');
       }
       function focusJourneyButton(index) {
         var buttons = journeyButtons();
@@ -982,8 +981,8 @@
         if (!button) return;
         var index = Number(button.getAttribute('data-route-journey-index'));
         var next = null;
-        if (event.key === 'ArrowRight') next = Math.min(activeNodeIds.length - 1, index + 1);
-        else if (event.key === 'ArrowLeft') next = Math.max(0, index - 1);
+        var step = readingStep(path, event.key);
+        if (step) next = Math.max(0, Math.min(activeNodeIds.length - 1, index + step));
         else if (event.key === 'Home') next = 0;
         else if (event.key === 'End') next = activeNodeIds.length - 1;
         if (next !== null) {

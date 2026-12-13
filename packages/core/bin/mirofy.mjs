@@ -8,6 +8,23 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+// The diagram-type registry, imported dynamically so a broken installation
+// still reaches `doctor`: a static import of a missing file kills the process
+// before it can say which files are missing. Every OTHER command refuses to
+// run without it (see the guard above the command switch) -- an absent
+// registry once read as an empty type list, and `render workflow` answered
+// 'Unknown diagram type "workflow". Expected one of: ' with nothing after it.
+let registry = null;
+try {
+  registry = await import('../renderers/shared/diagram-types.mjs');
+} catch (error) {
+  if (error?.code !== 'ERR_MODULE_NOT_FOUND' || !String(error?.url ?? error?.message).includes('diagram-types.mjs')) {
+    throw error;
+  }
+}
+const DIAGRAM_TYPES = registry?.DIAGRAM_TYPES ?? [];
+const diagramType = (type) => registry?.diagramType(type);
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const skillRoot = path.resolve(__dirname, '..');
 // Reported to MCP clients as the server version. Read from the manifest rather
@@ -19,7 +36,7 @@ const VERSION = (() => {
   } catch { return '0.0.0'; }
 })();
 
-const TYPES = new Set(['architecture', 'workflow', 'sequence', 'dataflow', 'lifecycle']);
+const TYPES = new Set(DIAGRAM_TYPES);
 
 /**
  * How this program was actually invoked.
@@ -74,7 +91,7 @@ function usage() {
   ${SELF} repair <type> <input.json> [output.json] --safe [--json]
 
 Types:
-  architecture, workflow, sequence, dataflow, lifecycle
+  ${DIAGRAM_TYPES.join(', ')}
 `;
 }
 
@@ -87,7 +104,7 @@ function rendererPath(type) {
   if (!TYPES.has(type)) {
     fail(`Unknown diagram type "${type}". Expected one of: ${[...TYPES].join(', ')}`);
   }
-  return path.join(skillRoot, 'renderers', type, `render-${type}.mjs`);
+  return path.join(skillRoot, diagramType(type).renderer);
 }
 
 function runNode(args, options = {}) {
@@ -1501,9 +1518,8 @@ async function commandVisualCheck(args) {
  * teaches the opposite.
  */
 function commandInit(argv) {
-  const types = ['architecture', 'workflow', 'sequence', 'dataflow', 'lifecycle'];
-  const type = argv.find((arg) => types.includes(arg)) ?? 'architecture';
-  const explicit = argv.find((arg) => !arg.startsWith('--') && !types.includes(arg));
+  const type = argv.find((arg) => TYPES.has(arg)) ?? 'architecture';
+  const explicit = argv.find((arg) => !arg.startsWith('--') && !TYPES.has(arg));
   const target = path.resolve(explicit ?? `${type}.json`);
 
   if (fs.existsSync(target)) {
@@ -1587,6 +1603,12 @@ async function commandDoctor() {
     missing: fs.existsSync(previewRuntime) ? 0 : 1,
   });
 
+  checks.push({
+    label: 'Diagram type registry',
+    ok: registry !== null,
+    missing: registry === null ? 1 : 0,
+  });
+
   const visualCheckRuntime = path.join(skillRoot, 'bin/visual-check.mjs');
   checks.push({
     label: 'Visual-check runtime',
@@ -1651,19 +1673,12 @@ async function commandDoctor() {
     failureLabel: validatorsExist ? 'invalid' : 'missing',
   });
 
-  const examples = {
-    architecture: 'web-app.architecture.json',
-    workflow: 'agent-tool-call.workflow.json',
-    sequence: 'cache-miss-request.sequence.json',
-    dataflow: 'product-analytics.dataflow.json',
-    lifecycle: 'agent-run.lifecycle.json',
-  };
-
   for (const type of TYPES) {
+    const entry = diagramType(type);
     const required = [
-      path.join(skillRoot, 'renderers', type, `render-${type}.mjs`),
-      path.join(skillRoot, 'schemas', `${type}.schema.json`),
-      path.join(skillRoot, 'examples', examples[type]),
+      path.join(skillRoot, entry.renderer),
+      path.join(skillRoot, entry.schema),
+      path.join(skillRoot, 'examples', entry.example),
     ];
     const missing = required.filter((file) => !fs.existsSync(file)).length;
     checks.push({
@@ -2295,6 +2310,12 @@ function commandMap(argv) {
 
   const note = coverageNote(outDir);
   if (note) console.log(`${NEWLINE}WARNING: ${note}`);
+}
+
+if (registry === null && command !== 'doctor') {
+  fail(`Mirofy is installed incompletely: renderers/shared/diagram-types.mjs, the diagram-type registry, `
+    + `is missing, so no diagram type can be recognised. Run "${SELF} doctor" to list what else is missing, `
+    + 'then reinstall.', 1);
 }
 
 switch (command) {

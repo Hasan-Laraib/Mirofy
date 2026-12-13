@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extractSvgs, parseXml } from './helpers/xml.mjs';
+import { DIAGRAM_TYPE_DESCRIPTORS } from '../renderers/shared/diagram-types.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const skillRoot = path.resolve(__dirname, '..');
@@ -134,8 +135,47 @@ test('cli: doctor identifies an incomplete installation', () => {
   assert.equal(result.status, 1);
   assert.match(result.stdout, /\[missing\] Core template/);
   assert.match(result.stdout, /\[missing\] Scenario recipe guide/);
-  assert.match(result.stdout, /\[missing\] workflow renderer, schema, and example/);
+  // The per-type checks read the registry; without it, doctor names the
+  // registry itself rather than guessing which types should be there.
+  assert.match(result.stdout, /\[missing\] Diagram type registry/);
   assert.match(result.stderr, /Mirofy is not ready: \d+ required files? missing\./);
+});
+
+test('cli: a command refuses to run without the diagram-type registry, naming it', () => {
+  // Without the registry the type list would read as empty, and every type
+  // would be "unknown" against an empty list. The CLI names the missing file.
+  const partialRoot = path.join(tmp, 'missing-registry-skill');
+  copyInstalledSkill(partialRoot);
+  fs.rmSync(path.join(partialRoot, 'renderers/shared/diagram-types.mjs'));
+
+  const result = spawnSync(process.execPath, [path.join(partialRoot, 'bin/mirofy.mjs'), 'render', 'workflow',
+    path.join(partialRoot, 'examples/agent-tool-call.workflow.json'), path.join(tmp, 'no-registry.html')], {
+    cwd: partialRoot,
+    encoding: 'utf8',
+  });
+
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /diagram-types\.mjs, the diagram-type registry, is missing/);
+  assert.doesNotMatch(result.stderr, /Expected one of: *$/m);
+});
+
+test('cli: doctor names a registered type whose renderer is missing', () => {
+  // The per-type checks come from the registry, so deleting one type's
+  // renderer must be reported against that type, by name.
+  const partialRoot = path.join(tmp, 'missing-renderer-skill');
+  copyInstalledSkill(partialRoot);
+  fs.rmSync(path.join(partialRoot, 'renderers/sequence/render-sequence.mjs'));
+
+  const result = spawnSync(process.execPath, [path.join(partialRoot, 'bin/mirofy.mjs'), 'doctor'], {
+    cwd: partialRoot,
+    encoding: 'utf8',
+  });
+
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /\[missing\] sequence renderer, schema, and example/);
+  assert.match(result.stdout, /\[ok\] workflow renderer, schema, and example/);
+  assert.match(result.stdout, /\[ok\] Diagram type registry/);
+  assert.match(result.stderr, /Mirofy is not ready: 1 required file missing\./);
 });
 
 test('cli: doctor rejects a corrupt standalone validator', () => {
@@ -179,6 +219,8 @@ test('cli: guide lists all scenario recipes by diagram type', () => {
 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Mirofy scenario recipes \(11\)/);
+  // The five types the scenario recipes cover, not the registry: a newly
+  // registered type has no recipe until one is written for it.
   for (const type of ['architecture', 'workflow', 'sequence', 'dataflow', 'lifecycle']) {
     assert.match(result.stdout, new RegExp(`\\[${type}\\]`));
   }
@@ -410,10 +452,10 @@ test('cli: deliver works from an installed skill without node_modules', () => {
   const cases = [
     ['architecture-boundaries', 'architecture', 'production-deployment.architecture.json'],
     ['architecture-issue-110', 'architecture', 'brand-aware-delivery.architecture.json'],
-    ['workflow', 'workflow', 'agent-tool-call.workflow.json'],
-    ['sequence', 'sequence', 'cache-miss-request.sequence.json'],
-    ['dataflow', 'dataflow', 'product-analytics.dataflow.json'],
-    ['lifecycle', 'lifecycle', 'agent-run.lifecycle.json'],
+    // Every other registered type, from its reference example. Architecture
+    // is covered by the two harder documents above instead.
+    ...DIAGRAM_TYPE_DESCRIPTORS.filter((entry) => entry.id !== 'architecture')
+      .map((entry) => [entry.id, entry.id, entry.example]),
   ];
 
   for (const [label, type, example] of cases) {
