@@ -9,6 +9,22 @@
       transition: background 0.2s ease, color 0.2s ease;
     }
 
+    /* Per-language system fallbacks, never bundled fonts. Han characters are
+       shared across Chinese, Japanese and Korean, so a stack that lists a
+       Simplified Chinese face first draws Japanese kanji with Chinese glyph
+       shapes; each CJK locale therefore names its own faces first. Monospace
+       Latin faces carry no Arabic, so Arabic gets the system Arabic UI faces
+       right after the Latin ones. */
+    html:lang(ja) body {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', 'Noto Sans Mono CJK JP', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Yu Gothic', Meiryo, 'Noto Sans CJK JP', monospace;
+    }
+    html:lang(ko) body {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', monospace;
+    }
+    html:lang(ar) body {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', 'Geeza Pro', 'Segoe UI', Tahoma, 'Noto Sans Arabic', 'Noto Naskh Arabic', monospace;
+    }
+
     html[data-preset="signal-flow"] body {
       background-image:
         radial-gradient(circle at 18% -8%, rgba(34, 211, 238, 0.14), transparent 34rem),
@@ -119,8 +135,8 @@
       display: grid;
       gap: 0.12rem;
       min-width: 5rem;
-      padding-right: 0.75rem;
-      border-right: 1px solid var(--toolbar-border);
+      padding-inline-end: 0.75rem;
+      border-inline-end: 1px solid var(--toolbar-border);
     }
     .share-chapter-state {
       display: inline-flex;
@@ -175,7 +191,7 @@
       font-size: 0.5625rem;
       font-weight: 650;
       letter-spacing: 0.015em;
-      text-align: right;
+      text-align: end;
     }
     .share-chapter-progress {
       position: absolute;
@@ -217,7 +233,7 @@
       flex: none;
       min-width: 0;
       margin: 0;
-      padding-right: 23rem;
+      padding-inline-end: 23rem;
     }
     html[data-present="true"]:not([data-embed="true"]) .header-row { margin-bottom: 0.25rem; }
     html[data-present="true"]:not([data-embed="true"]) .subtitle {
@@ -267,11 +283,11 @@
       .card { padding: 1rem; }
     }
 
-    .header { margin-bottom: 1.5rem; padding-right: 29.5rem; }
+    .header { margin-bottom: 1.5rem; padding-inline-end: 29.5rem; }
 
     html[data-preset="signal-flow"] .header,
     html[data-preset="blueprint"] .header,
-    html[data-preset="editorial"] .header { padding-right: 29.5rem; }
+    html[data-preset="editorial"] .header { padding-inline-end: 29.5rem; }
 
     .header-row {
       display: flex;
@@ -304,12 +320,12 @@
     .subtitle {
       color: var(--text-muted);
       font-size: 0.875rem;
-      margin-left: 1.75rem;
+      margin-inline-start: 1.75rem;
     }
 
     html[data-preset="signal-flow"] .header-row::after {
       content: attr(data-preset-badge-signal-flow);
-      margin-left: auto;
+      margin-inline-start: auto;
       color: var(--frontend-stroke);
       border: 1px solid var(--frontend-stroke);
       border-radius: 999px;
@@ -333,7 +349,7 @@
     }
     html[data-preset="blueprint"] .header-row::after {
       content: attr(data-preset-badge-blueprint);
-      margin-left: auto;
+      margin-inline-start: auto;
       padding: 0.28rem 0.55rem;
       border-top: 1px solid var(--frontend-stroke);
       border-bottom: 1px solid var(--frontend-stroke);
@@ -346,7 +362,7 @@
 
     html[data-preset="editorial"] h1,
     html[data-preset="editorial"] .card h3 {
-      font-family: Georgia, 'Times New Roman', 'Songti SC', STSong, serif;
+      font-family: Georgia, 'Times New Roman', 'Songti SC', STSong, 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif CJK JP', 'AppleMyungjo', 'Batang', 'Noto Serif CJK KR', 'Noto Naskh Arabic', serif;
       letter-spacing: -0.02em;
     }
     html[data-preset="editorial"] h1 { font-size: 1.72rem; font-weight: 600; }
@@ -362,7 +378,7 @@
     }
     html[data-preset="editorial"] .header-row::after {
       content: attr(data-preset-badge-editorial);
-      margin-left: auto;
+      margin-inline-start: auto;
       padding: 0.32rem 0 0.24rem;
       border-bottom: 2px solid var(--arrow-emphasis);
       color: var(--arrow-emphasis);
@@ -565,7 +581,7 @@
 
     .diagram-nav {
       position: absolute;
-      right: 1rem;
+      inset-inline-end: 1rem;
       bottom: 1rem;
       z-index: 12;
       display: inline-flex;
@@ -627,14 +643,14 @@
     .diagram-nav #btn-node-finder,
     .diagram-nav [data-view="out"] {
       position: relative;
-      margin-left: 0.25rem;
+      margin-inline-start: 0.25rem;
     }
     .diagram-nav #btn-node-finder::before,
     .diagram-nav [data-view="out"]::before {
       position: absolute;
       top: 0.4rem;
       bottom: 0.4rem;
-      left: -0.13rem;
+      inset-inline-start: -0.13rem;
       width: 1px;
       background: color-mix(in srgb, var(--toolbar-border) 62%, transparent);
       content: "";
@@ -706,7 +722,7 @@
        stay singular and deterministic. */
     .overview-map {
       position: absolute;
-      right: 1rem;
+      inset-inline-end: 1rem;
       bottom: calc(4.15rem + var(--mirofy-nav-reserve));
       z-index: 12;
       width: 11.25rem;
@@ -723,6 +739,7 @@
     .overview-map[data-docked="true"] {
       position: fixed;
       right: var(--mirofy-radar-right, 1rem);
+      left: auto;
       top: var(--mirofy-radar-top, 1rem);
       bottom: auto;
     }
@@ -920,7 +937,7 @@
     }
     .overview-map-feedback {
       position: absolute;
-      right: 1rem;
+      inset-inline-end: 1rem;
       bottom: 4.15rem;
       z-index: 13;
       max-width: min(16rem, calc(100% - 2rem));
@@ -951,7 +968,7 @@
        direct authored relationships. Geometry and the canonical SVG stay put. */
     .semantic-lens {
       position: absolute;
-      right: 1rem;
+      inset-inline-end: 1rem;
       bottom: calc(4.15rem + var(--mirofy-nav-reserve));
       z-index: 24;
       width: min(20rem, calc(100% - 2rem));
@@ -1037,7 +1054,7 @@
       background: color-mix(in srgb, var(--panel) 76%, transparent);
       color: var(--toolbar-text);
       font: inherit;
-      text-align: left;
+      text-align: start;
       cursor: pointer;
       transition: border-color 140ms ease, background 140ms ease, opacity 140ms ease;
     }
@@ -1126,7 +1143,7 @@
        The receipt and signal live entirely in the viewer layer. */
     .route-probe {
       position: absolute;
-      left: 1rem;
+      inset-inline-start: 1rem;
       bottom: calc(1rem + var(--mirofy-nav-reserve));
       z-index: 12;
       width: min(46rem, calc(100% - 25rem));
@@ -1295,7 +1312,7 @@
 
     .focus-chip {
       position: absolute;
-      left: 1rem;
+      inset-inline-start: 1rem;
       top: 1rem;
       z-index: 12;
       display: block;
@@ -1574,7 +1591,7 @@
       border: 1px solid color-mix(in srgb, var(--toolbar-border) 86%, transparent);
       background: color-mix(in srgb, var(--panel) 70%, transparent);
       color: var(--text-muted);
-      text-align: left;
+      text-align: start;
     }
     .semantic-passport-reach-actions button:hover:not(:disabled),
     .semantic-passport-reach-actions button:focus-visible {
@@ -1640,7 +1657,7 @@
       gap: 0.06rem 0.45rem;
       width: 100%;
       padding: 0.45rem 0.5rem !important;
-      text-align: left;
+      text-align: start;
     }
     .relationship-lens-row:hover,
     .relationship-lens-row:focus-visible,
@@ -1691,7 +1708,7 @@
     .diagram-guide {
       position: absolute;
       top: 1rem;
-      right: 1rem;
+      inset-inline-end: 1rem;
       z-index: 26;
       width: min(32rem, calc(100% - 2rem));
       max-height: min(42rem, calc(100% - 2rem));
@@ -1783,7 +1800,7 @@
       background: color-mix(in srgb, var(--panel) 78%, transparent);
       color: var(--toolbar-text);
       font: inherit;
-      text-align: left;
+      text-align: start;
       cursor: pointer;
       transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
     }
@@ -1882,7 +1899,7 @@
     .node-finder {
       position: absolute;
       top: 1rem;
-      left: 1rem;
+      inset-inline-start: 1rem;
       z-index: 24;
       display: flex;
       flex-direction: column;
@@ -2006,7 +2023,7 @@
       background: transparent;
       color: var(--text);
       font: inherit;
-      text-align: left;
+      text-align: start;
       cursor: pointer;
       transition: background-color 160ms ease-out;
     }
@@ -2104,7 +2121,7 @@
     .guided-view-copy {
       min-width: 0;
       padding: 0.2rem 0.5rem;
-      border-left: 1px solid var(--toolbar-border);
+      border-inline-start: 1px solid var(--toolbar-border);
       overflow: hidden;
     }
     .guided-view-meta {
@@ -2197,8 +2214,8 @@
       display: inline-grid;
       min-width: 3.3rem;
       place-items: center;
-      padding-right: 0.52rem;
-      border-right: 1px solid color-mix(in srgb, var(--frontend-stroke) 28%, var(--toolbar-border));
+      padding-inline-end: 0.52rem;
+      border-inline-end: 1px solid color-mix(in srgb, var(--frontend-stroke) 28%, var(--toolbar-border));
       color: var(--frontend-stroke);
       font-size: 0.5625rem;
       font-weight: 800;
@@ -2223,8 +2240,8 @@
       max-width: 9.5rem;
       align-self: stretch;
       align-content: center;
-      padding-left: 0.58rem;
-      border-left: 1px solid color-mix(in srgb, var(--frontend-stroke) 22%, var(--toolbar-border));
+      padding-inline-start: 0.58rem;
+      border-inline-start: 1px solid color-mix(in srgb, var(--frontend-stroke) 22%, var(--toolbar-border));
     }
     .guided-story-caption-next[hidden] { display: none; }
     .guided-story-caption-next small {
@@ -2414,7 +2431,7 @@
       border-radius: 0.48rem !important;
       background: color-mix(in srgb, var(--toolbar-bg) 88%, transparent) !important;
       color: var(--text-muted) !important;
-      text-align: left;
+      text-align: start;
       transition: background 0.16s ease, border-color 0.16s ease, opacity 0.16s ease;
     }
     .guided-view-chapter:hover {
@@ -2450,7 +2467,7 @@
     .guided-view-chapter-count {
       grid-column: 3;
       grid-row: 1;
-      margin-left: 0.38rem;
+      margin-inline-start: 0.38rem;
       color: var(--text-faint);
       font-size: 0.5rem;
       font-style: normal;
@@ -2463,7 +2480,7 @@
       grid-row: 1;
       align-items: center;
       gap: 0.22rem;
-      margin-left: 0.38rem;
+      margin-inline-start: 0.38rem;
       color: var(--text-faint);
       font-size: 0.5rem;
       font-weight: 750;
@@ -2529,7 +2546,7 @@
       grid-row: 1;
       padding: 0 0.08rem 0 0.42rem;
       border-top: 0;
-      border-left: 1px solid color-mix(in srgb, var(--toolbar-border) 72%, transparent);
+      border-inline-start: 1px solid color-mix(in srgb, var(--toolbar-border) 72%, transparent);
     }
     .guided-views[data-active-view="all"] .guided-view-chapters {
       gap: 0.3rem;
@@ -2593,7 +2610,7 @@
       content: "";
       position: absolute;
       top: -1px;
-      left: 1rem;
+      inset-inline-start: 1rem;
       width: 2.5rem;
       border-top: 2px solid var(--frontend-stroke);
     }
@@ -2607,7 +2624,7 @@
     html[data-preset="editorial"] .card::before {
       position: absolute;
       top: -1px;
-      left: 1.25rem;
+      inset-inline-start: 1.25rem;
       width: 3.25rem;
       border-top: 3px solid var(--arrow-emphasis);
       content: "";
@@ -2751,7 +2768,7 @@
     .toolbar {
       position: fixed;
       top: 1rem;
-      right: 1rem;
+      inset-inline-end: 1rem;
       display: flex;
       align-items: center;
       gap: 0.5rem;
@@ -2879,7 +2896,7 @@
     .toolbar .preset-menu {
       position: absolute;
       top: calc(100% + 0.375rem);
-      right: 0;
+      inset-inline-end: 0;
       display: none;
       width: 18.5rem;
       max-width: calc(100vw - 2rem);
@@ -2928,7 +2945,7 @@
       background: transparent;
       box-shadow: none;
       backdrop-filter: none;
-      text-align: left;
+      text-align: start;
     }
     .toolbar .preset-option:hover,
     .toolbar .preset-option:focus-visible { background: var(--toolbar-hover); }
@@ -3091,7 +3108,7 @@
     .toolbar .export-menu {
       position: absolute;
       top: calc(100% + 0.375rem);
-      right: 0;
+      inset-inline-end: 0;
       background: var(--toolbar-menu-bg);
       border: 1px solid var(--toolbar-border);
       width: 19rem;
@@ -3166,7 +3183,7 @@
       backdrop-filter: none;
       width: 100%;
       min-height: 3rem;
-      text-align: left;
+      text-align: start;
       padding: 0.48rem 0.55rem;
       border-radius: 0.5rem;
       white-space: nowrap;
@@ -3285,8 +3302,8 @@
       .toolbar .export-menu {
         position: fixed;
         top: 4.5rem;
-        right: 1rem;
-        left: 1rem;
+        inset-inline-end: 1rem;
+        inset-inline-start: 1rem;
         width: auto;
         max-width: none;
       }
@@ -3295,13 +3312,13 @@
         justify-content: flex-end;
         width: max-content;
         max-width: 100%;
-        margin-left: auto;
+        margin-inline-start: auto;
         margin-bottom: 1rem;
       }
-      .header { margin-bottom: 1.25rem; padding-right: 0; }
+      .header { margin-bottom: 1.25rem; padding-inline-end: 0; }
       html[data-preset="signal-flow"] .header,
       html[data-preset="blueprint"] .header,
-      html[data-preset="editorial"] .header { padding-right: 0; }
+      html[data-preset="editorial"] .header { padding-inline-end: 0; }
       .header-row {
         gap: 0.75rem;
         align-items: flex-start;
@@ -3310,15 +3327,15 @@
       html[data-preset="blueprint"] .header-row,
       html[data-preset="editorial"] .header-row { flex-wrap: wrap; }
       html[data-preset="signal-flow"] .header-row::after {
-        margin-left: 0;
+        margin-inline-start: 0;
         order: 3;
       }
       html[data-preset="blueprint"] .header-row::after {
-        margin-left: 0;
+        margin-inline-start: 0;
         order: 3;
       }
       html[data-preset="editorial"] .header-row::after {
-        margin-left: 0;
+        margin-inline-start: 0;
         order: 3;
       }
       h1 {
@@ -3326,7 +3343,7 @@
         line-height: 1.25;
       }
       .subtitle {
-        margin-left: 0;
+        margin-inline-start: 0;
         font-size: 0.8125rem;
         line-height: 1.55;
       }
@@ -3356,7 +3373,7 @@
       html:not([data-embed="true"]) .diagram-container[data-wide-diagram="true"] .node-finder {
         transform: translateX(var(--mirofy-scroll-x, 0px));
       }
-      .diagram-nav { right: 0.5rem; bottom: 0.5rem; }
+      .diagram-nav { inset-inline-end: 0.5rem; bottom: 0.5rem; }
       .diagram-nav button {
         min-width: 2.75rem;
         height: 2.75rem;
@@ -3364,12 +3381,13 @@
       .diagram-nav [data-view="reset"] { min-width: 3.75rem; }
       .diagram-nav [data-view="reset"][data-detail-visible] { min-width: 4.35rem; }
       .overview-map {
-        right: 0.5rem;
+        inset-inline-end: 0.5rem;
         bottom: 3.7rem;
         width: min(10.25rem, calc(100% - 1rem));
       }
       .overview-map[data-docked="true"] {
         right: var(--mirofy-radar-right, 0.5rem);
+        left: auto;
         top: var(--mirofy-radar-top, 0.5rem);
         bottom: auto;
         transform: none !important;
@@ -3379,9 +3397,9 @@
         left: var(--mirofy-radar-left, 0.5rem);
       }
       .overview-map-surface { height: 4rem; }
-      .overview-map-feedback { right: 0.5rem; bottom: 3.7rem; }
+      .overview-map-feedback { inset-inline-end: 0.5rem; bottom: 3.7rem; }
       .semantic-lens {
-        right: 0.5rem;
+        inset-inline-end: 0.5rem;
         bottom: 3.7rem;
         width: calc(100% - 1rem);
         max-height: calc(100% - 4.2rem);
@@ -3389,7 +3407,7 @@
       .semantic-lens[data-dock-side] { left: auto; right: 0.5rem; }
       .semantic-lens-kinds { max-height: min(12rem, 34vh); }
       .focus-chip {
-        left: 0.5rem;
+        inset-inline-start: 0.5rem;
         top: 0.5rem;
         width: calc(100% - 1rem);
         max-width: none;
@@ -3413,14 +3431,14 @@
       }
       .node-finder {
         top: 0.5rem;
-        left: 0.5rem;
+        inset-inline-start: 0.5rem;
         width: min(22rem, calc(100% - 1rem));
         max-height: calc(100% - 1rem);
       }
       .diagram-guide {
         top: 0.5rem;
-        right: 0.5rem;
-        left: 0.5rem;
+        inset-inline-end: 0.5rem;
+        inset-inline-start: 0.5rem;
         width: auto;
         max-height: calc(100% - 1rem);
       }
@@ -3453,7 +3471,7 @@
       }
       .node-finder-results { max-height: min(16rem, 38vh); }
       .route-probe {
-        left: 0.5rem;
+        inset-inline-start: 0.5rem;
         bottom: 3.7rem;
         width: calc(100% - 1rem);
         min-width: 0;
@@ -3496,7 +3514,7 @@
       .guided-view-beat-link { min-height: 2.75rem; }
       .guided-view-copy small { white-space: normal; }
       .guided-story-caption { padding: 0.32rem 0.45rem; }
-      .guided-story-caption-index { min-width: 2.9rem; padding-right: 0.42rem; }
+      .guided-story-caption-index { min-width: 2.9rem; padding-inline-end: 0.42rem; }
       .guided-story-caption strong,
       .guided-story-caption small { white-space: normal; }
       .guided-story-caption-next { display: none; }
@@ -3538,7 +3556,7 @@
         grid-row: 2;
         padding: 0.3rem 0.08rem 0;
         border-top: 1px solid color-mix(in srgb, var(--toolbar-border) 72%, transparent);
-        border-left: 0;
+        border-inline-start: 0;
       }
       html[data-embed="true"][data-share-playback="true"] .share-chapter-cue:not([hidden]),
       html[data-embed="true"][data-share-moment="true"] .share-chapter-cue:not([hidden]) {
@@ -3557,13 +3575,13 @@
       }
       .share-chapter-index {
         min-width: 4.4rem;
-        padding-right: 0.5rem;
+        padding-inline-end: 0.5rem;
       }
       .share-chapter-copy small { font-size: 0.46rem; }
       .share-chapter-route {
         grid-column: 1 / -1;
         font-size: 0.5rem;
-        text-align: left;
+        text-align: start;
       }
       .cards {
         grid-template-columns: 1fr;
@@ -3577,7 +3595,7 @@
       html[data-present="true"]:not([data-embed="true"]) .toolbar {
         position: fixed;
         top: 0.5rem;
-        right: 0.5rem;
+        inset-inline-end: 0.5rem;
         margin: 0;
         gap: 0.25rem;
       }
@@ -4599,12 +4617,22 @@
       svg [data-node-id], svg [data-edge-from], svg [data-detail], svg [data-detail-anchor], svg [data-legend-hit], svg { transition: none !important; }
     }
 
+    /* Right-to-left chrome. Placement mirrors through logical properties
+       above; only glyphs that point the reading direction need flipping. The
+       diagram SVG carries dir="ltr" from the renderer and is not touched. */
+    html[dir="rtl"] #guided-view-prev,
+    html[dir="rtl"] #guided-view-next,
+    html[dir="rtl"] #route-journey-prev,
+    html[dir="rtl"] #route-journey-next {
+      transform: scaleX(-1);
+    }
+
 /* Attribution ------------------------------------------------------------
    Bottom-left, quiet, and clear of the navigation dock on the right. The
    text takes no pointer events, so a click near it still reaches the stage. */
 .attribution {
   position: fixed;
-  left: 16px;
+  inset-inline-start: 16px;
   bottom: 12px;
   z-index: 40;
   display: flex;
@@ -4619,12 +4647,16 @@
   color: var(--muted);
 }
 .attribution[hidden] { display: none; }
+/* The mono stack above has no Arabic glyphs, so Arabic fell through to a
+   generic monospace face that draws the letters unjoined. Inherit the body
+   stack, which names system Arabic faces. */
+html:lang(ar) .attribution { font-family: inherit; }
 .attribution-text { pointer-events: none; }
 .attribution-create {
   color: var(--muted);
   text-decoration: none;
-  border-left: 1px solid var(--border);
-  padding-left: 8px;
+  border-inline-start: 1px solid var(--border);
+  padding-inline-start: 8px;
   white-space: nowrap;
 }
 .attribution-create:hover { color: var(--text); }

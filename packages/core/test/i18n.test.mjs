@@ -9,8 +9,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ChromeVisualBrowser, findChrome } from '../bin/visual-check.mjs';
 
 import {
+  RTL_LOCALES,
   SUPPORTED_LOCALES,
   catalogKeys,
+  localeDirection,
   translateCount,
   translateMessage,
 } from '../renderers/shared/i18n.mjs';
@@ -134,7 +136,7 @@ async function loadArtifact(browser, artifactPath) {
 }
 
 test('zh-CN localizes renderer-owned output across all five modes without translating authored content', () => {
-  assert.deepEqual(SUPPORTED_LOCALES, ['en', 'zh-CN']);
+  assert.deepEqual(SUPPORTED_LOCALES, ['en', 'zh-CN', 'ja', 'ko', 'es', 'de', 'fr', 'pt-BR', 'ar']);
   for (const type of Object.keys(EXAMPLES)) {
     const document = example(type);
     const authoredTitle = document.meta.title;
@@ -217,7 +219,7 @@ test('omitted locale preserves non-English authored content and the English View
 });
 
 test('unsupported locale values fail schema validation in every mode', () => {
-  for (const locale of ['fr', 'zh-HK']) {
+  for (const locale of ['it', 'zh-HK', 'pt', 'ar-EG']) {
     for (const type of Object.keys(EXAMPLES)) {
       const document = example(type);
       document.meta.locale = locale;
@@ -418,5 +420,164 @@ test('Share Card and export failures use catalog messages instead of fixed Engli
     "'WebM motion export requires a trace animation and browser MediaRecorder support'",
   ]) {
     assert.ok(!template.includes(hardcoded), hardcoded);
+  }
+});
+
+// Every locale has to reach a real render, not only the catalog: a locale the
+// schema rejects, or one whose <html> carries the wrong lang, is a translation
+// nobody can see.
+test('every supported locale renders all five modes with its own lang and direction', () => {
+  for (const locale of SUPPORTED_LOCALES) {
+    for (const type of Object.keys(EXAMPLES)) {
+      const document = example(type);
+      document.meta.locale = locale;
+      const result = run(type, document);
+      assert.equal(result.status, 0, `${type}/${locale}: ${result.stderr || result.stdout}`);
+      const rtl = RTL_LOCALES.includes(locale);
+      const htmlTag = /^<!DOCTYPE html>\n(<html\b[^>]*>)/.exec(result.html)[1];
+      assert.match(htmlTag, new RegExp(`\\blang="${locale}"`), `${type}/${locale}`);
+      assert.equal(/\bdir="rtl"/.test(htmlTag), rtl, `${type}/${locale}: html dir`);
+      const svgTag = /<svg\b[^>]*\brole="graphics-document"[^>]*>/.exec(result.html)[0];
+      assert.match(svgTag, new RegExp(`\\blang="${locale}"`), `${type}/${locale}: svg lang`);
+      // The diagram is data, not text: its left-to-right flow must not mirror.
+      if (rtl) assert.match(svgTag, /\bdirection="ltr"/, `${type}/${locale}: svg must stay ltr`);
+      assert.match(result.html, new RegExp(`"locale":"${locale}"`));
+      assert.ok(result.html.includes(`>${translateMessage(locale, 'viewer.export.diagram')}<`), `${type}/${locale}: export label`);
+      assert.doesNotMatch(result.html, /\{\{i18n:/);
+    }
+  }
+});
+
+test('locale direction is rtl only for Arabic', () => {
+  assert.deepEqual(RTL_LOCALES, ['ar']);
+  for (const locale of SUPPORTED_LOCALES) {
+    assert.equal(localeDirection(locale), locale === 'ar' ? 'rtl' : 'ltr', locale);
+  }
+  assert.equal(localeDirection('xx'), 'ltr');
+});
+
+// A locale that is mostly English is a locale in name only. Product names,
+// shortcut-only strings and pure placeholders legitimately match the source,
+// so the bound is a small share rather than zero.
+test('no new locale is an English copy in disguise', () => {
+  const keys = catalogKeys();
+  for (const locale of SUPPORTED_LOCALES.filter((entry) => entry !== 'en')) {
+    const same = keys.filter((key) => translateMessage(locale, key) === translateMessage('en', key));
+    assert.ok(same.length <= Math.ceil(keys.length * 0.05), `${locale}: ${same.length} untranslated: ${same.join(', ')}`);
+  }
+});
+
+// Static half of the RTL contract. The chrome is positioned with logical
+// properties, so it mirrors under dir="rtl" with no second stylesheet; panels
+// whose side is chosen at runtime from measured geometry keep physical sides,
+// because that measurement already accounts for where things actually are.
+test('viewer chrome uses logical inline placement so dir="rtl" mirrors it', () => {
+  const template = fs.readFileSync(templatePath, 'utf8');
+  const rule = (selector) => {
+    const at = template.indexOf(`\n    ${selector} {`);
+    assert.ok(at >= 0, `missing rule ${selector}`);
+    return template.slice(at, template.indexOf('}', at));
+  };
+  for (const [selector, property] of [
+    ['.toolbar', 'inset-inline-end'],
+    ['.diagram-nav', 'inset-inline-end'],
+    ['.node-finder', 'inset-inline-start'],
+    ['.route-probe', 'inset-inline-start'],
+    ['.focus-chip', 'inset-inline-start'],
+    ['.diagram-guide', 'inset-inline-end'],
+    ['.semantic-lens', 'inset-inline-end'],
+    ['.overview-map', 'inset-inline-end'],
+  ]) {
+    const body = rule(selector);
+    assert.match(body, new RegExp(`\\b${property}:`), `${selector} should use ${property}`);
+    assert.doesNotMatch(body, /(^|[\s;])(left|right):/, `${selector} still uses a physical side`);
+  }
+  assert.match(template, /\.attribution \{[^}]*inset-inline-start:/);
+  assert.match(template, /\.header \{ margin-bottom: 1\.5rem; padding-inline-end: 29\.5rem; \}/);
+  // Previous/next arrows point the reading direction, so they flip with it.
+  assert.match(template, /html\[dir="rtl"\] #guided-view-prev/);
+  assert.match(template, /html\[dir="rtl"\] #route-journey-next/);
+});
+
+test('CJK and Arabic chrome text has per-language system font fallbacks', () => {
+  const template = fs.readFileSync(templatePath, 'utf8');
+  for (const [lang, fonts] of [
+    ['ja', ['Hiragino Sans', 'Yu Gothic', 'Noto Sans CJK JP']],
+    ['ko', ['Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR']],
+    ['ar', ['Geeza Pro', 'Segoe UI', 'Noto Sans Arabic']],
+  ]) {
+    const at = template.indexOf(`html:lang(${lang}) body {`);
+    assert.ok(at >= 0, `no font stack for ${lang}`);
+    const body = template.slice(at, template.indexOf('}', at));
+    for (const font of fonts) assert.ok(body.includes(font), `${lang}: ${font}`);
+    assert.match(body, /monospace;/, `${lang}: stack must end in a generic family`);
+  }
+  // The export path declares local()-only faces; what must never appear is a
+  // font file shipped inside the artifact.
+  assert.doesNotMatch(template, /\.woff2?\b|font\/woff|data:font\//, 'fonts must not be bundled');
+});
+
+test('real Chrome mirrors the Arabic chrome while the diagram stage stays left-to-right', {
+  skip: chromePath ? false : 'Set MIROFY_CHROME to run the real browser RTL regression.',
+}, async () => {
+  const browser = new ChromeVisualBrowser(chromePath);
+  const probe = `(function () {
+    var width = window.innerWidth;
+    function box(element) { var r = element.getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width }; }
+    var stage = document.querySelector('.diagram-container');
+    var svg = stage.querySelector(':scope > svg');
+    var node = svg.querySelector('g[data-node-id][role="button"]');
+    document.getElementById('btn-node-finder').click();
+    var finder = box(document.getElementById('node-finder'));
+    document.getElementById('node-finder-close').click();
+    return {
+      width: width,
+      htmlDir: document.documentElement.dir,
+      chromeDirection: getComputedStyle(document.querySelector('.toolbar')).direction,
+      svgDirection: getComputedStyle(svg).direction,
+      toolbar: box(document.querySelector('.toolbar')),
+      nav: box(document.querySelector('.diagram-nav')),
+      finder: finder,
+      // Offsets inside the stage, not the viewport: an rtl page may put the
+      // page scrollbar on the left, which shifts everything equally and says
+      // nothing about whether the diagram mirrored.
+      svgInStage: svg.getBoundingClientRect().left - stage.getBoundingClientRect().left,
+      // Fractions of the SVG width, so a stage a few pixels narrower (a
+      // scrollbar on the other side) does not read as a moved node. Text is
+      // what direction would actually move, so a label is measured too.
+      nodeInSvg: node ? (node.getBoundingClientRect().left - svg.getBoundingClientRect().left) / svg.getBoundingClientRect().width : null,
+      textInSvg: node && node.querySelector('text')
+        ? (node.querySelector('text').getBoundingClientRect().left - svg.getBoundingClientRect().left) / svg.getBoundingClientRect().width
+        : null
+    };
+  })()`;
+  try {
+    const shapes = {};
+    for (const locale of ['en', 'ar']) {
+      const document = example('architecture');
+      document.meta.locale = locale;
+      const result = run('architecture', document);
+      assert.equal(result.status, 0, result.stderr || result.stdout);
+      const sessionId = await loadArtifact(browser, result.output);
+      shapes[locale] = await evaluate(browser, sessionId, probe);
+    }
+    const { en, ar } = shapes;
+    assert.equal(en.htmlDir, '');
+    assert.equal(ar.htmlDir, 'rtl');
+    assert.equal(ar.chromeDirection, 'rtl');
+    assert.equal(ar.svgDirection, 'ltr');
+    const middle = (box) => box.left + box.width / 2;
+    // Chrome swaps sides.
+    assert.ok(middle(en.toolbar) > en.width / 2 && middle(ar.toolbar) < ar.width / 2, 'toolbar did not mirror');
+    assert.ok(middle(en.nav) > en.width / 2 && middle(ar.nav) < ar.width / 2, 'navigation dock did not mirror');
+    assert.ok(middle(en.finder) < en.width / 2 && middle(ar.finder) > ar.width / 2, 'node finder did not mirror');
+    // The stage does not: the SVG and a node inside it keep their place.
+    assert.ok(Math.abs(en.svgInStage - ar.svgInStage) < 1, `svg moved in the stage: ${en.svgInStage} vs ${ar.svgInStage}`);
+    assert.ok(en.nodeInSvg !== null && ar.nodeInSvg !== null, 'no focusable node found in the architecture example');
+    assert.ok(Math.abs(en.nodeInSvg - ar.nodeInSvg) < 0.002, `diagram node moved: ${en.nodeInSvg} vs ${ar.nodeInSvg}`);
+    assert.ok(en.textInSvg !== null, 'the probed node has no label');
+    assert.ok(Math.abs(en.textInSvg - ar.textInSvg) < 0.002, `diagram label moved: ${en.textInSvg} vs ${ar.textInSvg}`);
+  } finally {
+    await browser.close();
   }
 });

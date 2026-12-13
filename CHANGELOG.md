@@ -17,6 +17,45 @@ stops being one.
 
 ## 2026-12-13
 
+### Seven more Viewer locales, and real right-to-left
+
+`meta.locale` now accepts `ja`, `ko`, `es`, `de`, `fr`, `pt-BR` and `ar`
+alongside `en` and `zh-CN`: nine in all. Japanese was among the most requested
+languages for this kind of viewer, and Arabic is the one that proves the chrome
+can actually mirror rather than merely translate.
+
+The catalogue keeps its one-tuple-per-key shape, so every key now carries nine
+strings and a short tuple still throws at import. The tests check that every
+translation keeps exactly the placeholders of its English source, that every
+locale renders all five modes with its own `lang`, and that no locale is
+English in disguise (at most 5% of strings identical to the source).
+
+Arabic writes `dir="rtl"` on the page. The chrome mirrors because its
+placement now uses CSS logical properties (`inset-inline-*`,
+`padding-inline-*`, `text-align: start`), which change nothing for a
+left-to-right page. The diagram does not mirror: its SVG carries
+`direction="ltr"`, because a diagram's left-to-right flow is the author's
+layout, not text direction. A Chrome test renders the same example in `en` and
+`ar` and asserts the toolbar, dock and Node Finder swap sides while the SVG and
+a node inside it stay where they were. Panels docked by measured geometry (the
+Radar and the Lens) keep choosing their side by measurement.
+
+CJK and Arabic get per-language system font stacks; nothing is bundled. The
+Japanese stack names Japanese faces before the Chinese ones, because Han
+characters are shared and the first face decides the glyph shapes.
+
+The new translations were machine-drafted and reviewed for terminology
+consistency, not by native speakers. `docs/locales.md` says so, asks for
+corrections, and explains how to add a locale.
+
+The golden digests and `scripts/core-manifest.json` were re-baselined for one
+reason: the built template's stylesheet changed (physical left/right replaced
+by logical properties, plus the font stacks and the RTL arrow flip). The
+rendered SVG for `en` and `zh-CN` is byte-identical; `dir` and `direction` are
+written only for a right-to-left locale.
+
+## 2026-12-13
+
 ### Repository evidence on unrecognised forges: merged forward onto main
 
 No behaviour change from this entry. The branch was brought up to date with main,
@@ -1577,7 +1616,8 @@ patterns in the Python adapter end that way. On a Windows clone of a real
 it: no error, no warning, just a nearly empty diagram that looked like a correct
 answer. Every Windows checkout of every Python project would have hit it.
 
-Splitting on `/?
+Splitting on `/
+?
 /` instead of `'
 '` fixes it. On that same repository:
 
