@@ -23,6 +23,7 @@
 import { diagramType as describeType } from '../../core/renderers/shared/diagram-types.mjs';
 import { layoutTree, treeEdges, treeStructureProblems } from '../../core/renderers/tree/tree-layout.mjs';
 import { ERD_METRICS, layoutErd } from '../../core/renderers/shared/erd-layout.mjs';
+import { CLASS_METRICS, layoutClass, memberText } from '../../core/renderers/shared/class-layout.mjs';
 import { layoutTimeline } from '../../core/renderers/timeline/layout.mjs';
 import { resolveLocale, translateMessage } from '../../core/renderers/shared/i18n.mjs';
 import { criticalPath, spanKind, waterfallBars } from '../../core/renderers/waterfall/waterfall-model.mjs';
@@ -92,6 +93,12 @@ export function lossReport(document, relationships, carried = {}) {
   const citedSpans = carried.citations || document.diagram_type !== 'waterfall' ? 0
     : asArray(document.spans).filter((s) => asArray(s.sources).length > 0).length;
   if (citedSpans > 0) dropped.push(`${citedSpans} span(s) carry source citations; the exported format cannot hold them`);
+  // Classes read from code cite their declaration line.
+  const citedClasses = carried.citations ? 0 : (document.diagram_type === 'class' ? asArray(document.classes) : []).filter((c) => asArray(c?.sources).length > 0).length;
+  if (citedClasses > 0) dropped.push(`${citedClasses} class(es) carry source citations; the exported format cannot hold them`);
+  // A class document's gaps say what was not read; no target has a place for them.
+  const gaps = document.diagram_type === 'class' ? asArray(document.gaps).length : 0;
+  if (gaps > 0) dropped.push(`${gaps} recorded gap(s) (what was not read) are not carried`);
 
   // Citations sit on relationships too (a connection, message, flow or
   // transition can cite the line that established it), and were not counted
@@ -233,6 +240,35 @@ export function toGraph(document, diagramType, { grid = false } = {}) {
   // An ERD has no authored positions: the renderer derives them, and an
   // export laid out on a different grid would be a different diagram. So the
   // exporters take the renderer's own layout, card sizes included.
+  // A class diagram, likewise: the exporters draw the renderer's own layout.
+  const uml = diagramType === 'class' ? layoutClass(document) : null;
+  if (uml) {
+    return {
+      nodes: nodes.map((node, index) => {
+        const card = uml.cards.get(node.id);
+        return {
+          id: node.id ?? `node-${index}`,
+          label: node.label ?? node.id ?? `node-${index}`,
+          kind: card?.role ?? 'backend',
+          x: card?.x ?? 80 + (index % 4) * 240,
+          y: card?.y ?? 80 + Math.floor(index / 4) * 140,
+          width: card?.width ?? DEFAULT_SIZE[0],
+          height: card?.height ?? DEFAULT_SIZE[1],
+          raw: node,
+          card,
+        };
+      }),
+      relationships,
+      edges: relationships.map((relationship, index) => ({
+        id: relationship.id ?? `edge-${index}`,
+        from: relationship.from,
+        to: relationship.to,
+        label: relationship.label ?? '',
+        raw: relationship,
+        resolved: uml.model.relations.find((r) => r.index === index),
+      })),
+    };
+  }
   const erd = diagramType === 'erd' ? layoutErd(document) : null;
   if (erd) {
     return {
@@ -383,6 +419,10 @@ export function toDrawio(document, diagramType) {
   const title = escapeXml(document.meta?.title ?? diagramType);
 
   const cells = [];
+  if (diagramType === 'class') {
+    cells.push(...classCells(nodes, edges));
+    return { content: mxfile(title, cells), extension: '.drawio', dropped: [...lossReport(document, relationships, { layout: graph.layout }), ...(graph.dropped ?? [])] };
+  }
   if (diagramType === 'erd') {
     cells.push(...erdCells(nodes, edges));
     return { content: mxfile(title, cells), extension: '.drawio', dropped: [...lossReport(document, relationships, { layout: graph.layout }), ...(graph.dropped ?? [])] };
@@ -423,6 +463,85 @@ ${cells.join('\n')}
   </diagram>
 </mxfile>
 `;
+}
+
+/** draw.io's UML line ends for each relation kind. */
+const DRAWIO_UML_EDGE = {
+  extends: 'endArrow=block;endFill=0;endSize=14;',
+  implements: 'endArrow=block;endFill=0;endSize=14;dashed=1;',
+  composition: 'startArrow=diamondThin;startFill=1;startSize=16;endArrow=none;',
+  aggregation: 'startArrow=diamondThin;startFill=0;startSize=16;endArrow=none;',
+  association: 'endArrow=open;endFill=0;endSize=10;',
+  dependency: 'endArrow=open;endFill=0;endSize=10;dashed=1;',
+};
+
+/**
+ * A class diagram as draw.io UML boxes: a swimlane per class whose header is
+ * the stereotype and name, with a text row per member and a divider between
+ * the field and method compartments -- the shape draw.io's own UML palette
+ * draws. Plain text (html=0), so `Map<String, List<Foo>>` survives as typed.
+ */
+function classCells(nodes, edges) {
+  const cells = [];
+  for (const node of nodes) {
+    const { fill, stroke } = colourFor(node.kind);
+    const card = node.card;
+    const header = card?.stereotypeLine ? `${card.stereotypeLine}\n${node.label}` : node.label;
+    const italic = card?.kind === 'abstract' ? 3 : 1;
+    const dashed = card?.external ? 'dashed=1;' : '';
+    const style = `swimlane;fontStyle=${italic};align=center;childLayout=stackLayout;horizontal=1;startSize=${card?.headerH ?? CLASS_METRICS.nameH};horizontalStack=0;`
+      + `resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginBottom=0;html=0;whiteSpace=wrap;${dashed}`
+      + `fillColor=${fill};strokeColor=${stroke};strokeWidth=2;`;
+    cells.push(
+      `        <mxCell id="${escapeXml(node.id)}" value="${escapeXml(header).replaceAll('\n', '&#xa;')}" style="${style}" vertex="1" parent="1">`
+      + `\n          <mxGeometry x="${node.x}" y="${node.y}" width="${node.width}" height="${node.height}" as="geometry" />`
+      + '\n        </mxCell>',
+    );
+    if (!card || card.external) continue;
+    let y = card.headerH;
+    const row = (id, value, member) => {
+      const font = (member.static ? 4 : 0) + (member.abstract ? 2 : 0);
+      const rowStyle = 'text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=8;spacingRight=8;'
+        + `overflow=hidden;rotatable=0;html=0;${font ? `fontStyle=${font};` : ''}`;
+      cells.push(
+        `        <mxCell id="${escapeXml(id)}" value="${escapeXml(value)}" style="${rowStyle}" vertex="1" parent="${escapeXml(node.id)}">`
+        + `\n          <mxGeometry y="${y}" width="${node.width}" height="${CLASS_METRICS.memberH}" as="geometry" />`
+        + '\n        </mxCell>',
+      );
+      y += CLASS_METRICS.memberH;
+    };
+    card.fields.forEach((member, k) => row(`${node.id}__field${k}`, memberText(member), member));
+    y = card.headerH + card.fieldsH - 4;
+    cells.push(
+      `        <mxCell id="${escapeXml(`${node.id}__divider`)}" value="" style="line;strokeWidth=1;fillColor=none;align=left;verticalAlign=middle;spacingTop=-1;spacingLeft=3;spacingRight=3;rotatable=0;labelPosition=right;points=[];portConstraint=eastwest;strokeColor=inherit;" vertex="1" parent="${escapeXml(node.id)}">`
+      + `\n          <mxGeometry y="${y}" width="${node.width}" height="8" as="geometry" />`
+      + '\n        </mxCell>',
+    );
+    y = card.headerH + card.fieldsH;
+    card.methods.forEach((member, k) => row(`${node.id}__method${k}`, memberText(member), member));
+  }
+  for (const edge of edges) {
+    const r = edge.resolved;
+    if (!r) continue;
+    const style = `edgeStyle=orthogonalEdgeStyle;html=0;strokeColor=#5c6672;strokeWidth=1.5;${DRAWIO_UML_EDGE[r.kind]}`;
+    cells.push(
+      `        <mxCell id="${escapeXml(edge.id)}" value="${escapeXml(edge.label)}" style="${style}" edge="1" parent="1"`
+      + ` source="${escapeXml(edge.from)}" target="${escapeXml(edge.to)}">`
+      + '\n          <mxGeometry relative="1" as="geometry" />'
+      + '\n        </mxCell>',
+    );
+    // Multiplicities as draw.io's own end labels, pinned to each end.
+    for (const [end, x, align] of [['from', -1, 'left'], ['to', 1, 'right']]) {
+      const text = edge.raw[`${end}Cardinality`];
+      if (!text) continue;
+      cells.push(
+        `        <mxCell id="${escapeXml(`${edge.id}__${end}`)}" value="${escapeXml(text)}" style="edgeLabel;resizable=0;html=0;align=${align};verticalAlign=top;" vertex="1" connectable="0" parent="${escapeXml(edge.id)}">`
+        + `\n          <mxGeometry x="${x}" relative="1" as="geometry" />`
+        + '\n        </mxCell>',
+      );
+    }
+  }
+  return cells;
 }
 
 /** draw.io's own ER arrow for each end notation. */
@@ -615,7 +734,21 @@ export function toExcalidraw(document, diagramType) {
       endBinding: { elementId: to.id, focus: 0, gap: 4 },
       startArrowhead: null,
       endArrowhead: 'arrow',
+      ...(diagramType === 'class' && (edge.raw.kind === 'implements' || edge.raw.kind === 'dependency') ? { strokeStyle: 'dashed' } : {}),
     }));
+    if (diagramType === 'class') {
+      // The relation kind, and any multiplicity, as text: the arrowhead alone
+      // cannot say extends from composition.
+      const cards = edge.raw.fromCardinality || edge.raw.toCardinality ? ` [${edge.raw.fromCardinality ?? ''}..${edge.raw.toCardinality ?? ''}]` : '';
+      const label = `${edge.raw.kind}${edge.label ? `: ${edge.label}` : ''}${cards}`;
+      const mx = (startX + to.x + to.width / 2) / 2;
+      const my = (startY + to.y + to.height / 2) / 2;
+      elements.push(base(`${edge.id}-label`, {
+        type: 'text', x: mx - label.length * 3.5, y: my - 8, width: label.length * 7, height: 15,
+        strokeColor: '#5c6672', backgroundColor: 'transparent', text: label, originalText: label,
+        fontSize: 12, fontFamily: 3, textAlign: 'center', verticalAlign: 'top', containerId: null, lineHeight: 1.25,
+      }));
+    }
   }
 
   const content = `${JSON.stringify({
@@ -627,6 +760,11 @@ export function toExcalidraw(document, diagramType) {
     files: {},
   }, null, 2)}\n`;
 
+  if (diagramType === 'class') {
+    const members = nodes.reduce((sum, node) => sum + (node.card ? node.card.fields.length + node.card.methods.length : 0), 0);
+    if (members) extraLoss.push(`${members} member(s) (fields and methods) are not drawn: each class is a box with its name`);
+    if (edges.length) extraLoss.push(`UML end notation is not drawn: Excalidraw has no hollow triangle or diamond, so each of ${edges.length} relation(s) carries its kind in its label instead`);
+  }
   if (erd && edges.length) {
     extraLoss.push(`crow's-foot notation is not drawn: Excalidraw has no such arrowhead, so each of ${edges.length} relationship(s) carries its cardinality in its label instead`);
   }

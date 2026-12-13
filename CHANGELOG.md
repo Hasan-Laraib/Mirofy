@@ -17,6 +17,45 @@ stops being one.
 
 ## 2026-12-13
 
+### A class diagram type, the tenth
+
+Class hierarchies were the one kind of diagram people ask for about code that
+Mirofy could not draw. `class` documents are `classes` (class, interface, enum,
+abstract; fields and methods with a visibility glyph, static underlined,
+abstract italic) and `relations` (extends, implements, composition,
+aggregation, association, dependency, with optional multiplicities). As with
+the ERD there are no coordinates to author: `packages/core/renderers/shared/class-layout.mjs` layers
+the model so every supertype sits above its subtypes, and the other relations
+pull their target down only where that contradicts no inheritance. Wide layers
+wrap into rows, which never puts a child above its parent because a layer
+holds no inheritance. The renderer draws UML end notation -- hollow triangle
+for extends (solid) and implements (dashed), filled and hollow diamonds on the
+whole, a dashed open arrow for dependency -- and labels and multiplicities are
+placed clear of every glyph, the rule the ERD enforces, with the same gates.
+An inheritance cycle, a relation to an undeclared class and a duplicate class
+are coded diagnostics, never a hang or a dropped line.
+
+`mirofy class <repo> [--revision R]` reads supertype clauses from TS/JS, Java,
+Kotlin and C# declarations after the scanner's own comment and string
+stripping, so a declaration in a comment or a string is not one. Pinned, every
+class and relation cites its file and line at the revision, verified at
+render. What it will not guess is a Gap shown in the artifact: a supertype
+written as an expression, one that names two declarations, a Kotlin or C#
+supertype outside the repository (the syntax does not say class or
+interface), member lists (not read: every compartment is empty and the gap
+says so), languages it does not read, and the 200-class cap. A supertype the
+syntax does classify but nothing declares is drawn as a dashed external class.
+
+Exports: Mermaid `classDiagram` (export only; the importer does not read it),
+draw.io UML swimlanes in plain text (html=0) with draw.io's own UML line ends
+and end labels, and Excalidraw and PowerPoint from the same layout, each
+listing what it drops. The publish guard walks `mirofy class` as it walks
+`mirofy tree`. Conformance row 1.25. The standalone validator
+generator now exports a reserved-word type id as `export { v as class }`.
+The tracked-tree size budget moves from 8 to 9 MB: the tree was at 7.8 MB
+before this type, and the class type's schema, compiled into the standalone
+validator, put it 31 KB over (the reason is in `scripts/check-size-budget.mjs`).
+
 ### The publish guard walks `mirofy tree`
 
 The first 0.8.0 publish was refused by `prepublish-guard.mjs`: the CLI

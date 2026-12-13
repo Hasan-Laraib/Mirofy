@@ -1,0 +1,41 @@
+{
+ "schema_version": 1,
+ "diagram_type": "class",
+ "meta": {"title": "Every Relation Kind", "subtitle": "extends, implements, composition, aggregation, association and dependency in one model", "output": "examples/class-relation-kinds.html"},
+ "classes": [
+  {"id": "Shape", "label": "Shape", "kind": "interface", "members": [
+   {"name": "area", "type": "double", "visibility": "+", "kind": "method"}
+  ]},
+  {"id": "Figure", "label": "Figure", "kind": "abstract", "members": [
+   {"name": "name", "type": "String", "visibility": "#", "kind": "field"},
+   {"name": "draw", "type": "void", "visibility": "+", "kind": "method", "abstract": true}
+  ]},
+  {"id": "Polygon", "label": "Polygon", "kind": "class", "members": [
+   {"name": "points", "type": "List<Point>", "visibility": "-", "kind": "field"},
+   {"name": "area", "type": "double", "visibility": "+", "kind": "method"}
+  ]},
+  {"id": "Point", "label": "Point", "kind": "class", "members": [
+   {"name": "x", "type": "double", "visibility": "+", "kind": "field"},
+   {"name": "y", "type": "double", "visibility": "+", "kind": "field"}
+  ]},
+  {"id": "Canvas", "label": "Canvas", "kind": "class", "members": [
+   {"name": "layers", "type": "Map<String, List<Figure>>", "visibility": "-", "kind": "field"},
+   {"name": "render", "type": "void", "visibility": "+", "kind": "method"}
+  ]},
+  {"id": "Renderer", "label": "Renderer", "kind": "class", "stereotype": "service", "members": [
+   {"name": "paint", "type": "void", "visibility": "+", "kind": "method"}
+  ]},
+  {"id": "Color", "label": "Color", "kind": "enum", "members": [
+   {"name": "RED", "visibility": "+", "kind": "field", "static": true},
+   {"name": "BLUE", "visibility": "+", "kind": "field", "static": true}
+  ]}
+ ],
+ "relations": [
+  {"id": "figure-implements", "from": "Figure", "to": "Shape", "kind": "implements"},
+  {"id": "polygon-extends", "from": "Polygon", "to": "Figure", "kind": "extends"},
+  {"id": "polygon-points", "from": "Polygon", "to": "Point", "kind": "composition", "toCardinality": "3..*"},
+  {"id": "canvas-figures", "from": "Canvas", "to": "Figure", "kind": "aggregation", "fromCardinality": "1", "toCardinality": "0..*"},
+  {"id": "canvas-renderer", "from": "Canvas", "to": "Renderer", "kind": "association", "label": "draws with"},
+  {"id": "renderer-color", "from": "Renderer", "to": "Color", "kind": "dependency"}
+ ]
+}

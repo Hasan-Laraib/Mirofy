@@ -1,0 +1,51 @@
+{
+ "schema_version": 1,
+ "diagram_type": "class",
+ "meta": {"title": "Payments Domain Model", "subtitle": "How a payment, its methods and its ledger entries relate"},
+ "classes": [
+  {"id": "PaymentMethod", "label": "PaymentMethod", "kind": "interface", "members": [
+   {"name": "authorize", "type": "Authorization", "visibility": "+", "kind": "method"},
+   {"name": "refund", "type": "Refund", "visibility": "+", "kind": "method"}
+  ]},
+  {"id": "Payment", "label": "Payment", "kind": "abstract", "members": [
+   {"name": "id", "type": "PaymentId", "visibility": "-", "kind": "field"},
+   {"name": "amount", "type": "Money", "visibility": "#", "kind": "field"},
+   {"name": "capture", "type": "Receipt", "visibility": "+", "kind": "method", "abstract": true},
+   {"name": "of", "type": "Payment", "visibility": "+", "kind": "method", "static": true}
+  ]},
+  {"id": "CardPayment", "label": "CardPayment", "kind": "class", "members": [
+   {"name": "last4", "type": "String", "visibility": "-", "kind": "field"},
+   {"name": "capture", "type": "Receipt", "visibility": "+", "kind": "method"}
+  ]},
+  {"id": "BankTransfer", "label": "BankTransfer", "kind": "class", "members": [
+   {"name": "iban", "type": "String", "visibility": "-", "kind": "field"},
+   {"name": "capture", "type": "Receipt", "visibility": "+", "kind": "method"}
+  ]},
+  {"id": "Card", "label": "Card", "kind": "class", "members": [
+   {"name": "token", "type": "String", "visibility": "-", "kind": "field"},
+   {"name": "authorize", "type": "Authorization", "visibility": "+", "kind": "method"},
+   {"name": "refund", "type": "Refund", "visibility": "+", "kind": "method"}
+  ]},
+  {"id": "Ledger", "label": "Ledger", "kind": "class", "members": [
+   {"name": "entries", "type": "List<LedgerEntry>", "visibility": "-", "kind": "field"},
+   {"name": "post", "type": "void", "visibility": "+", "kind": "method"}
+  ]},
+  {"id": "LedgerEntry", "label": "LedgerEntry", "kind": "class", "members": [
+   {"name": "amount", "type": "Money", "visibility": "-", "kind": "field"},
+   {"name": "status", "type": "PaymentStatus", "visibility": "-", "kind": "field"}
+  ]},
+  {"id": "PaymentStatus", "label": "PaymentStatus", "kind": "enum", "members": [
+   {"name": "PENDING", "visibility": "+", "kind": "field", "static": true},
+   {"name": "SETTLED", "visibility": "+", "kind": "field", "static": true},
+   {"name": "FAILED", "visibility": "+", "kind": "field", "static": true}
+  ]}
+ ],
+ "relations": [
+  {"id": "card-extends", "from": "CardPayment", "to": "Payment", "kind": "extends"},
+  {"id": "bank-extends", "from": "BankTransfer", "to": "Payment", "kind": "extends"},
+  {"id": "card-implements", "from": "Card", "to": "PaymentMethod", "kind": "implements"},
+  {"id": "card-payment-uses", "from": "CardPayment", "to": "Card", "kind": "association", "label": "charges", "toCardinality": "1"},
+  {"id": "ledger-entries", "from": "Ledger", "to": "LedgerEntry", "kind": "composition", "fromCardinality": "1", "toCardinality": "*"},
+  {"id": "entry-status", "from": "LedgerEntry", "to": "PaymentStatus", "kind": "dependency"}
+ ]
+}

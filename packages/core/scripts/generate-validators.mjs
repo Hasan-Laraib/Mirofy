@@ -46,6 +46,10 @@ if (!validatorCode.includes(ajvUcs2Import)) {
   throw new Error('AJV standalone output no longer contains the expected ucs2length helper');
 }
 validatorCode = validatorCode.replaceAll(ajvUcs2Import, inlineUcs2Length);
+// A type id that is a reserved word (`class`) cannot be an `export const`
+// binding, but it can be an export NAME: `export { v as class }` is valid,
+// so `validators.class` still resolves by the type id like every other.
+validatorCode = validatorCode.replace(/export const (class|enum|default) = (validate\d+);/g, 'export { $2 as $1 };');
 if (validatorCode.includes('require(')) {
   throw new Error('AJV standalone output contains an unexpected runtime dependency');
 }
