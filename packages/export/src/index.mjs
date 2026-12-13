@@ -7,5 +7,8 @@
 
 import { toDrawio, toExcalidraw } from './drawio.mjs';
 import { toMermaid } from './mermaid.mjs';
+import { toPptx } from './pptx.mjs';
 
-export const EXPORTERS = Object.freeze({ drawio: toDrawio, excalidraw: toExcalidraw, mermaid: toMermaid });
+export const EXPORTERS = Object.freeze({
+  drawio: toDrawio, excalidraw: toExcalidraw, mermaid: toMermaid, pptx: toPptx,
+});
