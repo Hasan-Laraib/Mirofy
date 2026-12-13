@@ -390,3 +390,48 @@ test('[2.25] a repository with no Ruby reads nothing and reports nothing', async
   const result = await scan(makeRepo({ 'index.js': "require('json')" + NL }));
   assert.deepEqual(result, { facts: [], gaps: [], inventory: [] });
 });
+
+test('[2.25] each sub-project puts its own spec, test and lib on the load path', async () => {
+  // sinatra-contrib/spec/*_spec.rb says `require 'spec_helper'`, run by rspec
+  // from sinatra-contrib, where its own spec/ is on the load path. Only the
+  // root's spec/ was added, so all 15 became `package:gem:spec_helper` -- a
+  // silent wrong edge. Each file gets the conventional directories of the
+  // nearest directory holding a gemspec, Gemfile or Rakefile: a run from one
+  // sub-project does not see another's spec/, so three spec_helpers are not
+  // an ambiguity.
+  const repoRoot = makeRepo({
+    'spec/spec_helper.rb': '' + NL,
+    'spec/root_spec.rb': "require 'spec_helper'" + NL,
+    'sub/sub.gemspec': 'Gem::Specification.new { |s| s.name = "sub" }' + NL,
+    'sub/spec/spec_helper.rb': '' + NL,
+    'sub/spec/a_spec.rb': "require 'spec_helper'" + NL,
+    'other/Gemfile': "source 'https://rubygems.org'" + NL,
+    'other/lib/other_thing.rb': '' + NL,
+    'other/test/test_helper.rb': "require 'other_thing'" + NL,
+    'other/test/b_test.rb': "require 'test_helper'" + NL,
+    'other/spec/spec_helper.rb': '' + NL,
+  });
+  const { facts, gaps } = await scan(repoRoot);
+  assert.deepEqual(gaps, []);
+  assert.deepEqual(facts.map((fact) => `${fact.subject} -> ${fact.object}`).sort(), [
+    'other/test/b_test.rb -> other/test/test_helper.rb',
+    'other/test/test_helper.rb -> other/lib/other_thing.rb',
+    'spec/root_spec.rb -> spec/spec_helper.rb',
+    'sub/spec/a_spec.rb -> sub/spec/spec_helper.rb',
+  ]);
+});
+
+test('[2.25] a computed require quotes the argument, not the syntax after it', async () => {
+  const repoRoot = makeRepo({
+    'lib/a.rb': [
+      "Dir['x/*.rb'].each { |f| require f }",
+      'require lib if lib',
+      'require(path) unless loaded',
+      'require "#{engine}" if x',
+      '',
+    ].join(NL),
+  });
+  const { gaps } = await scan(repoRoot);
+  assert.deepEqual(gaps.map((gap) => gap.reason.match(/computed require \((.*)\): the file/)[1]),
+    ['f', 'lib', 'path', '"#{engine}"']);
+});

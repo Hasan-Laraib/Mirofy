@@ -311,9 +311,9 @@ function readArgument(text, from) {
   const nl = text.indexOf('\n', from);
   const rest = text.slice(from, nl < 0 ? text.length : nl).replace(/\r$/, '');
   const head = rest.match(/^(\s*\(\s*|[ \t]+)/);
-  const shown = (s) => ({ computed: s.trim().slice(0, 80) || 'nothing named' });
+  const paren = Boolean(head) && head[1].includes('(');
+  const shown = (s) => ({ computed: argumentText(s, paren).slice(0, 80) || 'nothing named' });
   if (!head) return shown(rest);
-  const paren = head[1].includes('(');
   const arg = rest.slice(head[1].length);
   let match = arg.match(LITERAL);
   /** @type {'dir'|'file'|null} */
@@ -338,6 +338,44 @@ function readArgument(text, from) {
   }
   if (!STATEMENT_END.test(tail)) return shown(arg);
   return { value, base };
+}
+
+/**
+ * The argument expression alone, for a Gap's reason. The rest of the line was
+ * once quoted with it -- `(f })` from a block, `(lib if lib)` from a modifier
+ * -- which reads as if that were the expression. Cut at the close of the
+ * call's own parenthesis, or else at a block close, a `;`, a `do` or a
+ * statement modifier. Display only: the decision that it is computed is made
+ * before this.
+ *
+ * @param {string} arg text after `require` and its `(` or space
+ * @param {boolean} paren the call opened a parenthesis
+ */
+function argumentText(arg, paren) {
+  let depth = 0;
+  for (let k = 0; k < arg.length; k += 1) {
+    const ch = arg[k];
+    if (ch === '"' || ch === "'") {
+      // A literal is part of the argument whatever it holds: `"#{engine}"`
+      // closes no block.
+      let end = k + 1;
+      while (end < arg.length && arg[end] !== ch) end += arg[end] === '\\' ? 2 : 1;
+      k = end;
+      continue;
+    }
+    if ('([{'.includes(ch)) { depth += 1; continue; }
+    if (')]}'.includes(ch)) {
+      if (depth === 0) return arg.slice(0, k).trim();
+      depth -= 1;
+      continue;
+    }
+    if (depth > 0 || paren) continue;
+    if (ch === ';') return arg.slice(0, k).trim();
+    if (/\s/.test(ch) && /^\s+(?:if|unless|while|until|rescue|and|or|do)\b/.test(arg.slice(k))) {
+      return arg.slice(0, k).trim();
+    }
+  }
+  return arg.trim();
 }
 
 /** The offset of the end of the line `from` is on. */
@@ -444,7 +482,10 @@ function literalList(after, call = false) {
  *                         `t.libs.push(...)`)
  *   spec, test            what RSpec and Rake's test task add by default, on
  *                         the same footing as lib: the convention every Ruby
- *                         test runner follows, not a guess about this one
+ *                         test runner follows, not a guess about this one.
+ *                         Only at the root here; the scan adds them per
+ *                         sub-project instead (see conventionalDirs), and
+ *                         asks for `conventional: false`
  *
  * These are where `require 'spec_helper'` resolves. A name found in none of
  * them, nor in loadPaths, is a package -- a deeper file that happens to share
@@ -454,7 +495,7 @@ function literalList(after, call = false) {
  * @param {string[]} files repository-relative paths
  * @returns {string[]}
  */
-export function testLoadPaths(repoRoot, files) {
+export function testLoadPaths(repoRoot, files, { conventional = true } = {}) {
   const dirs = [];
   const add = (here, entry) => {
     if (!entry || isAbsolute(entry)) return;
@@ -491,7 +532,7 @@ export function testLoadPaths(repoRoot, files) {
       }
     }
   }
-  for (const conventional of ['spec', 'test']) add('', conventional);
+  if (conventional) for (const dir of ['spec', 'test']) add('', dir);
   return dirs;
 }
 
@@ -518,8 +559,19 @@ export const rubyAdapter = {
     const rspec = [...projectDirs].map((dir) => (dir ? `${dir}/.rspec` : '.rspec'))
       .filter((rel) => fs.existsSync(path.join(repoRoot, rel)));
     const ignored = gitIgnored(repoRoot, rspec);
-    const dirs = [...new Set([...loadPaths(repoRoot, all),
-      ...testLoadPaths(repoRoot, [...all, ...rspec.filter((rel) => !ignored.has(rel))])])];
+    const stated = [...new Set([...loadPaths(repoRoot, all),
+      ...testLoadPaths(repoRoot, [...all, ...rspec.filter((rel) => !ignored.has(rel))], { conventional: false })])];
+    // The conventional spec/, test/ and lib/ belong to the project a test run
+    // starts in: the nearest directory, at or above the file, holding a
+    // Gemfile, Rakefile or gemspec. Root-only, they missed every
+    // `require 'spec_helper'` in sinatra-contrib/spec and filed it as a gem;
+    // pooled across projects, each sub-project's spec_helper.rb would make
+    // every other one ambiguous, which no single rspec run ever sees.
+    const conventionalDirs = (rel) => {
+      let dir = path.posix.dirname(rel) === '.' ? '' : path.posix.dirname(rel);
+      while (dir && !projectDirs.has(dir)) dir = path.posix.dirname(dir) === '.' ? '' : path.posix.dirname(dir);
+      return ['spec', 'test', 'lib'].map((name) => (dir ? `${dir}/${name}` : name));
+    };
 
     for (const rel of inventory) {
       let source;
@@ -530,6 +582,7 @@ export const rubyAdapter = {
         continue;
       }
       const here = path.posix.dirname(rel) === '.' ? '' : path.posix.dirname(rel);
+      const dirs = [...new Set([...stated, ...conventionalDirs(rel)])];
       const { text, calls, unclosed } = lex(source);
       const lineOf = (offset) => {
         let lineNumber = 1;

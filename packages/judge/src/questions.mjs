@@ -29,11 +29,14 @@ const MIN_TOKEN = 3;
  * component is located by the manifest it was found through.
  *
  * @param {object} component
- * @returns {string|null}
+ * @returns {string|null} '' for the repository-root module
  */
 export function componentDir(component) {
   const modulePath = component?.metadata?.modulePath;
   if (typeof modulePath === 'string' && modulePath) return modulePath;
+  // The repository-root module (derive.mjs, id `.`) is the one directory
+  // spelled as the empty string; it is a location, not a missing one.
+  if (component?.metadata?.repositoryRoot === true) return '';
   const manifest = component?.sources?.[0]?.path;
   if (typeof manifest === 'string' && manifest.includes('/')) {
     return manifest.slice(0, manifest.lastIndexOf('/'));
@@ -57,8 +60,10 @@ export function ownerOf(filePath, components) {
   let bestLength = -1;
   for (const component of components ?? []) {
     const dir = componentDir(component);
-    if (!dir) continue;
-    if (text === dir || text.startsWith(`${dir}/`)) {
+    if (dir === null) continue;
+    // The root owns only files directly in it; anything deeper belongs to a
+    // module or to nothing.
+    if (dir === '' ? !text.includes('/') : (text === dir || text.startsWith(`${dir}/`))) {
       if (dir.length > bestLength) {
         best = component;
         bestLength = dir.length;

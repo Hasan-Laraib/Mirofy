@@ -719,3 +719,85 @@ test('[1.20] a detour search does not give up because its rotation started out o
   assert.equal(detours.size, edges.length,
     `every same-column edge spanning two rows needs a route; got ${detours.size} of ${edges.length}`);
 });
+
+/** hiredis in miniature: the library at the root, examples and adapters in subdirectories. */
+function rootLibraryGraph() {
+  const dep = (from, to, line, provenance = 'statically-derived') => ({
+    subject: from, predicate: 'depends-on', object: to, provenance, location: { path: from, lines: [line, line] },
+  });
+  return {
+    schemaVersion: 1,
+    facts: [
+      dep('hiredis.c', 'net.h', 1),
+      dep('net.c', 'net.h', 1),
+      dep('hiredis.c', 'package:cpp:stdio.h', 2),
+      dep('examples/example.c', 'hiredis.h', 3),
+      dep('examples/example.c', 'adapters/libev.h', 4),
+      dep('adapters/libev.h', 'hiredis.h', 5),
+    ],
+    gaps: [],
+  };
+}
+
+test('[1.19] root-level code that other directories use is a component, named after the repository', () => {
+  // hiredis keeps its whole library at the repository root. Root files formed
+  // no component, so every edge into the library was dropped as "outside any
+  // package" and the diagram of hiredis drew two boxes, neither of them hiredis.
+  const { components, relationships, notModelled } = deriveFromGraph(rootLibraryGraph(), { rootLabel: 'hiredis' });
+  const root = components.find((c) => c.id === '.');
+  assert.ok(root, JSON.stringify(components.map((c) => c.id)));
+  assert.deepEqual(root.labels, ['hiredis']);
+  assert.equal(root.kind, 'module');
+  assert.deepEqual(relationships.map((r) => `${r.from} -> ${r.to}`).sort(),
+    ['adapters -> .', 'examples -> .', 'examples -> adapters']);
+  assert.ok(!notModelled.some((n) => /outside any package/.test(n.what ?? '')),
+    JSON.stringify(notModelled));
+  // Without a name to give it, it is still said to be the root.
+  assert.deepEqual(deriveFromGraph(rootLibraryGraph()).components.find((c) => c.id === '.').labels,
+    ['(repository root)']);
+});
+
+test('[1.19] a root that holds only configuration forms no component', () => {
+  // A config file at the root imports packages and is imported by nothing in
+  // a subdirectory; reading `../package.json` for a version string is data,
+  // not code. Neither makes the root a part of the architecture.
+  const dep = (from, to, line) => ({
+    subject: from, predicate: 'depends-on', object: to, provenance: 'statically-derived',
+    location: { path: from, lines: [line, line] },
+  });
+  const { components } = deriveFromGraph({
+    schemaVersion: 1,
+    facts: [
+      dep('vite.config.ts', 'package:vite', 1),
+      dep('vitest.config.ts', 'vite.config.ts', 1),
+      dep('src/app/main.ts', 'src/lib/util.ts', 1),
+      dep('src/app/main.ts', 'package.json', 2),
+    ],
+    gaps: [],
+  }, { rootLabel: 'web' });
+  assert.deepEqual(components.filter((c) => c.kind === 'module').map((c) => c.id).sort(), ['src/app', 'src/lib']);
+});
+
+test('[1.19] the root component owns real root files only, never a bare name a config fact points at', () => {
+  // Compose writes `depends_on: db`, a service name with no slash in it. With
+  // a root component, "no slash" read as "a file at the root" and drew
+  // deploy -> . from deploy/docker-compose.yml, an edge nothing in the
+  // repository states.
+  const graphWithCompose = rootLibraryGraph();
+  graphWithCompose.facts.push({
+    subject: 'deploy/docker-compose.yml#web', predicate: 'depends-on', object: 'db',
+    provenance: 'config-derived', location: { path: 'deploy/docker-compose.yml', lines: [7, 7] },
+  }, {
+    subject: 'deploy/docker-compose.yml#web', predicate: 'depends-on', object: 'hiredis.h',
+    provenance: 'config-derived', location: { path: 'deploy/docker-compose.yml', lines: [8, 8] },
+  }, {
+    // A bare name a statically-derived fact never named as a file is not one either.
+    subject: 'examples/example.c', predicate: 'depends-on', object: 'nowhere.h',
+    provenance: 'config-derived', location: { path: 'examples/example.c', lines: [9, 9] },
+  });
+  const { relationships } = deriveFromGraph(graphWithCompose, { rootLabel: 'hiredis' });
+  assert.ok(!relationships.some((r) => r.from === 'deploy'),
+    JSON.stringify(relationships.map((r) => `${r.from} -> ${r.to}`)));
+  const intoRoot = relationships.filter((r) => r.to === '.');
+  assert.deepEqual(intoRoot.map((r) => `${r.from} x${r.metadata.importCount}`).sort(), ['adapters x1', 'examples x1']);
+});
