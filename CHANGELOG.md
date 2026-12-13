@@ -75,6 +75,109 @@ node names cannot reverse them. Japanese and Korean editorial headings get
 their own serif stacks. The goldens and the manifest move again for the same
 reason as above: the built template changed.
 
+Merged forward onto main, which added Print / PDF and the PowerPoint export.
+Their six new catalogue keys are translated into all nine locales, and the
+print stylesheet drops the toolbar reserve with `padding-inline-end` so it
+also clears it on an Arabic page. Goldens and the manifest were re-baselined
+once more after the merge, for the built template.
+
+### A GitHub Action that reports drift and rules on pull requests
+
+`action.yml` at the repository root is a composite action. On a pull request it
+scans the base and the head and posts one comment, found by a
+`<!-- mirofy:pr-report -->` marker and edited in place on every push, holding
+the `architecture-rules.json` results, the architecture drift, and a link to
+the rendered head diagram uploaded as a workflow artifact. The report is built
+by `packages/explain/src/pr-report.mjs` and always goes to the job summary too.
+
+The two halves are deliberately unequal. **Drift never fails a build**, as the
+evidence-drift workflow already argued; only a violated rule is counted, and
+only `fail-on: rule-violation` turns that count into a red build. An unproven
+rule is listed as unproven: not a violation, so it fails nothing, and not a
+pass. A missing rules file is said out loud, because a comment silent about
+rules reads as "the rules passed". A rules file that cannot be evaluated fails
+an opted-in gate rather than passing it.
+
+The trust model: never `pull_request_target`. Same-repository pull requests get
+the comment directly; a fork's read-only token gets the job summary and a
+notice, and `examples/workflows/` ships the two-workflow split (a read-only
+`pull_request` run uploads the report, a `workflow_run` run posts it after
+checking the pull request's head is the commit the report was for). Mirofy runs
+from the action's own checkout at the pinned ref, so nothing is installed in
+the caller's repository. `evidence-drift.yml` now runs the action itself
+(`uses: ./`, `comment: false`, still read-only). Row 6.27; docs in
+`docs/github-action.md`.
+
+Hardened after review, before it shipped. The rules that gate are now the
+**base's** (`rules-from: base`, the default), evaluated against the head's
+model: read from the head, a pull request could delete or loosen the rules
+judging it. A changed file is still evaluated and shown as "Proposed rules
+(not gating)". `fail-on: none` now holds even when Mirofy itself breaks: no
+step runs under `bash -e`, a failure is reported as "Mirofy could not produce a
+report" with a warning, and only the opt-in gate exits non-zero. Text from the
+pull request is made inert in the comment (no mentions, links or HTML), the
+sticky comment is matched by author as well as marker, and the fork-safe
+comment half escapes the attacker-authored report it posts.
+
+### Print / PDF from the viewer
+
+Archify could print a diagram and Mirofy could not, not cleanly: Ctrl+P
+already hid the toolbar, but a reader zoomed in kept the camera's inline
+transform on paper (it outranked the print stylesheet), Presentation Stage's
+viewport-high, overflow-hidden page was never undone for print, and the
+blueprint preset printed its 48px shadow as a grey smear under the stage.
+
+**Export → Print / PDF** now calls `window.print()` and nothing else. The
+browser's own "Save as PDF" keeps text and paths as vectors, which no canvas
+export can, and it needs no headless browser and no dependency. Everything
+that makes the page fit for paper is the `@media print` stylesheet, so the menu
+item and Ctrl/⌘+P print the same page: landscape on whichever paper the reader
+picked (naming A4 would make a Letter printer scale it, and the reverse), light
+palette forced, legend kept because it is part of the SVG, every viewer panel
+hidden by name rather than only through a `.no-print` class a future panel
+could forget. P is taken by story playback, so there is no new single-key
+shortcut; the guide lists Ctrl/⌘+P.
+
+Paper has no Semantic Passport, so a printed diagram could not say which
+commit it was drawn from. A diagram with verified repository evidence now
+prints a small caption under the stage naming the repository and the full
+revision: seven characters on paper is a lookup, not a citation. Without
+verified evidence there is no caption, rather than one that looks sourced.
+
+Conformance row 6.28 reads the built template. The golden digests and the core
+manifest were re-baselined: the template gained a print stylesheet and a
+Print/PDF action, and nothing else in them changed.
+
+### Editable PowerPoint export, evidence in the speaker notes
+
+`npm run export -- pptx <type> in.json` writes a `.pptx` deck
+(`packages/export/src/pptx.mjs`): a title slide, the whole diagram, then one
+slide per guided view with everything outside the view faded. Every component
+is a real shape and every relationship a real connector bound to the shapes it
+joins (`stCxn`/`endCxn`), so dragging a box in PowerPoint, Keynote, Impress or
+Google Slides drags its arrows. A screenshot pasted into a deck is dead on
+arrival; this is the version people can argue with.
+
+The evidence travels. Each slide's speaker notes list the citations for what is
+on it as `path:line@revision`, with provenance, owner and deployment, so a deck
+shown in a review can still answer "where did this arrow come from?". That
+makes this the one exporter whose loss report does not list citations or guided
+views -- it carries them -- and a test fails if it claims otherwise.
+`lossReport` takes what a target carries for exactly that reason: a false loss
+line teaches the reader to skip the report as surely as a missing one.
+
+Colours are the viewer's own light palette for the document's preset, read from
+`packages/viewer/src/tokens`, with the translucent fills composited over the
+mask once so they edit as plain colours. That import is a real new dependency
+(export -> viewer), so the self-model now has 22 relationships and the hero was
+regenerated with `node scripts/build-hero.mjs`; `export` now appears in it.
+
+No dependencies: the ZIP (`packages/export/src/zip.mjs`, STORE only, fixed
+timestamps so the same document gives the same bytes) and the OOXML are written
+by hand. The test reads the archive back with its own walker. The CLI now
+writes binary when an exporter returns bytes; a string write would have
+re-encoded every byte above 0x7f and corrupted the archive. Row 6.29.
+
 ## 2026-12-13
 
 ### Repository evidence on unrecognised forges: merged forward onto main
@@ -274,6 +377,53 @@ tag is a gap: whether it opens PHP is `short_open_tag`, which is
 configuration. The judge reads the unresolved `use`, the missing include and
 the computed include back as questions (`packages/judge/src/gaps.mjs`).
 Conformance row 2.24.
+
+### Ruby requires
+
+Pointed at a Ruby repository, Mirofy drew nothing and named every `.rb` file
+as unread. `packages/scanner/src/adapters/ruby.mjs` reads `require` and
+`require_relative` now, in `.rb`, `.rake` and `.gemspec` files, the
+Rakefile, the Gemfile and `config.ru`. `Kernel.require` counts;
+`send(:require, ...)` is a computed gap.
+
+Ruby has two lookups and only one of them is in the source.
+`require_relative` is relative to the requiring file, so it resolves to a
+file that is there or it is a gap. `require` walks `$LOAD_PATH`, which is
+run-time state, so it is resolved only against the directories the repository
+declares: lib, the literal `require_paths` of every gemspec (RubyGems'
+default, lib beside the gemspec, when one states none), `-I` and
+`--default-path` in `.rspec`, the literal `libs` of a Rake test task, and the
+conventional spec and test directories, which RSpec and Rake add as surely as
+lib. A name found in two of those directories is a gap naming both. A name on
+none of them is `package:gem:<first segment>` -- `require 'net/http'` is
+`package:gem:net`. The `gem:` prefix is not decoration: a bare `package:net`
+or `package:http` matched Node's builtin list and hid a real gem as a
+builtin.
+
+There is deliberately no Ruby standard-library list. `json`, `set` and
+`net/http` ship with Ruby and are also gems, and which copy loads depends on
+the Gemfile and the installed Ruby; a list kept here would be a guess that goes
+stale. So the standard library and gems are both external packages. A file
+deeper in the repository that shares a gem's name is not that gem:
+`require 'logger'` stays Ruby's logger even beside a namespaced logger.rb,
+which is reached by its own longer name. A name with a slash is different:
+`require 'billing/charge'` with a billing/charge.rb under app/services is
+the repository's own code on a load path added at run time, so it is a gap
+naming that file, never a gem.
+
+A require relative to the working directory
+(`'./x'`), an absolute path, and any non-literal argument -- a variable, an
+interpolated string, a concatenation -- are gaps too. The two
+`File.expand_path` spellings whose answer is in the source, against
+`__dir__` or `__FILE__`, resolve like `require_relative`. Comments,
+`=begin`/`=end` blocks, heredoc bodies, string and regex literals are not
+read as code. A literal that never closes -- an unterminated string, a heredoc
+whose tag never comes -- is a gap at the line it opened, because everything
+after it was read as text; a `/` read as a regex ends at its line, so a
+division misread as one cannot swallow the file. `load` and `autoload` are not
+read yet. The judge reads the
+named and computed gaps back as questions (`packages/judge/src/gaps.mjs`).
+Conformance row 2.25.
 
 ## 2026-10-11
 
