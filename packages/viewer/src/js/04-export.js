@@ -289,6 +289,15 @@
         Array.prototype.forEach.call(clone.querySelectorAll('[data-semantic-lens-overlay]'), function (el) {
           el.remove();
         });
+        // An export is the whole tree: folding is a reading aid, and a file
+        // that silently omits the folded subtrees would not say so.
+        Array.prototype.forEach.call(clone.querySelectorAll('[data-tree-toggle-overlay]'), function (el) {
+          el.remove();
+        });
+        Array.prototype.forEach.call(clone.querySelectorAll('[data-tree-hidden]'), function (el) {
+          el.removeAttribute('data-tree-hidden');
+          if (el.hasAttribute('data-node-id')) el.setAttribute('tabindex', '0');
+        });
         Array.prototype.forEach.call(clone.querySelectorAll('[data-legend-bridge-runtime]'), function (el) {
           el.remove();
         });

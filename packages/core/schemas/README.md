@@ -11,6 +11,7 @@ against one of the schemas in this folder before any layout work happens.
 | `sequence.schema.json` | `diagram_type: "sequence"` | `participants`, `segments`, `messages`, `activations` |
 | `dataflow.schema.json` | `diagram_type: "dataflow"` | `stages`, `nodes`, `flows` |
 | `lifecycle.schema.json` | `diagram_type: "lifecycle"` | `lanes`, `states`, `transitions` |
+| `tree.schema.json` | `diagram_type: "tree"` | `nodes` (each with an optional `parent`; exactly one root) |
 | `architecture.schema.json` | `diagram_type: "architecture"` | `components`, `boundaries`, `connections` |
 | `common.schema.json` | shared `$defs` only (no top-level document) | — |
 

@@ -17,6 +17,52 @@ stops being one.
 
 ## 2026-12-13
 
+### A sixth diagram type: the tree
+
+Org charts, package layouts and directory trees are hierarchies, and drawing
+one as an architecture diagram asked the author to place every box by hand and
+gave the reader no promise that parents sit over their children. `tree`
+documents are `nodes` with a `parent` pointer, and nothing else describes
+their structure: the parent pointer IS the relationship, so the registry names
+`nodes` as both collections and nothing can disagree with it. Exactly one root,
+no cycles and no unknown parents, each refused by name as a `tree/structure`
+diagnostic -- a forest or a loop drawn as a tree would be a different claim.
+
+The layout is the tool's: Reingold–Tilford contours, children in declared
+order, parents centred over their children, orthogonal elbow connectors that
+share one bus per family, no arrowheads (containment reads by position).
+`meta.orientation` is `top-down`, `left-right`, or `auto` (the default), which
+turns sideways once the top-down tree would be wider than 1440px -- about nine
+cards, the widest row a desktop viewport shows at 1:1 -- because a wide tree
+scrolls badly sideways and well downwards. Cards grow to fit their own label;
+only a label that cannot fit a 280px card at the 8px legible minimum is an
+error. The shared composition gates all run on the result, so "no connector
+crosses a card" is checked, not asserted; under `showcase` a jog shorter than
+16px is drawn straight down from the parent's edge instead.
+
+In the viewer each parent gets a collapse toggle, drawn by the viewer rather
+than the renderer so a static SVG, a print or an export carries no dead
+buttons. Folded cards leave the tab order as well as the screen, the change is
+announced through a live region in all nine locales, and the finder unfolds the
+ancestors of a card it lands on. Exports always carry the whole tree.
+
+`mirofy tree <repo>` draws a repository's directories from the scanner's own
+inventory -- git's ignore rules and all -- to `--depth` (default 3), with each
+directory's file count and, when one source extension dominates, a language
+badge; a directory of Markdown gets no badge rather than a plausible one. Each
+node is `statically-derived`, and with `--repo-url`/`--revision` cites a file
+the inventory found in it, verified against the pinned revision. Directories
+the depth limit leaves out are counted in the subtitle and on the console.
+
+Exports: Mermaid has no tree grammar, so a `flowchart TD` (or `LR`) with one
+edge per parent pointer; draw.io, Excalidraw and PowerPoint get the rendered
+positions. Each receipt reports that card details and badges are not carried.
+
+Re-baselined: every golden digest (the viewer template gained the collapse
+module, its styles and its live region, and `tree` is a new golden mode), and
+the core drift manifest (the new schema, renderer, layout, examples, and the
+evidence resolver now reading a tree's node citations as node evidence).
+Rows 1.22 and 5.21.
 ### Released as 0.7.0: four more languages, a pull-request gate, and three more ways out
 
 `mirofy-cli` 0.7.0 is everything below this line that landed on 2026-12-13:

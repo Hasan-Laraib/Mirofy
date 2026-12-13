@@ -107,6 +107,16 @@ export const DIAGRAM_TYPE_DESCRIPTORS = Object.freeze([
     mermaid: 'state',
     evidence: true,
   }),
+  // A tree's relationships are its nodes' parent pointers, so both
+  // collections are `nodes`; see renderers/tree/tree-layout.mjs.
+  register({
+    id: 'tree',
+    example: 'service-org.tree.json',
+    nodes: 'nodes',
+    relationships: 'nodes',
+    mermaid: 'flowchart',
+    evidence: true,
+  }),
 ]);
 
 /**

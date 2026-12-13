@@ -1387,6 +1387,28 @@ export const IMPORTED_ROWS = [
     testTitle: '[1.21] the total reaches the artifact, not just the document',
   },
   {
+    id: '1.22',
+    name: 'Tree diagram type (hierarchy, tidy layout, directory tree from code)',
+    // A sixth typed domain. A tree's relationships are its nodes' parent
+    // pointers, so a document that is not a tree -- no root, two roots, a
+    // cycle, a parent that is not there -- is refused by name rather than
+    // drawn as some other shape. The layout is the tool's (Reingold-Tilford
+    // contours, children in declared order), so "no two cards overlap" is a
+    // claim about this code, and the test checks it at 150 nodes in both
+    // orientations instead of trusting the algorithm's reputation.
+    //
+    // From code, the tree is the scanner inventory grouped by directory:
+    // git's ignore rules are the scanner's, not a second walk's, and each
+    // directory cites a file the inventory found in it.
+    origin: 'N',
+    phase: 'P4',
+    proof: 'tree-diagram.test.mjs',
+    testTitle: [
+      '[1.22] a tree validates its structure, lays out without overlap in both orientations, and exports as a flowchart',
+      "[1.22] mirofy tree draws the inventory's directories with file counts and language badges, each verified against the pinned revision",
+    ],
+  },
+  {
     id: '1.11',
     name: 'Authored positions honoured as hard constraints',
     // Row 1.11 says explicit pos:[x,y] authoring is "replaced by intent +
@@ -1424,6 +1446,20 @@ export const IMPORTED_ROWS = [
     browser: true,
     testTitle: "[5.20] selecting a relationship reports ITS evidence in the Passport, not its source node's",
   },
+  {
+    id: '5.21',
+    name: 'Tree collapse (keyboard, announced, export-clean)',
+    // Folding a subtree is a reading aid for a 150-node tree. The toggles are
+    // drawn by the viewer, never the renderer, so a static export or a print
+    // carries no dead buttons; a folded card leaves the tab order as well as
+    // the screen, and the change is announced through a live region. Only a
+    // real browser can show any of that, so this row defers without Chrome.
+    origin: 'N',
+    phase: 'P4',
+    proof: 'tree.browser.test.mjs',
+    browser: true,
+    testTitle: '[5.21] a tree subtree collapses and expands from the keyboard, leaves the tab order, and is announced',
+  },
 
   {
     id: '5.16',
@@ -1437,7 +1473,7 @@ export const IMPORTED_ROWS = [
     origin: 'R',
     phase: 'P1',
     proof: 'viewer-modules.test.mjs',
-    testTitle: 'the viewer ships as 20 separate module files, not one blob (5.16)',
+    testTitle: 'the viewer ships as 21 separate module files, not one blob (5.16)',
   },
 
   // Phase 3 — Layout validation gates

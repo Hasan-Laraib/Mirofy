@@ -167,6 +167,10 @@ const RELATIONSHIP_ARRAY = Object.freeze(Object.fromEntries(DIAGRAM_TYPE_DESCRIP
   .filter((entry) => entry.evidence)
   .map((entry) => [entry.id, entry.relationships])));
 
+const NODES_ARE_RELATIONSHIPS = new Set(DIAGRAM_TYPE_DESCRIPTORS
+  .filter((entry) => entry.evidence && entry.nodes === entry.relationships)
+  .map((entry) => entry.id));
+
 // "Which diagram types can carry evidence" is the registry's `evidence` flag.
 // The CLI's --repo-root guard reads this rather than keeping its own list, so
 // a type registered without evidence support is rejected loudly instead of
@@ -464,10 +468,16 @@ export function verifyRepositoryEvidence(diagramType, diagram, repoRootInput) {
   const sourceTotals = Object.create(null);
   let referenceCount = 0;
 
-  const components = Array.isArray(diagram.components) ? diagram.components : [];
+  // A type whose relationships ARE its nodes (a tree: each node's `parent` is
+  // its one relationship) cites on the node, and the viewer shows a node's
+  // evidence on the node. Resolving those citations as edge evidence instead
+  // would hang them on the connector above each card and drop the root's.
+  const nodesAreRelationships = NODES_ARE_RELATIONSHIPS.has(diagramType);
+  const componentKey = nodesAreRelationships ? RELATIONSHIP_ARRAY[diagramType] : 'components';
+  const components = Array.isArray(diagram[componentKey]) ? diagram[componentKey] : [];
   for (const [componentIndex, component] of components.entries()) {
     if (!Array.isArray(component.sources) || component.sources.length === 0) continue;
-    const verified = verifySources(component.sources, `/components/${componentIndex}/sources`, { componentId: component.id });
+    const verified = verifySources(component.sources, `/${componentKey}/${componentIndex}/sources`, { componentId: component.id });
     referenceCount += verified.length;
     nodes[component.id] = verified;
     if (Number.isInteger(component.source_count) && component.source_count > verified.length) {
@@ -480,7 +490,7 @@ export function verifyRepositoryEvidence(diagramType, diagram, repoRootInput) {
   // argument). Keying by `id` would cover only the edges that happen to
   // declare one -- most authored relationships do not.
   const relationshipArray = RELATIONSHIP_ARRAY[diagramType];
-  const relationships = Array.isArray(diagram[relationshipArray]) ? diagram[relationshipArray] : [];
+  const relationships = !nodesAreRelationships && Array.isArray(diagram[relationshipArray]) ? diagram[relationshipArray] : [];
   for (const [relationshipIndex, relationship] of relationships.entries()) {
     if (!Array.isArray(relationship.sources) || relationship.sources.length === 0) continue;
     const verified = verifySources(

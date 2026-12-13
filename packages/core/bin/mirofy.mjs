@@ -67,6 +67,7 @@ const SELF = invokedAs();
 function usage() {
   return `Usage:
   ${SELF} map [directory] [output.html] [--out dir] [--quiet]   map a repository end to end
+  ${SELF} tree [directory] [output.html] [--depth 3] [--out dir] [--repo-url url --revision sha]   draw a repository's directory tree
   ${SELF} render <type> <input.json> [output.html] [--quality standard|showcase] [--repo-root path]
   ${SELF} compare architecture <base.json> <head.json> [output.html] [--receipt path] [--json] [--quality standard|showcase] [--repo-root path]
   ${SELF} deliver <type> <input.json> [output.html] [--json] [--open] [--quality standard|showcase] [--repo-root path]
@@ -2312,6 +2313,60 @@ function commandMap(argv) {
   if (note) console.log(`${NEWLINE}WARNING: ${note}`);
 }
 
+// A repository's directory tree, drawn as a tree diagram.
+//
+// No pipeline: a directory tree needs the file inventory and nothing the
+// model or the layout adds, so this asks the scanner's own inventory function
+// -- the one the coverage report counts -- and groups it. Running the scan
+// for it would take a minute on a large repository to produce facts this
+// diagram never reads.
+async function commandTree(argv) {
+  const positional = [];
+  let depth = 3;
+  let outFlag = null;
+  let repoUrl = null;
+  let revision = null;
+  for (let i = 0; i < argv.length; i += 1) {
+    const value = argv[i];
+    if (value === '--depth') { depth = Number(argv[i + 1]); i += 1; continue; }
+    if (value === '--out') { outFlag = argv[i + 1]; i += 1; continue; }
+    if (value === '--repo-url') { repoUrl = argv[i + 1]; i += 1; continue; }
+    if (value === '--revision') { revision = argv[i + 1]; i += 1; continue; }
+    if (value.startsWith('--')) fail(`tree: unknown option ${value}`);
+    positional.push(value);
+  }
+  if (!Number.isInteger(depth) || depth < 1) fail('tree: --depth must be a whole number of at least 1.');
+  // Both or neither: a URL without a revision is a link to whatever the
+  // branch says tomorrow, which is not evidence of what was drawn today.
+  if (Boolean(repoUrl) !== Boolean(revision)) fail('tree: --repo-url and --revision go together; pass both or neither.');
+  const target = path.resolve(positional[0] ?? '.');
+  if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) fail(`No such directory: ${target}`);
+
+  const [{ repositoryFiles }, { repositoryTree }] = await Promise.all([
+    import(bundledModule('scanner/src/files.mjs')),
+    import('../renderers/tree/repository-tree.mjs'),
+  ]);
+  const files = repositoryFiles(target);
+  if (!files.length) fail(`Nothing to draw: ${target} holds no files that git is not ignoring.`);
+  const { document, omitted } = repositoryTree(files, {
+    name: path.basename(target),
+    depth,
+    ...(repoUrl ? { repository: { url: repoUrl, revision } } : {}),
+  });
+
+  const outDir = path.resolve(outFlag ?? path.join(target, 'scan'));
+  fs.mkdirSync(outDir, { recursive: true });
+  const input = path.join(outDir, 'tree.json');
+  fs.writeFileSync(input, `${JSON.stringify(document, null, 2)}${NEWLINE}`);
+  const output = path.resolve(positional[1] ?? path.join(outFlag ? outDir : target, 'tree.html'));
+  const result = runNode([rendererPath('tree'), input, output], {
+    env: rendererEnv(null, repoUrl ? target : null),
+  });
+  if (result.status !== 0) exitFrom(result);
+  console.log(`${NEWLINE}mirofy tree: ${document.nodes.length} director${document.nodes.length === 1 ? 'y' : 'ies'} from ${files.length} file(s) -> ${output}`);
+  if (omitted) console.log(`NOTE: ${omitted} deeper director${omitted === 1 ? 'y was' : 'ies were'} not drawn; raise --depth to include them.`);
+}
+
 if (registry === null && command !== 'doctor') {
   fail(`Mirofy is installed incompletely: renderers/shared/diagram-types.mjs, the diagram-type registry, `
     + `is missing, so no diagram type can be recognised. Run "${SELF} doctor" to list what else is missing, `
@@ -2327,6 +2382,9 @@ switch (command) {
     break;
   case 'map':
     commandMap(args);
+    break;
+  case 'tree':
+    await commandTree(args);
     break;
   case 'render':
     commandRender(args);

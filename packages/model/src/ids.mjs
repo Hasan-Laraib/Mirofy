@@ -94,7 +94,16 @@ export function assignIds(document) {
   const boundaries = assign(Array.isArray(document?.boundaries) ? document.boundaries : [], 'boundary',
     (entry) => [entry.kind, entry.label, (entry.wraps ?? []).join(',')], taken);
 
-  const relationships = assign(Array.isArray(document?.[relationshipKey]) ? document[relationshipKey] : [], 'relationship',
+  // A tree keeps its relationships as parent pointers on its nodes (the
+  // registry names `nodes` for both), so its relationships are derived here:
+  // reading the nodes as relationships would give every node a second id as
+  // an edge with no ends.
+  const relationshipSource = relationshipKey === diagramType(type)?.nodes
+    ? (Array.isArray(document?.nodes) ? document.nodes : [])
+      .filter((node) => node.parent !== undefined)
+      .map((node) => ({ from: node.parent, to: node.id }))
+    : (Array.isArray(document?.[relationshipKey]) ? document[relationshipKey] : []);
+  const relationships = assign(relationshipSource, 'relationship',
     (entry, index) => [entry.from, entry.to, entry.label, index], taken);
 
   return { components, boundaries, relationships };
