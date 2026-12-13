@@ -665,6 +665,6 @@ export function toPptx(document, diagramType) {
 
   // Citations travel in the notes and every guided view has its own slide, so
   // neither is reported lost; everything else is, from the document.
-  const dropped = [...lossReport(document, relationships, { citations: true, views: true, repository: true }), ...extra];
+  const dropped = [...lossReport(document, relationships, { citations: true, views: true, repository: true, layout: graph.layout }), ...(graph.dropped ?? []), ...extra];
   return { content: zipStore(entries), extension: '.pptx', dropped };
 }

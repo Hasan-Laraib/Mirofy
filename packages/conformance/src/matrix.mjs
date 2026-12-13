@@ -1425,8 +1425,26 @@ export const IMPORTED_ROWS = [
   },
   {
     id: '1.22',
+    name: 'Timeline diagram type (dated events and spans, derived time axis)',
+    // A sixth typed domain. Nothing in a timeline is placed by hand: the
+    // author says when a thing happened and what kind of thing it was, and
+    // the layout chooses the tick unit, alternates and stacks the labels, and
+    // cuts a long quiet stretch out of the axis. Its layout rules are pinned
+    // in packages/core/test/timeline-layout.test.mjs; this row proves the
+    // contract downstream of the renderer: kinds and commit evidence reach
+    // the artifact, Mermaid gets its own `timeline` grammar in TIME order
+    // (not document order), and draw.io keeps time as position. Observed
+    // failing on periods written in document order, and on an unescaped
+    // colon in a date-time period.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'timeline-diagram.test.mjs',
+    testTitle: '[1.22] a timeline renders its kinds and commits, and exports to Mermaid timeline grammar in time order',
+  },
+  {
+    id: '1.23',
     name: 'Entity-relationship diagrams (tables, keys, crow\'s-foot cardinality)',
-    // The sixth type, and the first with no authored geometry: entities carry
+    // The seventh type. Nothing is authored as geometry: entities carry
     // columns, not coordinates, and shared/erd-layout.mjs derives layers from
     // foreign-key direction. What makes an ERD readable is knowing WHICH
     // column joins, so the proof does not stop at "it rendered": it reads the
@@ -1439,7 +1457,7 @@ export const IMPORTED_ROWS = [
     origin: 'N',
     phase: 'P5',
     proof: 'erd-diagram.test.mjs',
-    testTitle: '[1.22] ERD renders entities, columns and crow\'s-foot cardinality',
+    testTitle: '[1.23] ERD renders entities, columns and crow\'s-foot cardinality',
   },
   {
     id: '1.11',

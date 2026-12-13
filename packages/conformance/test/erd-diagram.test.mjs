@@ -1,4 +1,4 @@
-// Row 1.22. The entity-relationship diagram, the sixth type.
+// Row 1.23. The entity-relationship diagram.
 //
 // An ERD is only worth drawing if a reader can trust which column joins: a
 // line that ends somewhere on a table says "these are related", a line that
@@ -74,7 +74,7 @@ function cardinalityGroups(html) {
   }));
 }
 
-test('[1.22] ERD renders entities, columns and crow\'s-foot cardinality', () => {
+test('[1.23] ERD renders entities, columns and crow\'s-foot cardinality', () => {
   for (const name of examples) {
     const document = example(name);
     const result = render(document, name);

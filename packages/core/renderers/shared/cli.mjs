@@ -204,7 +204,10 @@ export function focusNodeAttrs(id, label, metadata = {}, locale) {
   ].filter(([, value]) => value !== undefined && value !== null && String(value).trim() !== '')
     .map(([name, value]) => ` ${name}="${esc(String(value))}"`)
     .join('');
-  const detail = [metadata.sublabel, metadata.context, metadata.brand]
+  // kindName and citation are spoken only: a timeline marker's shape says its
+  // kind and its passport shows the commit, neither of which a screen reader
+  // hears unless the accessible name carries them.
+  const detail = [metadata.kindName, metadata.sublabel, metadata.context, metadata.citation, metadata.brand]
     .filter((value) => value !== undefined && value !== null && String(value).trim() !== '')
     .join(', ');
   const aria = detail

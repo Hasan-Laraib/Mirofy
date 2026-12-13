@@ -167,18 +167,18 @@ const RELATIONSHIP_ARRAY = Object.freeze(Object.fromEntries(DIAGRAM_TYPE_DESCRIP
   .filter((entry) => entry.evidence)
   .map((entry) => [entry.id, entry.relationships])));
 
-// The node array that may carry `sources`. Architecture components always
-// could; ERD entities cite the migration or model that declares them. Read
-// from the registry so a type's own node collection is walked, not only
-// `components`.
-const NODE_ARRAY = Object.freeze(Object.fromEntries(DIAGRAM_TYPE_DESCRIPTORS
-  .filter((entry) => entry.evidence)
-  .map((entry) => [entry.id, entry.nodes])));
-
 // "Which diagram types can carry evidence" is the registry's `evidence` flag.
 // The CLI's --repo-root guard reads this rather than keeping its own list, so
 // a type registered without evidence support is rejected loudly instead of
 // silently ignoring the flag.
+// The array each evidence-carrying type keeps its cited NODES in. For every
+// type but one this is `components` or an array whose schema has no `sources`
+// at all; the timeline keeps cited events under `events`, and an event's
+// `sources` that resolution never read would be the silent loss above.
+const NODE_ARRAY = Object.freeze(Object.fromEntries(DIAGRAM_TYPE_DESCRIPTORS
+  .filter((entry) => entry.evidence)
+  .map((entry) => [entry.id, entry.nodes])));
+
 export function supportsRepositoryEvidence(diagramType) {
   return Boolean(RELATIONSHIP_ARRAY[diagramType]);
 }
@@ -473,7 +473,7 @@ export function verifyRepositoryEvidence(diagramType, diagram, repoRootInput) {
   const sourceTotals = Object.create(null);
   let referenceCount = 0;
 
-  const nodeArray = Array.isArray(diagram[NODE_ARRAY[diagramType]]) ? NODE_ARRAY[diagramType] : 'components';
+  const nodeArray = Array.isArray(diagram.components) ? 'components' : NODE_ARRAY[diagramType] ?? 'components';
   const components = Array.isArray(diagram[nodeArray]) ? diagram[nodeArray] : [];
   for (const [componentIndex, component] of components.entries()) {
     if (!Array.isArray(component.sources) || component.sources.length === 0) continue;

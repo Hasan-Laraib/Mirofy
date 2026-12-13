@@ -22,6 +22,8 @@
 
 import { diagramType as describeType } from '../../core/renderers/shared/diagram-types.mjs';
 import { ERD_METRICS, layoutErd } from '../../core/renderers/shared/erd-layout.mjs';
+import { layoutTimeline } from '../../core/renderers/timeline/layout.mjs';
+import { resolveLocale, translateMessage } from '../../core/renderers/shared/i18n.mjs';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
@@ -36,6 +38,9 @@ const KIND_COLOUR = {
   security: { fill: '#fee2e2', stroke: '#ab1c26' },
   messagebus: { fill: '#ffedd5', stroke: '#9c3f00' },
   external: { fill: '#f1f5f9', stroke: '#5c6672' },
+  // The viewer's solid slate (c-module): the external colours without the
+  // claim that the thing is outside the system.
+  module: { fill: '#f1f5f9', stroke: '#5c6672' },
 };
 
 const colourFor = (kind) => KIND_COLOUR[kind] ?? KIND_COLOUR.external;
@@ -63,14 +68,18 @@ export function escapeXml(value) {
  *
  * @param {object} document
  * @param {object[]} relationships
- * @param {{citations?: boolean, views?: boolean, repository?: boolean}} [carried]
+ * @param {{citations?: boolean, views?: boolean, repository?: boolean, layout?: boolean}} [carried]
+ *   `layout: false` says the target lays the diagram out itself (Mermaid), so
+ *   there is no drawing whose parts could be listed as lost.
  */
 export function lossReport(document, relationships, carried = {}) {
   const dropped = [];
-  const components = asArray(document.components);
+  // A timeline keeps its cited subjects under `events`; no other type has one.
+  const components = [...asArray(document.components), ...asArray(document.events)];
 
   const cited = carried.citations ? 0 : components.filter((c) => asArray(c.sources).length > 0).length;
-  if (cited > 0) dropped.push(`${cited} component(s) carry source citations; the exported format cannot hold them`);
+  const subject = document.diagram_type === 'timeline' ? 'event(s)' : 'component(s)';
+  if (cited > 0) dropped.push(`${cited} ${subject} carry source citations; the exported format cannot hold them`);
   // ERD entities cite the migration or model file that declares them.
   const citedEntities = carried.citations ? 0 : asArray(document.entities).filter((e) => asArray(e?.sources).length > 0).length;
   if (citedEntities > 0) dropped.push(`${citedEntities} entity/entities carry source citations; the exported format cannot hold them`);
@@ -92,6 +101,17 @@ export function lossReport(document, relationships, carried = {}) {
   const routed = relationships.filter((r) => r.via || r.route || r.channelX !== undefined).length;
   if (routed > 0) dropped.push(`${routed} authored route(s) are exported as straight edges`);
 
+  // Timeline specifics. Commit evidence lives in a field of its own, so it is
+  // counted separately from `sources`; the axis and the marker shapes are
+  // drawing, and the exported formats get the drawing as plain shapes.
+  const committed = asArray(document.events).filter((event) => event.commit).length;
+  if (committed > 0) dropped.push(`${committed} event(s) cite a commit; the exported format cannot hold the sha as evidence`);
+  if (carried.layout !== false && (asArray(document.events).length > 0 || asArray(document.spans).length > 0)) {
+    dropped.push('the time axis, its ticks and the lane bands are not exported; events and spans keep their positions on it');
+    dropped.push('event markers (diamond, tag, warning, dot, note) are exported as rectangles coloured by kind');
+    dropped.push('event dates and span ranges are not written as text; only position along the axis says when');
+  }
+
   if (document.meta?.repository || document.meta?.repositories) {
     dropped.push(carried.repository
       ? 'revision-verified links are not represented: the repository and revision are written as text in the speaker notes'
@@ -100,8 +120,66 @@ export function lossReport(document, relationships, carried = {}) {
   return dropped;
 }
 
+// A timeline kind, as the palette colour it is drawn in (render-timeline.mjs's
+// FILL table, read back to component kinds).
+const TIMELINE_KIND = { milestone: 'database', release: 'backend', incident: 'security', change: 'frontend', note: 'module', phase: 'module' };
+
+/**
+ * A timeline has no authored coordinates, and a grid would throw away the one
+ * thing it says -- when. So it is laid out by the renderer's own layout and
+ * each event leaves as its label box (marker included), each span as its bar.
+ * Returns null when the document does not lay out; the caller then falls
+ * back to the generic grid rather than exporting nothing.
+ */
+function timelineGraph(document) {
+  const locale = resolveLocale(document.meta?.locale);
+  let result;
+  try {
+    result = layoutTimeline(document, { locale, text: (key, values) => translateMessage(locale, key, values) });
+  } catch {
+    return null;
+  }
+  if (!result.layout) return null;
+  const { events, spans } = result.layout;
+  const nodes = [
+    ...events.map((event) => {
+      const top = Math.min(event.box.y, event.markerY - 9);
+      const bottom = Math.max(event.box.y + event.box.height, event.markerY + 9);
+      return {
+        id: event.id, label: event.label, kind: TIMELINE_KIND[event.kind] ?? 'module',
+        x: Math.round(event.box.x), y: Math.round(top), width: Math.round(event.box.width), height: Math.round(bottom - top),
+        raw: asArray(document.events)[event.index],
+      };
+    }),
+    ...spans.map((span) => ({
+      id: span.id, label: span.label, kind: TIMELINE_KIND[span.kind] ?? 'module',
+      x: Math.round(span.x0), y: Math.round(span.y), width: Math.max(24, Math.round(span.x1 - span.x0)), height: span.height,
+      raw: asArray(document.spans)[span.index],
+    })),
+  ];
+  const relationships = asArray(document.relationships);
+  return {
+    nodes,
+    relationships,
+    edges: relationships.map((relationship, index) => ({
+      id: relationship.id ?? `edge-${index}`, from: relationship.from, to: relationship.to, label: relationship.label ?? '', raw: relationship,
+    })),
+  };
+}
+
 /** The nodes and edges both exporters work from. */
-export function toGraph(document, diagramType) {
+export function toGraph(document, diagramType, { grid = false } = {}) {
+  if (diagramType === 'timeline' && !grid) {
+    const graph = timelineGraph(document);
+    if (graph) return graph;
+    // Not laid out (an invalid document): exported on the generic grid, where
+    // position says nothing about time -- which is a loss, so it is reported.
+    return {
+      ...toGraph(document, diagramType, { grid: true }),
+      layout: false,
+      dropped: ['the timeline could not be laid out, so it is exported on a plain grid: positions do not say when anything happened'],
+    };
+  }
   // Where a type keeps its nodes and relationships is the registry's to say.
   // Dataflow keeps its nodes under `nodes`, as workflow does; reading
   // `components` for it once exported every schema-valid dataflow as an empty
@@ -183,13 +261,14 @@ export function toGraph(document, diagramType) {
  * @returns {{content: string, extension: string, dropped: string[]}}
  */
 export function toDrawio(document, diagramType) {
-  const { nodes, edges, relationships } = toGraph(document, diagramType);
+  const graph = toGraph(document, diagramType);
+  const { nodes, edges, relationships } = graph;
   const title = escapeXml(document.meta?.title ?? diagramType);
 
   const cells = [];
   if (diagramType === 'erd') {
     cells.push(...erdCells(nodes, edges));
-    return { content: mxfile(title, cells), extension: '.drawio', dropped: lossReport(document, relationships) };
+    return { content: mxfile(title, cells), extension: '.drawio', dropped: [...lossReport(document, relationships, { layout: graph.layout }), ...(graph.dropped ?? [])] };
   }
   for (const node of nodes) {
     const { fill, stroke } = colourFor(node.kind);
@@ -210,7 +289,7 @@ export function toDrawio(document, diagramType) {
     );
   }
 
-  return { content: mxfile(title, cells), extension: '.drawio', dropped: lossReport(document, relationships) };
+  return { content: mxfile(title, cells), extension: '.drawio', dropped: [...lossReport(document, relationships, { layout: graph.layout }), ...(graph.dropped ?? [])] };
 }
 
 function mxfile(title, cells) {
@@ -287,7 +366,8 @@ function erdCells(nodes, edges) {
  * @returns {{content: string, extension: string, dropped: string[]}}
  */
 export function toExcalidraw(document, diagramType) {
-  const { nodes, edges, relationships } = toGraph(document, diagramType);
+  const graph = toGraph(document, diagramType);
+  const { nodes, edges, relationships } = graph;
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const elements = [];
 
@@ -433,5 +513,5 @@ export function toExcalidraw(document, diagramType) {
   if (erd && edges.length) {
     extraLoss.push(`crow's-foot notation is not drawn: Excalidraw has no such arrowhead, so each of ${edges.length} relationship(s) carries its cardinality in its label instead`);
   }
-  return { content, extension: '.excalidraw', dropped: [...lossReport(document, relationships), ...extraLoss] };
+  return { content, extension: '.excalidraw', dropped: [...lossReport(document, relationships, { layout: graph.layout }), ...(graph.dropped ?? []), ...extraLoss] };
 }
