@@ -17,6 +17,35 @@ stops being one.
 
 ## 2026-12-13
 
+### Findings from the cross-cutting review
+
+- **C# draws no edge between projects that do not reference each other.** A
+  `using` resolved to every file declaring the namespace, so two unrelated
+  projects that both declared `Shared.Util` were drawn as depending on each
+  other. A using now reaches only its own project's declarers and those of
+  projects it references, transitively by `ProjectReference` (or by a
+  `PackageReference` to a name a project here builds). When only unreachable
+  projects declare the namespace, that is a gap, not an edge. Files outside
+  every `.csproj` keep the every-declarer rule.
+- **draw.io and Excalidraw say what they drop.** Cards, lanes, phases, stages,
+  groups, segments, activations and a workflow's main path were left out
+  without a word; every exporter now counts each one in `dropped`, and a test
+  walks every example through all four exporters to keep it that way.
+- **`mirofy import` checks file identity, not spelling.** A hard link or
+  symbolic link to the input was overwritten; the shared output-path check
+  now refuses it.
+- Mermaid labels escape `%`, so a repository label cannot inject a
+  `%%{init}%%` directive. draw.io's generic cells use `html=0`, so
+  `Map<K,V>` shows as written.
+- `mirofy timeline --diagram --title` refuses a missing or flag-like value
+  instead of taking the next flag. History-timeline ids stay unique when a
+  numbered id is itself a tag's slug (`v1.0`, `v1/0`, `v1-0-2`).
+- Ruby `autoload :C, 'path'` resolves like `require`; a computed path is a gap.
+- `mirofy tree` refuses an output that is its own `tree.json`, and a
+  `tree.json` it did not write, with a one-line message.
+- The site has a caption for tree, and the example PR workflows pin
+  `Hasan-Laraib/Mirofy@v0.8.0`.
+
 ### The publish guard walks `mirofy tree`
 
 The first 0.8.0 publish was refused by `prepublish-guard.mjs`: the CLI

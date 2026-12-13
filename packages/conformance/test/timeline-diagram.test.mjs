@@ -185,6 +185,37 @@ test('a history timeline turns tags into releases and revert/hotfix/incident sub
   }
 });
 
+test('timeline refuses a flag whose value is missing or is the next flag', () => {
+  // `--diagram --title x` once wrote the document to a file named --title.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-timeline-flags-'));
+  try {
+    for (const args of [['--diagram', '--title', 'x'], ['--diagram', 'h.json', '--title', '--events', '5'], ['--diagram', 'h.json', '--title']]) {
+      const run = spawnSync(process.execPath, [mirofy, 'timeline', ...args], { cwd: dir, encoding: 'utf8' });
+      assert.equal(run.status, 2, `${args.join(' ')}: ${run.stderr}`);
+      assert.match(run.stderr, /timeline: --(diagram|title) needs a value/);
+      assert.doesNotMatch(run.stderr, /\n\s+at /);
+    }
+    assert.deepEqual(fs.readdirSync(dir), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('history timeline ids stay unique when a numbered id is itself a tag', async () => {
+  // v1.0 and v1/0 slug alike, so the second became tag-v1-0-2 -- the slug of
+  // the tag v1-0-2, which then collided and failed schema validation.
+  const { buildHistoryTimeline } = await import('../../explain/src/history-timeline.mjs');
+  const { document: doc } = buildHistoryTimeline({
+    tags: ['v1.0', 'v1/0', 'v1-0-2', 'v1-0'].map((name, index) => ({
+      name, sha: String(index + 1).repeat(40), date: `2024-03-0${index + 1}T10:00:00Z`,
+    })),
+    commits: [],
+  });
+  const ids = doc.events.map((event) => event.id);
+  assert.equal(ids.length, 4);
+  assert.equal(new Set(ids).size, ids.length, `duplicate ids: ${ids.join(', ')}`);
+});
+
 // A date-time with no offset is UTC to the renderer, so it must be UTC to the
 // Mermaid exporter too, whatever zone the exporting machine is in -- and a date
 // that does not exist must not be rolled into the next month to find a place.

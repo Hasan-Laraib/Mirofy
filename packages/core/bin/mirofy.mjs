@@ -1985,10 +1985,17 @@ async function commandImport(argv) {
   // that overwrites the only copy of what it read has destroyed its evidence.
   const stem = input.replace(/\.[^./\\]+$/, '');
   const outPath = output || (format === 'trace' ? `${stem}.waterfall.json` : `${stem}.json`);
-  // Windows and macOS file systems are case-insensitive by default.
-  const fold = (value) => (process.platform === 'win32' || process.platform === 'darwin' ? value.toLowerCase() : value);
-  if (fold(path.resolve(outPath)) === fold(path.resolve(input))) {
-    fail(`import: the output ${JSON.stringify(outPath)} is the input file; name a different output path so the ${format === 'trace' ? 'trace' : 'Mermaid source'} is not overwritten`);
+  // By file identity, not by spelling: a hard link, a symbolic link or a
+  // case-folded name is the input under another name, and writing through it
+  // overwrites the input just the same.
+  const { resolveOutputPath } = await import('../renderers/shared/output-path.mjs');
+  try {
+    resolveOutputPath({ requestedOutput: outPath, inputPaths: [input], inputDescription: 'the import input' });
+  } catch (error) {
+    if (error?.mirofyDiagnostics?.[0]?.code === 'output/input-alias' || /must not replace/.test(error?.message ?? '')) {
+      fail(`import: the output ${JSON.stringify(outPath)} is the input file; name a different output path so the ${format === 'trace' ? 'trace' : 'Mermaid source'} is not overwritten`);
+    }
+    fail(`import: ${error.message}`);
   }
   fs.writeFileSync(outPath, `${JSON.stringify(result.document, null, 2)}
 `);
@@ -2403,10 +2410,26 @@ async function commandTree(argv) {
   // Both default to `<target>/scan`, which the scanner skips by name, so a
   // second run never counts the first run's output as part of the repository.
   const outDir = path.resolve(outFlag ?? path.join(target, 'scan'));
-  fs.mkdirSync(outDir, { recursive: true });
   const input = path.join(outDir, 'tree.json');
-  fs.writeFileSync(input, `${JSON.stringify(document, null, 2)}${NEWLINE}`);
   const output = path.resolve(positional[1] ?? path.join(outDir, 'tree.html'));
+  // Checked before anything is written. The page must not land on the
+  // document it is rendered from (`mirofy tree . scan/tree.json`), and a
+  // tree.json this command did not write is somebody else's file to keep.
+  const { resolveOutputPath } = await import('../renderers/shared/output-path.mjs');
+  try {
+    resolveOutputPath({ requestedOutput: output, inputPaths: [input], inputDescription: `${input}, the tree document it is rendered from` });
+  } catch (error) {
+    fail(`tree: ${error.message} Name an output other than ${path.relative(process.cwd(), input) || input}.`);
+  }
+  if (fs.existsSync(input)) {
+    let previous;
+    try { previous = JSON.parse(fs.readFileSync(input, 'utf8')); } catch { previous = null; }
+    if (previous?.diagram_type !== 'tree') {
+      fail(`tree: ${input} exists and was not written by mirofy tree; move it or pass --out <dir>.`);
+    }
+  }
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(input, `${JSON.stringify(document, null, 2)}${NEWLINE}`);
   const result = runNode([rendererPath('tree'), input, output], {
     env: rendererEnv(null, pinned ? target : null),
   });

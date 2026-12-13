@@ -91,12 +91,17 @@ export function buildHistoryTimeline({ tags, commits, shallow = false, title = '
     });
   }
 
-  // Ids must be unique; two tags that slug alike keep both, numbered.
-  const seen = new Map();
+  // Ids must be unique; two tags that slug alike keep both, numbered. The
+  // numbered id is checked against every id too: tags v1.0 and v1/0 both slug
+  // to tag-v1-0, and the second's tag-v1-0-2 is also the slug of tag v1-0-2.
+  const taken = new Set();
+  const natural = new Set(events.map((event) => event.id));
   for (const event of events) {
-    const n = (seen.get(event.id) ?? 0) + 1;
-    seen.set(event.id, n);
-    if (n > 1) event.id = `${event.id}-${n}`;
+    if (!taken.has(event.id)) { taken.add(event.id); continue; }
+    let n = 2;
+    while (taken.has(`${event.id}-${n}`) || natural.has(`${event.id}-${n}`)) n += 1;
+    event.id = `${event.id}-${n}`;
+    taken.add(event.id);
   }
 
   events.sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));

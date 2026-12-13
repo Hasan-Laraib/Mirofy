@@ -68,6 +68,31 @@ test('[2.25] require_relative resolves against the file, require against the loa
   assert.equal(classifyTarget('package:gem:json').kind, 'external-package');
 });
 
+test('[2.25] autoload with a literal path resolves like require; a computed one is a Gap', async () => {
+  // `autoload :Client, 'acme/client'` loads that file on first use of the
+  // constant: the same $LOAD_PATH lookup require does, deferred.
+  const repoRoot = makeRepo({
+    'lib/acme.rb': [
+      'module Acme',
+      "  autoload :Client, 'acme/client'",
+      '  autoload(:Server, "acme/server")',
+      '  autoload :Other, File.join(__dir__, name)',
+      '  def self.autoload?(name) = false',
+      'end',
+      '',
+    ].join(NL),
+    'lib/acme/client.rb': 'module Acme; class Client; end; end' + NL,
+    'lib/acme/server.rb': 'module Acme; class Server; end; end' + NL,
+  });
+  const { facts, gaps } = await scan(repoRoot);
+  assert.deepEqual(objects(facts), ['lib/acme/client.rb', 'lib/acme/server.rb']);
+  assert.deepEqual(facts.map((fact) => fact.location), [
+    { path: 'lib/acme.rb', lines: [2, 2] }, { path: 'lib/acme.rb', lines: [3, 3] },
+  ]);
+  assert.equal(gaps.length, 1, JSON.stringify(gaps));
+  assert.match(gaps[0].reason, /^autoload at line 4 is a computed autoload \(File\.join\(__dir__, name\)\)/);
+});
+
 test('[2.25] a require that names no repository file is a package, by its top segment', async () => {
   const repoRoot = makeRepo({
     'lib/a.rb': ["require 'net/http'", "require 'active_support/core_ext/hash'", "require 'rails'", ''].join(NL),

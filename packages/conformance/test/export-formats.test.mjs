@@ -194,3 +194,13 @@ test('[6.25] a schema-shaped dataflow exports its nodes', () => {
   const parsed = JSON.parse(toExcalidraw(dataflow, 'dataflow').content);
   assert.equal(parsed.elements.filter((el) => el.type === 'rectangle').length, 2);
 });
+
+test('[6.25] draw.io shows generic labels as text, so angle brackets survive', () => {
+  // html=1 would make draw.io read the unescaped value as markup: `Map<K,V>`
+  // and `GET /users/<id>` lost their brackets as unknown tags.
+  const doc = document();
+  doc.components[0].label = 'Map<K,V>';
+  const { content } = toDrawio(doc, 'architecture');
+  assert.match(content, /value="Map&lt;K,V&gt;"/);
+  for (const style of content.matchAll(/style="([^"]*)"/g)) assert.doesNotMatch(style[1], /html=1/);
+});

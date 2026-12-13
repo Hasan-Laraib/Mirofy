@@ -221,7 +221,9 @@ guessing it would be the error this tool exists to refuse.
 C# builds its index from the namespaces files **declare** — block and
 file-scoped alike — because a namespace is not a directory and most are spread
 over many files. A `using` resolves to every file that declares the namespace it
-names. A namespace this repository declares always wins; otherwise `System` and
+names, limited to the using file's own project and the projects it references
+(transitively, by `ProjectReference`); a namespace only unreferenced projects
+declare is a gap, not an edge. A namespace this repository declares always wins; otherwise `System` and
 `Microsoft` are the runtime and the SDK, named rather than drawn, and anything
 else is a package. `.csproj` `ProjectReference` entries are edges between
 project files, and one naming a project that is not there is a gap.
@@ -547,7 +549,7 @@ diagram:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: Hasan-Laraib/Mirofy@v0.7.0   # needs pull-requests: write to comment
+      - uses: Hasan-Laraib/Mirofy@v0.8.0   # needs pull-requests: write to comment
         with:
           fail-on: rule-violation           # optional; the default, none, never fails
 ```
