@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "diagram_type": "timeline",
+  "meta": {
+    "title": "Ledger Release History",
+    "subtitle": "Two years of releases, the incidents between them, and the fixes they forced",
+    "output": "examples/product-releases.html",
+    "locale": "en",
+    "views": [
+      { "id": "road-to-ga", "label": "Road to 1.0", "focus": ["private-beta", "v0-4", "public-beta", "v0-9", "v1-0"], "note": "From the first invited users to general availability." },
+      { "id": "incidents", "label": "Incidents and their fixes", "focus": ["sync-outage", "v1-0-1", "billing-double", "v1-2-1", "eu-latency", "v1-4"], "note": "Each incident and the release that closed it." }
+    ]
+  },
+  "lanes": [
+    { "id": "product", "label": "Product" },
+    { "id": "platform", "label": "Platform" },
+    { "id": "ops", "label": "Operations" }
+  ],
+  "spans": [
+    { "id": "beta", "label": "Private beta", "from": "2023-02-01", "to": "2023-06-15", "lane": "product", "kind": "phase" },
+    { "id": "public-beta-phase", "label": "Public beta", "from": "2023-06-15", "to": "2023-11-07", "lane": "product", "kind": "phase" },
+    { "id": "ga-hardening", "label": "GA hardening", "from": "2023-09-01", "to": "2023-11-07", "lane": "platform", "kind": "change" },
+    { "id": "eu-rollout", "label": "EU region rollout", "from": "2024-04-01", "to": "2024-07-20", "lane": "platform", "kind": "release" },
+    { "id": "sync-window", "label": "Sync degraded", "from": "2023-11-20", "to": "2023-11-23", "lane": "ops", "kind": "incident" }
+  ],
+  "events": [
+    { "id": "kickoff", "label": "Project kickoff", "at": "2023-01-09", "lane": "product", "kind": "milestone", "detail": "Funding approved; three engineers start." },
+    { "id": "private-beta", "label": "First invited users", "at": "2023-02-01", "lane": "product", "kind": "milestone" },
+    { "id": "v0-4", "label": "v0.4 offline mode", "at": "2023-04-18", "lane": "product", "kind": "release" },
+    { "id": "pg-15", "label": "Postgres 15 upgrade", "at": "2023-05-22", "lane": "platform", "kind": "change" },
+    { "id": "public-beta", "label": "Public beta opens", "at": "2023-06-15", "lane": "product", "kind": "milestone" },
+    { "id": "v0-9", "label": "v0.9 shared ledgers", "at": "2023-08-29", "lane": "product", "kind": "release" },
+    { "id": "soc2", "label": "SOC 2 audit starts", "at": "2023-09-12", "lane": "ops", "kind": "note", "detail": "Type I fieldwork, six weeks." },
+    { "id": "v1-0", "label": "v1.0 general availability", "at": "2023-11-07", "lane": "product", "kind": "release" },
+    { "id": "sync-outage", "label": "Sync outage", "at": "2023-11-20", "lane": "ops", "kind": "incident", "detail": "Replication lag left mobile clients a day behind." },
+    { "id": "v1-0-1", "label": "v1.0.1 sync fix", "at": "2023-11-23", "lane": "product", "kind": "release" },
+    { "id": "queue-move", "label": "Jobs move to a queue", "at": "2024-01-15", "lane": "platform", "kind": "change" },
+    { "id": "v1-2", "label": "v1.2 invoices", "at": "2024-02-27", "lane": "product", "kind": "release" },
+    { "id": "billing-double", "label": "Double billing", "at": "2024-03-04", "lane": "ops", "kind": "incident", "detail": "A retried webhook charged 212 customers twice." },
+    { "id": "v1-2-1", "label": "v1.2.1 idempotent charges", "at": "2024-03-06", "lane": "product", "kind": "release" },
+    { "id": "eu-latency", "label": "EU latency spike", "at": "2024-06-11", "lane": "ops", "kind": "incident" },
+    { "id": "v1-4", "label": "v1.4 regional reads", "at": "2024-07-20", "lane": "product", "kind": "release" },
+    { "id": "soc2-type2", "label": "SOC 2 Type II report", "at": "2024-09-30", "lane": "ops", "kind": "milestone" },
+    { "id": "v2-0", "label": "v2.0 multi-entity", "at": "2024-12-03", "lane": "product", "kind": "release" }
+  ],
+  "relationships": [
+    { "id": "sync-fixed", "from": "sync-outage", "to": "v1-0-1", "label": "fixed by", "variant": "security" },
+    { "id": "billing-fixed", "from": "billing-double", "to": "v1-2-1", "label": "fixed by", "variant": "security" },
+    { "id": "latency-fixed", "from": "eu-latency", "to": "v1-4", "label": "fixed by", "variant": "security" }
+  ]
+}

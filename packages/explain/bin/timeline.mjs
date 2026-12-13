@@ -1,4 +1,5 @@
 // `mirofy timeline [--limit 5] [--top 15] [--json] [--since <git-date>]`
+// `mirofy timeline --diagram <out.timeline.json> [--title "..."] [--events 60]`
 // (in a checkout: `npm run timeline -- ...`)
 //
 // How the system changed, from the history it is already cited to (row 6.20).
@@ -12,7 +13,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildTimeline } from '../src/timeline.mjs';
-import { commitsForRepo } from '../src/git-log.mjs';
+import { commitsForRepo, readHistory } from '../src/git-log.mjs';
+import { buildHistoryTimeline } from '../src/history-timeline.mjs';
 
 // Which repository's history to read. Defaults to this checkout, so the npm
 // script behaves exactly as it always has; `mirofy timeline` passes `--root`
@@ -30,6 +32,42 @@ for (let i = 0; i < argv.length; i += 1) {
 }
 
 const repoRoot = flags.root ? path.resolve(flags.root) : selfRoot;
+
+// --diagram: a timeline DOCUMENT from tags and incident-like commit subjects,
+// for `mirofy render timeline`. It needs no model, so it runs before the
+// model check below.
+if (flags.diagram) {
+  let history;
+  try {
+    history = readHistory(repoRoot);
+  } catch (error) {
+    console.error(`timeline: could not read git history at ${repoRoot}: ${error.message}`);
+    process.exit(2);
+  }
+  const events = flags.events === undefined ? 60 : Number(flags.events);
+  if (!Number.isInteger(events) || events < 1 || events > 200) {
+    console.error(`timeline: --events must be a whole number from 1 to 200 (the schema's limit), not ${JSON.stringify(flags.events)}`);
+    process.exit(2);
+  }
+  const { document, gaps, skipped } = buildHistoryTimeline({
+    ...history,
+    title: flags.title ?? `${path.basename(repoRoot)} release history`,
+    limit: events,
+  });
+  for (const gap of gaps) console.error(`timeline: gap: ${gap}`);
+  for (const { name, reason } of skipped) console.error(`timeline: left out ${name}: ${reason}`);
+  if (!document.events.length) {
+    // An empty timeline would render as "no events yet" and look like a quiet
+    // project, when it means git gave nothing to read.
+    console.error('timeline: no events: no tags and no commit subject saying revert, hotfix or incident. Nothing was written.');
+    process.exit(1);
+  }
+  const out = path.resolve(flags.diagram);
+  fs.writeFileSync(out, `${JSON.stringify(document, null, 2)}\n`);
+  console.log(`timeline: ${document.events.length} event(s) -> ${out}`);
+  console.log('Render it with: mirofy render timeline ' + path.relative(process.cwd(), out));
+  process.exit(0);
+}
 if (!flags.model) flags.model = path.join(repoRoot, 'scan', 'model.json');
 
 const modelPath = path.resolve(flags.model);

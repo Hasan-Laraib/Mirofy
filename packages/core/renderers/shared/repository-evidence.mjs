@@ -175,6 +175,14 @@ const NODES_ARE_RELATIONSHIPS = new Set(DIAGRAM_TYPE_DESCRIPTORS
 // The CLI's --repo-root guard reads this rather than keeping its own list, so
 // a type registered without evidence support is rejected loudly instead of
 // silently ignoring the flag.
+// The array each evidence-carrying type keeps its cited NODES in. For every
+// type but one this is `components` or an array whose schema has no `sources`
+// at all; the timeline keeps cited events under `events`, and an event's
+// `sources` that resolution never read would be the silent loss above.
+const NODE_ARRAY = Object.freeze(Object.fromEntries(DIAGRAM_TYPE_DESCRIPTORS
+  .filter((entry) => entry.evidence)
+  .map((entry) => [entry.id, entry.nodes])));
+
 export function supportsRepositoryEvidence(diagramType) {
   return Boolean(RELATIONSHIP_ARRAY[diagramType]);
 }
@@ -186,7 +194,8 @@ function carriesSources(list) {
 export function hasRepositoryEvidence(diagramType, diagram) {
   if (!RELATIONSHIP_ARRAY[diagramType]) return false;
   if (diagram?.meta?.repository || diagram?.meta?.repositories) return true;
-  return carriesSources(diagram?.components) || carriesSources(diagram?.[RELATIONSHIP_ARRAY[diagramType]]);
+  return carriesSources(diagram?.components) || carriesSources(diagram?.[NODE_ARRAY[diagramType]])
+    || carriesSources(diagram?.[RELATIONSHIP_ARRAY[diagramType]]);
 }
 
 /**
@@ -468,16 +477,15 @@ export function verifyRepositoryEvidence(diagramType, diagram, repoRootInput) {
   const sourceTotals = Object.create(null);
   let referenceCount = 0;
 
-  // A type whose relationships ARE its nodes (a tree: each node's `parent` is
-  // its one relationship) cites on the node, and the viewer shows a node's
-  // evidence on the node. Resolving those citations as edge evidence instead
-  // would hang them on the connector above each card and drop the root's.
+  // A tree's relationships ARE its nodes (each `parent` is the one
+  // relationship), so its citations resolve once, as node evidence, below the
+  // node array, and the relationship walk further down skips them.
   const nodesAreRelationships = NODES_ARE_RELATIONSHIPS.has(diagramType);
-  const componentKey = nodesAreRelationships ? RELATIONSHIP_ARRAY[diagramType] : 'components';
-  const components = Array.isArray(diagram[componentKey]) ? diagram[componentKey] : [];
+  const nodeArray = Array.isArray(diagram.components) ? 'components' : NODE_ARRAY[diagramType] ?? 'components';
+  const components = Array.isArray(diagram[nodeArray]) ? diagram[nodeArray] : [];
   for (const [componentIndex, component] of components.entries()) {
     if (!Array.isArray(component.sources) || component.sources.length === 0) continue;
-    const verified = verifySources(component.sources, `/${componentKey}/${componentIndex}/sources`, { componentId: component.id });
+    const verified = verifySources(component.sources, `/${nodeArray}/${componentIndex}/sources`, { componentId: component.id });
     referenceCount += verified.length;
     nodes[component.id] = verified;
     if (Number.isInteger(component.source_count) && component.source_count > verified.length) {

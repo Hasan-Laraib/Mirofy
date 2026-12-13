@@ -1425,8 +1425,26 @@ export const IMPORTED_ROWS = [
   },
   {
     id: '1.22',
+    name: 'Timeline diagram type (dated events and spans, derived time axis)',
+    // A sixth typed domain. Nothing in a timeline is placed by hand: the
+    // author says when a thing happened and what kind of thing it was, and
+    // the layout chooses the tick unit, alternates and stacks the labels, and
+    // cuts a long quiet stretch out of the axis. Its layout rules are pinned
+    // in packages/core/test/timeline-layout.test.mjs; this row proves the
+    // contract downstream of the renderer: kinds and commit evidence reach
+    // the artifact, Mermaid gets its own `timeline` grammar in TIME order
+    // (not document order), and draw.io keeps time as position. Observed
+    // failing on periods written in document order, and on an unescaped
+    // colon in a date-time period.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'timeline-diagram.test.mjs',
+    testTitle: '[1.22] a timeline renders its kinds and commits, and exports to Mermaid timeline grammar in time order',
+  },
+  {
+    id: '1.24',
     name: 'Tree diagram type (hierarchy, tidy layout, directory tree from code)',
-    // A sixth typed domain. A tree's relationships are its nodes' parent
+    // A typed domain of its own. A tree's relationships are its nodes' parent
     // pointers, so a document that is not a tree -- no root, two roots, a
     // cycle, a parent that is not there -- is refused by name rather than
     // drawn as some other shape. The layout is the tool's (Reingold-Tilford
@@ -1441,8 +1459,8 @@ export const IMPORTED_ROWS = [
     phase: 'P4',
     proof: 'tree-diagram.test.mjs',
     testTitle: [
-      '[1.22] a tree validates its structure, lays out without overlap in both orientations, and exports as a flowchart',
-      "[1.22] mirofy tree draws the inventory's directories with file counts and language badges, each verified against the pinned revision",
+      '[1.24] a tree validates its structure, lays out without overlap in both orientations, and exports as a flowchart',
+      "[1.24] mirofy tree draws the inventory's directories with file counts and language badges, each verified against the pinned revision",
     ],
   },
   {

@@ -1,4 +1,4 @@
-// Row 1.22. The tree diagram type: one root, parent pointers, a tidy layout.
+// Row 1.24. The tree diagram type: one root, parent pointers, a tidy layout.
 //
 // What this proves is the three claims the type makes and a reader relies on
 // without checking: a document that is not a tree is refused by name rather
@@ -69,7 +69,7 @@ function overlaps(a, b) {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 }
 
-test('[1.22] a tree validates its structure, lays out without overlap in both orientations, and exports as a flowchart', () => {
+test('[1.24] a tree validates its structure, lays out without overlap in both orientations, and exports as a flowchart', () => {
   // Not a tree: each is refused by name, through the diagnostic channel.
   /** @type {Array<{nodes: Array<{id: string, label: string, parent?: string}>, message: RegExp}>} */
   const cases = [
@@ -168,7 +168,7 @@ function write(root, file, content = 'x\n') {
   fs.writeFileSync(path.join(root, file), content);
 }
 
-test('[1.22] mirofy tree draws the inventory\'s directories with file counts and language badges, each verified against the pinned revision', () => {
+test('[1.24] mirofy tree draws the inventory\'s directories with file counts and language badges, each verified against the pinned revision', () => {
   const repo = path.join(tmp, 'shop');
   for (const file of [
     'package.json',
