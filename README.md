@@ -551,7 +551,7 @@ diagram:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: Hasan-Laraib/Mirofy@v0.8.0   # needs pull-requests: write to comment
+      - uses: Hasan-Laraib/Mirofy@v0.9.0   # needs pull-requests: write to comment
         with:
           fail-on: rule-violation           # optional; the default, none, never fails
 ```

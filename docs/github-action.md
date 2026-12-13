@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0   # the base commit must be reachable
-      - uses: Hasan-Laraib/Mirofy@v0.8.0
+      - uses: Hasan-Laraib/Mirofy@v0.9.0
 ```
 
 `v0.7.0` is the first release to ship the action. Until it is tagged, use
@@ -54,7 +54,7 @@ out, is at [`examples/workflows/mirofy-pr.yml`](../examples/workflows/mirofy-pr.
 To fail the build on a violated rule:
 
 ```yaml
-      - uses: Hasan-Laraib/Mirofy@v0.8.0
+      - uses: Hasan-Laraib/Mirofy@v0.9.0
         with:
           fail-on: rule-violation
 ```

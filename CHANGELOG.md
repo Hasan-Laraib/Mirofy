@@ -17,6 +17,18 @@ stops being one.
 
 ## 2026-12-13
 
+### Released as 0.9.0: class diagrams, the tenth type, and a cross-cutting review
+
+`mirofy-cli` 0.9.0 adds class diagrams, drawn by hand or read by `mirofy
+class` from TypeScript, JavaScript, Java, Kotlin and C# (`extends`,
+`implements`, generics read correctly, a parent outside the repository drawn
+as external, never invented). That makes ten diagram types. It also carries
+the fixes from a review across everything that landed on 2026-12-13: C#
+`using` directives resolve only into projects the file's project references,
+draw.io and Excalidraw name every structure they cannot carry, `import`
+refuses to overwrite its input through a link, and Mermaid labels can no
+longer carry a directive.
+
 ### Findings from the cross-cutting review
 
 - **C# draws no edge between projects that do not reference each other.** A
