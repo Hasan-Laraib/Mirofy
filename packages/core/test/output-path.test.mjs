@@ -297,6 +297,11 @@ symlinkTest('deliver rechecks aliases immediately before committing a verified c
     path.join(skillRoot, 'renderers/shared/output-path.mjs'),
     path.join(installedShared, 'output-path.mjs'),
   );
+  // The CLI refuses to run without the diagram-type registry.
+  fs.copyFileSync(
+    path.join(skillRoot, 'renderers/shared/diagram-types.mjs'),
+    path.join(installedShared, 'diagram-types.mjs'),
+  );
   fs.writeFileSync(path.join(installedRenderer, 'render-workflow.mjs'), `
 import fs from 'node:fs';
 const [, output] = process.argv.slice(2);
@@ -509,6 +514,11 @@ symlinkTest('compare rechecks every target immediately before committing the art
   fs.copyFileSync(
     path.join(skillRoot, 'renderers/shared/output-path.mjs'),
     path.join(installedShared, 'output-path.mjs'),
+  );
+  // The CLI refuses to run without the diagram-type registry.
+  fs.copyFileSync(
+    path.join(skillRoot, 'renderers/shared/diagram-types.mjs'),
+    path.join(installedShared, 'diagram-types.mjs'),
   );
   fs.writeFileSync(path.join(installedRenderer, 'render-architecture.mjs'), `
 import fs from 'node:fs';

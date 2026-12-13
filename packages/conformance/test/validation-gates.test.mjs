@@ -129,7 +129,9 @@ test('the IR schema rejects any additional top-level property (1.2)', () => {
 
 test('pre-generated AJV-standalone validators exist for all five types and reject drift (1.3)', async () => {
   const mod = await coreModule('renderers/shared/generated-validators.mjs');
-  const types = ['architecture', 'workflow', 'sequence', 'dataflow', 'lifecycle'];
+  // Exactly one validator per registered type: a missing one means the
+  // generator was not re-run, an extra one means a type was unregistered.
+  const { DIAGRAM_TYPES: types } = await coreModule('renderers/shared/diagram-types.mjs');
   assert.deepEqual(Object.keys(mod).sort(), types.slice().sort());
   for (const type of types) assert.equal(typeof mod[type], 'function', `${type} validator is not a function`);
 

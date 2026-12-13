@@ -702,6 +702,11 @@
               canvas.width = SHARE_CARD_WIDTH;
               canvas.height = SHARE_CARD_HEIGHT;
               var ctx = canvas2dOrThrow(canvas, viewerText('viewer.export.shareCard'));
+              // A detached canvas resolves its text direction to ltr, which
+              // would order an Arabic summary's isolated labels backwards. Only
+              // the bidi base changes: every textAlign below is physical, so
+              // the card's layout is identical in both directions.
+              if (document.documentElement.dir === 'rtl') ctx.direction = 'rtl';
               var computed = getComputedStyle(document.documentElement);
               var bg = computed.getPropertyValue('--bg').trim() || currentBg();
               var text = computed.getPropertyValue('--text').trim() || '#ffffff';

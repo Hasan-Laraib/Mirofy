@@ -280,7 +280,7 @@ node packages/core/bin/mirofy.mjs render architecture scan/diagram.json out.html
 ```
 
 Against **this repository** it records **1,372 facts** across **248 files**,
-with **17 gaps** it could not read; derives **19 components and 22
+with **17 gaps** it could not read; derives **19 components and 24
 relationships** — every one citing the file and line it came from — and draws
 **twelve**, recording what it left out and why.
 
@@ -581,6 +581,11 @@ model — not a worse one, a different one. Ours is the second kind.
   preset already spends all seven of its hues on the seven semantic roles, so
   an eighth would be a distinction only some readers could see
 - **Guided views**, presentation mode, motion governor, and `?embed=1`
+- **9 Viewer locales**, set with `meta.locale`:
+  `en`, `zh-CN`, `ja`, `ko`, `es`, `de`, `fr`, `pt-BR`, `ar`. Arabic mirrors
+  the chrome right to left and leaves the diagram's flow alone. The newer
+  translations were machine-drafted; [docs/locales.md](docs/locales.md) says
+  how, and how to correct one
 - Three exports, copied straight to the clipboard:
   - **Export → Share Card** — a 1200×630 PNG in the current theme and preset
   - **Export → Route Share Card** — the exact route a Route Probe resolved

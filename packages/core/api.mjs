@@ -28,17 +28,20 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+import { DIAGRAM_TYPES } from './renderers/shared/diagram-types.mjs';
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 /**
  * The diagram types this package renders.
  *
  * Frozen and exported rather than documented in prose: a caller validating
- * input against a copied list is a caller whose list goes stale.
+ * input against a copied list is a caller whose list goes stale. Re-exported
+ * from the registry rather than restated, for the same reason one level down.
  *
  * @type {ReadonlyArray<string>}
  */
-export const DIAGRAM_TYPES = Object.freeze(['architecture', 'workflow', 'sequence', 'dataflow', 'lifecycle']);
+export { DIAGRAM_TYPES };
 
 /**
  * Every failure this module raises.

@@ -11,6 +11,8 @@
 // the build; a gate that genuinely does not apply must be declared here WITH
 // A REASON, which is the difference between an exemption and a gap.
 
+import { DIAGRAM_TYPES } from './diagram-types.mjs';
+
 /** Every composition gate, by the exported name each renderer calls. */
 export const COMPOSITION_GATES = Object.freeze([
   'cleanEndpointSideProblems',
@@ -22,14 +24,11 @@ export const COMPOSITION_GATES = Object.freeze([
   'cleanLabelRouteClearanceProblems',
 ]);
 
-/** The five diagram types that render. */
-export const DIAGRAM_TYPES = Object.freeze([
-  'architecture',
-  'dataflow',
-  'lifecycle',
-  'sequence',
-  'workflow',
-]);
+/**
+ * The diagram types that render: the registry's, re-exported so the
+ * composition test checks every registered renderer rather than a copy.
+ */
+export { DIAGRAM_TYPES };
 
 /**
  * Declared exemptions: `diagramType -> { gate: reason }`.

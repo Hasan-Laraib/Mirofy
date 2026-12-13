@@ -517,6 +517,22 @@
       transition: background 0.2s ease, color 0.2s ease;
     }
 
+    /* Per-language system fallbacks, never bundled fonts. Han characters are
+       shared across Chinese, Japanese and Korean, so a stack that lists a
+       Simplified Chinese face first draws Japanese kanji with Chinese glyph
+       shapes; each CJK locale therefore names its own faces first. Monospace
+       Latin faces carry no Arabic, so Arabic gets the system Arabic UI faces
+       right after the Latin ones. */
+    html:lang(ja) body {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', 'Noto Sans Mono CJK JP', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Yu Gothic', Meiryo, 'Noto Sans CJK JP', monospace;
+    }
+    html:lang(ko) body {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', monospace;
+    }
+    html:lang(ar) body {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', 'Geeza Pro', 'Segoe UI', Tahoma, 'Noto Sans Arabic', 'Noto Naskh Arabic', monospace;
+    }
+
     html[data-preset="signal-flow"] body {
       background-image:
         radial-gradient(circle at 18% -8%, rgba(34, 211, 238, 0.14), transparent 34rem),
@@ -627,8 +643,8 @@
       display: grid;
       gap: 0.12rem;
       min-width: 5rem;
-      padding-right: 0.75rem;
-      border-right: 1px solid var(--toolbar-border);
+      padding-inline-end: 0.75rem;
+      border-inline-end: 1px solid var(--toolbar-border);
     }
     .share-chapter-state {
       display: inline-flex;
@@ -683,7 +699,7 @@
       font-size: 0.5625rem;
       font-weight: 650;
       letter-spacing: 0.015em;
-      text-align: right;
+      text-align: end;
     }
     .share-chapter-progress {
       position: absolute;
@@ -725,7 +741,7 @@
       flex: none;
       min-width: 0;
       margin: 0;
-      padding-right: 23rem;
+      padding-inline-end: 23rem;
     }
     html[data-present="true"]:not([data-embed="true"]) .header-row { margin-bottom: 0.25rem; }
     html[data-present="true"]:not([data-embed="true"]) .subtitle {
@@ -775,11 +791,11 @@
       .card { padding: 1rem; }
     }
 
-    .header { margin-bottom: 1.5rem; padding-right: 29.5rem; }
+    .header { margin-bottom: 1.5rem; padding-inline-end: 29.5rem; }
 
     html[data-preset="signal-flow"] .header,
     html[data-preset="blueprint"] .header,
-    html[data-preset="editorial"] .header { padding-right: 29.5rem; }
+    html[data-preset="editorial"] .header { padding-inline-end: 29.5rem; }
 
     .header-row {
       display: flex;
@@ -812,12 +828,12 @@
     .subtitle {
       color: var(--text-muted);
       font-size: 0.875rem;
-      margin-left: 1.75rem;
+      margin-inline-start: 1.75rem;
     }
 
     html[data-preset="signal-flow"] .header-row::after {
       content: attr(data-preset-badge-signal-flow);
-      margin-left: auto;
+      margin-inline-start: auto;
       color: var(--frontend-stroke);
       border: 1px solid var(--frontend-stroke);
       border-radius: 999px;
@@ -841,7 +857,7 @@
     }
     html[data-preset="blueprint"] .header-row::after {
       content: attr(data-preset-badge-blueprint);
-      margin-left: auto;
+      margin-inline-start: auto;
       padding: 0.28rem 0.55rem;
       border-top: 1px solid var(--frontend-stroke);
       border-bottom: 1px solid var(--frontend-stroke);
@@ -857,6 +873,21 @@
       font-family: Georgia, 'Times New Roman', 'Songti SC', STSong, serif;
       letter-spacing: -0.02em;
     }
+    /* The serif stack names Chinese faces first, so Japanese and Korean get
+       their own: the first face holding a Han character decides its shape. */
+    html[data-preset="editorial"]:lang(ja) h1,
+    html[data-preset="editorial"]:lang(ja) .card h3 {
+      font-family: Georgia, 'Times New Roman', 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif CJK JP', serif;
+    }
+    html[data-preset="editorial"]:lang(ko) h1,
+    html[data-preset="editorial"]:lang(ko) .card h3 {
+      font-family: Georgia, 'Times New Roman', AppleMyungjo, Batang, 'Noto Serif CJK KR', serif;
+    }
+    html[data-preset="editorial"]:lang(ar) h1,
+    html[data-preset="editorial"]:lang(ar) .card h3 {
+      font-family: Georgia, 'Times New Roman', 'Geeza Pro', 'Noto Naskh Arabic', serif;
+      letter-spacing: 0;
+    }
     html[data-preset="editorial"] h1 { font-size: 1.72rem; font-weight: 600; }
     html[data-preset="editorial"] .pulse-dot {
       width: 9px;
@@ -870,7 +901,7 @@
     }
     html[data-preset="editorial"] .header-row::after {
       content: attr(data-preset-badge-editorial);
-      margin-left: auto;
+      margin-inline-start: auto;
       padding: 0.32rem 0 0.24rem;
       border-bottom: 2px solid var(--arrow-emphasis);
       color: var(--arrow-emphasis);
@@ -1073,7 +1104,7 @@
 
     .diagram-nav {
       position: absolute;
-      right: 1rem;
+      inset-inline-end: 1rem;
       bottom: 1rem;
       z-index: 12;
       display: inline-flex;
@@ -1135,14 +1166,14 @@
     .diagram-nav #btn-node-finder,
     .diagram-nav [data-view="out"] {
       position: relative;
-      margin-left: 0.25rem;
+      margin-inline-start: 0.25rem;
     }
     .diagram-nav #btn-node-finder::before,
     .diagram-nav [data-view="out"]::before {
       position: absolute;
       top: 0.4rem;
       bottom: 0.4rem;
-      left: -0.13rem;
+      inset-inline-start: -0.13rem;
       width: 1px;
       background: color-mix(in srgb, var(--toolbar-border) 62%, transparent);
       content: "";
@@ -1214,7 +1245,7 @@
        stay singular and deterministic. */
     .overview-map {
       position: absolute;
-      right: 1rem;
+      inset-inline-end: 1rem;
       bottom: calc(4.15rem + var(--mirofy-nav-reserve));
       z-index: 12;
       width: 11.25rem;
@@ -1231,6 +1262,7 @@
     .overview-map[data-docked="true"] {
       position: fixed;
       right: var(--mirofy-radar-right, 1rem);
+      left: auto;
       top: var(--mirofy-radar-top, 1rem);
       bottom: auto;
     }
@@ -1428,7 +1460,7 @@
     }
     .overview-map-feedback {
       position: absolute;
-      right: 1rem;
+      inset-inline-end: 1rem;
       bottom: 4.15rem;
       z-index: 13;
       max-width: min(16rem, calc(100% - 2rem));
@@ -1459,7 +1491,7 @@
        direct authored relationships. Geometry and the canonical SVG stay put. */
     .semantic-lens {
       position: absolute;
-      right: 1rem;
+      inset-inline-end: 1rem;
       bottom: calc(4.15rem + var(--mirofy-nav-reserve));
       z-index: 24;
       width: min(20rem, calc(100% - 2rem));
@@ -1545,7 +1577,7 @@
       background: color-mix(in srgb, var(--panel) 76%, transparent);
       color: var(--toolbar-text);
       font: inherit;
-      text-align: left;
+      text-align: start;
       cursor: pointer;
       transition: border-color 140ms ease, background 140ms ease, opacity 140ms ease;
     }
@@ -1634,7 +1666,7 @@
        The receipt and signal live entirely in the viewer layer. */
     .route-probe {
       position: absolute;
-      left: 1rem;
+      inset-inline-start: 1rem;
       bottom: calc(1rem + var(--mirofy-nav-reserve));
       z-index: 12;
       width: min(46rem, calc(100% - 25rem));
@@ -1803,7 +1835,7 @@
 
     .focus-chip {
       position: absolute;
-      left: 1rem;
+      inset-inline-start: 1rem;
       top: 1rem;
       z-index: 12;
       display: block;
@@ -2082,7 +2114,7 @@
       border: 1px solid color-mix(in srgb, var(--toolbar-border) 86%, transparent);
       background: color-mix(in srgb, var(--panel) 70%, transparent);
       color: var(--text-muted);
-      text-align: left;
+      text-align: start;
     }
     .semantic-passport-reach-actions button:hover:not(:disabled),
     .semantic-passport-reach-actions button:focus-visible {
@@ -2148,7 +2180,7 @@
       gap: 0.06rem 0.45rem;
       width: 100%;
       padding: 0.45rem 0.5rem !important;
-      text-align: left;
+      text-align: start;
     }
     .relationship-lens-row:hover,
     .relationship-lens-row:focus-visible,
@@ -2199,7 +2231,7 @@
     .diagram-guide {
       position: absolute;
       top: 1rem;
-      right: 1rem;
+      inset-inline-end: 1rem;
       z-index: 26;
       width: min(32rem, calc(100% - 2rem));
       max-height: min(42rem, calc(100% - 2rem));
@@ -2291,7 +2323,7 @@
       background: color-mix(in srgb, var(--panel) 78%, transparent);
       color: var(--toolbar-text);
       font: inherit;
-      text-align: left;
+      text-align: start;
       cursor: pointer;
       transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
     }
@@ -2390,7 +2422,7 @@
     .node-finder {
       position: absolute;
       top: 1rem;
-      left: 1rem;
+      inset-inline-start: 1rem;
       z-index: 24;
       display: flex;
       flex-direction: column;
@@ -2514,7 +2546,7 @@
       background: transparent;
       color: var(--text);
       font: inherit;
-      text-align: left;
+      text-align: start;
       cursor: pointer;
       transition: background-color 160ms ease-out;
     }
@@ -2612,7 +2644,7 @@
     .guided-view-copy {
       min-width: 0;
       padding: 0.2rem 0.5rem;
-      border-left: 1px solid var(--toolbar-border);
+      border-inline-start: 1px solid var(--toolbar-border);
       overflow: hidden;
     }
     .guided-view-meta {
@@ -2705,8 +2737,8 @@
       display: inline-grid;
       min-width: 3.3rem;
       place-items: center;
-      padding-right: 0.52rem;
-      border-right: 1px solid color-mix(in srgb, var(--frontend-stroke) 28%, var(--toolbar-border));
+      padding-inline-end: 0.52rem;
+      border-inline-end: 1px solid color-mix(in srgb, var(--frontend-stroke) 28%, var(--toolbar-border));
       color: var(--frontend-stroke);
       font-size: 0.5625rem;
       font-weight: 800;
@@ -2731,8 +2763,8 @@
       max-width: 9.5rem;
       align-self: stretch;
       align-content: center;
-      padding-left: 0.58rem;
-      border-left: 1px solid color-mix(in srgb, var(--frontend-stroke) 22%, var(--toolbar-border));
+      padding-inline-start: 0.58rem;
+      border-inline-start: 1px solid color-mix(in srgb, var(--frontend-stroke) 22%, var(--toolbar-border));
     }
     .guided-story-caption-next[hidden] { display: none; }
     .guided-story-caption-next small {
@@ -2922,7 +2954,7 @@
       border-radius: 0.48rem !important;
       background: color-mix(in srgb, var(--toolbar-bg) 88%, transparent) !important;
       color: var(--text-muted) !important;
-      text-align: left;
+      text-align: start;
       transition: background 0.16s ease, border-color 0.16s ease, opacity 0.16s ease;
     }
     .guided-view-chapter:hover {
@@ -2958,7 +2990,7 @@
     .guided-view-chapter-count {
       grid-column: 3;
       grid-row: 1;
-      margin-left: 0.38rem;
+      margin-inline-start: 0.38rem;
       color: var(--text-faint);
       font-size: 0.5rem;
       font-style: normal;
@@ -2971,7 +3003,7 @@
       grid-row: 1;
       align-items: center;
       gap: 0.22rem;
-      margin-left: 0.38rem;
+      margin-inline-start: 0.38rem;
       color: var(--text-faint);
       font-size: 0.5rem;
       font-weight: 750;
@@ -3037,7 +3069,7 @@
       grid-row: 1;
       padding: 0 0.08rem 0 0.42rem;
       border-top: 0;
-      border-left: 1px solid color-mix(in srgb, var(--toolbar-border) 72%, transparent);
+      border-inline-start: 1px solid color-mix(in srgb, var(--toolbar-border) 72%, transparent);
     }
     .guided-views[data-active-view="all"] .guided-view-chapters {
       gap: 0.3rem;
@@ -3101,7 +3133,7 @@
       content: "";
       position: absolute;
       top: -1px;
-      left: 1rem;
+      inset-inline-start: 1rem;
       width: 2.5rem;
       border-top: 2px solid var(--frontend-stroke);
     }
@@ -3115,7 +3147,7 @@
     html[data-preset="editorial"] .card::before {
       position: absolute;
       top: -1px;
-      left: 1.25rem;
+      inset-inline-start: 1.25rem;
       width: 3.25rem;
       border-top: 3px solid var(--arrow-emphasis);
       content: "";
@@ -3222,9 +3254,9 @@
       .node-finder, .overview-map, .overview-map-feedback, .semantic-lens,
       .route-probe, .diagram-guide, .share-chapter-cue, .intent-trace-status,
       .export-menu, .preset-menu { display: none !important; }
-      /* The right padding is the toolbar's reserve, and three presets
+      /* The inline-end padding is the toolbar's reserve, and three presets
          restate it at higher specificity; the toolbar is gone on paper. */
-      .header { padding-right: 0 !important; margin-bottom: 0.75rem; }
+      .header { padding-inline-end: 0 !important; margin-bottom: 0.75rem; }
       /* The stage as authored, not as the reader left it. The camera writes
          an inline transform and clip-path, which beat any rule without
          !important, so a reader zoomed to 300% would otherwise print a
@@ -3318,7 +3350,7 @@
     .toolbar {
       position: fixed;
       top: 1rem;
-      right: 1rem;
+      inset-inline-end: 1rem;
       display: flex;
       align-items: center;
       gap: 0.5rem;
@@ -3446,7 +3478,7 @@
     .toolbar .preset-menu {
       position: absolute;
       top: calc(100% + 0.375rem);
-      right: 0;
+      inset-inline-end: 0;
       display: none;
       width: 18.5rem;
       max-width: calc(100vw - 2rem);
@@ -3495,7 +3527,7 @@
       background: transparent;
       box-shadow: none;
       backdrop-filter: none;
-      text-align: left;
+      text-align: start;
     }
     .toolbar .preset-option:hover,
     .toolbar .preset-option:focus-visible { background: var(--toolbar-hover); }
@@ -3658,7 +3690,7 @@
     .toolbar .export-menu {
       position: absolute;
       top: calc(100% + 0.375rem);
-      right: 0;
+      inset-inline-end: 0;
       background: var(--toolbar-menu-bg);
       border: 1px solid var(--toolbar-border);
       width: 19rem;
@@ -3733,7 +3765,7 @@
       backdrop-filter: none;
       width: 100%;
       min-height: 3rem;
-      text-align: left;
+      text-align: start;
       padding: 0.48rem 0.55rem;
       border-radius: 0.5rem;
       white-space: nowrap;
@@ -3852,8 +3884,8 @@
       .toolbar .export-menu {
         position: fixed;
         top: 4.5rem;
-        right: 1rem;
-        left: 1rem;
+        inset-inline-end: 1rem;
+        inset-inline-start: 1rem;
         width: auto;
         max-width: none;
       }
@@ -3862,13 +3894,13 @@
         justify-content: flex-end;
         width: max-content;
         max-width: 100%;
-        margin-left: auto;
+        margin-inline-start: auto;
         margin-bottom: 1rem;
       }
-      .header { margin-bottom: 1.25rem; padding-right: 0; }
+      .header { margin-bottom: 1.25rem; padding-inline-end: 0; }
       html[data-preset="signal-flow"] .header,
       html[data-preset="blueprint"] .header,
-      html[data-preset="editorial"] .header { padding-right: 0; }
+      html[data-preset="editorial"] .header { padding-inline-end: 0; }
       .header-row {
         gap: 0.75rem;
         align-items: flex-start;
@@ -3877,15 +3909,15 @@
       html[data-preset="blueprint"] .header-row,
       html[data-preset="editorial"] .header-row { flex-wrap: wrap; }
       html[data-preset="signal-flow"] .header-row::after {
-        margin-left: 0;
+        margin-inline-start: 0;
         order: 3;
       }
       html[data-preset="blueprint"] .header-row::after {
-        margin-left: 0;
+        margin-inline-start: 0;
         order: 3;
       }
       html[data-preset="editorial"] .header-row::after {
-        margin-left: 0;
+        margin-inline-start: 0;
         order: 3;
       }
       h1 {
@@ -3893,7 +3925,7 @@
         line-height: 1.25;
       }
       .subtitle {
-        margin-left: 0;
+        margin-inline-start: 0;
         font-size: 0.8125rem;
         line-height: 1.55;
       }
@@ -3923,7 +3955,7 @@
       html:not([data-embed="true"]) .diagram-container[data-wide-diagram="true"] .node-finder {
         transform: translateX(var(--mirofy-scroll-x, 0px));
       }
-      .diagram-nav { right: 0.5rem; bottom: 0.5rem; }
+      .diagram-nav { inset-inline-end: 0.5rem; bottom: 0.5rem; }
       .diagram-nav button {
         min-width: 2.75rem;
         height: 2.75rem;
@@ -3931,12 +3963,13 @@
       .diagram-nav [data-view="reset"] { min-width: 3.75rem; }
       .diagram-nav [data-view="reset"][data-detail-visible] { min-width: 4.35rem; }
       .overview-map {
-        right: 0.5rem;
+        inset-inline-end: 0.5rem;
         bottom: 3.7rem;
         width: min(10.25rem, calc(100% - 1rem));
       }
       .overview-map[data-docked="true"] {
         right: var(--mirofy-radar-right, 0.5rem);
+        left: auto;
         top: var(--mirofy-radar-top, 0.5rem);
         bottom: auto;
         transform: none !important;
@@ -3946,9 +3979,9 @@
         left: var(--mirofy-radar-left, 0.5rem);
       }
       .overview-map-surface { height: 4rem; }
-      .overview-map-feedback { right: 0.5rem; bottom: 3.7rem; }
+      .overview-map-feedback { inset-inline-end: 0.5rem; bottom: 3.7rem; }
       .semantic-lens {
-        right: 0.5rem;
+        inset-inline-end: 0.5rem;
         bottom: 3.7rem;
         width: calc(100% - 1rem);
         max-height: calc(100% - 4.2rem);
@@ -3956,7 +3989,7 @@
       .semantic-lens[data-dock-side] { left: auto; right: 0.5rem; }
       .semantic-lens-kinds { max-height: min(12rem, 34vh); }
       .focus-chip {
-        left: 0.5rem;
+        inset-inline-start: 0.5rem;
         top: 0.5rem;
         width: calc(100% - 1rem);
         max-width: none;
@@ -3980,14 +4013,14 @@
       }
       .node-finder {
         top: 0.5rem;
-        left: 0.5rem;
+        inset-inline-start: 0.5rem;
         width: min(22rem, calc(100% - 1rem));
         max-height: calc(100% - 1rem);
       }
       .diagram-guide {
         top: 0.5rem;
-        right: 0.5rem;
-        left: 0.5rem;
+        inset-inline-end: 0.5rem;
+        inset-inline-start: 0.5rem;
         width: auto;
         max-height: calc(100% - 1rem);
       }
@@ -4020,7 +4053,7 @@
       }
       .node-finder-results { max-height: min(16rem, 38vh); }
       .route-probe {
-        left: 0.5rem;
+        inset-inline-start: 0.5rem;
         bottom: 3.7rem;
         width: calc(100% - 1rem);
         min-width: 0;
@@ -4063,7 +4096,7 @@
       .guided-view-beat-link { min-height: 2.75rem; }
       .guided-view-copy small { white-space: normal; }
       .guided-story-caption { padding: 0.32rem 0.45rem; }
-      .guided-story-caption-index { min-width: 2.9rem; padding-right: 0.42rem; }
+      .guided-story-caption-index { min-width: 2.9rem; padding-inline-end: 0.42rem; }
       .guided-story-caption strong,
       .guided-story-caption small { white-space: normal; }
       .guided-story-caption-next { display: none; }
@@ -4105,7 +4138,7 @@
         grid-row: 2;
         padding: 0.3rem 0.08rem 0;
         border-top: 1px solid color-mix(in srgb, var(--toolbar-border) 72%, transparent);
-        border-left: 0;
+        border-inline-start: 0;
       }
       html[data-embed="true"][data-share-playback="true"] .share-chapter-cue:not([hidden]),
       html[data-embed="true"][data-share-moment="true"] .share-chapter-cue:not([hidden]) {
@@ -4124,13 +4157,13 @@
       }
       .share-chapter-index {
         min-width: 4.4rem;
-        padding-right: 0.5rem;
+        padding-inline-end: 0.5rem;
       }
       .share-chapter-copy small { font-size: 0.46rem; }
       .share-chapter-route {
         grid-column: 1 / -1;
         font-size: 0.5rem;
-        text-align: left;
+        text-align: start;
       }
       .cards {
         grid-template-columns: 1fr;
@@ -4144,7 +4177,7 @@
       html[data-present="true"]:not([data-embed="true"]) .toolbar {
         position: fixed;
         top: 0.5rem;
-        right: 0.5rem;
+        inset-inline-end: 0.5rem;
         margin: 0;
         gap: 0.25rem;
       }
@@ -5166,12 +5199,22 @@
       svg [data-node-id], svg [data-edge-from], svg [data-detail], svg [data-detail-anchor], svg [data-legend-hit], svg { transition: none !important; }
     }
 
+    /* Right-to-left chrome. Placement mirrors through logical properties
+       above; only glyphs that point the reading direction need flipping. The
+       diagram SVG carries direction="ltr" from the renderer and is not touched. */
+    html[dir="rtl"] #guided-view-prev,
+    html[dir="rtl"] #guided-view-next,
+    html[dir="rtl"] #route-journey-prev,
+    html[dir="rtl"] #route-journey-next {
+      transform: scaleX(-1);
+    }
+
 /* Attribution ------------------------------------------------------------
    Bottom-left, quiet, and clear of the navigation dock on the right. The
    text takes no pointer events, so a click near it still reaches the stage. */
 .attribution {
   position: fixed;
-  left: 16px;
+  inset-inline-start: 16px;
   bottom: 12px;
   z-index: 40;
   display: flex;
@@ -5186,12 +5229,16 @@
   color: var(--muted);
 }
 .attribution[hidden] { display: none; }
+/* The mono stack above has no Arabic glyphs, so Arabic fell through to a
+   generic monospace face that draws the letters unjoined. Inherit the body
+   stack, which names system Arabic faces. */
+html:lang(ar) .attribution { font-family: inherit; }
 .attribution-text { pointer-events: none; }
 .attribution-create {
   color: var(--muted);
   text-decoration: none;
-  border-left: 1px solid var(--border);
-  padding-left: 8px;
+  border-inline-start: 1px solid var(--border);
+  padding-inline-start: 8px;
   white-space: nowrap;
 }
 .attribution-create:hover { color: var(--text); }
@@ -5793,6 +5840,45 @@
       return String(template).replace(/\{([a-zA-Z0-9_]+)\}/g, function (match, name) {
         return values && Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : match;
       });
+    }
+
+    // Horizontal scrolling under dir="rtl". Browsers report scrollLeft as 0 at
+    // the right edge and negative leftwards there, so code that computes a
+    // target from the left edge would clamp it to 0 and never move. These two
+    // translate between the scroll API and a physical distance from the left
+    // edge of the content, which is what geometry in this file is measured as.
+    function isRtlScroller(element) {
+      return !!element && window.getComputedStyle(element).direction === 'rtl';
+    }
+    function physicalScrollLeft(element) {
+      var range = Math.max(0, element.scrollWidth - element.clientWidth);
+      return isRtlScroller(element) ? element.scrollLeft + range : element.scrollLeft;
+    }
+    function scrollLeftFromPhysical(element, left) {
+      var range = Math.max(0, element.scrollWidth - element.clientWidth);
+      var physical = Math.max(0, Math.min(range, left));
+      return isRtlScroller(element) ? physical - range : physical;
+    }
+    // Centre a child inside a horizontal strip by measured boxes, which hold
+    // in either direction and whatever the child's offsetParent is.
+    function centerInStrip(strip, child, behavior) {
+      if (!strip || !child) return false;
+      var stripBox = strip.getBoundingClientRect();
+      var childBox = child.getBoundingClientRect();
+      var delta = (childBox.left + childBox.width / 2) - (stripBox.left + strip.clientWidth / 2);
+      var target = scrollLeftFromPhysical(strip, physicalScrollLeft(strip) + delta);
+      if (typeof strip.scrollTo === 'function') strip.scrollTo({ left: target, behavior: behavior || 'auto' });
+      else strip.scrollLeft = target;
+      return true;
+    }
+    // Arrow keys in a horizontal list follow reading order: under rtl the
+    // next item sits to the left. Spatial keys on the diagram itself do not
+    // use this, because the diagram does not mirror.
+    function readingStep(element, key) {
+      var rtl = isRtlScroller(element);
+      if (key === 'ArrowRight') return rtl ? -1 : 1;
+      if (key === 'ArrowLeft') return rtl ? 1 : -1;
+      return 0;
     }
 
     function viewerCount(key, count, values) {
@@ -6722,6 +6808,11 @@
               canvas.width = SHARE_CARD_WIDTH;
               canvas.height = SHARE_CARD_HEIGHT;
               var ctx = canvas2dOrThrow(canvas, viewerText('viewer.export.shareCard'));
+              // A detached canvas resolves its text direction to ltr, which
+              // would order an Arabic summary's isolated labels backwards. Only
+              // the bidi base changes: every textAlign below is physical, so
+              // the card's layout is identical in both directions.
+              if (document.documentElement.dir === 'rtl') ctx.direction = 'rtl';
               var computed = getComputedStyle(document.documentElement);
               var bg = computed.getPropertyValue('--bg').trim() || currentBg();
               var text = computed.getPropertyValue('--text').trim() || '#ffffff';
@@ -10065,10 +10156,7 @@
 
       function centerChapterButton(button) {
         if (!button || !chapterList) return false;
-        var target = Math.max(0, button.offsetLeft - (chapterList.clientWidth - button.offsetWidth) / 2);
-        if (typeof chapterList.scrollTo === 'function') chapterList.scrollTo({ left: target, behavior: 'auto' });
-        else chapterList.scrollLeft = target;
-        return true;
+        return centerInStrip(chapterList, button, 'auto');
       }
 
       function focusChapterButton(index) {
@@ -10697,9 +10785,7 @@
 
       function centerStoryStop(stop) {
         if (!stop || !trail) return false;
-        var target = Math.max(0, stop.offsetLeft - (trail.clientWidth - stop.offsetWidth) / 2);
-        trail.scrollLeft = target;
-        return true;
+        return centerInStrip(trail, stop, 'auto');
       }
 
       function storyBeatDwell(total) {
@@ -11335,8 +11421,8 @@
         var index = chapterButtons.indexOf(button);
         if (index < 0) return;
         var target = null;
-        if (event.key === 'ArrowRight') target = Math.min(chapterButtons.length - 1, index + 1);
-        else if (event.key === 'ArrowLeft') target = Math.max(0, index - 1);
+        var step = readingStep(chapterList, event.key);
+        if (step) target = Math.max(0, Math.min(chapterButtons.length - 1, index + step));
         else if (event.key === 'Home') target = 0;
         else if (event.key === 'End') target = chapterButtons.length - 1;
         if (target === null) return;
@@ -12078,7 +12164,7 @@
         var width;
         var height;
         if (window.innerWidth <= 720 && container.hasAttribute('data-wide-diagram')) {
-          x = viewBox.x + container.scrollLeft / metrics.scale;
+          x = viewBox.x + physicalScrollLeft(container) / metrics.scale;
           y = viewBox.y;
           width = Math.min(viewBox.width, Math.max(1, container.clientWidth / metrics.scale));
           height = viewBox.height;
@@ -12221,7 +12307,7 @@
             if (transaction.settled) return false;
             if (commitTarget && transaction.target) {
               if (Object.prototype.hasOwnProperty.call(transaction.target, 'scrollLeft')) {
-                container.scrollLeft = transaction.target.scrollLeft;
+                container.scrollLeft = scrollLeftFromPhysical(container, transaction.target.scrollLeft);
               } else {
                 state = {
                   scale: transaction.target.scale,
@@ -12305,8 +12391,9 @@
           var mobileTarget = (logicalX - viewBox.x) * metrics.scale - container.clientWidth / 2;
           mobileTarget = Math.max(0, Math.min(svg.clientWidth - container.clientWidth, mobileTarget));
           autoScrollUntil = Date.now() + 80;
-          try { container.scrollTo({ left: mobileTarget, behavior: options.instant ? 'auto' : 'smooth' }); }
-          catch (_) { container.scrollLeft = mobileTarget; }
+          var mobileScroll = scrollLeftFromPhysical(container, mobileTarget);
+          try { container.scrollTo({ left: mobileScroll, behavior: options.instant ? 'auto' : 'smooth' }); }
+          catch (_) { container.scrollLeft = mobileScroll; }
           return true;
         }
         var minimumScale = Math.max(1, Math.min(3, Number(options.minimumScale) || 1));
@@ -12468,8 +12555,9 @@
         cameraTransaction = transaction;
         var instant = options.instant === true || reducedMotion() || document.hidden;
         autoScrollUntil = Date.now() + (instant ? 50 : 470);
-        try { container.scrollTo({ left: target, behavior: instant ? 'auto' : 'smooth' }); }
-        catch (_) { container.scrollLeft = target; }
+        var targetScroll = scrollLeftFromPhysical(container, target);
+        try { container.scrollTo({ left: targetScroll, behavior: instant ? 'auto' : 'smooth' }); }
+        catch (_) { container.scrollLeft = targetScroll; }
         if (instant) finishCameraTransaction(transaction, reducedMotion() ? 'reduced-motion' : (document.hidden ? 'hidden' : 'complete'));
         else {
           transaction.timer = setTimeout(function () { finishCameraTransaction(transaction, 'complete'); }, 460);
@@ -12542,6 +12630,24 @@
       });
       window.addEventListener('hashchange', function () { requestAnimationFrame(syncSemantic); });
       apply();
+      // A scrolling stage under rtl opens at its right edge, which would show
+      // the end of a left-to-right diagram first. The stage does not mirror,
+      // so it opens where an ltr reader's does: at the diagram's left edge.
+      // Layout (the narrow wide-diagram rules, fonts) can settle after this
+      // script, so it runs again on the next frame and at load; it only acts on
+      // a stage still sitting at the rtl start, never on one a reader scrolled.
+      function openAtDiagramStart() {
+        if (!isRtlScroller(container) || container.scrollLeft !== 0) return;
+        if (container.scrollWidth <= container.clientWidth) return;
+        var start = scrollLeftFromPhysical(container, 0);
+        // The stage has scroll-behavior: smooth; opening must not animate.
+        try { container.scrollTo({ left: start, behavior: 'instant' }); }
+        catch (_) { container.scrollLeft = start; }
+        pinControls();
+      }
+      openAtDiagramStart();
+      requestAnimationFrame(openAtDiagramStart);
+      if (document.readyState !== 'complete') window.addEventListener('load', openAtDiagramStart, { once: true });
       pinControls();
       requestAnimationFrame(syncSemantic);
 
@@ -12856,7 +12962,8 @@
         panel.removeAttribute('data-placement-unavailable');
         trigger.setAttribute('aria-expanded', 'true');
         trigger.removeAttribute('data-radar-space-limited');
-        trigger.setAttribute('aria-label', viewerText('viewer.radar.close'));
+        // The button shows the MAP label; its accessible name has to start with it.
+        trigger.setAttribute('aria-label', viewerText('viewer.nav.radar.short') + ': ' + viewerText('viewer.radar.close'));
         trigger.title = viewerText('viewer.nav.radar.title');
         feedback.hidden = true;
       }
@@ -12873,7 +12980,8 @@
         panel.hidden = true;
         panel.setAttribute('data-placement-unavailable', 'true');
         trigger.setAttribute('aria-expanded', 'false');
-        trigger.setAttribute('aria-label', viewerText('viewer.radar.cancelWaiting'));
+        // The button shows the MAP label; its accessible name has to start with it.
+        trigger.setAttribute('aria-label', viewerText('viewer.nav.radar.short') + ': ' + viewerText('viewer.radar.cancelWaiting'));
         trigger.setAttribute('data-radar-space-limited', 'true');
         trigger.title = viewerText('viewer.radar.needsSpace');
         feedback.hidden = false;
@@ -13919,8 +14027,7 @@
       }
       function centerJourneyButton(button) {
         if (!button) return;
-        var target = button.offsetLeft - Math.max(0, (path.clientWidth - button.offsetWidth) / 2);
-        path.scrollLeft = Math.max(0, target);
+        centerInStrip(path, button, 'auto');
       }
       function focusJourneyButton(index) {
         var buttons = journeyButtons();
@@ -14509,8 +14616,8 @@
         if (!button) return;
         var index = Number(button.getAttribute('data-route-journey-index'));
         var next = null;
-        if (event.key === 'ArrowRight') next = Math.min(activeNodeIds.length - 1, index + 1);
-        else if (event.key === 'ArrowLeft') next = Math.max(0, index - 1);
+        var step = readingStep(path, event.key);
+        if (step) next = Math.max(0, Math.min(activeNodeIds.length - 1, index + step));
         else if (event.key === 'Home') next = 0;
         else if (event.key === 'End') next = activeNodeIds.length - 1;
         if (next !== null) {

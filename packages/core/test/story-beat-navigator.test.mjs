@@ -63,7 +63,7 @@ test('focus pauses without selection while native activation pins one beat and p
   assert.match(template, /setStoryBeat\(index, \{ manual: true, center: true, pulse: true, follow: true \}\)/);
   assert.match(template, /stop\.setAttribute\('aria-current', 'step'\)/);
   assert.match(template, /else stop\.removeAttribute\('aria-current'\)/);
-  assert.match(template, /trail\.scrollLeft = target/);
+  assert.match(template, /return centerInStrip\(trail, stop, 'auto'\)/);
   const selection = template.match(/function selectStoryBeat\(index\) \{([\s\S]*?)\n      function updateUrl/)?.[1] || '';
   assert.match(selection, /updateUrl: false/);
   assert.doesNotMatch(selection, /history\.|location\.|scrollIntoView/);
