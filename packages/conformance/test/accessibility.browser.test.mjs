@@ -62,6 +62,13 @@ process.on('exit', () => fs.rmSync(tmp, { recursive: true, force: true }));
 // undeterminable finding gets triaged by a person before it can hide
 // behind this list, rather than riding in silently.
 const EXPECTED_INCOMPLETE = {
+  'label-content-name-mismatch':
+    'one node: the attribution dismiss button, whose only visible text is the ' +
+    'multiplication-sign glyph. axe 4.14 cannot decide whether a lone symbol is ' +
+    '"text" that must appear in the name, so it reports incomplete rather than ' +
+    'pass or fail; its aria-label ("Dismiss attribution") is the intended name. ' +
+    'Wrapping the glyph in aria-hidden does not change axe\'s answer. The five ' +
+    'toolbar buttons that genuinely mismatched were fixed in the markup, not listed here.',
   'color-contrast':
     'axe cannot compute a background colour for the toolbar chrome: the ' +
     'affected elements sit over a CSS gradient (or are overlapped by ' +
