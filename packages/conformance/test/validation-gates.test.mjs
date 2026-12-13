@@ -579,15 +579,16 @@ test('geometry.mjs exposes exactly 38 named exports (4.2)', async () => {
 });
 
 // ---------------------------------------------------------------------------
-// 4.6 — 23 keyframe animations, 37 transitions
+// 4.6 — 23 keyframe animations, 35 transitions
 // ---------------------------------------------------------------------------
 
-test('the shipped template carries 23 keyframe animations and 37 transition declarations (4.6)', () => {
+test('the shipped template carries 23 keyframe animations and 35 transition declarations (4.6)', () => {
   const html = render('architecture', JSON.parse(fs.readFileSync(path.join(fixturesRoot, 'web-app.architecture.json'), 'utf8')), 'animation-count');
   assert.equal((html.match(/@keyframes/g) || []).length, 23);
-  // 37 since the chrome design layer (css/02-design.css): one each for the
-  // toolbar and dock buttons, and one reduced-motion reset that removes them.
-  assert.equal((html.match(/transition:/g) || []).length, 37);
+  // 35 since the chrome design layer (css/02-design.css): the toolbar and dock
+  // transitions were rewritten in place, and one reduced-motion reset that
+  // removes chrome transitions was added.
+  assert.equal((html.match(/transition:/g) || []).length, 35);
 });
 
 // ---------------------------------------------------------------------------

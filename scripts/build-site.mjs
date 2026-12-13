@@ -465,6 +465,14 @@ const index = `<!doctype html>
     transition: border-color .16s ease, box-shadow .16s ease;
   }
   .tile[hidden] { display: none; }
+  /* The previews are light svg-static exports. On a dark page a row of white
+     plates glares, so the plate is a dimmer paper and the picture is toned
+     down with it: same hues, same contrast between them, less light. */
+  @media (prefers-color-scheme: dark) {
+    .plate { background: #d6dae2; }
+    .plate img { filter: brightness(.84); }
+    .tile, .type, .feature { border-color: #262e3d; }
+  }
   .tile:hover { text-decoration: none; border-color: var(--dim); box-shadow: var(--shadow); }
   .tile .plate { aspect-ratio: 16 / 10; padding: 12px; }
   .tile-body { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px 14px; }

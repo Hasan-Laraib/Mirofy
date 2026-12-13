@@ -351,8 +351,9 @@ fixtures in one pass · <a href="https://hasan-laraib.github.io/Mirofy/gallery/s
   <br>
   <em>The diagram, the evidence, the search and every interaction are in the
   file. The one thing it ever asks the internet for is a webfont
-  <strong>it does not wait for and does not need</strong>, and it falls back to
-  your system monospace without it.</em>
+  <strong>it does not wait for and does not need</strong>: without it the
+  diagram falls back to your system monospace, and the controls around it
+  use your system's own interface font.</em>
   <br>
   <sub>Checked on every run by <code>scripts/check-readme-claims.mjs</code>,
   which fails the build the moment a reference appears that could block first
