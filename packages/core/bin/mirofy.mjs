@@ -2346,29 +2346,65 @@ async function commandTree(argv) {
   // and never a stale bundled copy of it.
   const inventory = pipelineStep('scanner/src/files.mjs');
   if (!inventory) fail('This build has no scanner. Run it from a checkout, or reinstall mirofy-cli.');
-  const [{ repositoryFiles }, { repositoryTree }] = await Promise.all([
+  const [{ repositoryFiles, SKIP_DIRS }, treeModule] = await Promise.all([
     import(pathToFileURL(inventory).href),
     import('../renderers/tree/repository-tree.mjs'),
   ]);
-  const files = repositoryFiles(target);
-  if (!files.length) fail(`Nothing to draw: ${target} holds no files that git is not ignoring.`);
-  const { document, omitted } = repositoryTree(files, {
+
+  // Pinned, the inventory is the revision's, because the citations are
+  // verified at that revision and the counts have to describe the same
+  // thing. Unpinned, it is the working tree, and the subtitle says so.
+  let pinned = null;
+  let listed;
+  if (revision) {
+    const git = (...gitArgs) => spawnSync('git', gitArgs, { cwd: target, encoding: 'utf8' });
+    const top = git('rev-parse', '--show-toplevel');
+    if (top.status !== 0) fail(`tree: --revision needs a git repository, and ${target} is not one.`);
+    if (fs.realpathSync(top.stdout.trim()) !== fs.realpathSync(target)) {
+      fail(`tree: --revision draws a whole repository; run it on the repository root, ${top.stdout.trim()}.`);
+    }
+    const resolved = git('rev-parse', '--verify', '--quiet', `${revision}^{commit}`);
+    if (resolved.status !== 0) fail(`tree: ${revision} is not a commit in ${target}.`);
+    pinned = resolved.stdout.trim();
+    listed = treeModule.inventoryAtRevision(target, pinned, SKIP_DIRS);
+  } else {
+    listed = treeModule.inventoryOfWorkingTree(target, repositoryFiles(target), SKIP_DIRS);
+  }
+  if (!listed.files.length) {
+    fail(`Nothing to draw: ${target} holds no files the scanner reads${pinned ? ` at ${pinned.slice(0, 7)}` : ''}.`);
+  }
+  const { document, omitted, cause, drawnDepth } = treeModule.repositoryTree(listed.files, {
     name: path.basename(target),
     depth,
-    ...(repoUrl ? { repository: { url: repoUrl, revision } } : {}),
+    ...(pinned ? { repository: { url: repoUrl, revision: pinned }, source: 'revision' } : { source: 'working-tree' }),
+    excluded: listed.excluded,
+    dotDirectories: listed.dotDirectories,
+    skippedDirectories: listed.skippedDirectories,
   });
 
+  // Both default to `<target>/scan`, which the scanner skips by name, so a
+  // second run never counts the first run's output as part of the repository.
   const outDir = path.resolve(outFlag ?? path.join(target, 'scan'));
   fs.mkdirSync(outDir, { recursive: true });
   const input = path.join(outDir, 'tree.json');
   fs.writeFileSync(input, `${JSON.stringify(document, null, 2)}${NEWLINE}`);
-  const output = path.resolve(positional[1] ?? path.join(outFlag ? outDir : target, 'tree.html'));
+  const output = path.resolve(positional[1] ?? path.join(outDir, 'tree.html'));
   const result = runNode([rendererPath('tree'), input, output], {
-    env: rendererEnv(null, repoUrl ? target : null),
+    env: rendererEnv(null, pinned ? target : null),
   });
   if (result.status !== 0) exitFrom(result);
-  console.log(`${NEWLINE}mirofy tree: ${document.nodes.length} director${document.nodes.length === 1 ? 'y' : 'ies'} from ${files.length} file(s) -> ${output}`);
-  if (omitted) console.log(`NOTE: ${omitted} deeper director${omitted === 1 ? 'y was' : 'ies were'} not drawn; raise --depth to include them.`);
+  const drawn = document.nodes.length;
+  console.log(`${NEWLINE}mirofy tree: ${drawn} director${drawn === 1 ? 'y' : 'ies'} from ${listed.files.length} file(s)`
+    + `${pinned ? ` at ${pinned.slice(0, 7)}` : ' in the working tree'} -> ${output}`);
+  if (cause === 'depth') {
+    console.log(`NOTE: ${omitted} deeper director${omitted === 1 ? 'y was' : 'ies were'} not drawn; raise --depth to include them.`);
+  } else if (cause === 'node-cap') {
+    // Raising --depth cannot help here: the cap is what cut the tree.
+    console.log(`NOTE: a tree holds at most 400 directories, so ${omitted} director${omitted === 1 ? 'y is' : 'ies are'} `
+      + `not drawn (complete to depth ${drawnDepth}). Point it at a subdirectory to see further down.`);
+  }
+  const gaps = Array.isArray(document.gaps) ? document.gaps.length : 0;
+  if (gaps) console.log(`NOTE: ${gaps} gap(s) recorded in ${input} and shown in the artifact.`);
 }
 
 if (registry === null && command !== 'doctor') {

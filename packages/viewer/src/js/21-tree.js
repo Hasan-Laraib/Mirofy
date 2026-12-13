@@ -85,15 +85,37 @@
         });
       }
 
+      // Collapsing hides every descendant; expanding shows only those whose
+      // own ancestors are all open, so a still-folded grandchild is not
+      // announced as shown.
       function announce(key, id) {
         if (!status) return;
-        status.textContent = viewerText(key, { label: labelOf(id), count: descendants(id).length });
+        var hidden = hiddenSet();
+        var count = key === 'viewer.tree.expanded'
+          ? descendants(id).filter(function (child) { return !hidden[child]; }).length
+          : descendants(id).length;
+        status.textContent = viewerCount(key, count, { label: labelOf(id) });
+      }
+
+      // A selection inside a folded subtree would leave the inspector
+      // describing a card the reader cannot see. It moves to the card that
+      // was folded, which is where the hidden one now lives.
+      function moveSelectionOutOf(id) {
+        if (!Mirofy.focus || typeof Mirofy.focus.active !== 'function') return;
+        var hidden = hiddenSet();
+        var active = Mirofy.focus.active();
+        var ids = active === null ? [] : [].concat(active);
+        var relationship = typeof Mirofy.focus.relationship === 'function' ? Mirofy.focus.relationship() : null;
+        var selectionHidden = ids.some(function (activeId) { return hidden[activeId]; })
+          || Boolean(relationship && hidden[relationship.to]);
+        if (selectionHidden) Mirofy.focus.set(id);
       }
 
       function collapse(id) {
         if (!toggles[id] || collapsedIds[id]) return false;
         collapsedIds[id] = true;
         apply();
+        moveSelectionOutOf(id);
         announce('viewer.tree.collapsed', id);
         return true;
       }
@@ -143,6 +165,9 @@
         group.setAttribute('data-tree-toggle', id);
         group.setAttribute('tabindex', '0');
         group.setAttribute('role', 'button');
+        // The subtree it shows and hides: its direct children, whose own
+        // subtrees follow them.
+        group.setAttribute('aria-controls', (children[id] || []).map(domId).join(' '));
         group.setAttribute('transform', 'translate(' + x + ' ' + y + ')');
         group.innerHTML = '<circle r="7" class="tree-toggle-ring"/>'
           + '<path d="M -3.2 0 H 3.2" class="tree-toggle-glyph"/>'
@@ -162,10 +187,28 @@
         return group;
       }
 
+      // aria-controls needs element ids, which cards do not carry; these are
+      // runtime-only and the export clone removes them with the toggles.
+      var runtimeIdCount = 0;
+      function domId(id) {
+        var node = nodes[id];
+        if (!node) return '';
+        if (!node.id) {
+          runtimeIdCount += 1;
+          node.id = 'mirofy-tree-node-' + runtimeIdCount;
+          node.setAttribute('data-tree-runtime-id', '');
+        }
+        return node.id;
+      }
+
+      // Each toggle goes straight after its own card, so Tab reaches a card
+      // and then its toggle, in reading order -- not every toggle after the
+      // last card. Connectors are drawn before the cards, so nothing paints
+      // over a toggle in the gap below (or beside) its card.
       Object.keys(children).forEach(function (id) {
         if (!nodes[id]) return;
         toggles[id] = makeToggle(id);
-        svg.appendChild(toggles[id]);
+        nodes[id].parentNode.insertBefore(toggles[id], nodes[id].nextSibling);
       });
       apply();
 

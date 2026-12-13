@@ -17,6 +17,8 @@ import {
   AUTO_LEFT_RIGHT_BREADTH,
   elbowPoints,
   layoutTree,
+  minimumCardWidth,
+  TREE_METRICS,
   treeEdges,
   treeStructureProblems,
 } from '../../core/renderers/tree/tree-layout.mjs';
@@ -143,6 +145,17 @@ test('[1.22] a tree validates its structure, lays out without overlap in both or
   const drawio = toDrawio(org, 'tree');
   assert.equal((drawio.content.match(/edge="1"/g) ?? []).length, 2);
   assert.match(drawio.content, /source="api" target="db"/);
+  // Layout is iterative: a 5,000-deep chain -- past the schema's cap, as an
+  // exporter handed an unvalidated document might see -- does not overflow
+  // the stack. And a long cycle is one readable problem, not every id.
+  const chain = [{ id: 'n0', label: 'n0' }];
+  for (let index = 1; index < 5000; index += 1) chain.push({ id: `n${index}`, parent: `n${index - 1}`, label: 'n' });
+  assert.equal(layoutTree(chain, { orientation: 'top-down' }).cards.size, 5000);
+  const ring = [{ id: 'root', label: 'r' }];
+  for (let index = 0; index < 40; index += 1) ring.push({ id: `c${index}`, parent: `c${(index + 1) % 40}`, label: 'c' });
+  const [cycle] = treeStructureProblems(ring);
+  assert.match(cycle, /\(40 nodes in all\)/);
+  assert.ok(cycle.length < 300, cycle);
 });
 
 // From code: `mirofy tree <repo>` draws the directory tree the scanner's
@@ -164,6 +177,8 @@ test('[1.22] mirofy tree draws the inventory\'s directories with file counts and
     'src/api/v1/deep/handler.ts',
     'docs/readme.md',
     'build/generated.js',
+    '.github/ci.yml',
+    'node_modules/left-pad/index.js',
   ]) write(repo, file);
   write(repo, '.gitignore', 'build/\n');
   const git = (...args) => {
@@ -176,8 +191,16 @@ test('[1.22] mirofy tree draws the inventory\'s directories with file counts and
   git('config', 'user.name', 'Test');
   git('remote', 'add', 'origin', 'https://github.com/acme/shop.git');
   git('add', '.');
+  git('add', '-f', 'node_modules/left-pad/index.js');
+  // A committed symbolic link, made in the index so the test needs no
+  // filesystem support for links: git records it as mode 120000.
+  const target = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, input: 'src', encoding: 'utf8' }).stdout.trim();
+  git('update-index', '--add', '--cacheinfo', `120000,${target},source`);
   git('commit', '-q', '-m', 'initial');
   const revision = git('rev-parse', 'HEAD');
+  // Uncommitted: the pinned tree is the revision's, so this is not counted
+  // there, and its absence from the revision does not fail verification.
+  write(repo, 'src/scratch.ts');
 
   const out = path.join(tmp, 'out');
   const html = path.join(out, 'tree.html');
@@ -193,11 +216,20 @@ test('[1.22] mirofy tree draws the inventory\'s directories with file counts and
   assert.deepEqual([...byLabel.keys()].sort(), ['api/', 'docs/', 'shop', 'src/'],
     'build/ is git-ignored, so the inventory has no such directory to draw');
   // .gitignore is a dotfile, which the scanner's inventory skips: 7 files.
-  assert.equal(byLabel.get('shop').detail, '7 files');
+  assert.equal(byLabel.get('shop').detail, '7 files', 'the revision has 7 files the scanner reads; the untracked one is not among them');
   assert.equal(byLabel.get('src/').detail, '5 files', 'counts include everything below');
   assert.equal(byLabel.get('src/').badge, 'TS');
   assert.equal(byLabel.get('docs/').badge, undefined, 'no language owns .md, so no badge is invented');
   assert.equal(byLabel.get('api/').parent, byLabel.get('src/').id);
+  assert.equal(byLabel.get('api/').detail, '2 files · 2 dirs not drawn', 'a cut card says so itself');
+  assert.match(document.meta.subtitle, new RegExp(`at ${revision.slice(0, 7)}`));
+
+  // Everything not drawn is a recorded gap, not only a console line.
+  const gaps = Object.fromEntries(document.gaps.map((gap) => [`${gap.kind} ${gap.path}`, gap.detail]));
+  assert.deepEqual(Object.keys(gaps).sort(), [
+    'depth-limit src/api', 'dot-directory .github', 'skipped-directory node_modules', 'symlink source',
+  ]);
+  assert.match(gaps['depth-limit src/api'], /^2 directories below not drawn: deeper than --depth 2$/);
   for (const node of document.nodes) {
     assert.equal(node.provenance, 'statically-derived');
     assert.equal(node.sources.length, 1);
@@ -208,6 +240,38 @@ test('[1.22] mirofy tree draws the inventory\'s directories with file counts and
   const artifact = fs.readFileSync(html, 'utf8');
   assert.match(artifact, new RegExp(revision));
   assert.match(artifact, /data-node-label="api\/"/);
+
+  // The gaps are shown in the artifact, not only kept in the JSON.
+  assert.match(artifact, /Not drawn/);
+  assert.match(artifact, /symbolic link, not followed or counted/);
+
+  // Unpinned, it is the working tree -- the untracked file counts, the
+  // subtitle says so, nothing is cited -- and the default output lands in
+  // scan/, which the scanner skips, so a second run counts the same files.
+  for (let run = 0; run < 2; run += 1) {
+    const unpinned = spawnSync(process.execPath, [path.join(coreRoot, 'bin/mirofy.mjs'), 'tree', repo, '--depth', '2'], { encoding: 'utf8' });
+    assert.equal(unpinned.status, 0, unpinned.stderr);
+    assert.ok(fs.existsSync(path.join(repo, 'scan', 'tree.html')));
+    const working = JSON.parse(fs.readFileSync(path.join(repo, 'scan', 'tree.json'), 'utf8'));
+    assert.equal(working.nodes[0].detail, '8 files');
+    assert.match(working.meta.subtitle, /in the working tree, uncommitted files included/);
+    assert.equal(working.nodes.some((node) => node.sources), false);
+  }
+
+  // The node cap, not the depth, can cut the tree; then the advice is not
+  // to raise --depth, and the gap says which limit it was.
+  const wide = Array.from({ length: 450 }, (_, index) => `d${String(index).padStart(3, '0')}/f.py`);
+  const capped = repositoryTree(wide, { name: 'wide', depth: 3 });
+  assert.equal(capped.cause, 'node-cap');
+  assert.equal(capped.document.nodes.length, 400);
+  assert.equal(capped.omitted, 51);
+  assert.match(capped.document.gaps[0].detail, /a tree holds at most 400 directories/);
+  assert.doesNotMatch(JSON.stringify(capped.document), /--depth/);
+
+  // Names that do not fit are shortened to the card's real room, badge
+  // included, in code points -- not refused at render time.
+  const long = repositoryTree([`${'数据'.repeat(30)}/a.svelte`, `${'x'.repeat(70)}/b.svelte`], { name: 'r' });
+  for (const node of long.document.nodes) assert.ok(minimumCardWidth(node) <= TREE_METRICS.maxCardW, node.label);
 
   // The builder is pure: same files, same document.
   const files = ['a/x.py', 'a/y.py', 'b/z.go'];

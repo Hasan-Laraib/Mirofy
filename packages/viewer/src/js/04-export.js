@@ -294,6 +294,10 @@
         Array.prototype.forEach.call(clone.querySelectorAll('[data-tree-toggle-overlay]'), function (el) {
           el.remove();
         });
+        Array.prototype.forEach.call(clone.querySelectorAll('[data-tree-runtime-id]'), function (el) {
+          el.removeAttribute('id');
+          el.removeAttribute('data-tree-runtime-id');
+        });
         Array.prototype.forEach.call(clone.querySelectorAll('[data-tree-hidden]'), function (el) {
           el.removeAttribute('data-tree-hidden');
           if (el.hasAttribute('data-node-id')) el.setAttribute('tabindex', '0');

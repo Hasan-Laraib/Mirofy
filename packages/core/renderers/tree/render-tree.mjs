@@ -110,12 +110,14 @@ const legendEntries = resolveLegend(tree.meta?.legend, LEGEND_CATALOG, new Set(n
 // The canvas: the tree's own extent, at least wide enough for the legend's
 // longest entry, with the legend's rows reserved below the deepest card so it
 // can never be drawn over one.
-const LEGEND_BAND = 64;
+// The layout's own extent already ends a margin below the deepest card; the
+// legend's rows go below that.
+const LEGEND_BAND = 44;
 const canvasWidth = Math.max(560, layout.width);
 const legendRows = legendFootprint(legendEntries, { width: canvasWidth - 80 });
 const viewBox = [
   canvasWidth,
-  Math.ceil(layout.height + (legendEntries.length ? LEGEND_BAND + legendRows.extraHeight : TREE_METRICS.margin)),
+  Math.ceil(layout.height + (legendEntries.length ? LEGEND_BAND + legendRows.extraHeight : 0)),
 ];
 
 function renderCard(card) {
@@ -179,7 +181,7 @@ function renderLegend() {
       x: 40,
       baselineY: viewBox[1] - 20,
       width: viewBox[0] - 80,
-      minTitleY: layout.height + 8,
+      minTitleY: layout.height - TREE_METRICS.margin + 8,
       unfit: tree.meta?.legend === undefined ? 'hide' : 'error',
       diagramType: 'tree',
     },
@@ -207,12 +209,23 @@ ${renderLegend()}
       </svg>`;
 }
 
+// The document's gaps, shown in the artifact beside the diagram. A gap the
+// JSON records and the page does not show is a gap only a tool would find.
+const GAP_ITEMS_SHOWN = 12;
+function gapCards() {
+  const gaps = Array.isArray(tree.gaps) ? tree.gaps : [];
+  if (!gaps.length) return [];
+  const items = gaps.slice(0, GAP_ITEMS_SHOWN).map((gap) => `${gap.path} — ${gap.detail}`);
+  if (gaps.length > GAP_ITEMS_SHOWN) items.push(i18nText(locale, 'tree.gaps.more', { count: gaps.length - GAP_ITEMS_SHOWN }));
+  return [{ dot: 'amber', title: i18nText(locale, 'tree.gaps.title'), items }];
+}
+
 writeDiagram({
   outPath,
   template,
   diagramType: 'tree',
   meta: tree.meta,
   svg: renderSvg(),
-  cards: tree.cards,
+  cards: [...(Array.isArray(tree.cards) ? tree.cards : []), ...gapCards()],
   sourceEvidence,
 });

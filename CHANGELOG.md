@@ -44,15 +44,27 @@ In the viewer each parent gets a collapse toggle, drawn by the viewer rather
 than the renderer so a static SVG, a print or an export carries no dead
 buttons. Folded cards leave the tab order as well as the screen, the change is
 announced through a live region in all nine locales, and the finder unfolds the
-ancestors of a card it lands on. Exports always carry the whole tree.
+ancestors of a card it lands on. Each toggle follows its own card in tab
+order and names the cards it controls; a selection inside a subtree that folds
+moves to the folded card. Exports always carry the whole tree. The layout is
+iterative, so a document that reaches an exporter unvalidated cannot overflow
+the stack, and a long cycle is reported with its first eight ids.
 
 `mirofy tree <repo>` draws a repository's directories from the scanner's own
 inventory -- git's ignore rules and all -- to `--depth` (default 3), with each
 directory's file count and, when one source extension dominates, a language
 badge; a directory of Markdown gets no badge rather than a plausible one. Each
 node is `statically-derived`, and with `--repo-url`/`--revision` cites a file
-the inventory found in it, verified against the pinned revision. Directories
-the depth limit leaves out are counted in the subtitle and on the console.
+the inventory found in it, verified against the pinned revision. Pinned, the
+inventory is `git ls-tree` at that revision through the scanner's filters, so
+the counts describe the commit the citations point at and an untracked file
+cannot fail verification; unpinned, the subtitle says the counts are the
+working tree's. What is not drawn -- directories past `--depth` or the 400-node
+cap, dot-directories, skipped directories, symbolic links, submodules -- is a
+Gap in the document's `gaps`, listed in the artifact and marked on the card it
+hangs from; a cap cut never advises raising `--depth`. Long or CJK names are
+shortened to the card's real room rather than refused, and the default output
+lands in `scan/`, which the scanner skips.
 
 Exports: Mermaid has no tree grammar, so a `flowchart TD` (or `LR`) with one
 edge per parent pointer; draw.io, Excalidraw and PowerPoint get the rendered

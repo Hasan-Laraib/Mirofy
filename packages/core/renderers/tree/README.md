@@ -38,11 +38,28 @@ does not fit 280px at the legible minimum (8px label, 6px detail) is an error.
 ## Viewer
 
 The viewer (`packages/viewer/src/js/21-tree.js`) adds a collapse toggle to
-every parent: Enter or Space folds or unfolds the subtree, folded cards leave
-the tab order, and each change is announced in a live region. Toggles exist
-only at runtime, so exports and prints carry the whole tree and no controls.
+every parent, placed in the DOM straight after its card so Tab reaches a card
+and then its toggle. Enter or Space folds or unfolds the subtree; the toggle's
+`aria-controls` names the child cards, folded cards leave the tab order, a
+selection inside a folding subtree moves to the folded card, and each change is
+announced in a live region (expanding counts only the cards actually shown).
+Toggles exist only at runtime, so exports and prints carry the whole tree and
+no controls.
 
 ## From code
 
-`mirofy tree <repo> [--depth 3]` groups the scanner's file inventory by
-directory. See `repository-tree.mjs`.
+`mirofy tree <repo> [--depth 3] [--repo-url <url> --revision <rev>]` groups
+the scanner's file inventory by directory. See `repository-tree.mjs`.
+
+- Unpinned, the inventory is the working tree, uncommitted files included, and
+  the subtitle says so. Pinned, it is `git ls-tree -r <rev>` through the same
+  filters, so the counts and the citations describe the same commit.
+- Output defaults to `<repo>/scan/`, a directory the scanner skips, so a
+  second run never counts the first run's files.
+- Everything not drawn is a Gap in the document's `gaps`, listed in the
+  artifact and marked on the card it hangs from: directories past `--depth` or
+  past the 400-node cap (which fills breadth first and says it was the cap,
+  not the depth), dot-directories, directories the scanner skips by name,
+  symbolic links and submodules.
+- Names too long for a 280px card are shortened in the middle, measured in
+  text units after the badge's reserve, so CJK names and wide badges fit.

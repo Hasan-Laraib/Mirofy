@@ -57,6 +57,7 @@ const ADVANCE = 0.6;
 // The shortest bend worth drawing: the composition gates' interior-segment
 // floor under the showcase profile.
 const MIN_JOG = 16;
+const CYCLE_IDS_SHOWN = 8;
 const SIGIL_ROOM = 20;
 
 /** The width of a node's badge pill, 0 when it has none. */
@@ -93,6 +94,33 @@ export function minimumCardWidth(node) {
     textUnits(node.label) * TREE_METRICS.labelMinimum * ADVANCE + reserve,
     node.detail ? textUnits(node.detail) * TREE_METRICS.detailMinimum * ADVANCE + 16 : 0,
   ));
+}
+
+/**
+ * A label shortened, in the middle, until its card fits at the legible
+ * minimum beside this node's own badge and detail.
+ *
+ * For generated documents only: an author's label is theirs to shorten, and
+ * validation tells them so. A directory name is not something the reader of
+ * `mirofy tree` can change, so refusing it would be an error nobody could act
+ * on. Measured the way the card is measured -- in text units, after the
+ * badge's reserve -- because a cap in characters is wrong twice: a CJK name is
+ * twice as wide per character, and a wide badge takes room from the label.
+ * Code points, not UTF-16 units, so a surrogate pair is never split.
+ *
+ * @param {{label: string, badge?: string, detail?: string}} node
+ * @returns {string}
+ */
+export function fitLabel(node) {
+  const fits = (label) => minimumCardWidth({ ...node, label }) <= TREE_METRICS.maxCardW;
+  if (fits(node.label)) return node.label;
+  const chars = Array.from(node.label);
+  for (let keep = chars.length - 1; keep > 1; keep -= 1) {
+    const head = Math.ceil(keep / 2);
+    const label = `${chars.slice(0, head).join('')}…${chars.slice(chars.length - (keep - head)).join('')}`;
+    if (fits(label)) return label;
+  }
+  return chars[0] + '…';
 }
 
 /**
@@ -148,7 +176,12 @@ export function treeStructureProblems(nodes) {
         const cycle = walk.slice(seen.get(cursor.id));
         if (!cycle.some((id) => reported.has(`cycle:${id}`))) {
           for (const id of cycle) reported.add(`cycle:${id}`);
-          problems.push(`The parent pointers form a cycle: ${[...cycle, cycle[0]].map((id) => `"${id}"`).join(' → ')} — a tree cannot contain a cycle; point one of these at a node outside it.`);
+          // Named in full only while that stays readable: a cycle through a
+          // thousand nodes is one problem, not a thousand-id sentence.
+          const shown = cycle.length <= CYCLE_IDS_SHOWN
+            ? [...cycle, cycle[0]].map((id) => `"${id}"`).join(' → ')
+            : `${cycle.slice(0, CYCLE_IDS_SHOWN).map((id) => `"${id}"`).join(' → ')} → … (${cycle.length} nodes in all)`;
+          problems.push(`The parent pointers form a cycle: ${shown} — a tree cannot contain a cycle; point one of these at a node outside it.`);
         }
       }
     }
@@ -241,16 +274,33 @@ function place(list, orientation) {
   const offset = new Map();
   const depthOf = new Map();
 
-  /** @returns {Array<{min:number,max:number}>} the subtree's contour, relative to its root's centre */
-  function lay(node, depth) {
-    depthOf.set(node.id, depth);
+  // Post-order without recursion: a chain of a few thousand nodes -- a
+  // generated document, or one that skipped schema validation's 400-node cap
+  // on its way to an exporter -- would otherwise overflow the call stack.
+  // Breadth-first order reversed visits every child before its parent.
+  const bfs = [root];
+  depthOf.set(root.id, 0);
+  for (let index = 0; index < bfs.length; index += 1) {
+    for (const kid of children.get(bfs[index].id) ?? []) {
+      depthOf.set(kid.id, depthOf.get(bfs[index].id) + 1);
+      bfs.push(kid);
+    }
+  }
+  /** each subtree's contour, relative to its root's centre; dropped once its parent has read it */
+  const contours = new Map();
+  for (let index = bfs.length - 1; index >= 0; index -= 1) {
+    const node = bfs[index];
     const half = breadthOf(node) / 2;
     const kids = children.get(node.id) ?? [];
-    if (!kids.length) return [{ min: -half, max: half }];
+    if (!kids.length) {
+      contours.set(node.id, [{ min: -half, max: half }]);
+      continue;
+    }
     const placed = [];
     let merged = null;
     for (const kid of kids) {
-      const contour = lay(kid, depth + 1);
+      const contour = contours.get(kid.id);
+      contours.delete(kid.id);
       let shift = 0;
       if (merged) {
         shift = -Infinity;
@@ -275,12 +325,12 @@ function place(list, orientation) {
     }
     const centre = (placed[0].shift + placed[placed.length - 1].shift) / 2;
     for (const { kid, shift } of placed) offset.set(kid.id, shift - centre);
-    return [{ min: -half, max: half }, ...merged.map((band) => ({ min: band.min - centre, max: band.max - centre }))];
+    contours.set(node.id, [{ min: -half, max: half }, ...merged.map((band) => ({ min: band.min - centre, max: band.max - centre }))]);
   }
 
-  const contour = lay(root, 0);
-  const minBreadth = Math.min(...contour.map((band) => band.min));
-  const maxBreadth = Math.max(...contour.map((band) => band.max));
+  const contour = contours.get(root.id);
+  const minBreadth = contour.reduce((low, band) => Math.min(low, band.min), Infinity);
+  const maxBreadth = contour.reduce((high, band) => Math.max(high, band.max), -Infinity);
 
   // Absolute centres along the breadth axis, root first.
   const centre = new Map([[root.id, -minBreadth]]);
@@ -292,7 +342,8 @@ function place(list, orientation) {
     }
   }
 
-  const depthCount = Math.max(...depthOf.values()) + 1;
+  let depthCount = 0;
+  for (const depth of depthOf.values()) depthCount = Math.max(depthCount, depth + 1);
   // Left-right columns are as wide as their widest card; cards are left
   // aligned in the column, the way a file tree reads.
   const columnWidth = Array.from({ length: depthCount }, () => 0);
@@ -325,12 +376,14 @@ function place(list, orientation) {
   }
 
   const breadth = maxBreadth - minBreadth;
+  // Both extents carry a margin on both sides, so the canvas is symmetric and
+  // an exporter that reads width/height frames the tree the way it renders.
   const result = orientation === 'top-down'
     ? {
       orientation,
       cards,
       width: Math.ceil(breadth + 2 * TREE_METRICS.margin),
-      height: Math.ceil(TREE_METRICS.top + depthCount * metrics.cardH + (depthCount - 1) * metrics.levelGap),
+      height: Math.ceil(TREE_METRICS.top + depthCount * metrics.cardH + (depthCount - 1) * metrics.levelGap + TREE_METRICS.margin),
       columnX,
       columnWidth,
     }
@@ -338,7 +391,7 @@ function place(list, orientation) {
       orientation,
       cards,
       width: Math.ceil(cursor - metrics.levelGap + TREE_METRICS.margin),
-      height: Math.ceil(TREE_METRICS.top + breadth),
+      height: Math.ceil(TREE_METRICS.top + breadth + TREE_METRICS.margin),
       columnX,
       columnWidth,
     };
