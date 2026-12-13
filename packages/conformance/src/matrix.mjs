@@ -1424,6 +1424,24 @@ export const IMPORTED_ROWS = [
     testTitle: '[1.21] the total reaches the artifact, not just the document',
   },
   {
+    id: '1.22',
+    name: 'Timeline diagram type (dated events and spans, derived time axis)',
+    // A sixth typed domain. Nothing in a timeline is placed by hand: the
+    // author says when a thing happened and what kind of thing it was, and
+    // the layout chooses the tick unit, alternates and stacks the labels, and
+    // cuts a long quiet stretch out of the axis. Its layout rules are pinned
+    // in packages/core/test/timeline-layout.test.mjs; this row proves the
+    // contract downstream of the renderer: kinds and commit evidence reach
+    // the artifact, Mermaid gets its own `timeline` grammar in TIME order
+    // (not document order), and draw.io keeps time as position. Observed
+    // failing on periods written in document order, and on an unescaped
+    // colon in a date-time period.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'timeline-diagram.test.mjs',
+    testTitle: '[1.22] a timeline renders its kinds and commits, and exports to Mermaid timeline grammar in time order',
+  },
+  {
     id: '1.11',
     name: 'Authored positions honoured as hard constraints',
     // Row 1.11 says explicit pos:[x,y] authoring is "replaced by intent +

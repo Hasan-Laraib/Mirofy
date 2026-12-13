@@ -18,6 +18,8 @@
 //
 //   sequence   -> sequenceDiagram  (messages in `y` order: order is meaning)
 //   lifecycle  -> stateDiagram-v2
+//   timeline   -> timeline  (one time period per distinct date, in time order;
+//                 a span becomes a period of its own, "from to to")
 //
 // Like the draw.io and Excalidraw exporters this is LOSSY and says so, from
 // the document, every time. Mermaid lays a diagram out itself and has no
@@ -26,6 +28,7 @@
 
 import { toGraph, lossReport } from './drawio.mjs';
 import { diagramType as describeType } from '../../core/renderers/shared/diagram-types.mjs';
+import { parseInstant } from '../../core/renderers/timeline/layout.mjs';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
@@ -247,6 +250,60 @@ function stateDiagram(document, nodes, edges, losses) {
   return lines;
 }
 
+/**
+ * Mermaid's `timeline` grammar: `period : event : event`, one period per line.
+ *
+ * It has no lanes, kinds, spans or arrows, so what survives is the order of
+ * things and their names. Periods are written in time order whatever order
+ * the document listed them in -- Mermaid draws periods in the order it reads
+ * them, and a timeline drawn out of order says something false. A colon in a
+ * label or a date-time would start a new event, so it is entity-escaped like
+ * the other statement-ending characters.
+ */
+function timelineDiagram(document, losses) {
+  const text = (value) => escapeMermaid(value).replaceAll(':', '#58;');
+  // The renderer's own parser, not Date.parse: Date.parse reads a date-time
+  // with no offset in the exporting machine's zone and rolls 2024-02-30 into
+  // March, so the order would depend on where the export ran.
+  let unreadable = 0;
+  const dated = (value) => {
+    if (typeof value === 'number') return value;
+    const instant = parseInstant(value);
+    if (instant) return instant.ms;
+    unreadable += 1;
+    return Number.POSITIVE_INFINITY;
+  };
+  const periods = new Map();
+  const add = (key, sortKey, label) => {
+    if (!periods.has(key)) periods.set(key, { sortKey, labels: [] });
+    periods.get(key).labels.push(label);
+  };
+  for (const event of asArray(document.events)) {
+    const at = event.at ?? event.order;
+    add(String(at), dated(at), event.label);
+  }
+  for (const span of asArray(document.spans)) {
+    add(`${span.from} to ${span.to}`, dated(span.from), span.label);
+  }
+  const lines = ['timeline'];
+  if (document.meta?.title) lines.push(`  title ${text(document.meta.title)}`);
+  const ordered = [...periods.entries()].sort((a, b) => (a[1].sortKey === b[1].sortKey ? 0
+    : a[1].sortKey < b[1].sortKey ? -1 : 1));
+  if (unreadable) losses.push(`${unreadable} date(s) could not be read as an ISO date and were placed last`);
+  for (const [period, { labels }] of ordered) lines.push(`  ${text(period)} : ${labels.map(text).join(' : ')}`);
+
+  const kinds = asArray(document.events).length;
+  if (kinds) losses.push(`${kinds} event(s) lose their kind (milestone, release, incident, change, note): a Mermaid timeline has none`);
+  const spans = asArray(document.spans).length;
+  if (spans) losses.push(`${spans} span(s) become periods of their own; their extent is written as text, not drawn`);
+  const relationships = asArray(document.relationships).length;
+  if (relationships) losses.push(`${relationships} relationship(s) have no counterpart in a Mermaid timeline and were left out`);
+  const details = asArray(document.events).filter((event) => event.detail).length;
+  if (details) losses.push(`${details} event detail(s) are not carried`);
+  if (kinds || spans) losses.push('dates are written as the document\'s ISO values, not as the localized dates the diagram shows');
+  return lines;
+}
+
 /** What Mermaid in particular cannot hold, beyond what every export loses. */
 function structureLosses(document) {
   const losses = [];
@@ -294,11 +351,12 @@ export function toMermaid(document, diagramType) {
   // The grammar is the registry's `mermaid` field; an unregistered type is
   // written as a flowchart, as it always was.
   const grammar = describeType(diagramType)?.mermaid ?? 'flowchart';
-  const body = grammar === 'sequence' ? sequenceDiagram(document, nodes, edges, losses)
+  const body = grammar === 'timeline' ? timelineDiagram(document, losses)
+    : grammar === 'sequence' ? sequenceDiagram(document, nodes, edges, losses)
     : grammar === 'state' ? stateDiagram(document, nodes, edges, losses)
       : flowchart(document, diagramType, nodes, edges, losses);
 
-  if (dangling) losses.push(`${dangling} relationship(s) point at a node that is not there and were left out`);
+  if (dangling && grammar !== 'timeline') losses.push(`${dangling} relationship(s) point at a node that is not there and were left out`);
   if (rawNodes(document, diagramType).some((node) => Array.isArray(node.pos))) {
     losses.push('authored positions are not carried; Mermaid lays the diagram out itself');
   }
@@ -312,6 +370,6 @@ export function toMermaid(document, diagramType) {
   return {
     content,
     extension: '.mmd',
-    dropped: [...lossReport(document, graph.relationships), ...structureLosses(document), ...losses],
+    dropped: [...lossReport(document, graph.relationships, { layout: false }), ...structureLosses(document), ...losses],
   };
 }

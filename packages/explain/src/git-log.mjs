@@ -57,3 +57,71 @@ export function commitsForRepo(repoRoot, options = {}) {
     return commits;
   };
 }
+
+/**
+ * Tags and commit subjects, for a history timeline (history-timeline.mjs).
+ *
+ * A tag's commit is the PEELED object (`*objectname`) for an annotated tag and
+ * the object itself for a lightweight one, so the sha cited is always a
+ * commit, never a tag object. Its date is git's creatordate: the tagger date,
+ * or the commit date for a lightweight tag.
+ *
+ * @param {string} repoRoot
+ * @returns {{tags: Array<{name: string, sha: string, date: string, missing?: boolean}>, commits: Array<{sha: string, date: string, subject: string}>, shallow: boolean}}
+ */
+export function readHistory(repoRoot) {
+  // No pager, and no signature verification output mixed into the log lines a
+  // user's `log.showSignature = true` would otherwise add.
+  const run = (args, input) => execFileSync('git', ['--no-pager', '-c', 'log.showSignature=false', ...args], {
+    cwd: repoRoot, encoding: 'utf8', stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+    maxBuffer: 64 * 1024 * 1024, ...(input === undefined ? {} : { input }),
+  });
+  const shallow = run(['rev-parse', '--is-shallow-repository']).trim() === 'true';
+  // A tag can point at an object this clone does not hold (a shallow clone, a
+  // partial fetch). for-each-ref dies on such a ref the moment it is asked for
+  // a date, so list names first, ask git which objects exist, and read dates
+  // only for those. The others are reported as missing commits -- the real
+  // reason -- instead of failing the read or blaming a "missing date".
+  const exists = (shas) => {
+    if (!shas.length) return [];
+    const lines = run(['cat-file', '--batch-check=%(objecttype)'], `${shas.join(NEWLINE)}${NEWLINE}`).split(NEWLINE);
+    return shas.map((_, index) => (lines[index] ?? '').trim());
+  };
+  const listed = run(['for-each-ref', 'refs/tags', `--format=%(refname)${FIELD}%(objectname)`]).split(NEWLINE).filter(Boolean)
+    .map((line) => line.split(FIELD));
+  const objectTypes = exists(listed.map(([, sha]) => sha));
+  /** @type {Array<{name: string, sha: string, date: string, missing?: boolean}>} */
+  const tags = [];
+  const readable = [];
+  listed.forEach(([ref, sha], index) => {
+    const name = ref.replace(/^refs\/tags\//, '');
+    if (!objectTypes[index] || objectTypes[index].endsWith('missing')) tags.push({ name, sha, date: '', missing: true });
+    else readable.push(ref);
+  });
+  const tagFormat = ['%(refname:short)', '%(objectname)', '%(*objectname)', '%(creatordate:iso-strict)'].join(FIELD);
+  for (let start = 0; start < readable.length; start += 200) {
+    const chunk = readable.slice(start, start + 200);
+    for (const line of run(['for-each-ref', `--format=${tagFormat}`, ...chunk]).split(NEWLINE).filter(Boolean)) {
+      const [name, object, peeled, date] = line.split(FIELD);
+      tags.push({ name, sha: peeled || object, date });
+    }
+  }
+  // An annotated tag held without the commit it names: the same gap.
+  const held = tags.filter((tag) => !tag.missing);
+  const targetTypes = exists(held.map((tag) => tag.sha));
+  held.forEach((tag, index) => {
+    if (targetTypes[index] !== 'commit') tag.missing = true;
+  });
+  tags.sort((x, y) => x.name.localeCompare(y.name));
+  let commits = [];
+  try {
+    commits = run(['log', '--date=iso-strict', `--format=${['%H', '%cd', '%s'].join(FIELD)}`]).split(NEWLINE).filter(Boolean).map((line) => {
+      const [sha, date, subject] = line.split(FIELD);
+      return { sha, date, subject };
+    });
+  } catch {
+    // A repository with no commits yet has no log; that is an empty history.
+    commits = [];
+  }
+  return { tags, commits, shallow };
+}
