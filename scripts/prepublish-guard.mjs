@@ -229,6 +229,10 @@ try {
     explain: { mode: "runs", argv: ["explain", "summary"], cwd: repo },
     assert: { mode: "runs", argv: ["assert", "--allow-unproven"], cwd: repo },
     timeline: { mode: "runs", argv: ["timeline"], cwd: repo },
+    // Explicit output paths: by default tree writes into <repo>/scan/, which
+    // drift below reads as its evidence graph.
+    tree: { mode: "runs", argv: ["tree", ".", path.join(probe, "t.html"),
+      "--out", path.join(probe, "tscan")], cwd: repo },
     drift: { mode: "runs", argv: ["drift",
       "--base", path.join(repo, "scan", "evidence-graph.json"),
       "--head", path.join(repo, "scan", "evidence-graph.json")], cwd: repo },
