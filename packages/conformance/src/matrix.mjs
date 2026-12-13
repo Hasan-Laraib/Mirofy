@@ -1077,6 +1077,47 @@ export const IMPORTED_ROWS = [
     testTitle: '[6.17] the report claims nothing about risk or merge safety',
   },
   {
+    id: '6.27',
+    name: 'GitHub Action (sticky PR report: drift and architecture rules)',
+    // Row 6.17 put drift in a job summary, which a reviewer has to go looking
+    // for. This puts it where the review happens: one comment per pull
+    // request, found by a marker and edited in place on every push, so the
+    // thread carries the current answer rather than a history of stale ones.
+    // The architecture rules ride along.
+    //
+    // The asymmetry is the design. Drift is information and never counts
+    // toward failure. Only a VIOLATED rule is counted, and only `fail-on:
+    // rule-violation` turns that count into a red build. An UNPROVEN rule is
+    // listed as unproven: not a violation, so it fails nothing, and not a
+    // pass, because it has not been shown to hold. No rule file is said out
+    // loud, since a comment silent about rules reads as "the rules passed".
+    //
+    // The rules that GATE are the base's, evaluated against the head's model.
+    // Read from the head, a pull request could delete or loosen the rules
+    // judging it; a changed file is evaluated too but shown as proposed and
+    // never counted. Observed failing on a planted gate that read the head.
+    //
+    // `fail-on: none` means the job cannot fail, Mirofy's own breakage
+    // included: no step runs under `bash -e`, failures are recorded and
+    // reported, and only the opt-in gate exits non-zero. Pull-request text in
+    // the comment cannot ping, link or inject HTML. Observed failing on a
+    // planted unescaped mention.
+    //
+    // The trust model is asserted on the files: no workflow here triggers on
+    // pull_request_target; the fork-safe pair keeps the pull_request half
+    // read-only and the workflow_run half away from any pull request code; and
+    // the action runs Mirofy from its own checkout, never `npm ci` in the
+    // caller's tree.
+    //
+    // Names in the report come from the repository under review, which on a
+    // pull request the author controls, so a backtick cannot close its code
+    // span. Observed failing on a planted `a\`b` subject.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'pr-report.test.mjs',
+    testTitle: '[6.27] an unproven rule is listed as unproven, never as passing, and not counted',
+  },
+  {
     id: '4.16',
     name: 'meridian preset (editorial visual language)',
     // Every inherited preset shares one habit: saturated component fills and

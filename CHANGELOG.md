@@ -17,6 +17,44 @@ stops being one.
 
 ## 2026-12-13
 
+### A GitHub Action that reports drift and rules on pull requests
+
+`action.yml` at the repository root is a composite action. On a pull request it
+scans the base and the head and posts one comment, found by a
+`<!-- mirofy:pr-report -->` marker and edited in place on every push, holding
+the `architecture-rules.json` results, the architecture drift, and a link to
+the rendered head diagram uploaded as a workflow artifact. The report is built
+by `packages/explain/src/pr-report.mjs` and always goes to the job summary too.
+
+The two halves are deliberately unequal. **Drift never fails a build**, as the
+evidence-drift workflow already argued; only a violated rule is counted, and
+only `fail-on: rule-violation` turns that count into a red build. An unproven
+rule is listed as unproven: not a violation, so it fails nothing, and not a
+pass. A missing rules file is said out loud, because a comment silent about
+rules reads as "the rules passed". A rules file that cannot be evaluated fails
+an opted-in gate rather than passing it.
+
+The trust model: never `pull_request_target`. Same-repository pull requests get
+the comment directly; a fork's read-only token gets the job summary and a
+notice, and `examples/workflows/` ships the two-workflow split (a read-only
+`pull_request` run uploads the report, a `workflow_run` run posts it after
+checking the pull request's head is the commit the report was for). Mirofy runs
+from the action's own checkout at the pinned ref, so nothing is installed in
+the caller's repository. `evidence-drift.yml` now runs the action itself
+(`uses: ./`, `comment: false`, still read-only). Row 6.27; docs in
+`docs/github-action.md`.
+
+Hardened after review, before it shipped. The rules that gate are now the
+**base's** (`rules-from: base`, the default), evaluated against the head's
+model: read from the head, a pull request could delete or loosen the rules
+judging it. A changed file is still evaluated and shown as "Proposed rules
+(not gating)". `fail-on: none` now holds even when Mirofy itself breaks: no
+step runs under `bash -e`, a failure is reported as "Mirofy could not produce a
+report" with a warning, and only the opt-in gate exits non-zero. Text from the
+pull request is made inert in the comment (no mentions, links or HTML), the
+sticky comment is matched by author as well as marker, and the fork-safe
+comment half escapes the attacker-authored report it posts.
+
 ### Repository evidence on unrecognised forges: merged forward onto main
 
 No behaviour change from this entry. The branch was brought up to date with main,

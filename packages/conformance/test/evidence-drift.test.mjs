@@ -139,7 +139,17 @@ test('[6.17] the drift workflow runs on pull requests and never gates them', () 
   // and would then be disabled by whoever it blocked first.
   const workflow = fs.readFileSync(path.join(repoRoot, '.github/workflows/evidence-drift.yml'), 'utf8');
   assert.match(workflow, /^on:\n\s+pull_request:/m, 'the drift workflow does not run on pull requests');
-  assert.match(workflow, /GITHUB_STEP_SUMMARY/, 'the report goes nowhere a reviewer will see it');
+  // Since row 6.27 the workflow runs this repository's own action, so the
+  // report and the failure path live in action.yml. The action's one failure
+  // is opt-in (`fail-on: rule-violation`) and never about drift; the workflow
+  // must not opt in.
+  const delegated = /uses: \.\//.test(workflow);
+  const reporter = delegated ? fs.readFileSync(path.join(repoRoot, 'action.yml'), 'utf8') : workflow;
+  assert.match(reporter, /GITHUB_STEP_SUMMARY/, 'the report goes nowhere a reviewer will see it');
+  if (delegated) {
+    assert.match(reporter, /fail-on:[\s\S]*?default: none/, 'the action gates by default');
+    assert.doesNotMatch(workflow, /fail-on:\s*rule-violation/, 'the drift workflow opted into a gate');
+  }
 
   // No step may assert, exit non-zero deliberately, or fail the job.
   assert.doesNotMatch(workflow, /exit 1|\|\| exit|continue-on-error: false/,

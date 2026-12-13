@@ -1,0 +1,38 @@
+# Mirofy on pull requests from branches of this repository.
+#
+# Copy to .github/workflows/mirofy-pr.yml. It posts one sticky comment per pull
+# request with the architecture drift and your architecture-rules.json results,
+# and edits that comment on every push.
+#
+# Pull requests from forks get a read-only token, so this workflow cannot
+# comment on them: it still runs, writes the report to the job summary, and
+# logs a notice. To comment on fork pull requests as well, use
+# mirofy-pr-fork-safe.yml instead. Never switch this to pull_request_target,
+# which runs with a write token in the context of untrusted fork code.
+name: mirofy
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write   # the sticky comment
+
+# One run per pull request at a time: a newer push supersedes an older run, so
+# two runs never race to create the sticky comment.
+concurrency:
+  group: mirofy-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  architecture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0   # the base commit must be reachable
+      - uses: Hasan-Laraib/Mirofy@v0.7.0
+        with:
+          rules: architecture-rules.json   # optional; a missing file is reported, not passed
+          rules-from: base                 # the base's rules gate; a PR cannot loosen its own
+          fail-on: none                    # or rule-violation; drift never fails
