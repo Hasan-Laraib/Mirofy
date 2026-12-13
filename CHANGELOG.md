@@ -15,6 +15,45 @@ stops being one.
 
 ---
 
+## 2026-12-13
+
+### PHP uses and includes
+
+Pointed at a PHP repository, Mirofy drew nothing and named every `.php` file as
+unread. `packages/scanner/src/adapters/php.mjs` reads `use` and `require` /
+`include` now.
+
+PHP writes its resolution rule into the repository, so nothing here is
+inferred from layout. A `use` is resolved through the PSR-4 map every
+`composer.json` declares, under `autoload` and `autoload-dev`, array values
+included, longest prefix first as Composer's own loader tries them:
+`use App\Http\Kernel` with `"App\\": "src/"` is the file Kernel.php under src/Http. If that
+file is not there it is a gap, not a dependency — the prefix says this
+repository owns the name. A grouped `use App\Models\{User, Post}` is one fact
+per name, and `use function` and `use const` are read too (PSR-4 never applies
+to them).
+
+A name outside every prefix is looked up in what the repository's own files
+declare (`namespace` plus `class`, `interface`, `trait`, `enum`, `function`,
+`const`) before it is called external, so a classmap or PSR-0 project, or one
+with no composer.json at all, still resolves. A name in a namespace this
+repository declares that nothing here declares is a gap. Anything else is a
+dependency, named at its first two segments (`package:Illuminate\Support`);
+an unqualified `use DateTime;` that nothing here declares is PHP's own, counted
+and named as `package:php:DateTime` and not drawn.
+
+`require` and `include` are edges only when the path is a literal:
+`__DIR__ . '/x.php'` is relative to the file's directory, and a bare
+`'lib/x.php'` is looked for beside the file, then at the repository root. A
+literal found in neither is a gap; any other expression is a computed include,
+and a gap. Comments, heredoc and nowdoc bodies and the HTML outside
+`<?php ... ?>` are blanked before anything is read, and a `use` inside a class
+body (a trait) or a closure's `use ($x)` is not an import. A short `<? ` open
+tag is a gap: whether it opens PHP is `short_open_tag`, which is
+configuration. The judge reads the unresolved `use`, the missing include and
+the computed include back as questions (`packages/judge/src/gaps.mjs`).
+Conformance row 2.24.
+
 ## 2026-10-11
 
 ### `mirofy-cli/api`: the renderers are callable now
@@ -1275,7 +1314,8 @@ patterns in the Python adapter end that way. On a Windows clone of a real
 it: no error, no warning, just a nearly empty diagram that looked like a correct
 answer. Every Windows checkout of every Python project would have hit it.
 
-Splitting on `/?
+Splitting on `/
+?
 /` instead of `'
 '` fixes it. On that same repository:
 

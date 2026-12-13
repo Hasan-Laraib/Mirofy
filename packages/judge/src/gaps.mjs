@@ -4,7 +4,7 @@
 // The reason is prose, written for a human, and it is the only place the line
 // number survives -- `assertGap` keeps no structured location. So this module
 // reads the reason back. That is a real coupling to the adapters' wording, and
-// it is declared here rather than hidden: the patterns below quote the four
+// it is declared here rather than hidden: the patterns below quote the
 // shapes those adapters actually emit, and `test/gaps.test.mjs` pins each one
 // against the literal string its adapter constructs.
 //
@@ -57,6 +57,27 @@ const UNRESOLVED = Object.freeze([
     kind: 'unresolved-named',
     re: /^import at line (\d+) names (\S+?),/,
     from: 'java.mjs, kotlin.mjs',
+  },
+  // php.mjs: a `use` (or `use function`, `use const`) naming something this
+  // repository owns -- by autoload prefix or by namespace -- that no file
+  // holds, or that more than one file declares. A PHP name has no commas.
+  {
+    kind: 'unresolved-named',
+    re: /^use (?:function |const )?at line (\d+) names (\S+?),/,
+    from: 'php.mjs',
+  },
+  // php.mjs: a literal require/include path that is not there. The path is
+  // JSON.stringify'd into the reason, so it may carry escaped quotes.
+  {
+    kind: 'unresolved-relative',
+    re: /^(?:require|include)(?:_once)? at line (\d+) names ("(?:[^"\\]|\\.)*"), which /,
+    from: 'php.mjs',
+  },
+  // php.mjs: `require $path;` and every other non-literal include.
+  {
+    kind: 'computed',
+    re: /^(?:require|include)(?:_once)? at line (\d+) is a computed include/,
+    from: 'php.mjs',
   },
 ]);
 

@@ -66,6 +66,49 @@ test('a named import that could not be attributed keeps the name', () => {
   assert.equal(read.specifier, 'com.example.Thing');
 });
 
+// packages/scanner/src/adapters/php.mjs: `unresolved(...)` and the two include gaps.
+const phpUse = (label, lineNumber, name, why) => `${label} at line ${lineNumber} names ${name}, ${why}`;
+const phpIncludeMissing = (keyword, lineNumber, specifier, rel) => `${keyword} at line ${lineNumber} names `
+  + `${JSON.stringify(specifier)}, which is not beside ${rel} or at the repository root`;
+const phpComputed = (keyword, lineNumber, expression) => `${keyword} at line ${lineNumber} is a computed include `
+  + `(${expression}): the path is whatever the expression evaluates to when the program runs, which is not in the source`;
+
+test('a PHP use that resolves nowhere keeps its fully qualified name', () => {
+  const read = readGap({
+    path: 'index.php',
+    reason: phpUse('use', 3, 'App\\Http\\Missing',
+      'which the composer autoload map places at src/Http/Missing.php, and no file is there'),
+    adapter: 'php',
+  });
+  assert.ok(read, 'the php wording must be readable as a question');
+  assert.equal(read.kind, 'unresolved-named');
+  assert.equal(read.line, 3);
+  assert.equal(read.specifier, 'App\\Http\\Missing');
+  assert.equal(read.adapter, 'php');
+
+  const fn = readGap({ path: 'a.php', reason: phpUse('use function', 7, 'Acme\\Util\\slug',
+    'which is in namespace Acme that this repository declares, but no file here declares it') });
+  assert.ok(fn);
+  assert.equal(fn.line, 7);
+  assert.equal(fn.specifier, 'Acme\\Util\\slug');
+  // A use this adapter could not parse names nothing.
+  assert.equal(readGap({ path: 'a.php', reason: 'use at line 2 is not in a form this adapter reads' }), null);
+});
+
+test('a PHP include keeps its path, and a computed one has none', () => {
+  const missing = readGap({ path: 'src/boot.php', reason: phpIncludeMissing('require_once', 6, 'lib/"x".php', 'src/boot.php') });
+  assert.ok(missing);
+  assert.equal(missing.kind, 'unresolved-relative');
+  assert.equal(missing.line, 6);
+  assert.equal(missing.specifier, 'lib/"x".php', 'the JSON quoting does not survive into the question');
+
+  const computed = readGap({ path: 'src/boot.php', reason: phpComputed('include', 4, '$path') });
+  assert.ok(computed);
+  assert.equal(computed.kind, 'computed');
+  assert.equal(computed.line, 4);
+  assert.equal(computed.specifier, null);
+});
+
 test('an unreadable file is NOT a question', () => {
   // Nothing was read. Asking a model about the contents of a file nobody could
   // open is exactly the guess this package refuses to make.

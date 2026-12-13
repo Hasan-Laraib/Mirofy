@@ -345,6 +345,26 @@ export const IMPORTED_ROWS = [
     testTitle: '[2.21] a type is found by its DECLARATION, not by the file name',
   },
   {
+    id: '2.24',
+    name: 'Scanner: PHP uses and includes',
+    // PHP writes its resolution rule into the repository: composer.json maps
+    // namespace prefixes to directories (PSR-4), and a `use` names a class by
+    // its fully qualified name. A name under a declared prefix resolves to the
+    // file the map places it at, or it is a Gap -- the prefix says this
+    // repository owns it. A name outside every prefix is looked up in what the
+    // repository's files declare before it is called a dependency, grouped at
+    // vendor\package. An unqualified name nothing here declares is the
+    // language's own.
+    //
+    // `require` and `include` are edges only when the path is a literal,
+    // `__DIR__ . '/x.php'` or a bare string; anything else is a computed
+    // include and a Gap, because the path is decided when the program runs.
+    origin: 'N',
+    phase: 'P1c',
+    proof: 'php-scanner.test.mjs',
+    testTitle: '[2.24] a use resolves through the composer autoload map',
+  },
+  {
     id: '2.9',
     name: 'Scanner: workspace/package topology',
     // package.json workspaces -> contains-package and depends-on facts,
