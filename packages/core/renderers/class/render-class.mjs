@@ -146,6 +146,14 @@ function validate() {
 
 // ---- drawing --------------------------------------------------------------
 
+// In a class diagram the dash IS the notation: dashed means implements or
+// dependency, or an external class. The viewer's provenance rule
+// ([data-provenance="statically-derived"] { stroke-dasharray: 7 3 }) would
+// dash every line and card read from code and erase that difference, so
+// class elements set their dash inline, which outranks the stylesheet.
+// Provenance still reaches the reader: data-provenance and the passport.
+const dashStyle = (pattern) => `stroke-dasharray: ${pattern ?? 'none'}`;
+
 /** What a screen reader says for one member row: glyphs spelled out. */
 function memberName(member) {
   const words = [i18nText(locale, `node.class.${member.kind}`, {
@@ -186,7 +194,7 @@ function renderClass(card) {
   const labelFont = fittedNodeFontSize(card.label, w - 2 * M.padX - M.sigilRoom + 8, M.labelFont, 8);
   const centre = x + (w - M.sigilRoom + M.padX) / 2;
   const nameY = y + headerH - 11;
-  const dashed = card.external ? ' stroke-dasharray="5 3"' : '';
+  const dashed = ` style="${dashStyle(card.external ? '5 3' : null)}"`;
   const parts = [
     `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" class="c-mask"/>`,
     `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" class="c-${esc(role)}"${animateAttr(doc.meta, 'node', 0)} stroke-width="1.5"${dashed}/>`,
@@ -204,7 +212,7 @@ function renderClass(card) {
     parts.push(`<g data-class-compartment="fields">${card.fields.map((m, k) => renderMember(card, m, fieldsTop, k)).join('')}</g>`);
     parts.push(`<g data-class-compartment="methods">${card.methods.map((m, k) => renderMember(card, m, methodsTop, k)).join('')}</g>`);
   }
-  return `        <g ${focusNodeAttrs(card.id, card.label, passport, locale)} data-class-kind="${esc(kindOf(card))}">
+  return `        <g ${focusNodeAttrs(card.id, card.label, passport, locale)} data-class-kind="${esc(kindOf(card))}" style="${dashStyle(null)}">
           ${focusNodeTitle(card.label, passport)}
           ${parts.join('\n          ')}
         </g>`;
@@ -249,10 +257,10 @@ function renderRelation(r) {
   const start = points[0];
   const end = points[points.length - 1];
   const spoken = esc(describe(r));
-  const dash = r.dashed ? ' stroke-dasharray="6 4"' : '';
+  const dash = ` style="${dashStyle(r.dashed ? '6 4' : null)}"`;
   return {
     path: `        <path ${attrs} data-composition-points="${routePointsValue(points)}" d="${roundedPath(points, 6)}" class="a-default" fill="none"${animateAttr(doc.meta, 'edge', r.index)} stroke-width="1.3"${dash}><title>${spoken}</title></path>`,
-    ends: `        <g ${attrs} data-class-relation="${esc(r.kind)}" data-class-from-end="${r.fromEnd}" data-class-to-end="${r.toEnd}">
+    ends: `        <g ${attrs} data-class-relation="${esc(r.kind)}" data-class-from-end="${r.fromEnd}" data-class-to-end="${r.toEnd}" style="${dashStyle(null)}">
           <title>${spoken}</title>
           ${glyph(r.fromEnd, start[0], start[1], route.fromSide === 'bottom' ? 1 : -1)}
           ${glyph(r.toEnd, end[0], end[1], route.toSide === 'bottom' ? 1 : -1)}
@@ -264,7 +272,7 @@ function renderLabel(r) {
   const rel = r.rel;
   const rect = labels.get(r.index);
   if (!rel.label || !rect) return '';
-  return `        <g data-detail="context" ${focusEdgeAttrs(rel.from, rel.to, rel.label, r.index, rel.id, resolveProvenance(rel))}>
+  return `        <g data-detail="context" ${focusEdgeAttrs(rel.from, rel.to, rel.label, r.index, rel.id, resolveProvenance(rel))} style="${dashStyle(null)}">
           <rect x="${rect.x}" y="${rect.y}" width="${rect.width}" height="${rect.height}" rx="4" class="c-mask"/>
           <text x="${rect.lx}" y="${rect.ly}" class="t-muted" font-size="${M.relationLabelFont}" text-anchor="middle">${esc(rel.label)}</text>
         </g>`;

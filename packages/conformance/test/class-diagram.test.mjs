@@ -57,7 +57,7 @@ function cardRects(html) {
 }
 
 function endGroups(html) {
-  const re = /<g data-edge-from="([^"]+)" data-edge-to="([^"]+)"[^>]*?data-class-relation="([^"]+)" data-class-from-end="([^"]+)" data-class-to-end="([^"]+)">([\s\S]*?)<\/g>/g;
+  const re = /<g data-edge-from="([^"]+)" data-edge-to="([^"]+)"[^>]*?data-class-relation="([^"]+)" data-class-from-end="([^"]+)" data-class-to-end="([^"]+)"[^>]*>([\s\S]*?)<\/g>/g;
   return [...html.matchAll(re)].map((m) => ({ from: m[1], to: m[2], kind: m[3], fromEnd: m[4], toEnd: m[5], body: m[6] }));
 }
 
@@ -130,7 +130,8 @@ test('[1.25] a class diagram draws UML compartments, end notation and supertypes
       }
       // Dashed exactly for implements and dependency.
       const pathTag = new RegExp(`<path data-edge-from="${rel.from}" data-edge-to="${rel.to}"[^>]*data-edge-id="${rel.id}"[^>]*>`).exec(html)[0];
-      assert.equal(pathTag.includes('stroke-dasharray'), RELATION_ENDS[rel.kind].dashed, `${name}: ${rel.id} dash`);
+      assert.equal(/stroke-dasharray: 6 4/.test(pathTag), RELATION_ENDS[rel.kind].dashed, `${name}: ${rel.id} dash`);
+      if (!RELATION_ENDS[rel.kind].dashed) assert.match(pathTag, /style="stroke-dasharray: none"/, `${name}: ${rel.id} is solid whatever its provenance`);
     }
     // Multiplicities are drawn as text, one per declared end.
     const declared = document.relations.flatMap((r) => [r.fromCardinality, r.toCardinality]).filter(Boolean).length;
@@ -157,8 +158,13 @@ test('[1.25] a class diagram draws UML compartments, end notation and supertypes
     '    <<interface>>',
     '    +draw()* void',
     '    +RED$',
-    '    -Map~String, List~Figure~~ layers',
+    // Mermaid refuses a comma inside ~...~: it becomes U+201A, and is counted.
+    '    -Map~String\u201aList~Figure~~ layers',
   ]) assert.ok(lines.includes(expected), `Mermaid is missing ${JSON.stringify(expected)}:\n${mermaid.content}`);
+  for (const line of lines) {
+    for (const generic of line.matchAll(/~[^~\s]*~/g)) assert.ok(!generic[0].includes(','), `a comma inside a Mermaid generic: ${line}`);
+  }
+  assert.ok(mermaid.dropped.some((line) => /1 member\(s\) have a comma .*U\+201A/.test(line)), mermaid.dropped.join('\n'));
 });
 
 test('class: the derived layout is the same bytes twice, and exporters draw it', () => {
@@ -182,7 +188,13 @@ test('class: the derived layout is the same bytes twice, and exporters draw it',
   const excalidraw = toExcalidraw(document, 'class');
   assert.ok(excalidraw.dropped.some((line) => /UML end notation is not drawn/.test(line)));
   assert.ok(excalidraw.dropped.some((line) => /member\(s\) \(fields and methods\) are not drawn/.test(line)));
-  assert.match(excalidraw.content, /"text": "composition \[1\.\.\*\]"/);
+  assert.match(excalidraw.content, /"text": "composition \[1\] — \[\*\]"/);
+  // Each card says what kind of class it is, as draw.io's does.
+  const texts = JSON.parse(excalidraw.content).elements.filter((e) => e.type === 'text').map((e) => e.text);
+  assert.ok(texts.includes('«abstract»\nPayment'), texts.join(' | '));
+  for (const entry of document.classes.filter((c) => c.kind !== 'class' || c.external || c.stereotype)) {
+    assert.ok(texts.some((t) => t.endsWith(`\n${entry.label}`) && t.startsWith('«')), `Excalidraw lost ${entry.label}'s stereotype`);
+  }
   const pptx = toPptx(document, 'class');
   assert.ok(pptx.dropped.some((line) => /UML end notation is not drawn: each of 6 relation/.test(line)));
 });
@@ -383,7 +395,7 @@ test('[1.25] mirofy class reads supertypes from TS, Java, Kotlin and C-sharp dec
   assert.match(artifact, new RegExp(revision));
   assert.match(artifact, /Not read/);
   assert.match(artifact, /fields and methods are not read from source/);
-  assert.match(artifact, /stroke-dasharray="5 3"/, 'external classes are drawn dashed');
+  assert.match(artifact, /stroke-dasharray: 5 3/, 'external classes are drawn dashed');
 
   // A cap cuts the least connected first and records the cut.
   const capped = spawnSync(process.execPath, [
@@ -395,4 +407,67 @@ test('[1.25] mirofy class reads supertypes from TS, Java, Kotlin and C-sharp dec
   assert.ok(small.gaps.some((gap) => gap.kind === 'node-cap' && /at most 5 classes/.test(gap.detail)));
   assert.match(small.meta.subtitle, /in the working tree/);
   assert.equal(small.classes.some((c) => c.sources), false, 'unpinned, nothing is cited');
+});
+
+test('class: from code, provenance does not redraw the notation: extends stays solid, an in-repo card undashed', () => {
+  // The viewer dashes every statically-derived stroke. In a class diagram a
+  // dash means implements, dependency or external, so class elements opt out
+  // inline (a style attribute outranks the stylesheet's selector).
+  const document = example('relation-kinds.class.json');
+  for (const rel of document.relations) rel.provenance = 'statically-derived';
+  for (const entry of document.classes) entry.provenance = 'statically-derived';
+  const result = render(document, 'provenance');
+  assert.equal(result.status, 0, result.stderr);
+  const { html } = result;
+  assert.match(html, /\[data-provenance="statically-derived"\] \{ stroke-dasharray: 7 3; \}/, 'the rule this guards against is still there');
+  const extendsRel = document.relations.find((r) => r.kind === 'extends');
+  const tag = new RegExp(`<path data-edge-from="${extendsRel.from}" data-edge-to="${extendsRel.to}"[^>]*data-edge-id="${extendsRel.id}"[^>]*>`).exec(html)[0];
+  assert.match(tag, /data-provenance="statically-derived"/);
+  assert.match(tag, /style="stroke-dasharray: none"/, 'extends is solid');
+  const node = new RegExp(`<g id="node-${extendsRel.to}"[^>]*>[\\s\\S]*?<rect [^>]*class="c-(?!mask)[^>]*>`).exec(html)[0];
+  assert.match(node, /data-provenance="statically-derived"/);
+  assert.match(node, /<g [^>]*style="stroke-dasharray: none"/, 'the card group does not inherit a dash');
+  assert.match(node, /<rect [^>]*style="stroke-dasharray: none"/, 'an in-repo card is not dashed');
+});
+
+test('class: from code, an inheritance cycle is a recorded gap, and a clean checkout is cited at HEAD', () => {
+  const repo = path.join(tmp, 'cycle');
+  write(repo, 'A.java', 'class A extends B {}\nclass B extends A {}\nclass C extends A {}\n');
+  const git = (...args) => {
+    const result = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+    assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`);
+    return result.stdout.trim();
+  };
+  git('init', '-q');
+  git('config', 'user.email', 'test@example.com');
+  git('config', 'user.name', 'Test');
+  git('remote', 'add', 'origin', 'https://example.com/acme/cycle.git');
+  git('add', '.');
+  git('commit', '-q', '-m', 'initial');
+  const head = git('rev-parse', 'HEAD');
+  const out = path.join(tmp, 'cycle-out');
+  const result = spawnSync(process.execPath, [
+    path.join(coreRoot, 'bin/mirofy.mjs'), 'class', repo, path.join(out, 'class.html'), '--out', out,
+  ], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stderr, /at .*\.mjs:\d+/, 'no stack trace');
+  const document = JSON.parse(fs.readFileSync(path.join(out, 'class.json'), 'utf8'));
+  const cycles = document.gaps.filter((gap) => gap.kind === 'inheritance-cycle');
+  assert.equal(cycles.length, 1);
+  assert.match(cycles[0].detail, /would close an inheritance cycle/);
+  assert.equal(document.relations.length, 2);
+  // Nothing uncommitted: the working tree is HEAD, so it is cited there.
+  assert.deepEqual(document.meta.repository, { url: 'https://example.com/acme/cycle', revision: head });
+  assert.ok(document.classes.every((c) => c.sources?.[0]?.path === 'A.java'));
+  assert.doesNotMatch(document.meta.subtitle, /not cited/);
+
+  // One uncommitted change and it is the working tree again, uncited.
+  write(repo, 'D.java', 'class D extends C {}\n');
+  const dirty = spawnSync(process.execPath, [
+    path.join(coreRoot, 'bin/mirofy.mjs'), 'class', repo, path.join(out, 'dirty.html'), '--out', path.join(out, 'dirty'),
+  ], { encoding: 'utf8' });
+  assert.equal(dirty.status, 0, dirty.stderr);
+  const unpinned = JSON.parse(fs.readFileSync(path.join(out, 'dirty', 'class.json'), 'utf8'));
+  assert.equal(unpinned.meta.repository, undefined);
+  assert.match(unpinned.meta.subtitle, /in the working tree/);
 });

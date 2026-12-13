@@ -444,7 +444,10 @@ const CLASS_ARROW = {
 };
 
 // Generics are written with tildes in Mermaid's class grammar.
-const classType = (value) => String(value ?? '').replaceAll('<', '~').replaceAll('>', '~').replace(/[{}"\n\r]/g, ' ');
+// Mermaid does not accept a comma inside `~...~`, so a generic's commas
+// become a single low quotation mark (U+201A), which reads as one and is
+// counted in the loss report.
+const classType = (value) => String(value ?? '').replaceAll('<', '~').replaceAll('>', '~').replace(/\s*,\s*/g, '\u201a').replace(/[{}"\n\r]/g, ' ');
 
 function classDiagram(document, nodes, losses) {
   const model = classModel(document);
@@ -483,6 +486,8 @@ function classDiagram(document, nodes, losses) {
     lines.push(`  ${ids.get(left)}${leftCard ? ` "${escapeMermaid(leftCard)}"` : ''} ${shape.arrow}${rightCard ? ` "${escapeMermaid(rightCard)}"` : ''} ${ids.get(right)}${label}`);
   }
   if (renamed.length) losses.push(`${renamed.length} id(s) renamed to be valid Mermaid: ${renamed.join(', ')}`);
+  const commas = model.classes.flatMap((entry) => [...entry.fields, ...entry.methods]).filter((m) => `${m.name}${m.type ?? ''}`.includes(',')).length;
+  if (commas) losses.push(`${commas} member(s) have a comma in a name or generic type, written as ‚ (U+201A): Mermaid's class grammar does not accept commas there`);
   const external = model.classes.filter((entry) => entry.external).length;
   if (external) losses.push(`${external} external class(es) are marked only by an <<external>> annotation; Mermaid does not draw them dashed`);
   const both = model.classes.filter((entry) => stereotypeText(entry).includes(',')).length;

@@ -266,6 +266,7 @@
             "enum": [
               "node-cap",
               "unresolved-parent",
+              "inheritance-cycle",
               "unsupported-language",
               "members-not-read",
               "unreadable",

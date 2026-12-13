@@ -68,7 +68,7 @@ function usage() {
   return `Usage:
   ${SELF} map [directory] [output.html] [--out dir] [--quiet]   map a repository end to end
   ${SELF} tree [directory] [output.html] [--depth 3] [--out dir] [--repo-url url --revision sha]   draw a repository's directory tree
-  ${SELF} class [directory] [output.html] [--out dir] [--revision sha [--repo-url url]] [--max-classes 200]   draw a repository's class hierarchy
+  ${SELF} class [directory] [output.html] [--out dir] [--revision sha [--repo-url url]] [--max-classes 200]   draw a repository's class hierarchy (a clean checkout is cited at HEAD)
   ${SELF} render <type> <input.json> [output.html] [--quality standard|showcase] [--repo-root path]
   ${SELF} compare architecture <base.json> <head.json> [output.html] [--receipt path] [--json] [--quality standard|showcase] [--repo-root path]
   ${SELF} deliver <type> <input.json> [output.html] [--json] [--open] [--quality standard|showcase] [--repo-root path]
@@ -2468,6 +2468,24 @@ async function commandClass(argv) {
   let listed;
   let read;
   let repository;
+  const originUrl = () => {
+    // The origin remote, as an https URL, is where the citations link.
+    const origin = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: target, encoding: 'utf8' }).stdout?.trim() ?? '';
+    const ssh = /^git@([\w.-]+):([\w.\/-]+?)(?:\.git)?$/.exec(origin);
+    return ssh ? `https://${ssh[1]}/${ssh[2]}` : /^https:\/\//.test(origin) ? origin.replace(/\.git$/, '') : null;
+  };
+  if (!revision) {
+    // Unpinned, but a clean checkout at its root IS HEAD: cite there, so the
+    // lines link to something. Anything uncommitted (outside the directories
+    // the scanner skips, such as this command's own scan/) and the working
+    // tree is what is drawn, uncited, as the subtitle says.
+    const git = (...gitArgs) => spawnSync('git', gitArgs, { cwd: target, encoding: 'utf8' });
+    const atRoot = git('rev-parse', '--show-prefix');
+    const status = git('status', '--porcelain', '--untracked-files=all');
+    const dirty = status.status !== 0 || status.stdout.split('\n').filter(Boolean)
+      .some((line) => !SKIP_DIRS.has(line.slice(3).replace(/^"/, '').split('/')[0]));
+    if (atRoot.status === 0 && atRoot.stdout.trim() === '' && !dirty && (repoUrl || originUrl())) revision = 'HEAD';
+  }
   if (revision) {
     const git = (...gitArgs) => spawnSync('git', gitArgs, { cwd: target, encoding: 'utf8' });
     const top = git('rev-parse', '--show-toplevel');
@@ -2479,10 +2497,7 @@ async function commandClass(argv) {
     if (resolved.status !== 0) fail(`class: ${revision} is not a commit in ${target}.`);
     pinned = resolved.stdout.trim();
     if (!repoUrl) {
-      // The origin remote, as an https URL, is where the citations link.
-      const origin = git('remote', 'get-url', 'origin').stdout.trim();
-      const ssh = /^git@([\w.-]+):([\w.\/-]+?)(?:\.git)?$/.exec(origin);
-      repoUrl = ssh ? `https://${ssh[1]}/${ssh[2]}` : /^https:\/\//.test(origin) ? origin.replace(/\.git$/, '') : null;
+      repoUrl = originUrl();
       if (!repoUrl) fail('class: --revision cites lines at a repository URL, and origin has no https URL; pass --repo-url.');
     }
     repository = { url: repoUrl, revision: pinned };

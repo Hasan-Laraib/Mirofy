@@ -329,37 +329,37 @@
       "mode": "class",
       "fixture": "payments-domain.class.json",
       "preset": "classic",
-      "sha256": "61d4ff488827b6037638b417b698c3f740d6af1ba7b03ce7649ae8e329c59579"
+      "sha256": "f2f379082688c58fc433df6edfc3fb060292dec068410d0fef887160c6a9ed67"
     },
     {
       "mode": "class",
       "fixture": "payments-domain.class.json",
       "preset": "signal-flow",
-      "sha256": "e218c64c9c59e2f29ab1b7610fdc2986f33c766eb9288abd5b5c518ae6e7b8a9"
+      "sha256": "e34e8702acbf04e0d4a94b05be9710f7e9779a753fb946eec59c58cab9059c8c"
     },
     {
       "mode": "class",
       "fixture": "payments-domain.class.json",
       "preset": "blueprint",
-      "sha256": "ea572ead47161d3f1ac25f53c4183adccb1f8593c92bf2809351bcc6affc04fa"
+      "sha256": "6e229dd51be30c4ccbb9bc38e10f291726d1ad3319ae3a50b9f8b842d2c52f44"
     },
     {
       "mode": "class",
       "fixture": "payments-domain.class.json",
       "preset": "editorial",
-      "sha256": "d582e8d8efb91a05112c8439102e2ceaf34ff630b081e22d201c16ea87eff346"
+      "sha256": "118e2f62a944c81a3f64b8fd307c29c1a95cca6fc3a140916be4adedde358a36"
     },
     {
       "mode": "class",
       "fixture": "payments-domain.class.json",
       "preset": "okabe-ito",
-      "sha256": "4e5a8efc828510511a7d98970e4c44f0e288abc2f5cb9acdc05240ed0d9461e9"
+      "sha256": "c53e2302937dff6784a945a3eac0e0d8fe71577abd0ddba2426e8f821e1d9999"
     },
     {
       "mode": "class",
       "fixture": "payments-domain.class.json",
       "preset": "meridian",
-      "sha256": "fe4b130fec6171d97d8f5183b85dddc36ad2ebc700ac2b91578d64463b5d21fb"
+      "sha256": "c10880f334341f88343ad37ffa12a0d6204cf976e9af8835d3e53c785d4c30fb"
     }
   ]
 }

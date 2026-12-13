@@ -375,6 +375,21 @@ export function repositoryClasses(files, { name, read, strippers, repository, ma
 
   const externals = new Map();
   const relations = [];
+  /** @type {Map<string, string[]>} */
+  const parentsOf = new Map();
+  // Whether `to` already has `from` among its ancestors (or is it).
+  const reachesUp = (start, goal) => {
+    const seen = new Set();
+    const stack = [start];
+    while (stack.length) {
+      const id = stack.pop();
+      if (id === goal) return true;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      stack.push(...(parentsOf.get(id) ?? []));
+    }
+    return false;
+  };
   const cite = (file, line, label) => (repository ? { sources: [{ path: file, line, label }] } : {});
   for (const decl of merged) {
     for (const ref of decl.supers) {
@@ -416,6 +431,15 @@ export function repositoryClasses(files, { name, read, strippers, repository, ma
         }
         target = externals.get(key).id;
       }
+      // A supertype that is already a descendant would close an inheritance
+      // cycle (code that does not compile, or two same-named types read as
+      // one): recorded, never drawn, so the renderer is not handed a model it
+      // must refuse.
+      if (reachesUp(target, decl.id)) {
+        gaps.push({ kind: 'inheritance-cycle', path: where, detail: `${decl.name}: supertype ${parsed.simple} would close an inheritance cycle; not drawn` });
+        continue;
+      }
+      parentsOf.set(decl.id, [...(parentsOf.get(decl.id) ?? []), target]);
       relations.push({ from: decl.id, to: target, kind, file, line: ref.line });
     }
   }

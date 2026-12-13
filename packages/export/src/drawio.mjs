@@ -672,17 +672,22 @@ export function toExcalidraw(document, diagramType) {
       strokeColor: stroke,
       backgroundColor: fill,
       roundness: { type: 3 },
+      // An external class is drawn dashed here as in the artifact.
+      ...(node.card?.external ? { strokeStyle: 'dashed' } : {}),
     }));
+    // A class's stereotype line («interface», «external», ...) rides above
+    // its name, as in draw.io: the box alone cannot say what kind it is.
+    const nodeText = diagramType === 'class' && node.card?.stereotypeLine ? `${node.card.stereotypeLine}\n${node.label}` : node.label;
     elements.push(base(`${node.id}-label`, {
       type: 'text',
       x: node.x + 12,
       y: node.y + node.height / 2 - 10,
       width: node.width - 24,
-      height: 20,
+      height: nodeText.includes('\n') ? 40 : 20,
       strokeColor: '#1b1f24',
       backgroundColor: 'transparent',
-      text: node.label,
-      originalText: node.label,
+      text: nodeText,
+      originalText: nodeText,
       fontSize: 16,
       fontFamily: 1,
       textAlign: 'center',
@@ -739,7 +744,7 @@ export function toExcalidraw(document, diagramType) {
     if (diagramType === 'class') {
       // The relation kind, and any multiplicity, as text: the arrowhead alone
       // cannot say extends from composition.
-      const cards = edge.raw.fromCardinality || edge.raw.toCardinality ? ` [${edge.raw.fromCardinality ?? ''}..${edge.raw.toCardinality ?? ''}]` : '';
+      const cards = edge.raw.fromCardinality || edge.raw.toCardinality ? ` [${edge.raw.fromCardinality ?? ''}] — [${edge.raw.toCardinality ?? ''}]` : '';
       const label = `${edge.raw.kind}${edge.label ? `: ${edge.label}` : ''}${cards}`;
       const mx = (startX + to.x + to.width / 2) / 2;
       const my = (startY + to.y + to.height / 2) / 2;

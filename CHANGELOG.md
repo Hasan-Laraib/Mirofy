@@ -39,7 +39,12 @@ are coded diagnostics, never a hang or a dropped line.
 Kotlin and C# declarations after the scanner's own comment and string
 stripping, so a declaration in a comment or a string is not one. Pinned, every
 class and relation cites its file and line at the revision, verified at
-render. What it will not guess is a Gap shown in the artifact: a supertype
+render; a clean checkout with no `--revision` is cited at HEAD. Read from code,
+a class diagram keeps its own dashes: the viewer's statically-derived dash
+would make every extends line look like implements and every card external,
+so class lines and cards set theirs inline, and provenance stays in
+`data-provenance` and the passport. A supertype that would close an
+inheritance cycle is a Gap, not an error. What it will not guess is a Gap shown in the artifact: a supertype
 written as an expression, one that names two declarations, a Kotlin or C#
 supertype outside the repository (the syntax does not say class or
 interface), member lists (not read: every compartment is empty and the gap
