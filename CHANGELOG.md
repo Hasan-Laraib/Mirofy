@@ -97,6 +97,67 @@ pull request is made inert in the comment (no mentions, links or HTML), the
 sticky comment is matched by author as well as marker, and the fork-safe
 comment half escapes the attacker-authored report it posts.
 
+### Print / PDF from the viewer
+
+Archify could print a diagram and Mirofy could not, not cleanly: Ctrl+P
+already hid the toolbar, but a reader zoomed in kept the camera's inline
+transform on paper (it outranked the print stylesheet), Presentation Stage's
+viewport-high, overflow-hidden page was never undone for print, and the
+blueprint preset printed its 48px shadow as a grey smear under the stage.
+
+**Export → Print / PDF** now calls `window.print()` and nothing else. The
+browser's own "Save as PDF" keeps text and paths as vectors, which no canvas
+export can, and it needs no headless browser and no dependency. Everything
+that makes the page fit for paper is the `@media print` stylesheet, so the menu
+item and Ctrl/⌘+P print the same page: landscape on whichever paper the reader
+picked (naming A4 would make a Letter printer scale it, and the reverse), light
+palette forced, legend kept because it is part of the SVG, every viewer panel
+hidden by name rather than only through a `.no-print` class a future panel
+could forget. P is taken by story playback, so there is no new single-key
+shortcut; the guide lists Ctrl/⌘+P.
+
+Paper has no Semantic Passport, so a printed diagram could not say which
+commit it was drawn from. A diagram with verified repository evidence now
+prints a small caption under the stage naming the repository and the full
+revision: seven characters on paper is a lookup, not a citation. Without
+verified evidence there is no caption, rather than one that looks sourced.
+
+Conformance row 6.28 reads the built template. The golden digests and the core
+manifest were re-baselined: the template gained a print stylesheet and a
+Print/PDF action, and nothing else in them changed.
+
+### Editable PowerPoint export, evidence in the speaker notes
+
+`npm run export -- pptx <type> in.json` writes a `.pptx` deck
+(`packages/export/src/pptx.mjs`): a title slide, the whole diagram, then one
+slide per guided view with everything outside the view faded. Every component
+is a real shape and every relationship a real connector bound to the shapes it
+joins (`stCxn`/`endCxn`), so dragging a box in PowerPoint, Keynote, Impress or
+Google Slides drags its arrows. A screenshot pasted into a deck is dead on
+arrival; this is the version people can argue with.
+
+The evidence travels. Each slide's speaker notes list the citations for what is
+on it as `path:line@revision`, with provenance, owner and deployment, so a deck
+shown in a review can still answer "where did this arrow come from?". That
+makes this the one exporter whose loss report does not list citations or guided
+views -- it carries them -- and a test fails if it claims otherwise.
+`lossReport` takes what a target carries for exactly that reason: a false loss
+line teaches the reader to skip the report as surely as a missing one.
+
+Colours are the viewer's own light palette for the document's preset, read from
+`packages/viewer/src/tokens`, with the translucent fills composited over the
+mask once so they edit as plain colours. That import is a real new dependency
+(export -> viewer), so the self-model now has 22 relationships and the hero was
+regenerated with `node scripts/build-hero.mjs`; `export` now appears in it.
+
+No dependencies: the ZIP (`packages/export/src/zip.mjs`, STORE only, fixed
+timestamps so the same document gives the same bytes) and the OOXML are written
+by hand. The test reads the archive back with its own walker. The CLI now
+writes binary when an exporter returns bytes; a string write would have
+re-encoded every byte above 0x7f and corrupted the archive. Row 6.29.
+
+## 2026-12-13
+
 ### Repository evidence on unrecognised forges: merged forward onto main
 
 No behaviour change from this entry. The branch was brought up to date with main,

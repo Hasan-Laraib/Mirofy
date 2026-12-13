@@ -1418,6 +1418,29 @@
         });
       }
 
+      /* Print / PDF. The browser's own print pipeline, not a raster of ours:
+         "Save as PDF" there keeps text as text and paths as paths, which no
+         canvas export can, and it needs no dependency or headless browser.
+         Everything that makes the page fit for paper -- chrome stripped,
+         light palette forced, camera undone, landscape, evidence caption --
+         is the @media print stylesheet, so Ctrl/Cmd+P gets the identical
+         result without passing through here.
+
+         The menu closes first, focus back on its trigger as for every other
+         item: print() blocks until the dialog is dismissed, and a menu still
+         open behind it would come back open. The toolbar, and so the focus
+         ring, is display:none in print media and never reaches the paper. */
+      function runPrint() {
+        close(true);
+        clearExportReceipt();
+        if (typeof window.print !== 'function') {
+          toast(viewerText('viewer.export.printUnavailable'));
+          return false;
+        }
+        window.print();
+        return true;
+      }
+
       menu.addEventListener('click', function (e) {
         var routeShareCardBtn = e.target.closest('button[data-action="route-share-card"]');
         if (routeShareCardBtn && !routeShareCardBtn.disabled && !routeShareCardBtn.hidden) { runRouteShareCard(); return; }
@@ -1427,6 +1450,9 @@
 
         var copyShareCardBtn = e.target.closest('button[data-action="copy-share-card"]');
         if (copyShareCardBtn && !copyShareCardBtn.disabled) { runCopyShareCard(); return; }
+
+        var printBtn = e.target.closest('button[data-action="print"]');
+        if (printBtn && !printBtn.disabled) { runPrint(); return; }
 
         var copyBtn = e.target.closest('button[data-action="copy"]');
         if (copyBtn && !copyBtn.disabled) { runCopy(); return; }
@@ -1446,7 +1472,8 @@
         downloadReachShareCard: runReachShareCard,
         syncRouteShare: syncRouteShareItem,
         syncReachShare: syncReachShareItem,
-        copyShareCard: runCopyShareCard
+        copyShareCard: runCopyShareCard,
+        print: runPrint
       };
 
       // Auto-open on page load for demo/screenshot purposes: ?openExport=1

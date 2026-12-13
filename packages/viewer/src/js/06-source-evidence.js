@@ -139,6 +139,28 @@
         if (!svg) return 0;
         return installNodeBeacons(svg) + installEdgeBeacons(svg);
       }
+      /* The print-only evidence caption: repository and revision, the two
+         facts a reader of the paper copy needs to find the exact code the
+         diagram was drawn from. Same naming rule as the passport (a local
+         or self-hosted forge shows its declared URL whole, a hosted one its
+         owner/repo), but the FULL revision rather than the short one: paper
+         has no link to follow, and seven characters is a lookup, not a
+         citation. No verified payload, no caption -- an artifact without
+         evidence must not print one that looks like it has some. */
+      function installPrintCaption() {
+        var caption = document.getElementById('print-evidence-caption');
+        var repository = payload ? payload.repository : null;
+        if (!caption || !repository || typeof repository.revision !== 'string' || !repository.revision) return false;
+        var declaredUrl = typeof repository.url === 'string' ? repository.url : '';
+        var name = repository.host === 'local'
+          ? declaredUrl
+          : (repository.slug || declaredUrl.replace(/^https:\/\/[^/]+\//, '').replace(/\/$/, ''));
+        if (!name) return false;
+        caption.textContent = viewerText('viewer.print.evidence', { repository: name, revision: repository.revision });
+        caption.hidden = false;
+        return true;
+      }
+
       return {
         available: function () { return Boolean(payload); },
         repository: function () { return payload ? payload.repository : null; },
@@ -159,8 +181,10 @@
           var total = totals ? totals[id] : 0;
           return typeof total === 'number' ? total : 0;
         },
-        installBeacons: installBeacons
+        installBeacons: installBeacons,
+        installPrintCaption: installPrintCaption
       };
     })();
     Mirofy.sourceEvidence.installBeacons();
+    Mirofy.sourceEvidence.installPrintCaption();
 

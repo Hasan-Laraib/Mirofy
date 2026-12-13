@@ -104,7 +104,7 @@ node packages/core/bin/mirofy.mjs map .   # the whole pipeline in one command
 | `explain` | graph queries, architecture rules, drift, timeline |
 | `mcp` | the model as agent context |
 | `import` | Mermaid into typed documents |
-| `export` | draw.io and Excalidraw escape hatches |
+| `export` | draw.io, Excalidraw, Mermaid and PowerPoint escape hatches |
 | `layout` | constraint layout: intent to coordinates (dev-time) |
 | `core` | renderers, schemas, validators, CLI |
 | `viewer` | the interactive viewer, built into one template |
