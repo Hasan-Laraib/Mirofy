@@ -184,6 +184,12 @@ test('[6.29] the archive walks cleanly: names, sizes, checksums and a matching c
   assert.equal(walked.eocdTotal, 3);
   assert.equal(walked.eocdOffset, walked.centralStart);
   assert.equal(walked.trailing, 0);
+  // Past the classic format's 16-bit count or 32-bit sizes the fields wrap
+  // silently; the writer refuses rather than emit a corrupt archive.
+  const many = Array.from({ length: 65536 }, (_, index) => ({ name: `f${index}`, data: '' }));
+  assert.throws(() => zipStore(many), /65536 entries/);
+  const huge = /** @type {any} */ ({ length: 2 ** 32 });
+  assert.throws(() => zipStore([{ name: 'huge', data: huge }]), /4 GiB/);
   // Fixed timestamps, so the same document always produces the same bytes.
   assert.deepEqual(zipStore([{ name: 'a.txt', data: 'hello' }]), zipStore([{ name: 'a.txt', data: 'hello' }]));
 });
@@ -345,6 +351,9 @@ test('[6.29] the loss report names what a deck cannot hold, and not what it carr
   // Not carried: boundary membership is a drawn rectangle, nothing more.
   assert.ok(dropped.some((line) => /boundar/.test(line)), 'boundaries lost silently');
   assert.ok(dropped.some((line) => /revision-verified links/.test(line)), 'verified links lost silently');
+  // Edge labels are boxes beside the connector, not part of it.
+  assert.ok(dropped.some((line) => /^2 edge label\(s\) are text boxes that do not move with their connector$/.test(line)),
+    'detached edge labels not reported');
 
   const plain = toPptx({
     meta: { title: 'Plain' },

@@ -58,7 +58,7 @@ const CT = 'application/vnd.openxmlformats-officedocument.presentationml';
  * them makes the part unreadable and the reader rejects the whole deck.
  */
 function text(value) {
-  return escapeXml(String(value ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, ''));
+  return escapeXml(String(value ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, ''));
 }
 
 // --- Palette -----------------------------------------------------------------
@@ -407,6 +407,10 @@ export function toPptx(document, diagramType) {
   if (cards > 0) extra.push(`${cards} card(s) have no counterpart on a slide`);
   const branded = nodes.filter((node) => node.raw?.brand).length;
   if (branded > 0) extra.push(`${branded} brand mark(s) are not drawn`);
+  // DrawingML connectors cannot hold text, so each label is a separate box
+  // placed at the midpoint. It stays where it was drawn when a shape moves.
+  const labelled = drawable.filter((edge) => edge.label).length;
+  if (labelled > 0) extra.push(`${labelled} edge label(s) are text boxes that do not move with their connector`);
 
   /** The diagram, with everything outside `focus` faded. */
   /** @param {{title: string, subtitle?: string, focus?: Set<string>}} slide */

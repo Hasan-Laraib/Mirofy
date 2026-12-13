@@ -37,6 +37,8 @@ const DOS_DATE = (0 << 9) | (1 << 5) | 1; // 1980-01-01
 // Bit 11: names are UTF-8. Set unconditionally so a non-ASCII name is never
 // read back in the reader's legacy code page.
 const FLAGS = 0x0800;
+const MAX_ENTRIES = 0xFFFF;
+const MAX_BYTES = 0xFFFFFFFF;
 
 /**
  * Pack entries into a ZIP archive, in the order given.
@@ -45,6 +47,12 @@ const FLAGS = 0x0800;
  * @returns {Uint8Array}
  */
 export function zipStore(entries) {
+  // Classic ZIP stores counts in 16 bits and sizes and offsets in 32. Past
+  // either limit the fields wrap silently and the archive is corrupt; ZIP64
+  // would lift them, but no diagram comes near, so refuse plainly instead.
+  if (entries.length > MAX_ENTRIES) {
+    throw new RangeError(`zipStore: ${entries.length} entries is more than the ${MAX_ENTRIES} a ZIP without ZIP64 can hold`);
+  }
   const locals = [];
   const centrals = [];
   let offset = 0;
@@ -52,6 +60,9 @@ export function zipStore(entries) {
   for (const entry of entries) {
     const name = encoder.encode(entry.name);
     const data = typeof entry.data === 'string' ? encoder.encode(entry.data) : entry.data;
+    if (offset + 30 + name.length + data.length > MAX_BYTES) {
+      throw new RangeError(`zipStore: the archive would pass 4 GiB at ${entry.name}; a ZIP without ZIP64 cannot hold it`);
+    }
     const crc = crc32(data);
 
     const local = new Uint8Array(30 + name.length);
@@ -92,6 +103,9 @@ export function zipStore(entries) {
   }
 
   const centralSize = centrals.reduce((sum, part) => sum + part.length, 0);
+  if (offset + centralSize + 22 > MAX_BYTES) {
+    throw new RangeError('zipStore: the archive would pass 4 GiB; a ZIP without ZIP64 cannot hold it');
+  }
   const end = new Uint8Array(22);
   const ev = new DataView(end.buffer);
   ev.setUint32(0, 0x06054b50, true);

@@ -1609,8 +1609,7 @@ patterns in the Python adapter end that way. On a Windows clone of a real
 it: no error, no warning, just a nearly empty diagram that looked like a correct
 answer. Every Windows checkout of every Python project would have hit it.
 
-Splitting on `/
-?
+Splitting on `/?
 /` instead of `'
 '` fixes it. On that same repository:
 
