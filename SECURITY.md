@@ -40,12 +40,14 @@ than mitigating them:
 
 - **No runtime dependencies.** Every package declares zero, so there is no
   transitive supply chain to audit.
-- **No network access at runtime.** Nothing is downloaded, nothing is uploaded,
-  and there is no update check — a tool that reaches the network to tell you
+- **No network access at runtime.** The CLI downloads nothing, uploads
+  nothing, and has no update check — a tool that reaches the network to tell you
   about itself is a tool that reaches the network.
 - **No telemetry.** Nothing is collected, so nothing can leak.
-- **The published artifact is one file.** It opens from disk with no server and
-  no external requests.
+- **The published artifact is one file.** It opens from disk with no server.
+  Its only external reference is an optional webfont (JetBrains Mono), loaded
+  so that it never blocks or changes what the diagram says; without it the
+  artifact falls back to system fonts. Nothing else is requested.
 
 ## What it does do: shell access
 
