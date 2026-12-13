@@ -146,7 +146,7 @@ test('all typed renderers inherit one viewer-only Semantic Radar', () => {
     assert.match(html, /id="overview-map-surface" tabindex="0" role="group"/, mode);
     assert.match(html, /id="overview-map-expand"[^>]+aria-label="Open full semantic radar"/, mode);
     assert.match(html, /id="overview-map-feedback" role="status" aria-live="polite" hidden/, mode);
-    assert.match(html, /id="btn-overview-map"[^>]+aria-label="Open semantic radar"[^>]+aria-expanded="false"[^>]+aria-controls="overview-map"/, mode);
+    assert.match(html, /id="btn-overview-map"[^>]+aria-label="MAP: Open semantic radar"[^>]+aria-expanded="false"[^>]+aria-controls="overview-map"/, mode);
     assert.match(html, /Mirofy\.radar = \(function \(\)/, mode);
     assert.match(html, /document\.createElementNS\(namespace, 'svg'\)/, mode);
     assert.match(html, /mapSvg\.setAttribute\('aria-label', viewerText\('viewer\.radar\.nodes'\)\)/, mode);

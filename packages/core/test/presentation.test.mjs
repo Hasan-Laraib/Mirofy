@@ -35,7 +35,7 @@ function svg(html) {
 test('all typed renderers ship the same presentation stage contract', () => {
   for (const [mode, example] of Object.entries(CASES)) {
     const html = render(mode, example);
-    assert.match(html, /id="btn-present"[^>]+aria-label="Enter presentation stage"[^>]+aria-pressed="false"/, mode);
+    assert.match(html, /id="btn-present"[^>]+aria-label="Present: Enter presentation stage"[^>]+aria-pressed="false"/, mode);
     assert.match(html, /Mirofy\.presentation = \(function \(\)/, mode);
     assert.match(html, /enter: function \(\) \{ return setActive\(true\); \}/, mode);
     assert.match(html, /exit: function \(\) \{ return setActive\(false\); \}/, mode);
