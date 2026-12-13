@@ -1,6 +1,6 @@
 // The diagram-type registry: the one place a diagram type is declared.
 //
-// WHY. The five types used to be spelled out at eleven sites -- the CLI's
+// WHY. The original five types used to be spelled out at eleven sites -- the CLI's
 // accepted set, its init and doctor lists, the preview server, the library's
 // DIAGRAM_TYPES, writeDiagram's guard, the composition table, the validator
 // generator, the golden matrix -- plus four copies of "which array holds the
@@ -27,7 +27,7 @@
 // keep their own tables, each saying why.
 
 /** The Mermaid grammars packages/export can write. */
-export const MERMAID_GRAMMARS = Object.freeze(['flowchart', 'sequence', 'state', 'timeline', 'gantt']);
+export const MERMAID_GRAMMARS = Object.freeze(['flowchart', 'sequence', 'state', 'timeline', 'er', 'gantt']);
 
 /**
  * @typedef {object} DiagramTypeDescriptor
@@ -38,7 +38,7 @@ export const MERMAID_GRAMMARS = Object.freeze(['flowchart', 'sequence', 'state',
  *                                  packages/core/examples/ (and fixtures/sources/ for the golden matrix)
  * @property {string} nodes         the array the type keeps its semantic objects in
  * @property {string} relationships the array the type keeps its relationships in
- * @property {'flowchart'|'sequence'|'state'|'timeline'|'gantt'} mermaid  the grammar the Mermaid
+ * @property {'flowchart'|'sequence'|'state'|'timeline'|'er'|'gantt'} mermaid  the grammar the Mermaid
  *                                  exporter (packages/export) writes it as
  * @property {boolean} evidence     whether `sources` on it resolve against a repository
  *                                  (`--repo-root`); false means the flag is refused, not ignored
@@ -113,6 +113,14 @@ export const DIAGRAM_TYPE_DESCRIPTORS = Object.freeze([
     nodes: 'events',
     relationships: 'relationships',
     mermaid: 'timeline',
+    evidence: true,
+  }),
+  register({
+    id: 'erd',
+    example: 'saas-billing.erd.json',
+    nodes: 'entities',
+    relationships: 'relationships',
+    mermaid: 'er',
     evidence: true,
   }),
   register({

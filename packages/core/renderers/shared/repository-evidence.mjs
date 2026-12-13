@@ -174,9 +174,9 @@ const RELATIONSHIP_ARRAY = Object.freeze(Object.fromEntries(DIAGRAM_TYPE_DESCRIP
 // The array each evidence-carrying type keeps its cited NODES in. For most
 // types this is `components` or an array whose schema has no `sources` at
 // all; the timeline keeps cited events under `events`, the waterfall cited
-// spans under `spans`, and an ERD its entities under `entities` (the ERD
-// change adds this same table: keep this one copy). Sources that resolution
-// never read would be the silent loss above.
+// spans under `spans`, and an ERD its entities under `entities` -- one
+// table for all three. Sources that resolution never read would be the
+// silent loss above.
 const NODE_ARRAY = Object.freeze(Object.fromEntries(DIAGRAM_TYPE_DESCRIPTORS
   .filter((entry) => entry.evidence)
   .map((entry) => [entry.id, entry.nodes])));

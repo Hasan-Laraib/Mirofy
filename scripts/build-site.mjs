@@ -52,6 +52,7 @@ const PREVIEW_PRESET = {
   sequence: 'blueprint',
   dataflow: 'editorial',
   lifecycle: 'okabe-ito',
+  erd: 'classic',
   waterfall: 'classic',
 };
 /** @param {string} mode */
@@ -64,6 +65,7 @@ const ABOUT = {
   sequence: 'One interaction over time, with returns and async traces.',
   dataflow: 'Where data comes from, what transforms it, and who consumes it.',
   lifecycle: 'States, retries, waits, and the outcomes that end a run.',
+  erd: 'Tables, their keys, and which column every relationship joins on.',
   waterfall: 'One request over time: its spans, where they ran, and what the end waited on.',
 };
 
