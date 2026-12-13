@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-98%20rows%20proved-3b82f6?style=flat-square" alt="98 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-99%20rows%20proved-3b82f6?style=flat-square" alt="99 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -364,12 +364,12 @@ and static export are not covered.
 </td>
 <td width="50%" valign="top">
 <img src="assets/sequence.png" alt="A sequence diagram with lifelines and messages" width="100%">
-<p><strong>Nine diagram types, one schema, one validator.</strong>
+<p><strong>Ten diagram types, one schema, one validator.</strong>
 architecture · workflow · sequence · dataflow · lifecycle · timeline · erd ·
-tree · waterfall — the same typed IR behind all of them.
+tree · waterfall · class — the same typed IR behind all of them.
 <br>
 <sub>Proved by conformance row 1.1, which renders every registered type from its
-fixture in one pass, row 1.22 for the timeline, 1.23 for the ERD, 1.24 for the tree and 4.19 for the waterfall · <a href="https://hasan-laraib.github.io/Mirofy/gallery/sequence--meridian.html">open this exact artifact ↗</a></sub></p>
+fixture in one pass, row 1.22 for the timeline, 1.23 for the ERD, 1.24 for the tree, 4.19 for the waterfall and 1.25 for class diagrams · <a href="https://hasan-laraib.github.io/Mirofy/gallery/sequence--meridian.html">open this exact artifact ↗</a></sub></p>
 </td>
 </tr>
 </table>
@@ -394,7 +394,7 @@ fixture in one pass, row 1.22 for the timeline, 1.23 for the ERD, 1.24 for the t
 </p>
 
 <p align="center">
-  <strong><a href="https://hasan-laraib.github.io/Mirofy/">All fifty-four are live ↗</a></strong> — nine types × six
+  <strong><a href="https://hasan-laraib.github.io/Mirofy/">All sixty are live ↗</a></strong> — ten types × six
   presets, rebuilt from every commit.
 </p>
 
@@ -605,7 +605,7 @@ project's own README states. Where archify is ahead, it says so.
 
 | | Mirofy | archify | note |
 |---|---|---|---|
-| diagram types | ✅ 9 | ✅ 10 | archify is ahead only on class diagrams. Mirofy's number is today's merged registry; types in open pull requests are not counted, and `check:readme` fails if this cell and the registry disagree. |
+| diagram types | ✅ 10 | ✅ 10 | Both draw the same ten kinds, class diagrams included. Mirofy's number is today's merged registry; types in open pull requests are not counted, and `check:readme` fails if this cell and the registry disagree. |
 | languages read from source | ✅ JavaScript, TypeScript, Python, Go, Java, Rust, Kotlin, C, C++, C#, PHP, Ruby | partial | archify's Architecture Diagnosis reads JS/TS, Python, Java, Go, Rust, C and C++. Its architecture diagrams of a repository are written by the agent reading the code. |
 | evidence citations (`file:line@revision`) | ✅ | partial | archify cites Architecture nodes when asked, pinned to one public commit. Mirofy cites every derived relationship, by default. |
 | explicit gaps instead of guesses | ✅ | — | archify's viewer never invents topology, but its README does not describe a record of what a scan could not read. |
@@ -750,8 +750,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **119 rows**. **98 are proved without a browser**;
-20 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 118.
+The conformance matrix has **120 rows**. **99 are proved without a browser**;
+20 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 119.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit

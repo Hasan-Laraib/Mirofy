@@ -68,6 +68,7 @@ function usage() {
   return `Usage:
   ${SELF} map [directory] [output.html] [--out dir] [--quiet]   map a repository end to end
   ${SELF} tree [directory] [output.html] [--depth 3] [--out dir] [--repo-url url --revision sha]   draw a repository's directory tree
+  ${SELF} class [directory] [output.html] [--out dir] [--revision sha [--repo-url url]] [--max-classes 200]   draw a repository's class hierarchy (a clean checkout is cited at HEAD)
   ${SELF} render <type> <input.json> [output.html] [--quality standard|showcase] [--repo-root path]
   ${SELF} compare architecture <base.json> <head.json> [output.html] [--receipt path] [--json] [--quality standard|showcase] [--repo-root path]
   ${SELF} deliver <type> <input.json> [output.html] [--json] [--open] [--quality standard|showcase] [--repo-root path]
@@ -2425,6 +2426,109 @@ async function commandTree(argv) {
   if (gaps) console.log(`NOTE: ${gaps} gap(s) recorded in ${input} and shown in the artifact.`);
 }
 
+// A repository's class hierarchy, drawn as a class diagram.
+//
+// Like `tree`, no pipeline: supertype clauses are read straight from the
+// declarations, with the scanner's own inventory and its own per-language
+// comment and string strippers, so a declaration inside a comment is never
+// read as one. Pinned to --revision, files are read at that commit and every
+// class and relation cites the line it came from there.
+async function commandClass(argv) {
+  const positional = [];
+  let outFlag = null;
+  let repoUrl = null;
+  let revision = null;
+  let maxClasses = 200;
+  for (let i = 0; i < argv.length; i += 1) {
+    const value = argv[i];
+    if (value === '--out') { outFlag = argv[i + 1]; i += 1; continue; }
+    if (value === '--repo-url') { repoUrl = argv[i + 1]; i += 1; continue; }
+    if (value === '--revision') { revision = argv[i + 1]; i += 1; continue; }
+    if (value === '--max-classes') { maxClasses = Number(argv[i + 1]); i += 1; continue; }
+    if (value.startsWith('--')) fail(`class: unknown option ${value}`);
+    positional.push(value);
+  }
+  if (!Number.isInteger(maxClasses) || maxClasses < 1 || maxClasses > 400) fail('class: --max-classes must be a whole number from 1 to 400.');
+  if (repoUrl && !revision) fail('class: --repo-url needs --revision: a link to a branch is not evidence of what was drawn.');
+  const target = path.resolve(positional[0] ?? '.');
+  if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) fail(`No such directory: ${target}`);
+
+  const inventory = pipelineStep('scanner/src/files.mjs');
+  const adapters = ['imports', 'java', 'kotlin', 'csharp'].map((name) => pipelineStep(`scanner/src/adapters/${name}.mjs`));
+  if (!inventory || adapters.some((entry) => !entry)) fail('This build has no scanner. Run it from a checkout, or reinstall mirofy-cli.');
+  const [{ repositoryFiles, SKIP_DIRS }, ts, java, kotlin, csharp, treeModule, classModule] = await Promise.all([
+    import(pathToFileURL(inventory).href),
+    ...adapters.map((entry) => import(pathToFileURL(entry).href)),
+    import('../renderers/tree/repository-tree.mjs'),
+    import('../renderers/class/repository-classes.mjs'),
+  ]);
+  const strippers = { ts: ts.stripNonCode, java: java.stripNonCode, kotlin: kotlin.stripNonCode, csharp: csharp.stripNonCode };
+
+  let pinned = null;
+  let listed;
+  let read;
+  let repository;
+  const originUrl = () => {
+    // The origin remote, as an https URL, is where the citations link.
+    const origin = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: target, encoding: 'utf8' }).stdout?.trim() ?? '';
+    const ssh = /^git@([\w.-]+):([\w.\/-]+?)(?:\.git)?$/.exec(origin);
+    return ssh ? `https://${ssh[1]}/${ssh[2]}` : /^https:\/\//.test(origin) ? origin.replace(/\.git$/, '') : null;
+  };
+  if (!revision) {
+    // Unpinned, but a clean checkout at its root IS HEAD: cite there, so the
+    // lines link to something. Anything uncommitted (outside the directories
+    // the scanner skips, such as this command's own scan/) and the working
+    // tree is what is drawn, uncited, as the subtitle says.
+    const git = (...gitArgs) => spawnSync('git', gitArgs, { cwd: target, encoding: 'utf8' });
+    const atRoot = git('rev-parse', '--show-prefix');
+    const status = git('status', '--porcelain', '--untracked-files=all');
+    const dirty = status.status !== 0 || status.stdout.split('\n').filter(Boolean)
+      .some((line) => !SKIP_DIRS.has(line.slice(3).replace(/^"/, '').split('/')[0]));
+    if (atRoot.status === 0 && atRoot.stdout.trim() === '' && !dirty && (repoUrl || originUrl())) revision = 'HEAD';
+  }
+  if (revision) {
+    const git = (...gitArgs) => spawnSync('git', gitArgs, { cwd: target, encoding: 'utf8' });
+    const top = git('rev-parse', '--show-toplevel');
+    if (top.status !== 0) fail(`class: --revision needs a git repository, and ${target} is not one.`);
+    if (git('rev-parse', '--show-prefix').stdout.trim() !== '') {
+      fail(`class: --revision reads a whole repository; run it on the repository root, ${top.stdout.trim()}.`);
+    }
+    const resolved = git('rev-parse', '--verify', '--quiet', `${revision}^{commit}`);
+    if (resolved.status !== 0) fail(`class: ${revision} is not a commit in ${target}.`);
+    pinned = resolved.stdout.trim();
+    if (!repoUrl) {
+      repoUrl = originUrl();
+      if (!repoUrl) fail('class: --revision cites lines at a repository URL, and origin has no https URL; pass --repo-url.');
+    }
+    repository = { url: repoUrl, revision: pinned };
+    listed = treeModule.inventoryAtRevision(target, pinned, SKIP_DIRS);
+    read = classModule.readerAtRevision(target, pinned, listed.files);
+  } else {
+    listed = treeModule.inventoryOfWorkingTree(target, repositoryFiles(target), SKIP_DIRS);
+    read = classModule.readerOfWorkingTree(target);
+  }
+  const { document, omitted, declared, read: readCount } = classModule.repositoryClasses(listed.files, {
+    name: path.basename(target), read, strippers, repository, maxClasses,
+  });
+  if (!declared) {
+    fail(`Nothing to draw: no class, interface or enum declarations found in ${readCount} TS/JS, Java, Kotlin or C# file(s) in ${target}${pinned ? ` at ${pinned.slice(0, 7)}` : ''}.`);
+  }
+
+  const outDir = path.resolve(outFlag ?? path.join(target, 'scan'));
+  fs.mkdirSync(outDir, { recursive: true });
+  const input = path.join(outDir, 'class.json');
+  fs.writeFileSync(input, `${JSON.stringify(document, null, 2)}${NEWLINE}`);
+  const output = path.resolve(positional[1] ?? path.join(outDir, 'class.html'));
+  const result = runNode([rendererPath('class'), input, output], {
+    env: rendererEnv(null, pinned ? target : null),
+  });
+  if (result.status !== 0) exitFrom(result);
+  console.log(`${NEWLINE}mirofy class: ${document.classes.length} class(es), ${document.relations.length} relation(s) from ${readCount} file(s)`
+    + `${pinned ? ` at ${pinned.slice(0, 7)}` : ' in the working tree'} -> ${output}`);
+  if (omitted) console.log(`NOTE: a class diagram holds at most ${maxClasses} classes, so ${omitted} are not drawn. Point it at a subdirectory to see the rest.`);
+  console.log(`NOTE: ${document.gaps.length} gap(s) recorded in ${input} and shown in the artifact.`);
+}
+
 if (registry === null && command !== 'doctor') {
   fail(`Mirofy is installed incompletely: renderers/shared/diagram-types.mjs, the diagram-type registry, `
     + `is missing, so no diagram type can be recognised. Run "${SELF} doctor" to list what else is missing, `
@@ -2443,6 +2547,9 @@ switch (command) {
     break;
   case 'tree':
     await commandTree(args);
+    break;
+  case 'class':
+    await commandClass(args);
     break;
   case 'render':
     commandRender(args);

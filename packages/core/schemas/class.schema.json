@@ -1,0 +1,293 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Hasan-Laraib/Mirofy/schemas/class.schema.json",
+  "title": "Mirofy Class Diagram",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "diagram_type",
+    "meta",
+    "classes",
+    "relations"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "diagram_type": {
+      "const": "class"
+    },
+    "meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title"
+      ],
+      "properties": {
+        "repository": {
+          "$ref": "common.schema.json#/$defs/repository"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "locale": {
+          "$ref": "common.schema.json#/$defs/locale"
+        },
+        "subtitle": {
+          "type": "string"
+        },
+        "output": {
+          "type": "string"
+        },
+        "animation": {
+          "enum": [
+            "trace",
+            "none"
+          ]
+        },
+        "visual_preset": {
+          "enum": [
+            "classic",
+            "signal-flow",
+            "blueprint",
+            "editorial",
+            "okabe-ito",
+            "meridian"
+          ]
+        },
+        "quality_profile": {
+          "enum": [
+            "standard",
+            "showcase"
+          ]
+        },
+        "views": {
+          "$ref": "common.schema.json#/$defs/guidedViews"
+        },
+        "legend": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "$ref": "common.schema.json#/$defs/legendMode"
+            },
+            "entries": {
+              "type": "object",
+              "description": "Keyed by palette role for the class kinds (backend: class, cloud: interface, module: abstract, database: enum, external) and by relation kind for the notation. One shared entry rule rather than one per key keeps the generated validator small.",
+              "propertyNames": {
+                "enum": [
+                  "backend",
+                  "cloud",
+                  "module",
+                  "database",
+                  "external",
+                  "extends",
+                  "implements",
+                  "association",
+                  "aggregation",
+                  "composition",
+                  "dependency"
+                ]
+              },
+              "additionalProperties": {
+                "$ref": "common.schema.json#/$defs/legendEntry"
+              }
+            }
+          }
+        }
+      }
+    },
+    "classes": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 400,
+      "description": "Classes, interfaces, enums and abstract classes. Layout is derived: inheritance (extends, implements) places every parent above its children, so there are no coordinates to author.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "kind": {
+            "enum": [
+              "class",
+              "interface",
+              "enum",
+              "abstract"
+            ]
+          },
+          "stereotype": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "description": "An extra stereotype shown in guillemets above the name, beside the one the kind implies."
+          },
+          "external": {
+            "type": "boolean",
+            "description": "Named by this document but declared outside it (a library supertype, say). Drawn dashed, with no members: nothing about its body is claimed."
+          },
+          "provenance": {
+            "$ref": "common.schema.json#/$defs/provenance"
+          },
+          "sources": {
+            "$ref": "common.schema.json#/$defs/sources"
+          },
+          "members": {
+            "type": "array",
+            "maxItems": 80,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "visibility",
+                "kind"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "type": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "visibility": {
+                  "enum": [
+                    "+",
+                    "-",
+                    "#",
+                    "~"
+                  ]
+                },
+                "static": {
+                  "type": "boolean"
+                },
+                "abstract": {
+                  "type": "boolean"
+                },
+                "kind": {
+                  "enum": [
+                    "field",
+                    "method"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "relations": {
+      "type": "array",
+      "maxItems": 800,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "from",
+          "to",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "from": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "to": {
+            "$ref": "common.schema.json#/$defs/id"
+          },
+          "kind": {
+            "enum": [
+              "extends",
+              "implements",
+              "association",
+              "aggregation",
+              "composition",
+              "dependency"
+            ],
+            "description": "Read from -> to. extends and implements: `from` is the subtype, `to` the supertype, drawn above it. aggregation and composition: `from` is the whole, `to` the part; the diamond sits at the whole. association and dependency: `from` uses `to`."
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "fromCardinality": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 12
+          },
+          "toCardinality": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 12
+          },
+          "provenance": {
+            "$ref": "common.schema.json#/$defs/provenance"
+          },
+          "sources": {
+            "$ref": "common.schema.json#/$defs/sources"
+          }
+        }
+      }
+    },
+    "gaps": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "path",
+          "detail"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "node-cap",
+              "unresolved-parent",
+              "inheritance-cycle",
+              "unsupported-language",
+              "members-not-read",
+              "unreadable",
+              "truncated"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "detail": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          }
+        }
+      }
+    },
+    "cards": {
+      "$ref": "common.schema.json#/$defs/cards"
+    }
+  }
+}

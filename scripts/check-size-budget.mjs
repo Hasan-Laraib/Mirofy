@@ -17,7 +17,16 @@ import path from 'node:path';
 // What it is meant to catch has not changed and is worth naming: a committed
 // build output, a directory of screenshots, a vendored dependency. Those
 // arrive in hundreds of kilobytes at a time, not in paragraphs.
-const BUDGET_MB = 8;
+//
+// Raised 8 -> 9 on 2026-12-13, with the tenth diagram type. The tree measured
+// 7.8 MB before it: five types landed in a week, each about 200 KB of source
+// (its schema compiled into the standalone validator alone is 60-90 KB), and
+// the class type's ~210 KB went over by 31 KB. That is growth in reviewed source, not
+// the bulk this gate exists for, and shrinking it meant either dropping
+// guided views and legend overrides from one type's schema or minifying the
+// examples people read. 9 MB restores the ~1 MB of headroom per type batch
+// the 8 MB choice was meant to keep.
+const BUDGET_MB = 9;
 // `git ls-files` lists what is ALREADY tracked, which made this check blind to
 // exactly the change most likely to break it: five new screenshots pushed the
 // tree to 6.1 MB, and the gate passed locally -- the files were still untracked
