@@ -178,7 +178,7 @@ test('Semantic Radar tracks desktop camera and mobile contained scroll', () => {
   assert.match(html, /viewerText\('viewer\.radar\.viewport\.width'/);
   assert.match(html, /function centerAt\(logicalX, logicalY, options\)/);
   assert.match(html, /minimumScale: 1\.5, instant: true/);
-  assert.match(html, /container\.scrollTo\(\{ left: mobileTarget, behavior: options\.instant \? 'auto' : 'smooth' \}\)/);
+  assert.match(html, /container\.scrollTo\(\{ left: mobileScroll, behavior: options\.instant \? 'auto' : 'smooth' \}\)/);
   assert.match(html, /data-wide-diagram="true"\] \.overview-map/);
   assert.match(html, /function updateDocking\(\)/);
   assert.match(html, /chip\.style\.top = Math\.round\(top\) \+ 'px';[\s\S]+Mirofy\.radar\.sync\(\)/);

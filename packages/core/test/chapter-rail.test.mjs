@@ -77,7 +77,7 @@ test('chapter rail has positional, touch, mobile, motion, embed, and print bound
   assert.match(html, /\.guided-view-chapter \{ min-height: 2\.75rem; \}/);
   assert.match(html, /scroll-snap-type: x proximity/);
   assert.match(html, /flex: 0 0 min\(14rem, 78vw\)/);
-  assert.match(html, /behavior: 'auto'/);
+  assert.match(html, /centerInStrip\(chapterList, button, 'auto'\)/);
   assert.match(html, /prefers-reduced-motion: reduce[\s\S]*\.guided-view-chapter \{ transition: none !important; \}/);
   assert.match(html, /html\[data-embed="true"\] \.guided-views \{ display: none !important; \}/);
   assert.match(html, /\.toolbar, \.diagram-nav, \.focus-chip, \.guided-views, \.mirofy-toast, \.no-print \{ display: none !important; \}/);
