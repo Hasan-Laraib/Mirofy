@@ -65,6 +65,7 @@ const ABOUT = {
   sequence: 'One interaction over time, with returns and async traces.',
   dataflow: 'Where data comes from, what transforms it, and who consumes it.',
   lifecycle: 'States, retries, waits, and the outcomes that end a run.',
+  timeline: 'Dated events and spans on one time axis, lane by lane.',
   erd: 'Tables, their keys, and which column every relationship joins on.',
   waterfall: 'One request over time: its spans, where they ran, and what the end waited on.',
 };
@@ -157,7 +158,7 @@ console.log(`build-site: self-model — ${counts.facts} facts, ${counts.gaps} ga
 // Every type, in every preset
 // ---------------------------------------------------------------------------
 const scratch = fs.mkdtempSync(path.join(siteRoot, '.src-'));
-/** @type {Array<{mode: string, preset: string, file: string, bytes: number}>} */
+/** @type {Array<{mode: string, preset: string, file: string, preview: string, bytes: number}>} */
 const made = [];
 for (const { mode, fixture } of MODES) {
   const source = JSON.parse(fs.readFileSync(path.join(fixturesRoot, fixture), 'utf8'));
@@ -168,7 +169,14 @@ for (const { mode, fixture } of MODES) {
     fs.writeFileSync(src, JSON.stringify(patched));
     const file = `${mode}--${preset}.html`;
     renderFixture(mode, src, path.join(siteRoot, 'gallery', file));
-    made.push({ mode, preset, file, bytes: fs.statSync(path.join(siteRoot, 'gallery', file)).size });
+    // Every card in the gallery grid shows the artifact it links to, in the
+    // preset it names. A grid of thirty cards sharing five pictures would
+    // claim six looks and show one.
+    const preview = `previews/${mode}--${preset}.svg`;
+    run([cli, 'render', mode, src, path.join(siteRoot, preview), '--format', 'svg-static'],
+      `preview ${mode} ${preset}`);
+    thumbnailise(path.join(siteRoot, preview));
+    made.push({ mode, preset, file, preview, bytes: fs.statSync(path.join(siteRoot, 'gallery', file)).size });
   }
   // One flat preview per type, from the unmodified fixture.
   const plain = path.join(scratch, `${mode}-preview.json`);
@@ -181,7 +189,7 @@ for (const { mode, fixture } of MODES) {
   thumbnailise(path.join(siteRoot, `previews/${mode}.svg`));
 }
 fs.rmSync(scratch, { recursive: true, force: true });
-console.log(`build-site: ${made.length} gallery artifacts, ${MODES.length + 1} previews`);
+console.log(`build-site: ${made.length} gallery artifacts, ${made.length + MODES.length + 1} previews`);
 
 for (const asset of ['logo.png', 'logo-dark.png',
   // The hero is the product, not the wordmark. Both themes, because the
@@ -203,24 +211,56 @@ const commit = (() => {
   }
 })();
 
-const typeCards = MODES.map(({ mode }) => {
-  const shown = previewPresetFor(mode);
-  const chips = made.filter((entry) => entry.mode === mode).map((entry) => (
-    `          <a class="chip${entry.preset === shown ? ' shown' : ''}" href="gallery/${esc(entry.file)}">${esc(entry.preset)}</a>`
-  )).join('\n');
-  return `      <article class="type">
-        <a class="plate" href="gallery/${esc(mode)}--${esc(shown)}.html">
-          <img src="previews/${esc(mode)}.svg" alt="A ${esc(mode)} diagram in the ${esc(shown)} preset" loading="lazy">
-        </a>
-        <div class="type-body">
-          <h3>${esc(mode)}</h3>
-          <p>${esc(ABOUT[mode] ?? '')}</p>
-          <div class="chips">
-${chips}
-          </div>
-        </div>
-      </article>`;
-}).join('\n\n');
+// Counts on the page come from the registry and the preset list, so a new
+// diagram type cannot leave the heading saying the old number.
+const NUMBER_WORDS = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
+/** @param {number} n */
+const numberWord = (n) => NUMBER_WORDS[n] ?? String(n);
+
+/** How a preset is named on a card: the value a reader types, made readable. */
+const PRESET_NAME = {
+  classic: 'Classic',
+  'signal-flow': 'Signal Flow',
+  blueprint: 'Blueprint',
+  editorial: 'Editorial',
+  'okabe-ito': 'Okabe-Ito',
+  meridian: 'Meridian',
+};
+/** @param {string} preset */
+const presetName = (preset) => PRESET_NAME[preset] ?? preset;
+
+// The filter controls are written with the hidden attribute and revealed by
+// the script at the bottom of the page. Without script the controls never
+// appear and every card shows, so the page is complete either way: filtering
+// is a convenience, never the only route to an artifact.
+const filterGroup = (name, label, values, nameOf) => `      <div class="filter" role="group" aria-label="${esc(label)}" data-filter="${esc(name)}">
+        <span class="filter-label">${esc(label)}</span>
+        <button type="button" data-value="all" aria-pressed="true">All</button>
+${values.map((value) => `        <button type="button" data-value="${esc(value)}" aria-pressed="false">${esc(nameOf(value))}</button>`).join('\n')}
+      </div>`;
+const filters = `    <div class="filters" id="filters" hidden>
+${filterGroup('type', 'Diagram type', MODES.map(({ mode }) => mode), (mode) => mode.charAt(0).toUpperCase() + mode.slice(1))}
+${filterGroup('preset', 'Style', PRESETS, presetName)}
+      <p class="filter-status" id="filter-status" aria-live="polite"></p>
+    </div>`;
+
+// Ordered on a diagonal rather than type by type, so the first rows of the
+// unfiltered grid already show different types in different presets instead
+// of six near-identical architecture plates in a row.
+const modeIndex = (mode) => MODES.findIndex((entry) => entry.mode === mode);
+const diagonal = [...made].sort((a, b) => {
+  const da = (modeIndex(a.mode) + PRESETS.indexOf(a.preset)) % PRESETS.length;
+  const db = (modeIndex(b.mode) + PRESETS.indexOf(b.preset)) % PRESETS.length;
+  return da - db || modeIndex(a.mode) - modeIndex(b.mode);
+});
+const galleryCards = diagonal.map((entry) => `      <a class="tile" href="gallery/${esc(entry.file)}" data-type="${esc(entry.mode)}" data-preset="${esc(entry.preset)}">
+        <span class="plate"><img src="${esc(entry.preview)}" alt="" loading="lazy" width="320" height="200"></span>
+        <span class="tile-body">
+          <span class="badge" data-kind="${esc(entry.mode)}">${esc(entry.mode)}</span>
+          <strong>${esc(presetName(entry.preset))}</strong>
+          <span class="tile-about">${esc(ABOUT[entry.mode] ?? '')}</span>
+        </span>
+      </a>`).join('\n');
 
 const index = `<!doctype html>
 <html lang="en">
@@ -320,8 +360,8 @@ const index = `<!doctype html>
   .three span { color: var(--dim); font-size: 13.5px; line-height: 1.55; }
   .logo { width: 320px; max-width: 78%; height: auto; }
   .tagline {
-    margin: 22px auto 0; max-width: 30ch;
-    font-size: 26px; line-height: 1.3; font-weight: 600; letter-spacing: -.017em;
+    margin: 26px auto 0; max-width: 22ch;
+    font-size: clamp(30px, 5vw, 46px); line-height: 1.1; font-weight: 600; letter-spacing: -.03em;
     text-wrap: balance;
   }
   .sub { margin: 14px auto 0; max-width: 56ch; color: var(--dim); text-wrap: balance; }
@@ -343,11 +383,10 @@ const index = `<!doctype html>
   section { padding: 64px 0; }
   section + section { border-top: 1px solid var(--line); }
   h2 {
-    margin: 0 0 6px; font-size: 13px; font-weight: 600; letter-spacing: .12em;
-    text-transform: uppercase; color: var(--dim);
-    font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    margin: 0 0 10px; font-size: 30px; line-height: 1.15; font-weight: 600;
+    letter-spacing: -.022em; text-wrap: balance;
   }
-  .lead { margin: 0 0 28px; font-size: 20px; line-height: 1.45; letter-spacing: -.011em; max-width: 62ch; }
+  .lead { margin: 0 0 28px; font-size: 18px; line-height: 1.55; color: var(--dim); max-width: 62ch; }
   .note { color: var(--dim); max-width: 68ch; }
 
   .receipt {
@@ -412,40 +451,49 @@ const index = `<!doctype html>
   .feature-body span { color: var(--dim); font-size: 15px; }
   .go { color: var(--accent); font-weight: 600; white-space: nowrap; }
 
-  /* ---- type cards ---- */
-  .types { display: grid; gap: 20px; margin-top: 26px; }
-  @media (min-width: 720px) {
-    .types { grid-template-columns: 1fr 1fr; }
-    /* Five cards in two columns leave a hole. The last one takes the whole
-       row and turns sideways, which reads as the end of the section rather
-       than as a missing card. */
-    .type:last-child { grid-column: 1 / -1; flex-direction: row; }
-    .type:last-child .plate {
-      flex: 0 0 46%; aspect-ratio: auto; border-bottom: 0; border-right: 1px solid var(--line);
-    }
-    .type:last-child .type-body { justify-content: center; }
+  /* ---- the gallery ---- */
+  /* Filters are two rows of plain toggle buttons, one per axis. A pressed
+     button is drawn in ink, not in a brand hue: the previews are where the
+     colour on this part of the page lives, and it means something there. */
+  .filters { display: grid; gap: 10px; margin: 28px 0 18px; }
+  .filters[hidden] { display: none; }
+  .filter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .filter-label { min-width: 104px; color: var(--dim); font-size: 13px; font-weight: 500; }
+  .filter button {
+    font: 500 13px/1 "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+    padding: 8px 12px; min-height: 34px; border-radius: 999px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--surface); color: var(--fg);
+    transition: background-color .14s ease, border-color .14s ease, color .14s ease;
   }
-  .type {
-    border: 1px solid var(--line); border-radius: 14px; background: var(--surface);
-    overflow: hidden; display: flex; flex-direction: column;
-    transition: border-color .16s ease;
+  .filter button:hover { border-color: var(--dim); }
+  .filter button[aria-pressed="true"] { background: var(--fg); border-color: var(--fg); color: var(--bg); }
+  .filter-status { margin: 2px 0 0; color: var(--dim); font-size: 13px; min-height: 1.4em; }
+
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 16px; margin-top: 8px; }
+  .tile {
+    display: flex; flex-direction: column; overflow: hidden; color: var(--fg);
+    border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
+    transition: border-color .16s ease, box-shadow .16s ease;
   }
-  .type:hover { border-color: var(--accent-2); }
-  .type .plate { aspect-ratio: 16 / 10; padding: 14px; }
-  .type-body { padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 10px; flex: 1; }
-  .type h3 {
-    margin: 0; font-size: 15px; font-weight: 600; letter-spacing: .01em; text-transform: capitalize;
+  .tile[hidden] { display: none; }
+  /* The previews are light svg-static exports. On a dark page a row of white
+     plates glares, so the plate is a dimmer paper and the picture is toned
+     down with it: same hues, same contrast between them, less light. */
+  @media (prefers-color-scheme: dark) {
+    .plate { background: #d6dae2; }
+    .plate img { filter: brightness(.84); }
+    .tile, .type, .feature { border-color: #262e3d; }
   }
-  .type p { margin: 0; color: var(--dim); font-size: 14.5px; line-height: 1.5; min-height: 3em; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chip {
-    font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 11px; padding: 3.5px 8px; border-radius: 999px; line-height: 1.35;
-    border: 1px solid var(--line); color: var(--dim); background: var(--sunk);
+  .tile:hover { text-decoration: none; border-color: var(--dim); box-shadow: var(--shadow); }
+  .tile .plate { aspect-ratio: 16 / 10; padding: 12px; }
+  .tile-body { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px 14px; }
+  .tile strong { font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+  .tile-about { color: var(--dim); font-size: 13px; line-height: 1.45; }
+  .badge {
+    align-self: flex-start; padding: 2px 8px; border-radius: 6px;
+    font: 500 11.5px/1.5 "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--dim); background: var(--sunk); border: 1px solid var(--line);
   }
-  .chip:hover { text-decoration: none; border-color: var(--accent); color: var(--accent); }
-  /* The preset the plate above is actually showing. */
-  .chip.shown { border-color: var(--accent); color: var(--accent); background: transparent; }
 
   /* ---- footer ---- */
   footer { border-top: 1px solid var(--line); padding: 32px 0 56px; color: var(--dim); font-size: 14px; }
@@ -614,9 +662,9 @@ ${showcase.repositories.map((repo) => `          <tr><td>${repo.slug}</td><td cl
 
 <section>
   <div class="wrap">
-    <h2>Five types, six presets</h2>
+    <h2>${numberWord(MODES.length)} types, ${numberWord(PRESETS.length).toLowerCase()} presets</h2>
     <p class="lead">
-      Thirty artifacts, rendered from the same fixtures the golden digests and
+      ${made.length} artifacts, rendered from the same fixtures the golden digests and
       the conformance suite reason about.
     </p>
     <p class="note">
@@ -625,15 +673,17 @@ ${showcase.repositories.map((repo) => `          <tr><td>${repo.slug}</td><td cl
       lens, <code>S</code> to cycle presets, <code>T</code> for theme.
     </p>
 
-    <div class="types">
-${typeCards}
+${filters}
+
+    <div class="tiles" id="tiles">
+${galleryCards}
     </div>
 
     <p class="note" style="margin-top:26px">
       Each preview above is this tool's own <code>--format svg-static</code>
       output — 19&nbsp;KB, no scripts, no stylesheet needed. It is what you paste
       into a README or a Figma board, and it carries the document's preset:
-      each card is rendered in the one its highlighted chip names.
+      each card is rendered in the one it names.
     </p>
   </div>
 </section>
@@ -644,6 +694,42 @@ ${typeCards}
     <span><a href="https://github.com/Hasan-Laraib/Mirofy">GitHub</a> · MIT</span>
   </div>
 </footer>
+
+<script>
+  // Progressive enhancement: reveal the filters, then hide tiles that do not
+  // match both axes. With script off none of this runs and every tile shows.
+  (function () {
+    var bar = document.getElementById('filters');
+    var tiles = [].slice.call(document.querySelectorAll('#tiles .tile'));
+    var status = document.getElementById('filter-status');
+    if (!bar || !tiles.length) return;
+    var chosen = { type: 'all', preset: 'all' };
+    function apply() {
+      var shown = 0;
+      tiles.forEach(function (tile) {
+        var match = (chosen.type === 'all' || tile.getAttribute('data-type') === chosen.type)
+          && (chosen.preset === 'all' || tile.getAttribute('data-preset') === chosen.preset);
+        tile.hidden = !match;
+        if (match) shown += 1;
+      });
+      status.textContent = 'Showing ' + shown + ' of ' + tiles.length + ' artifacts';
+    }
+    [].slice.call(bar.querySelectorAll('[data-filter]')).forEach(function (group) {
+      var axis = group.getAttribute('data-filter');
+      group.addEventListener('click', function (event) {
+        var button = event.target.closest('button');
+        if (!button) return;
+        chosen[axis] = button.getAttribute('data-value');
+        [].slice.call(group.querySelectorAll('button')).forEach(function (other) {
+          other.setAttribute('aria-pressed', String(other === button));
+        });
+        apply();
+      });
+    });
+    bar.hidden = false;
+    apply();
+  })();
+</script>
 </html>
 `;
 

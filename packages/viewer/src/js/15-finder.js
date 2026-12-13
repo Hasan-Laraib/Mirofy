@@ -128,6 +128,9 @@
           Mirofy.guidedViews.showAll({ clearFocus: false, updateUrl: false });
         }
         if (Mirofy.view && typeof Mirofy.view.reset === 'function') Mirofy.view.reset({ automatic: true });
+        // A card folded away in a tree is still a result; unfold its
+        // ancestors so focus lands on something visible.
+        if (Mirofy.tree && typeof Mirofy.tree.reveal === 'function') Mirofy.tree.reveal(id);
         Mirofy.focus.set(id, { toggle: false });
         if (Mirofy.view && typeof Mirofy.view.reveal === 'function') {
           Mirofy.view.reveal([id], { includeNeighbors: true, reason: 'finder' });

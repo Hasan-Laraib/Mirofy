@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-97%20rows%20proved-3b82f6?style=flat-square" alt="97 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-98%20rows%20proved-3b82f6?style=flat-square" alt="98 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -279,7 +279,7 @@ npm run layout                  # view        → positioned document
 node packages/core/bin/mirofy.mjs render architecture scan/diagram.json out.html --repo-root .
 ```
 
-Against **this repository** it records **1,526 facts** across **248 files**,
+Against **this repository** it records **1,525 facts** across **278 files**,
 with **17 gaps** it could not read; derives **19 components and 24
 relationships** — every one citing the file and line it came from — and draws
 **twelve**, recording what it left out and why.
@@ -334,10 +334,10 @@ and static export are not covered.
 <img src="assets/sequence.png" alt="A sequence diagram with lifelines and messages" width="100%">
 <p><strong>Eight diagram types, one schema, one validator.</strong>
 architecture · workflow · sequence · dataflow · lifecycle · timeline · erd ·
-waterfall — the same typed IR behind all of them.
+tree — the same typed IR behind all of them.
 <br>
 <sub>Proved by conformance row 1.1, which renders every registered type from its
-fixture in one pass, row 1.22 for the timeline, row 1.23 for the ERD and row 4.19 for the waterfall · <a href="https://hasan-laraib.github.io/Mirofy/gallery/sequence--meridian.html">open this exact artifact ↗</a></sub></p>
+fixture in one pass, row 1.22 for the timeline row 1.23 for the ERD and 1.24 for the tree · <a href="https://hasan-laraib.github.io/Mirofy/gallery/sequence--meridian.html">open this exact artifact ↗</a></sub></p>
 </td>
 </tr>
 </table>
@@ -351,8 +351,9 @@ fixture in one pass, row 1.22 for the timeline, row 1.23 for the ERD and row 4.1
   <br>
   <em>The diagram, the evidence, the search and every interaction are in the
   file. The one thing it ever asks the internet for is a webfont
-  <strong>it does not wait for and does not need</strong>, and it falls back to
-  your system monospace without it.</em>
+  <strong>it does not wait for and does not need</strong>: without it the
+  diagram falls back to your system monospace, and the controls around it
+  use your system's own interface font.</em>
   <br>
   <sub>Checked on every run by <code>scripts/check-readme-claims.mjs</code>,
   which fails the build the moment a reference appears that could block first
@@ -646,8 +647,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **117 rows**. **97 are proved without a browser**;
-19 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 116.
+The conformance matrix has **119 rows**. **98 are proved without a browser**;
+20 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 118.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit

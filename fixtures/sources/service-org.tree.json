@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "diagram_type": "tree",
+  "meta": {
+    "title": "Commerce platform service ownership",
+    "subtitle": "Which team owns which service, from the platform down to each deployable.",
+    "locale": "en",
+    "orientation": "top-down"
+  },
+  "nodes": [
+    { "id": "platform", "label": "Commerce platform", "kind": "module", "detail": "VP Engineering" },
+    { "id": "storefront", "parent": "platform", "label": "Storefront", "kind": "module", "detail": "Team Aurora" },
+    { "id": "checkout", "parent": "platform", "label": "Checkout & payments", "kind": "module", "detail": "Team Ledger" },
+    { "id": "data", "parent": "platform", "label": "Data platform", "kind": "module", "detail": "Team Atlas" },
+    { "id": "trust", "parent": "platform", "label": "Trust & safety", "kind": "module", "detail": "Team Sentinel" },
+    { "id": "web", "parent": "storefront", "label": "Web storefront", "kind": "frontend", "detail": "Next.js", "badge": "T1" },
+    { "id": "mobile-bff", "parent": "storefront", "label": "Mobile BFF", "kind": "backend", "detail": "GraphQL gateway", "badge": "T1" },
+    { "id": "catalog", "parent": "storefront", "label": "Catalog API", "kind": "backend", "detail": "Product search", "badge": "T2" },
+    { "id": "cart", "parent": "checkout", "label": "Cart service", "kind": "backend", "detail": "Session carts", "badge": "T1" },
+    { "id": "payments", "parent": "checkout", "label": "Payments API", "kind": "backend", "detail": "Card + wallet", "badge": "T1" },
+    { "id": "ledger-db", "parent": "checkout", "label": "Ledger DB", "kind": "database", "detail": "Postgres, PITR", "badge": "T1" },
+    { "id": "stripe", "parent": "payments", "label": "Stripe", "kind": "external", "detail": "Card processor" },
+    { "id": "events", "parent": "data", "label": "Order events", "kind": "messagebus", "detail": "Kafka topics", "badge": "T2" },
+    { "id": "warehouse", "parent": "data", "label": "Warehouse", "kind": "database", "detail": "BigQuery", "badge": "T3" },
+    { "id": "pipelines", "parent": "data", "label": "ETL pipelines", "kind": "cloud", "detail": "Dataflow jobs", "badge": "T3" },
+    { "id": "auth", "parent": "trust", "label": "Auth service", "kind": "security", "detail": "OIDC + sessions", "badge": "T1" },
+    { "id": "fraud", "parent": "trust", "label": "Fraud scoring", "kind": "security", "detail": "Risk model", "badge": "T2" }
+  ]
+}
