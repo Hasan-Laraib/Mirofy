@@ -15,6 +15,83 @@ stops being one.
 
 ---
 
+## 2026-12-13
+
+### C and C++ includes
+
+Pointed at a C or C++ repository, Mirofy drew nothing and named every `.c`,
+`.h` and `.cpp` file as unread. `packages/scanner/src/adapters/cpp.mjs` reads
+`#include` now, headers included — a header's own includes are edges too.
+
+C is the first language here whose resolution rule is not in the source. Where
+`#include "x.h"` lands is decided by `-I` flags, so lookup is pinned to what the
+repository itself states: a quoted include is looked for beside the including
+file, then in the include directories `CMakeLists.txt` and
+`compile_commands.json` name. CMake paths are read when literal, or when they
+are spelled `${CMAKE_CURRENT_SOURCE_DIR}/...` or `${CMAKE_CURRENT_LIST_DIR}/...`
+outside a `function()` or `macro()` body, where both mean the directory the
+CMakeLists.txt is in. Any other variable or generator expression is skipped
+rather than half-evaluated, and so is every include call inside a function or
+macro body, where even a literal path is relative to the caller. From
+`compile_commands.json` it reads `-I` and `-isystem`, and `-iquote` for the
+quoted form only, as the compiler applies it. A skip only narrows lookup; an
+include that then resolves nowhere is a gap at its own line.
+
+Include directories are **pooled across every build file in the repository**,
+not kept per target. A file in one target can therefore resolve through a
+directory another target declares, and a header that two of the pooled
+directories both hold is a gap rather than a pick: the flag order that would
+decide it belongs to one compile command, and the pool has none.
+
+An angle-bracket header no include directory holds is system or third-party
+by the language's own lookup rule, and is counted and named as
+`package:cpp:<header>` rather than drawn. A quoted include found nowhere, a
+computed `#include MACRO`, `#include_next`, and a header found in two include
+directories are all gaps: each depends on compiler flags this tool does not
+have, and picking one would be the guess it exists to refuse. The judge reads
+the first two and the computed include back as questions
+(`packages/judge/src/gaps.mjs`). Conformance row 2.22.
+
+### C# usings and project references
+
+Pointed at a .NET repository, Mirofy drew nothing and named every `.cs` file as
+unread. `packages/scanner/src/adapters/csharp.mjs` reads `using` directives and
+`.csproj` project references now.
+
+A `using` names a namespace, and a namespace is neither a file nor a directory:
+any file may declare any namespace, and most are declared by many files. So the
+index is read from the `namespace` declarations themselves — block, file-scoped
+and nested — and a using resolves to every file that declares what it names,
+one fact per declaring file, each cited at the using line. That is more edges
+than Java draws for one import, and it is what the using says: which of those
+files the code needs is only known once the compiler binds names.
+
+A namespace declared in this repository always wins. Otherwise one whose first
+segment is `System` or `Microsoft` is the runtime or the SDK and is recorded as
+`package:dotnet:<namespace>`, counted and named but not drawn; anything else is
+`package:<namespace>`. `using static` names a type and resolves to the file that
+declares it; an alias resolves as a namespace when one is declared and as a type
+otherwise. A static using of a type our own namespace does not hold, a using of
+a namespace that exists here only as the prefix of a longer one, and an alias of
+something that is not a name are gaps.
+
+A using written inside a namespace resolves the way the compiler resolves it:
+its first identifier is looked up in the enclosing namespaces, innermost first,
+then outward, then at the top level, so `namespace Acme { using Billing; }` is
+Acme.Billing. Read as a top-level name, it would have been a package called
+Billing: the repository depending on a copy of itself. `System` and `Microsoft`
+stay runtime namespaces even when the repository declares a corner of them,
+because almost every project on an older framework declares the
+`System.Runtime.CompilerServices.IsExternalInit` polyfill. Before that rule,
+`using System;` in every file was a gap claiming System belonged to the
+repository. The judge reads the two `using ... names` gaps as questions. It
+does not read the alias gap or any `ProjectReference` gap: their answers are in
+the build system and the file system, not in source.
+
+`ProjectReference` entries are `config-derived` edges between project files. A
+reference to a `.csproj` that is not in the repository, or one built from an
+MSBuild property this tool does not evaluate, is a gap. Conformance row 2.23.
+
 ## 2026-10-11
 
 ### `mirofy-cli/api`: the renderers are callable now
@@ -1275,7 +1352,8 @@ patterns in the Python adapter end that way. On a Windows clone of a real
 it: no error, no warning, just a nearly empty diagram that looked like a correct
 answer. Every Windows checkout of every Python project would have hit it.
 
-Splitting on `/?
+Splitting on `/
+?
 /` instead of `'
 '` fixes it. On that same repository:
 
