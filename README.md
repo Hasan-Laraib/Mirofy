@@ -364,12 +364,12 @@ and static export are not covered.
 </td>
 <td width="50%" valign="top">
 <img src="assets/sequence.png" alt="A sequence diagram with lifelines and messages" width="100%">
-<p><strong>Eight diagram types, one schema, one validator.</strong>
+<p><strong>Nine diagram types, one schema, one validator.</strong>
 architecture · workflow · sequence · dataflow · lifecycle · timeline · erd ·
-tree — the same typed IR behind all of them.
+tree · waterfall — the same typed IR behind all of them.
 <br>
 <sub>Proved by conformance row 1.1, which renders every registered type from its
-fixture in one pass, row 1.22 for the timeline row 1.23 for the ERD and 1.24 for the tree · <a href="https://hasan-laraib.github.io/Mirofy/gallery/sequence--meridian.html">open this exact artifact ↗</a></sub></p>
+fixture in one pass, row 1.22 for the timeline, 1.23 for the ERD, 1.24 for the tree and 4.19 for the waterfall · <a href="https://hasan-laraib.github.io/Mirofy/gallery/sequence--meridian.html">open this exact artifact ↗</a></sub></p>
 </td>
 </tr>
 </table>
@@ -394,7 +394,7 @@ fixture in one pass, row 1.22 for the timeline row 1.23 for the ERD and 1.24 for
 </p>
 
 <p align="center">
-  <strong><a href="https://hasan-laraib.github.io/Mirofy/">All forty-eight are live ↗</a></strong> — eight types × six
+  <strong><a href="https://hasan-laraib.github.io/Mirofy/">All fifty-four are live ↗</a></strong> — nine types × six
   presets, rebuilt from every commit.
 </p>
 
@@ -605,7 +605,7 @@ project's own README states. Where archify is ahead, it says so.
 
 | | Mirofy | archify | note |
 |---|---|---|---|
-| diagram types | ✅ 5 | ✅ 10 | archify also has ERD, class, tree, timeline and waterfall. Mirofy's number is today's merged registry; types in open pull requests are not counted, and `check:readme` fails if this cell and the registry disagree. |
+| diagram types | ✅ 9 | ✅ 10 | archify is ahead only on class diagrams. Mirofy's number is today's merged registry; types in open pull requests are not counted, and `check:readme` fails if this cell and the registry disagree. |
 | languages read from source | ✅ JavaScript, TypeScript, Python, Go, Java, Rust, Kotlin, C, C++, C#, PHP, Ruby | partial | archify's Architecture Diagnosis reads JS/TS, Python, Java, Go, Rust, C and C++. Its architecture diagrams of a repository are written by the agent reading the code. |
 | evidence citations (`file:line@revision`) | ✅ | partial | archify cites Architecture nodes when asked, pinned to one public commit. Mirofy cites every derived relationship, by default. |
 | explicit gaps instead of guesses | ✅ | — | archify's viewer never invents topology, but its README does not describe a record of what a scan could not read. |

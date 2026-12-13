@@ -26,7 +26,7 @@ things that set the result apart from a drawing (every relationship cited,
 gaps written down, pull requests gated on the base branch's rules).
 
 A new "Mirofy and archify" section compares the two projects row by row,
-including the rows where archify is ahead: five more diagram types, story
+including the rows where archify is ahead: the class diagram type, story
 video, long-image exports, one-page explainers, dependency diagnosis views,
 PR walkthroughs drawn on the diagram, and the `zh-TW`, `ru` and `th` locales. It also
 says that Mirofy's viewer began from archify's MIT-licensed rendering core.
@@ -39,9 +39,9 @@ fail-on-drift are on its `dev` branch, unreleased, and the table marks them so.
 Mirofy's column is checked by `check:readme`: the diagram-type count against
 the registry, the languages against the scanner adapters, the locale count and
 list against the catalogue, the MCP tool count against the server, the WCAG
-palette row against conformance row 4.18, and the licence against the manifest. The diagram-type cell says 5, the merged count,
-while four more types wait in open pull requests. When they merge, the check
-fails until the README says so.
+palette row against conformance row 4.18, and the licence against the manifest.
+The diagram-type cell says 9, the merged count; a class type is in progress
+and is not counted. When it merges, the check fails until the README says so.
 
 ### A tree diagram type
 
