@@ -28,12 +28,13 @@ gaps written down, pull requests gated on the base branch's rules).
 A new "Mirofy and archify" section compares the two projects row by row,
 including the rows where archify is ahead: five more diagram types, story
 video, long-image exports, one-page explainers, dependency diagnosis views,
-PR walkthroughs drawn on the diagram, and the `zh-TW` and `ru` locales. It also
+PR walkthroughs drawn on the diagram, and the `zh-TW`, `ru` and `th` locales. It also
 says that Mirofy's viewer began from archify's MIT-licensed rendering core.
 archify's cells are cited, section by section, in an HTML comment beside the
 table, as of its commit `e49d268`. An earlier research note listed Excalidraw
-and PowerPoint export and a CI gate among archify's features. Neither its
-README nor its repository has them, so the table does not claim them.
+and PowerPoint export and a CI gate among archify's features. They are not in
+its released README; Excalidraw and PowerPoint export and a GitHub Action with
+fail-on-drift are on its `dev` branch, unreleased, and the table marks them so.
 
 Mirofy's column is checked by `check:readme`: the diagram-type count against
 the registry, the languages against the scanner adapters, the locale count and

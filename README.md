@@ -579,14 +579,14 @@ project's own README states. Where archify is ahead, it says so.
 
 <!--
   archify facts as of 2026-12-13, from https://github.com/tt-a1i/archify at
-  commit e49d268 (v3.3.5), README sections:
+  main at e49d268 (after v3.3.5), README sections:
     diagram types        "Choose the right diagram" (ten types, table)
     languages            "Diagnose a repository" (JS/TS, Python, Java, Go, Rust, C and C++)
     citations            "Why Archify" > engineering details ("Source evidence, only when requested")
     PR walkthrough       "Walk through it as a story, or a pull request"; "Choose the right diagram" (Architecture Delta)
     explainer            "Ask a question, get a one-page answer"
     locales              "How it works" > settings (en, zh-CN, zh-TW, es, ko, ar, ru);
-                         archify/locales/manifest.json on main also lists th, not yet released
+                         archify/locales/manifest.json also lists th, shipped in v3.3.5
     contrast             not in its README; its CHANGELOG ("Readable light presets", #1042, #1055)
                          reports 4.5:1 for some light-preset text
     RTL                  archify/locales/README.md: Arabic "localizes copy only"; RTL tracked in its issue #935
@@ -597,8 +597,9 @@ project's own README states. Where archify is ahead, it says so.
     zero dependencies    "Choose the right diagram" ("the zero-dependency CLI")
     Mermaid              "Reference and scope" (automatic Mermaid parsing is outside its scope)
     licence              "License" (Apache-2.0; historical MIT grants remain)
-  Not found in its README or its repository tree: an MCP server, draw.io,
-  Excalidraw, Mermaid or PowerPoint export, or a CI rule gate.
+  Not found in its README or its repository tree: an MCP server, or draw.io or
+  Mermaid export.
+  On dev (unreleased): .excalidraw, .pptx, GitHub Action (#1790).
   Mirofy's own cells are checked by scripts/check-readme-claims.mjs.
 -->
 
@@ -608,18 +609,18 @@ project's own README states. Where archify is ahead, it says so.
 | languages read from source | ✅ JavaScript, TypeScript, Python, Go, Java, Rust, Kotlin, C, C++, C#, PHP, Ruby | partial | archify's Architecture Diagnosis reads JS/TS, Python, Java, Go, Rust, C and C++. Its architecture diagrams of a repository are written by the agent reading the code. |
 | evidence citations (`file:line@revision`) | ✅ | partial | archify cites Architecture nodes when asked, pinned to one public commit. Mirofy cites every derived relationship, by default. |
 | explicit gaps instead of guesses | ✅ | — | archify's viewer never invents topology, but its README does not describe a record of what a scan could not read. |
-| rule gate against the base branch | ✅ | — | Mirofy's GitHub Action, opt-in with `fail-on: rule-violation`. archify's Diagnosis reports layer-rule breaks, and its PR walkthrough "infers no impact, risk, or merge safety". |
+| rule gate against the base branch | ✅ | partial (unreleased) | Mirofy's GitHub Action, opt-in with `fail-on: rule-violation`, judged by the base branch's rules. archify's Diagnosis reports layer-rule breaks; a GitHub Action with sticky PR comments and `fail-on-drift` is merged on its dev branch, unreleased. |
 | dependency cycles, coupling, hotspots | partial | ✅ | archify's Diagnosis draws a dependency star map and a 3D model. Mirofy checks cycles, forbidden dependencies and fan-in or fan-out limits as rules, with no coupling or hotspot view. |
 | pull-request walkthrough on the diagram | partial | ✅ | archify marks the change on the diagram, attaches it to GitHub PRs and GitLab MRs, and draws an Architecture Delta. Mirofy posts drift as text in one GitHub comment, with a link to the rendered head diagram. |
 | one-page explainer answers | — | ✅ | archify answers a question as a page in four styles. |
 | MCP server | ✅ | — | 11 tools over the same engine as the CLI. |
-| UI locales | ✅ 9 | ✅ 7 | Mirofy: `en`, `zh-CN`, `ja`, `ko`, `es`, `de`, `fr`, `pt-BR`, `ar`. archify: `en`, `zh-CN`, `zh-TW`, `es`, `ko`, `ar`, `ru`, and any other language through `meta.translations`. Only archify has `zh-TW` and `ru`. |
+| UI locales | ✅ 9 | ✅ 8 | Mirofy: `en`, `zh-CN`, `ja`, `ko`, `es`, `de`, `fr`, `pt-BR`, `ar`. archify: `en`, `zh-CN`, `zh-TW`, `es`, `ko`, `ar`, `ru`, `th` (its dev branch adds `ja`, `pt-BR`), and any other language through `meta.translations`. Only archify has `zh-TW`, `ru` and `th`. |
 | WCAG-audited palette | ✅ | partial | Mirofy: every preset's diagram colours meet WCAG AA in both themes, proved by conformance row 4.18. Viewer chrome, print, delta views and static export are not covered. archify's changelog reports that some light-preset text meets 4.5:1. Its README makes no WCAG claim. |
 | right-to-left chrome | ✅ | — | archify's Arabic catalogue translates the copy. Its locale notes say full RTL support is tracked as an open issue. |
 | export: draw.io | ✅ | — | Mirofy's four editor exports run from a checkout. They are not bundled into the published CLI. |
-| export: Excalidraw | ✅ | — | |
+| export: Excalidraw | ✅ | in development | archify: on its dev branch, unreleased. |
 | export: Mermaid | ✅ | — | Mirofy also imports Mermaid. archify lists Mermaid parsing as outside its scope. |
-| export: PowerPoint (`.pptx`) | ✅ | — | Evidence goes in the speaker notes. |
+| export: PowerPoint (`.pptx`) | ✅ | in development | Evidence goes in Mirofy's speaker notes. archify: on its dev branch, unreleased. |
 | export: print / PDF | ✅ | ✅ | |
 | export: static SVG | ✅ | ✅ | |
 | export: share cards | ✅ | ✅ | Both have Share, Route and Reach cards. |
