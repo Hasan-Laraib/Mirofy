@@ -124,7 +124,7 @@
     "test/motion-governor.test.mjs": "1e3298154c170c6222b435c95a4a2aebe01947c2",
     "test/open-artifact.test.mjs": "22be2813e2f7a6f3841a7429f3c4e094365481fa",
     "test/output-path.test.mjs": "1675a3f7b9e4fc0db2e01e1ca03eea7623889418",
-    "test/pipeline-step.test.mjs": "012c23c6e3cc4b12d25511d8ceb88baba9974466",
+    "test/pipeline-step.test.mjs": "a4594e0a1f7cc6d9c9d5d73b48fa37bce28dc448",
     "test/presentation.test.mjs": "7bb75a19d97a21395d8ffd39bd499ad2d8a2b84b",
     "test/preset-tryon.test.mjs": "320ae77fcb6ad0161ce981b03965930c21d1ed4b",
     "test/preview.test.mjs": "b4ddc74c256d315a2111888fac02612bcded35cd",

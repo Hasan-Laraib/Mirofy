@@ -35,6 +35,10 @@ function layout(t, { workspace }) {
   const pkgCore = path.join(root, 'packages', 'core');
   write(path.join(pkgCore, 'bin', 'mirofy.mjs'), fs.readFileSync(path.join(core, 'bin', 'mirofy.mjs')));
   write(path.join(pkgCore, 'api.mjs'), fs.readFileSync(path.join(core, 'api.mjs')));
+  // Both entry points refuse to start without the diagram-type registry
+  // (a self-contained module), so the copy carries it as a real install does.
+  const registry = path.join('renderers', 'shared', 'diagram-types.mjs');
+  write(path.join(pkgCore, registry), fs.readFileSync(path.join(core, registry)));
   write(path.join(pkgCore, 'pipeline', 'scanner', 'bin', 'scan.mjs'), stub('pipeline'));
   write(path.join(root, 'packages', 'scanner', 'bin', 'scan.mjs'), stub('sibling'));
   write(path.join(root, 'packages', 'scanner', 'package.json'),
