@@ -17,6 +17,18 @@ stops being one.
 
 ## 2026-12-13
 
+### Released as 0.7.0: four more languages, a pull-request gate, and three more ways out
+
+`mirofy-cli` 0.7.0 is everything below this line that landed on 2026-12-13:
+C/C++ (CMake, compile_commands), C#, PHP (composer autoload) and Ruby
+(load paths per project) join the scanners, each one checked against real
+repositories (hiredis, nlohmann/json, Clean Architecture, Laravel, Sinatra)
+before it shipped, and fixed where a real repository found a wrong edge. The
+GitHub Action comments the architecture change on a pull request and gates
+on the base branch's own rules. Diagrams export to Mermaid, to an editable
+PowerPoint deck with the evidence in its speaker notes, and to paper through
+the viewer's print stylesheet. Diagram types are declared once, in a registry.
+
 ### Diagram types are declared once, in a registry
 
 No rendering change: every golden digest and built artifact is byte-identical.
