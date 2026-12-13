@@ -1239,6 +1239,32 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.29',
+    name: 'Editable PowerPoint export (shapes, bound connectors, evidence in the notes)',
+    // A deck is where a diagram goes to be argued about, and a screenshot in
+    // one is dead on arrival. This writes real shapes and connectors BOUND to
+    // them (`stCxn`/`endCxn`), so dragging a box drags its arrows: a title
+    // slide, the whole diagram, then one slide per guided view with the rest
+    // faded. Positions are the document's own pixels at 9525 EMU each.
+    //
+    // The ZIP and the OOXML are written by hand (zero dependencies), so the
+    // test reads the archive back with its own walker -- local headers,
+    // checksums, central directory -- rather than trusting the writer, checks
+    // every part for well-formed markup, and every relationship for a target
+    // in the package. CRC-32 is pinned to the standard check value.
+    //
+    // Evidence TRAVELS: each slide's speaker notes list its citations as
+    // path:line@revision, with provenance. So this is the one exporter whose
+    // loss report does not list citations or views -- it carries them -- and
+    // a test fails if it claims to have lost them. Observed failing on a
+    // planted unbound connector, a planted unescaped label, and a planted
+    // citation loss line.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'pptx-export.test.mjs',
+    testTitle: '[6.29] a deck exports with editable shapes, bound connectors and evidence in the notes',
+  },
+  {
     id: '2.12',
     name: 'Docker Compose adapter',
     // A compose file is the closest thing most repositories have to a written

@@ -1,6 +1,7 @@
 // `npm run export -- <format> <type> <input.json> [output] [--json]`
 //
-// draw.io and Excalidraw export (row 6.25), and Mermaid (row 6.26).
+// draw.io and Excalidraw export (row 6.25), Mermaid (row 6.26), and an
+// editable PowerPoint deck (row 6.29).
 //
 // The point is that leaving should be cheap. A diagram you can only edit in
 // the tool that made it is a diagram held hostage, so this writes formats that
@@ -36,7 +37,9 @@ if (!fs.existsSync(path.resolve(input))) {
 const document = JSON.parse(fs.readFileSync(path.resolve(input), 'utf8'));
 const result = EXPORTERS[format](document, type);
 const target = output || `${path.resolve(input).replace(/\.json$/i, '')}${result.extension}`;
-fs.writeFileSync(target, result.content);
+// A deck is a ZIP, so its content is bytes. Writing it as a string would
+// re-encode every byte above 0x7f as UTF-8 and corrupt the archive.
+fs.writeFileSync(target, result.content instanceof Uint8Array ? result.content : String(result.content));
 
 if (json) {
   console.log(JSON.stringify({
