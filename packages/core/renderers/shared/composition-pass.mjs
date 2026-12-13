@@ -30,6 +30,10 @@ export const COMPOSITION_GATES = Object.freeze([
  */
 export { DIAGRAM_TYPES };
 
+const TIMELINE_DERIVED_ROUTES = 'A timeline relationship is a route the renderer derives between two markers whose '
+  + 'x is a date: there is no fromSide/toSide, route, via, channel or label offset in the schema, so the '
+  + 'author has nothing to adjust and a route gate would report geometry no document can change.';
+
 /**
  * Declared exemptions: `diagramType -> { gate: reason }`.
  *
@@ -45,6 +49,20 @@ export const COMPOSITION_EXEMPTIONS = Object.freeze({
       'Sequence messages run horizontally between fixed lifelines at an authored `y`. '
       + 'There is no fromSide/toSide to honour -- the schema has no such field and the '
       + 'renderer never reads one -- so the gate would have nothing to check.',
+  }),
+  timeline: Object.freeze({
+    // The seven gates check ROUTES an author can steer: sides, channels, via
+    // points, label offsets. A timeline has none of those -- the schema has no
+    // routing field -- so a failure would ask the author to fix geometry only
+    // the renderer controls. Its own placement rules (labels never overlap,
+    // leaders never pass under a label) are asserted in timeline-layout.test.mjs.
+    cleanEndpointSideProblems: TIMELINE_DERIVED_ROUTES,
+    cleanFlowProblems: TIMELINE_DERIVED_ROUTES,
+    cleanCrossingProblems: TIMELINE_DERIVED_ROUTES,
+    cleanAmbiguousCorridorProblems: TIMELINE_DERIVED_ROUTES,
+    cleanBorderRunProblems: TIMELINE_DERIVED_ROUTES,
+    cleanRouteRhythmProblems: TIMELINE_DERIVED_ROUTES,
+    cleanLabelRouteClearanceProblems: TIMELINE_DERIVED_ROUTES,
   }),
   waterfall: Object.freeze({
     // Waterfall span links ARE routed, and run cleanCrossingProblems and

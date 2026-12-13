@@ -19,7 +19,7 @@ stops being one.
 
 ### Waterfall diagrams: a trace over time, with the path the end waited on
 
-A sixth diagram type, `waterfall`: one row per span, nested under its parent
+A seventh diagram type, `waterfall`: one row per span, nested under its parent
 in depth-first order, drawn against a time axis that steps in 1, 2 or 5 times
 a power of ten and ends at the trace's end (rounding the end up to the next
 tick spent up to a fifth of the timeline on nothing). Bars take their
@@ -80,11 +80,78 @@ Two examples (a checkout request; a slow page load whose timed-out call
 decides when the page is done), conformance row 4.19, and UI strings in all
 nine locales, with Arabic isolating the durations it interpolates. Golden
 digests were recorded for the new type only (`test:golden --update`): the
-thirty existing digests are unchanged. `scripts/core-manifest.json` was
+thirty-six existing digests are unchanged. `scripts/core-manifest.json` was
 re-baselined for the new files and the repository-evidence change. README:
-six types, thirty-six gallery artifacts, and the matrix counts the new row;
+seven types, forty-two gallery artifacts, and the matrix counts the new row;
 the pipeline figure's fact count and the README's count of Node builtin
 imports were updated from the measured self-scan.
+
+### A timeline diagram type, and one built from git history
+
+`timeline` is a sixth typed diagram: dated events (`milestone`, `release`,
+`incident`, `change`, `note`) and spans on a horizontal time axis, one band per
+lane, with relationships such as incident -> fix release. Two examples ship: a
+two-year release history and a 47-minute incident postmortem.
+
+Nothing in it is placed by hand, because a timeline whose author must position
+every label goes stale the first time an event is added. The layout chooses
+the tick unit from the range and the room its labels need (minutes to
+decades; a document dated only to the day never shows clock times), alternates
+labels above and below their markers and then stacks them, ties a stacked label
+to its marker with a leader no other label covers, and cuts a long quiet stretch
+out of the axis as a marked break. A dense cluster that leaves no such slot keeps
+the no-overlap rule and gives up the leader rule, since overlapping labels are
+unreadable.
+
+Dates are parsed field by field rather than with `Date.parse`, which rolls
+2024-02-30 into March and would draw an event on a day nobody wrote. They are
+formatted with `Intl.DateTimeFormat` in the document's locale, always in UTC,
+so a render does not depend on the machine's time zone. A reversed span, an
+unknown lane, an impossible date, and dates mixed with `order` steps are each a
+diagnostic with its own code and JSON pointer.
+
+Exports: Mermaid gets its own `timeline` grammar, written in time order rather
+than document order. draw.io, Excalidraw and PowerPoint place events and spans by
+time rather than on a grid, and list what they lose: the axis, the marker shapes
+and commit citations. Event `sources` are now verified with `--repo-root` like
+architecture components; before this they were not read.
+
+`mirofy timeline --diagram out.timeline.json` writes a timeline document from git:
+tags become releases and commits whose subject says revert, hotfix or incident
+become incidents. Each event cites its commit sha. Those incident events say in
+their detail line that the label comes from a commit message and is not an
+incident record.
+
+Events whose markers would land within a few pixels of each other in one
+lane share one marker with a count badge and one box that lists them row by
+row. Before this, forty events on one day took twenty tiers of labels and
+leaders. Each event is still its own focusable row, so search, tracing, views
+and evidence still reach it. The shared marker's accessible name and tooltip
+list every label. An event is announced with its kind in the document's
+language and, when it has one, its commit. A span of any kind except the
+default phase shows that kind's glyph beside its name, so its kind does not
+depend on colour.
+
+The Mermaid exporter orders periods with the renderer's date parser.
+`Date.parse` read a date-time with no offset in the exporting machine's zone
+and rolled an impossible date into the next month, so the same document
+exported in a different order in Tokyo than in UTC. A date that cannot be read
+is placed last and reported as a loss.
+
+From git: a shallow clone, a repository with no tags, and a tag whose commit
+the clone does not hold are each reported. They appear on the console and in
+the document's subtitle, and a tag that points at a missing commit is reported
+as a missing commit, not as a missing date. Before this, git failed outright
+on a tag whose object was missing. When there is nothing to draw, the command
+exits non-zero and writes nothing, rather than producing an empty timeline that
+looks like a quiet project. An incident found by a keyword in a commit message
+is `inferred`, not `statically-derived`, because nothing in git records an
+incident. `--events` must be a whole number from 1 to 200.
+
+Re-baseline: all 30 existing golden digests changed, together with the 6 new
+timeline ones. The cause is the viewer catalog embedded in every artifact,
+which gained the six timeline kind labels (`viewer.kind.milestone` and the
+others) so that the passport names a kind in the document's locale. No geometry changed in any existing type.
 
 ### Released as 0.7.0: four more languages, a pull-request gate, and three more ways out
 

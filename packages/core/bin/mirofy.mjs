@@ -78,6 +78,7 @@ function usage() {
   ${SELF} explain <verb> [args] [--json] [--depth N]   callers, dependencies, impact, upstream, path, find, orphans, gaps, summary
   ${SELF} assert [--rules architecture-rules.json] [--json] [--allow-unproven]
   ${SELF} timeline [--limit 5] [--top 15] [--since <git-date>] [--json]
+  ${SELF} timeline --diagram <out.timeline.json> [--title text] [--events 60]   tags and hotfix/revert/incident commits as a timeline
   ${SELF} drift --base <graph.json> --head <graph.json> [--json] [--markdown]
   ${SELF} visual-check <output.html> [--json]
   ${SELF} guide [scenario or question] [--json] [--lang en|zh]
