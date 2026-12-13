@@ -1248,6 +1248,60 @@ export const IMPORTED_ROWS = [
     testTitle: '[6.26] a flowchart export round-trips through the Mermaid importer',
   },
   {
+    id: '6.28',
+    name: 'Print / PDF (viewer chrome stripped)',
+    // Export -> Print / PDF calls window.print() and nothing else; the
+    // browser's "Save as PDF" then keeps text as text and paths as paths, a
+    // vector document no canvas export can produce, with no dependency and
+    // no headless browser of ours. That makes the @media print stylesheet
+    // the actual export, so this row reads the BUILT template: a print rule
+    // that never reached template.html would print the toolbar, the finder
+    // and the radar over the diagram.
+    //
+    // Stronger than 6.4-6.6 on one point: the click branch that routes
+    // data-action="print" to window.print() is asserted, not only the
+    // button. The click itself runs in viewer.browser.test.mjs (stubbed
+    // print, real menu), which this row does not wait on.
+    //
+    // Observed failing before the change: no print item in the menu, and
+    // the finder and radar hidden only through a .no-print class rather
+    // than by name. In the browser suite, dropping the camera-transform
+    // override failed [5.14b] on a stage zoomed to 300%.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'viewer-modules.test.mjs',
+    testTitle: [
+      'the export menu offers Print / PDF and dispatches it to window.print (6.28)',
+      'the built template prints the stage with the viewer chrome stripped, light, landscape, evidence kept (6.28)',
+    ],
+  },
+  {
+    id: '6.29',
+    name: 'Editable PowerPoint export (shapes, bound connectors, evidence in the notes)',
+    // A deck is where a diagram goes to be argued about, and a screenshot in
+    // one is dead on arrival. This writes real shapes and connectors BOUND to
+    // them (`stCxn`/`endCxn`), so dragging a box drags its arrows: a title
+    // slide, the whole diagram, then one slide per guided view with the rest
+    // faded. Positions are the document's own pixels at 9525 EMU each.
+    //
+    // The ZIP and the OOXML are written by hand (zero dependencies), so the
+    // test reads the archive back with its own walker -- local headers,
+    // checksums, central directory -- rather than trusting the writer, checks
+    // every part for well-formed markup, and every relationship for a target
+    // in the package. CRC-32 is pinned to the standard check value.
+    //
+    // Evidence TRAVELS: each slide's speaker notes list its citations as
+    // path:line@revision, with provenance. So this is the one exporter whose
+    // loss report does not list citations or views -- it carries them -- and
+    // a test fails if it claims to have lost them. Observed failing on a
+    // planted unbound connector, a planted unescaped label, and a planted
+    // citation loss line.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'pptx-export.test.mjs',
+    testTitle: '[6.29] a deck exports with editable shapes, bound connectors and evidence in the notes',
+  },
+  {
     id: '2.12',
     name: 'Docker Compose adapter',
     // A compose file is the closest thing most repositories have to a written

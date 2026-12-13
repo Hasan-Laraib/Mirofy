@@ -52,18 +52,27 @@ export function escapeXml(value) {
  *
  * Computed from the document rather than hard-coded, so the receipt reports
  * what THIS export actually dropped instead of a generic disclaimer.
+ *
+ * `carried` names what a richer target does hold, so its receipt does not
+ * claim a loss that did not happen: a deck carries citations in its speaker
+ * notes and guided views as slides. A false loss line is noise of the same
+ * kind as a missing one -- it teaches the reader to skip the report.
+ *
+ * @param {object} document
+ * @param {object[]} relationships
+ * @param {{citations?: boolean, views?: boolean, repository?: boolean}} [carried]
  */
-export function lossReport(document, relationships) {
+export function lossReport(document, relationships, carried = {}) {
   const dropped = [];
   const components = asArray(document.components);
 
-  const cited = components.filter((c) => asArray(c.sources).length > 0).length;
+  const cited = carried.citations ? 0 : components.filter((c) => asArray(c.sources).length > 0).length;
   if (cited > 0) dropped.push(`${cited} component(s) carry source citations; the exported format cannot hold them`);
 
   // Citations sit on relationships too (a connection, message, flow or
   // transition can cite the line that established it), and were not counted
   // here: an export that drops them silently is the failure this report exists for.
-  const citedRelationships = relationships.filter((r) => asArray(r.sources).length > 0).length;
+  const citedRelationships = carried.citations ? 0 : relationships.filter((r) => asArray(r.sources).length > 0).length;
   if (citedRelationships > 0) {
     dropped.push(`${citedRelationships} relationship(s) carry source citations; the exported format cannot hold them`);
   }
@@ -71,14 +80,16 @@ export function lossReport(document, relationships) {
   const boundaries = asArray(document.boundaries).length;
   if (boundaries > 0) dropped.push(`${boundaries} boundary/boundaries become plain groups with no membership rules`);
 
-  const views = asArray(document.meta?.views).length;
+  const views = carried.views ? 0 : asArray(document.meta?.views).length;
   if (views > 0) dropped.push(`${views} guided view(s) have no counterpart`);
 
   const routed = relationships.filter((r) => r.via || r.route || r.channelX !== undefined).length;
   if (routed > 0) dropped.push(`${routed} authored route(s) are exported as straight edges`);
 
   if (document.meta?.repository || document.meta?.repositories) {
-    dropped.push('repository pinning and revision-verified links are not represented');
+    dropped.push(carried.repository
+      ? 'revision-verified links are not represented: the repository and revision are written as text in the speaker notes'
+      : 'repository pinning and revision-verified links are not represented');
   }
   return dropped;
 }
@@ -117,6 +128,9 @@ export function toGraph(document, diagramType) {
       y: Array.isArray(node.pos) ? node.pos[1] : 80 + Math.floor(index / 4) * 140,
       width: Array.isArray(node.size) ? node.size[0] : DEFAULT_SIZE[0],
       height: Array.isArray(node.size) ? node.size[1] : DEFAULT_SIZE[1],
+      // The authored node itself, for an exporter that carries more than
+      // geometry (the deck writes its citations into speaker notes).
+      raw: node,
     })),
     relationships,
     edges: relationships.map((relationship, index) => ({
@@ -124,6 +138,7 @@ export function toGraph(document, diagramType) {
       from: relationship.from,
       to: relationship.to,
       label: relationship.label ?? '',
+      raw: relationship,
     })),
   };
 }

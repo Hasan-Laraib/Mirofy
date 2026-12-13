@@ -5,181 +5,181 @@
       "mode": "architecture",
       "fixture": "web-app.architecture.json",
       "preset": "classic",
-      "sha256": "5d100d7178ee637cb9dbee0742c0cdb9a6232a296e362f773da87d66850f0518"
+      "sha256": "6511de2b127e286625efce65392e51f2b80531dc5ae22a0406fa0b2a12cbb1b2"
     },
     {
       "mode": "architecture",
       "fixture": "web-app.architecture.json",
       "preset": "signal-flow",
-      "sha256": "cd25b5d88dfeccf9538131a093c0ad9e745b7a823a25abc03b361f4230552573"
+      "sha256": "6c5ba869f5730eb11b60e0cdf021c6ac170f7333551a5d03ee3886ac4f804a5b"
     },
     {
       "mode": "architecture",
       "fixture": "web-app.architecture.json",
       "preset": "blueprint",
-      "sha256": "e7f45b797cd8c4f434e91064ed5a2455dba69059a2108a0d17c61f173dac3572"
+      "sha256": "9033335dbd5dd3d78780d222c4aebba9a72401b247c165440761cd9b453c3fd1"
     },
     {
       "mode": "architecture",
       "fixture": "web-app.architecture.json",
       "preset": "editorial",
-      "sha256": "f645083a19ef3770f89f6f415624787bba0603f32b2f32de30784fd545ab1674"
+      "sha256": "2b28ade30e69b2bd2a6771c3f6edb14e5a536c439155c87345405f8ff5f15c1f"
     },
     {
       "mode": "architecture",
       "fixture": "web-app.architecture.json",
       "preset": "okabe-ito",
-      "sha256": "2d302997453e6942e09c18901c76f2dc6487f0bd921dd1858b26005d0e0f235e"
+      "sha256": "15c5f2e1785e1aac0e45236a8d4bb2e140acd5df4b190ecadacfacd781aab5e3"
     },
     {
       "mode": "architecture",
       "fixture": "web-app.architecture.json",
       "preset": "meridian",
-      "sha256": "42a9bb3243cd246384ddbe1b7e17e7ae3e7ea232d9962936af1f1ed7f62d6b99"
+      "sha256": "bfb1365c23e12731e6e6bf93044db1f8a0920b2b6317cbe6ab10d41407bd08c2"
     },
     {
       "mode": "workflow",
       "fixture": "agent-tool-call.workflow.json",
       "preset": "classic",
-      "sha256": "87e88e8ec1fc0301771dd9a1e2291e0d794e847bbdbe26dab54cc8eb199e2e26"
+      "sha256": "b2e184ed837cc75c0540b0b8e83c6093ffa91a9cd294e0e4b8f8be783c8d3b1c"
     },
     {
       "mode": "workflow",
       "fixture": "agent-tool-call.workflow.json",
       "preset": "signal-flow",
-      "sha256": "e6aa0d2e01fa0cfa4260a65787e8d761a2f53c9f63b768cd6c2d2c30ef329d06"
+      "sha256": "f421e056ec31a393ce56749bf4ed132d3a358ceacbf242f0ac54382ac846bed0"
     },
     {
       "mode": "workflow",
       "fixture": "agent-tool-call.workflow.json",
       "preset": "blueprint",
-      "sha256": "fc92bba00a861777c56df55bf8f9a58d20ab528c0884faa1f920aea8ad40939a"
+      "sha256": "6b6d98904f004fd60e3a93a6af1e908bedd4225fe5bd5a6677be2c6f21bd842d"
     },
     {
       "mode": "workflow",
       "fixture": "agent-tool-call.workflow.json",
       "preset": "editorial",
-      "sha256": "a7b5e55ebac34d31cf37cc7b53bab3931a1681d8fe1d9d0456fce5e2b092dc52"
+      "sha256": "d8393fd95f8f88efbbc14343bd796d94d45c7e6420e4c5e6782ea15a9152c562"
     },
     {
       "mode": "workflow",
       "fixture": "agent-tool-call.workflow.json",
       "preset": "okabe-ito",
-      "sha256": "aeea1b0e635cd9e6b9bccdb61794ca4466fabedf87264b230947149cb57c3e29"
+      "sha256": "e1d97e21f625f35f934f61fccd0575842b80873089a4ef97c6a1b3570aa67a3a"
     },
     {
       "mode": "workflow",
       "fixture": "agent-tool-call.workflow.json",
       "preset": "meridian",
-      "sha256": "ff4d015d8fb3687378e4eb83d9ac0f48403a353a8680da2f1bb9b751b501fb4e"
+      "sha256": "5a59aca265898dcf56d44197347e67b62d220a5b4720dd3c3f472af6f18691fe"
     },
     {
       "mode": "sequence",
       "fixture": "cache-miss-request.sequence.json",
       "preset": "classic",
-      "sha256": "164424622cf7a81ded6ff65cdbc555d79c32d43516ef6b62f6894d055ce647f4"
+      "sha256": "8a73e8b74972c089d08c704634b230ac584b08a23c060bb31b437ca99a006892"
     },
     {
       "mode": "sequence",
       "fixture": "cache-miss-request.sequence.json",
       "preset": "signal-flow",
-      "sha256": "a0c0405342ca5bf01b1e23ed022666d1126421df5b5c07aa6a88900564700f5e"
+      "sha256": "fb7795ec0ae304ea68ae30a9feede498a6c598407ef320ed903b3112da3d9e13"
     },
     {
       "mode": "sequence",
       "fixture": "cache-miss-request.sequence.json",
       "preset": "blueprint",
-      "sha256": "889684ffb8d25773d38133b04c708d9951d7633db746e368cc16f353f2ab1bec"
+      "sha256": "bed703caf6af2345d98e0e66d3f9a61428b8a8e91fe09a6256f9dced24c46fd9"
     },
     {
       "mode": "sequence",
       "fixture": "cache-miss-request.sequence.json",
       "preset": "editorial",
-      "sha256": "846edb0f51f325be816625c3cc43bc9ba347775f59985dff4c6f80a7360f5730"
+      "sha256": "167507a34e66154bf331a4c0fed9379e388618ab801400058f8d84befd31eb50"
     },
     {
       "mode": "sequence",
       "fixture": "cache-miss-request.sequence.json",
       "preset": "okabe-ito",
-      "sha256": "cc9a4d486871959699422dbd0b82c8b0c05d0f2f61b2190c5ed519f921179a1f"
+      "sha256": "e86f25c5631137bb47af46aa3841bf54d4d2cca2125277534be72f0d7f4ff138"
     },
     {
       "mode": "sequence",
       "fixture": "cache-miss-request.sequence.json",
       "preset": "meridian",
-      "sha256": "a37e6a25b6d827756788e3d99182a1bbf648415960669726d8948009215b775e"
+      "sha256": "210f20625e25f57e2d0bbf1036ffc9f328b7c4e1823c73fbc8eab6b9cde8eb1f"
     },
     {
       "mode": "dataflow",
       "fixture": "product-analytics.dataflow.json",
       "preset": "classic",
-      "sha256": "e9cdff8dc55d6dd1e71cbcb2896181c93315a78ab0999b8b3b73c10c4ef89f90"
+      "sha256": "a4d87eecb7b0f54ed2fc7a77d436d6f2d12ac0def92f511481b1b9c0f1f6c2e9"
     },
     {
       "mode": "dataflow",
       "fixture": "product-analytics.dataflow.json",
       "preset": "signal-flow",
-      "sha256": "d78fbc3cd948da8918386582d4bffb2512583c2e90887fafa8f308d6fa96edf7"
+      "sha256": "c8bb683d1c9a67ff8fa133510e3b57b7aded38f6abae2f3b8561b5713eb1f9d6"
     },
     {
       "mode": "dataflow",
       "fixture": "product-analytics.dataflow.json",
       "preset": "blueprint",
-      "sha256": "a0e4b56901427fa0b60a7bc5212bc5b739657f1bc2406926179b90e2b47dd41c"
+      "sha256": "a8e6ca5d888c9590cef685ee336591fa234a9c6229321e538f206f9796ac0e38"
     },
     {
       "mode": "dataflow",
       "fixture": "product-analytics.dataflow.json",
       "preset": "editorial",
-      "sha256": "6704457f0b0cbae48216366b66c1176db6e47af71de0e1a53e5a3193a35401c9"
+      "sha256": "05e88311550a6fb527279aac6d168fe78157bd2ae054cae1fff6d1517f033f2d"
     },
     {
       "mode": "dataflow",
       "fixture": "product-analytics.dataflow.json",
       "preset": "okabe-ito",
-      "sha256": "65d40db43e34fac57dcc068d48ea8418996e62dc1c6f68385a363713143033fd"
+      "sha256": "506302d1f0d899442e2e7e7dd8e52a8c1b1c1a7a8255d6c974488effb6a1d970"
     },
     {
       "mode": "dataflow",
       "fixture": "product-analytics.dataflow.json",
       "preset": "meridian",
-      "sha256": "1d76667242ea40c52d985b1c4964471e83803fb01e30ceec249b9f40a9f2a606"
+      "sha256": "1c6fbc9649a4b60b655c32963157fef26b3ccebbeff912565f1497682bd0b3a6"
     },
     {
       "mode": "lifecycle",
       "fixture": "agent-run.lifecycle.json",
       "preset": "classic",
-      "sha256": "5da0f60d3f07ba941afd9e8051172cfabf916e9cecf054b10816ed4959fa0ded"
+      "sha256": "663b21126eef3e37669167c2c0eb65a27fe943111afdb5d9b249fd5a580ed91b"
     },
     {
       "mode": "lifecycle",
       "fixture": "agent-run.lifecycle.json",
       "preset": "signal-flow",
-      "sha256": "d3a9c76c6feefff74d7f987f8dbd522e5793fd457066648f499f402277fc7f54"
+      "sha256": "dc54b9d18f2d82cbb3f523c3a26b8e4dd5af9b07002bb9bd91b5e0105eb5ab7e"
     },
     {
       "mode": "lifecycle",
       "fixture": "agent-run.lifecycle.json",
       "preset": "blueprint",
-      "sha256": "d8affa83f0718759fab98f6843284270a3985db001ae07d0b57b46d7b61ced49"
+      "sha256": "801cae2a74256acceb4a2f40b9714398211d24e7eb9a2026193634023e4d5b8f"
     },
     {
       "mode": "lifecycle",
       "fixture": "agent-run.lifecycle.json",
       "preset": "editorial",
-      "sha256": "1963e117c456f2f0fadef9ba5783494d7f2e399805f0c12197c415213dcc9b9d"
+      "sha256": "94c8c53b1c60055d48fb1bae56c1ff45d77004979fcadc8be49ca0d00cad2075"
     },
     {
       "mode": "lifecycle",
       "fixture": "agent-run.lifecycle.json",
       "preset": "okabe-ito",
-      "sha256": "18c464e728808f8c5f08762c50574764ebe84aac319f251fb1bd7130c960d5ee"
+      "sha256": "97bc7d04dfccf1e8a89190ce331c76c5189076f7d68162bb4c163a885c0aef2b"
     },
     {
       "mode": "lifecycle",
       "fixture": "agent-run.lifecycle.json",
       "preset": "meridian",
-      "sha256": "c0dce777929163ad4f89bd8003a9218fb60b8ae5eef1c2696221dd0c6870e5c5"
+      "sha256": "c8d6202f69247f8bf6ab8b25a000c98403a2a84a6dea00fac6890acbb85d80b3"
     }
   ]
 }
