@@ -64,6 +64,51 @@ below describes the actual change.
 
 ## 2026-12-13
 
+### Mermaid export, readable by the Mermaid importer
+
+`npm run export -- mermaid <type> in.json` writes a `.mmd` file
+(`packages/export/src/mermaid.mjs`). Mermaid is the one format that renders
+where people already write -- GitHub and GitLab markdown, Notion, Obsidian -- so
+it is the cheapest way out of this tool. Because the importer reads Mermaid, it
+is also the cheapest way back in, and that is what the export is held to: a
+flowchart exported and imported again comes back with the same ids, types,
+labels and edges, and with no gap. The test runs the real importer, not a
+parser written for the test.
+
+Architecture, workflow and dataflow become `flowchart LR`, with each component
+type carried by node shape (the importer's shape table, read backwards);
+sequence becomes `sequenceDiagram` with messages in `y` order; lifecycle becomes
+`stateDiagram-v2`. Boundaries become subgraphs, nested where one boundary's
+members all sit inside another. State types are reported lost rather than
+written as `[*]`: the importer reads `[*]` as new states of its own, so a round
+trip would invent two, and `[*]` cannot tell success from failure. Labels are written with Mermaid entity codes (`#quot;`,
+`#91;`, `#lt;` and so on), in one pass, because a second pass escapes the codes
+themselves. An id that is a keyword, or starts with one followed by a hyphen
+(`end-user`, `default`), is renamed.
+
+The importer changed to meet it. It read every `end` line as a component called
+`end` and every `subgraph` line as a gap; it now reads subgraphs as boundaries
+(kind `region`, since Mermaid has none, and nested membership carried outward),
+skips `direction` lines, and records a stray `end`, an unclosed subgraph or an
+empty one as a gap. It also decodes `#quot;`, `#amp;`, `#lt;`, `#gt;` and
+`#NN;` in every label, so an escaped label comes back as written. Boundaries
+and escaped labels now survive export and import.
+
+Like the draw.io and Excalidraw exports it reports what it lost, computed from
+the document: citations, lanes, stages, authored positions, state and
+participant types, and any id renamed because Mermaid's grammar cannot hold it
+(`end`, `a--b`, a hyphen in a state id). An edge to a node that is not there is
+left out and counted. Mermaid would draw the missing end as a node of its own,
+which would be a component nobody wrote.
+
+Two fixes in the shared export code came out of this. The loss report counted
+citations on components only, so citations on connections, messages, flows
+and transitions were dropped without a word, in the draw.io and Excalidraw
+exports too. And `toGraph` read a dataflow's nodes from `components`, where the
+schema has them under `nodes`, so a schema-valid dataflow exported as an empty
+canvas. The exporter map moved to `packages/export/src/index.mjs`, so that
+`drawio.mjs` and `mermaid.mjs` do not import each other. Conformance row 6.26.
+
 ### C and C++ includes
 
 Pointed at a C or C++ repository, Mirofy drew nothing and named every `.c`,
@@ -207,6 +252,53 @@ tag is a gap: whether it opens PHP is `short_open_tag`, which is
 configuration. The judge reads the unresolved `use`, the missing include and
 the computed include back as questions (`packages/judge/src/gaps.mjs`).
 Conformance row 2.24.
+
+### Ruby requires
+
+Pointed at a Ruby repository, Mirofy drew nothing and named every `.rb` file
+as unread. `packages/scanner/src/adapters/ruby.mjs` reads `require` and
+`require_relative` now, in `.rb`, `.rake` and `.gemspec` files, the
+Rakefile, the Gemfile and `config.ru`. `Kernel.require` counts;
+`send(:require, ...)` is a computed gap.
+
+Ruby has two lookups and only one of them is in the source.
+`require_relative` is relative to the requiring file, so it resolves to a
+file that is there or it is a gap. `require` walks `$LOAD_PATH`, which is
+run-time state, so it is resolved only against the directories the repository
+declares: lib, the literal `require_paths` of every gemspec (RubyGems'
+default, lib beside the gemspec, when one states none), `-I` and
+`--default-path` in `.rspec`, the literal `libs` of a Rake test task, and the
+conventional spec and test directories, which RSpec and Rake add as surely as
+lib. A name found in two of those directories is a gap naming both. A name on
+none of them is `package:gem:<first segment>` -- `require 'net/http'` is
+`package:gem:net`. The `gem:` prefix is not decoration: a bare `package:net`
+or `package:http` matched Node's builtin list and hid a real gem as a
+builtin.
+
+There is deliberately no Ruby standard-library list. `json`, `set` and
+`net/http` ship with Ruby and are also gems, and which copy loads depends on
+the Gemfile and the installed Ruby; a list kept here would be a guess that goes
+stale. So the standard library and gems are both external packages. A file
+deeper in the repository that shares a gem's name is not that gem:
+`require 'logger'` stays Ruby's logger even beside a namespaced logger.rb,
+which is reached by its own longer name. A name with a slash is different:
+`require 'billing/charge'` with a billing/charge.rb under app/services is
+the repository's own code on a load path added at run time, so it is a gap
+naming that file, never a gem.
+
+A require relative to the working directory
+(`'./x'`), an absolute path, and any non-literal argument -- a variable, an
+interpolated string, a concatenation -- are gaps too. The two
+`File.expand_path` spellings whose answer is in the source, against
+`__dir__` or `__FILE__`, resolve like `require_relative`. Comments,
+`=begin`/`=end` blocks, heredoc bodies, string and regex literals are not
+read as code. A literal that never closes -- an unterminated string, a heredoc
+whose tag never comes -- is a gap at the line it opened, because everything
+after it was read as text; a `/` read as a regex ends at its line, so a
+division misread as one cannot swallow the file. `load` and `autoload` are not
+read yet. The judge reads the
+named and computed gaps back as questions (`packages/judge/src/gaps.mjs`).
+Conformance row 2.25.
 
 ## 2026-10-11
 

@@ -403,6 +403,28 @@ export const IMPORTED_ROWS = [
     testTitle: '[2.24] a use resolves through the composer autoload map',
   },
   {
+    id: '2.25',
+    name: 'Scanner: Ruby requires',
+    // Two lookups, and only one is in the source. `require_relative` is
+    // relative to the requiring file, so it resolves or it is a Gap. `require`
+    // walks $LOAD_PATH, which is run-time state, so it is resolved only against
+    // the directories the repository declares: `lib`, every gemspec's literal
+    // require_paths, `.rspec` -I and Rake::TestTask libs, and the conventional
+    // `spec` and `test`. Found in two of them, it is a Gap naming both.
+    //
+    // A name on none of them is `package:gem:<top segment>`, an external
+    // package; the `gem:` keeps `net` and `http` from reading as Node
+    // builtins. Ruby's standard library is not split out: json and set are
+    // also gems, and which loads depends on the Gemfile, so a list here would
+    // be a guess. A non-literal argument is a Gap, except File.expand_path
+    // against __dir__ or __FILE__, whose answer the source states. A literal
+    // that never closes is a Gap too, so a misread cannot silently end a file.
+    origin: 'N',
+    phase: 'P1c',
+    proof: 'ruby-scanner.test.mjs',
+    testTitle: '[2.25] require_relative resolves against the file, require against the load path',
+  },
+  {
     id: '2.9',
     name: 'Scanner: workspace/package topology',
     // package.json workspaces -> contains-package and depends-on facts,
@@ -1162,6 +1184,31 @@ export const IMPORTED_ROWS = [
     phase: 'P5',
     proof: 'export-formats.test.mjs',
     testTitle: '[6.25] the export says what it could not carry, computed from the document',
+  },
+  {
+    id: '6.26',
+    name: 'Mermaid export (round-trips through the importer)',
+    // Mermaid renders where people already write -- GitHub and GitLab
+    // markdown, Notion, Obsidian -- so it is the cheapest way out, and because
+    // row 1.13 reads it, the cheapest way back in. The proof is the ROUND
+    // TRIP through that importer, not a parser written for the test: a
+    // flowchart leaves and comes back with the same ids, types, labels and
+    // edges, and with no Gap. A Mermaid file that renders but does not come
+    // back is a one-way door nobody notices until they try it.
+    //
+    // Boundaries round-trip too: the importer reads subgraphs back as
+    // boundaries, and before it did, every subgraph `end` came back as a
+    // component called `end`. Entity codes are decoded on the way in, so a
+    // label like `API <prod> "v2"` survives both directions. An id Mermaid's grammar cannot hold (`end`,
+    // `a--b`, any hyphen in a state id) is renamed and the rename reported,
+    // and an edge to a missing node is left out rather than drawn as an
+    // invented one. Labels are escaped as entity codes in ONE pass: a first
+    // attempt escaped `;` after `"`, turning `#quot;` into `#quot#59;`, and
+    // the escaping test failed on it.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'mermaid-export.test.mjs',
+    testTitle: '[6.26] a flowchart export round-trips through the Mermaid importer',
   },
   {
     id: '2.12',

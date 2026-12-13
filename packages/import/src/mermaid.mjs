@@ -18,6 +18,7 @@
 //   flowchart / graph  -> architecture
 //       A flowchart is boxes and arrows. Architecture is the only type that
 //       requires neither lanes nor positions, so it invents nothing.
+//       Subgraphs become boundaries, all of kind `region`.
 //
 //   sequenceDiagram    -> sequence
 //       Direct. `y` is required by the schema and derived from message ORDER,
@@ -41,7 +42,20 @@ const SHAPES = [
   { open: '{', close: '}', type: 'security' },     // diamond: a decision/gate
 ];
 
-const clean = (value) => String(value ?? '').trim().replace(/^["']|["']$/g, '');
+// Mermaid's entity codes: `#quot;`, `#amp;`, `#lt;`, `#gt;` and decimal
+// `#NN;`. Mermaid renders them as the character, so the document carries the
+// character; leaving them encoded would put `#quot;` on the canvas. One pass,
+// left to right, so `#35;quot;` is `#quot;` and not a second decode of it.
+const NAMED = { quot: '"', amp: '&', lt: '<', gt: '>' };
+export function decodeEntities(value) {
+  return String(value ?? '').replace(/#(quot|amp|lt|gt|\d+);/g, (match, code) => {
+    if (NAMED[code]) return NAMED[code];
+    const point = Number(code);
+    return point <= 0x10ffff ? String.fromCodePoint(point) : match;
+  });
+}
+
+const clean = (value) => decodeEntities(String(value ?? '').trim().replace(/^["']|["']$/g, ''));
 
 function parseNode(token, nodes, order) {
   const raw = token.trim();
@@ -76,21 +90,66 @@ const EDGE_RE = /^(.*?)\s*(-{2,}>|={2,}>|-\.{1,}->|-{3,}|={3,})\s*(?:\|([^|]*)\|
 
 const GRID_COLS = 3;
 
+// `subgraph id[label]`, `subgraph id [label]`, `subgraph "label"`, `subgraph id`.
+const SUBGRAPH_RE = /^subgraph\s+(?:([A-Za-z_][\w-]*)\s*(?:\[(.*)\])?|"(.*)")\s*$/;
+
 function parseFlowchart(lines, gaps) {
   const nodes = new Map();
   const order = [];
   const connections = [];
+  // Subgraphs are read as boundaries. `kind` is required by the schema and
+  // Mermaid has no counterpart, so every one is a `region`: the general
+  // grouping, rather than `security-group`, which would claim a rule the
+  // source never stated. Open subgraphs form a stack; a node mentioned inside
+  // one is a member of it and of every subgraph around it.
+  const open = [];
+  const boundaries = [];
+  const mention = (id) => {
+    for (const subgraph of open) subgraph.wraps.add(id);
+    return id;
+  };
 
   for (const { text, line } of lines) {
+    // Structure lines first: a subgraph title may hold `-->`, and an `end`
+    // read as a bare id was once a component called `end`.
+    if (/^subgraph(\s|$)/.test(text)) {
+      const subgraph = SUBGRAPH_RE.exec(text);
+      if (!subgraph) {
+        gaps.push({ line, text, reason: `line ${line} opens a subgraph this reader cannot name: ${JSON.stringify(text)}` });
+        // Still opened, so its `end` closes it rather than reading as a stray.
+        open.push({ line, label: null, wraps: new Set() });
+        continue;
+      }
+      const label = clean(subgraph[2] ?? subgraph[3] ?? '') || subgraph[1];
+      open.push({ line, label, wraps: new Set() });
+      continue;
+    }
+    if (text === 'end') {
+      const closed = open.pop();
+      if (!closed) {
+        gaps.push({ line, text, reason: `line ${line} closes a subgraph that was never opened` });
+      } else if (closed.label !== null && closed.wraps.size === 0) {
+        gaps.push({ line: closed.line, text, reason: `the subgraph opened at line ${closed.line} holds no node, and a boundary must wrap one` });
+      } else if (closed.label !== null) {
+        boundaries.push({ kind: 'region', label: closed.label, wraps: [...closed.wraps] });
+      }
+      continue;
+    }
+    // Layout direction inside a subgraph: a rendering hint, like the
+    // header's own `LR`/`TD`, which the importer does not carry either.
+    if (/^direction\s+(TB|TD|BT|RL|LR)$/.test(text)) continue;
+
     const match = EDGE_RE.exec(text);
     if (!match) {
       // A standalone node declaration is fine; anything else is a Gap.
       if (/^[A-Za-z_][\w-]*\s*[[({]/.test(text)) {
-        parseNode(text, nodes, order);
+        const id = parseNode(text, nodes, order);
+        if (id) mention(id);
         continue;
       }
       if (/^[A-Za-z_][\w-]*$/.test(text)) {
-        parseNode(text, nodes, order);
+        const id = parseNode(text, nodes, order);
+        if (id) mention(id);
         continue;
       }
       gaps.push({ line, text, reason: `line ${line} is not a node or edge this reader understands: ${JSON.stringify(text)}` });
@@ -110,7 +169,12 @@ function parseFlowchart(lines, gaps) {
       gaps.push({ line, text, reason: `line ${line} has an edge whose endpoints could not be read: ${JSON.stringify(text)}` });
       continue;
     }
+    mention(from);
+    mention(to);
     connections.push({ from, to, ...(label ? { label } : {}) });
+  }
+  for (const unclosed of open) {
+    gaps.push({ line: unclosed.line, text: 'subgraph', reason: `the subgraph opened at line ${unclosed.line} is never closed, so it was not read as a boundary` });
   }
 
   return {
@@ -133,6 +197,7 @@ function parseFlowchart(lines, gaps) {
         row: Math.floor(index / GRID_COLS),
         col: index % GRID_COLS,
       })),
+      ...(boundaries.length ? { boundaries } : {}),
       connections,
     },
     diagramType: 'architecture',

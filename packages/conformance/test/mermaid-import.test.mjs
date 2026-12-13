@@ -138,9 +138,7 @@ test('[1.13] syntax the reader does not understand becomes a Gap, never a silent
   const { document, gaps } = importMermaid([
     'flowchart TD',
     '  A[Alpha] --> B[Beta]',
-    '  subgraph cluster',
-    '    B --> C[Gamma]',
-    '  end',
+    '  linkStyle 0 stroke:#f00',
     '  classDef important fill:#f9f',
   ].join('\n'));
 
@@ -150,8 +148,8 @@ test('[1.13] syntax the reader does not understand becomes a Gap, never a silent
   // And the lines it did not are recorded with their line numbers, so a
   // reader can see exactly what was not carried across.
   const reasons = gaps.map((gap) => gap.reason).join('\n');
-  assert.ok(gaps.length >= 2, `expected gaps for subgraph and classDef, got ${JSON.stringify(gaps)}`);
-  assert.match(reasons, /subgraph/i, 'the subgraph line was not recorded as a gap');
+  assert.ok(gaps.length >= 2, `expected gaps for linkStyle and classDef, got ${JSON.stringify(gaps)}`);
+  assert.match(reasons, /linkStyle/i, 'the linkStyle line was not recorded as a gap');
   assert.match(reasons, /classDef/i, 'the classDef line was not recorded as a gap');
   for (const gap of gaps) {
     assert.ok(Number.isInteger(gap.line) && gap.line >= 1, `a gap carries no line number: ${JSON.stringify(gap)}`);
@@ -167,4 +165,53 @@ test('[1.13] an unknown diagram kind is refused, naming what is supported', asyn
     }
     return true;
   });
+});
+
+test('[1.13] subgraphs become boundaries, and `end` is never a component', async () => {
+  // `end` closes a subgraph. Read as a bare id it was once a component called
+  // `end`, invented by the importer from a keyword.
+  const { importMermaid } = await import('../../import/src/mermaid.mjs');
+  const { document, gaps } = importMermaid([
+    'flowchart LR',
+    '  A[Alpha] --> B[Beta]',
+    '  subgraph cloud["Cloud #amp; co"]',
+    '    direction TB',
+    '    B',
+    '    subgraph inner',
+    '      C[(Store)]',
+    '    end',
+    '  end',
+    '  B --> C',
+  ].join('\n'));
+  assert.deepEqual(gaps, []);
+  assert.deepEqual(document.components.map((c) => c.id).sort(), ['A', 'B', 'C']);
+  // Mermaid has no boundary kind; `region` is the general one, not a
+  // security group claiming a rule the source never stated.
+  assert.deepEqual(document.boundaries, [
+    { kind: 'region', label: 'inner', wraps: ['C'] },
+    { kind: 'region', label: 'Cloud & co', wraps: ['B', 'C'] },
+  ]);
+  const result = validates(document);
+  assert.equal(result.ok, true, result.message);
+
+  const stray = importMermaid('flowchart LR\n  A --> B\n  end\n  subgraph open\n  C');
+  assert.ok(!stray.document.components.some((c) => c.id === 'end'));
+  assert.equal(stray.gaps.length, 2, JSON.stringify(stray.gaps));
+});
+
+test('[1.13] Mermaid entity codes are read as the characters they stand for', async () => {
+  const { importMermaid } = await import('../../import/src/mermaid.mjs');
+  const flow = importMermaid('flowchart LR\n  a["API #lt;prod#gt; #quot;v2#quot; #91;beta#93;"] -->|"a#124;b"| b["x #35;quot; y"]');
+  assert.equal(flow.document.components[0].label, 'API <prod> "v2" [beta]');
+  assert.equal(flow.document.connections[0].label, 'a|b');
+  // One pass: an escaped `#` followed by `quot;` is the text `#quot;`.
+  assert.equal(flow.document.components[1].label, 'x #quot; y');
+
+  const seq = importMermaid('sequenceDiagram\n  participant a as A #amp; B\n  a->>a: x #59; y');
+  assert.equal(seq.document.participants[0].label, 'A & B');
+  assert.equal(seq.document.messages[0].label, 'x ; y');
+
+  const state = importMermaid('stateDiagram-v2\n  s : one #lt; two\n  s --> t : go #gt;');
+  assert.equal(state.document.states[0].label, 'one < two');
+  assert.equal(state.document.transitions[0].label, 'go >');
 });
