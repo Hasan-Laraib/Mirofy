@@ -126,11 +126,12 @@ const OTLP_READ = new Set(['traceId', 'spanId', 'parentSpanId', 'name', 'startTi
 const JAEGER_READ = new Set(['traceID', 'spanID', 'operationName', 'references', 'startTime', 'duration', 'processID', 'tags']);
 
 // OpenTelemetry status codes: 0 unset, 1 ok, 2 error, in either encoding.
-const OTLP_STATUS = new Map([
+/** @type {Map<unknown, string | undefined>} */
+const OTLP_STATUS = new Map(/** @type {Array<[unknown, string | undefined]>} */ ([
   [0, undefined], ['STATUS_CODE_UNSET', undefined],
   [1, 'ok'], ['STATUS_CODE_OK', 'ok'],
   [2, 'error'], ['STATUS_CODE_ERROR', 'error'],
-]);
+]));
 
 function otlpStatus(status, pointer, gaps) {
   if (status === undefined || status === null) return undefined;
@@ -193,8 +194,10 @@ function fromOtlp(input, gaps) {
 
 // The values Jaeger's OpenTelemetry bridge writes for otel.status_code, and
 // the error tag's values. Anything else is reported, not interpreted.
-const JAEGER_OTEL_STATUS = new Map([['OK', 'ok'], ['ERROR', 'error'], ['UNSET', undefined]]);
-const JAEGER_ERROR_TAG = new Map([[true, true], ['true', true], [false, false], ['false', false]]);
+/** @type {Map<unknown, string | undefined>} */
+const JAEGER_OTEL_STATUS = new Map(/** @type {Array<[unknown, string | undefined]>} */ ([['OK', 'ok'], ['ERROR', 'error'], ['UNSET', undefined]]));
+/** @type {Map<unknown, boolean>} */
+const JAEGER_ERROR_TAG = new Map(/** @type {Array<[unknown, boolean]>} */ ([[true, true], ['true', true], [false, false], ['false', false]]));
 
 function fromJaeger(input, gaps) {
   const traces = objectsAt(input.data, '/data', gaps);
