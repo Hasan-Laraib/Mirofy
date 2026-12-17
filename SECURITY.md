@@ -78,5 +78,5 @@ claims rather than assurances.
 
 ## Supported versions
 
-The latest release. This project is at `0.9.0` and moves quickly; fixes go to
+The latest release. This project is at `0.10.0` and moves quickly; fixes go to
 `main` and into the next version rather than back to older ones.
