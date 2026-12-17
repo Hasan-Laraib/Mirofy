@@ -1516,60 +1516,46 @@ async function commandVisualCheck(args) {
  * a reader then has to go and find. Neither leaves you with something of your
  * own to change.
  *
- * The starter is deliberately SMALL -- three components and two connections --
+ * The starter is deliberately SMALL -- a handful of objects, per type, from
+ * renderers/shared/diagram-starters.mjs --
  * because a first document you can hold in your head is worth more than one
  * that shows off every key. Every optional key is left out: an absent key is
  * correct and an empty one is rejected, and a starter full of empty strings
  * teaches the opposite.
  */
-function commandInit(argv) {
-  const type = argv.find((arg) => TYPES.has(arg)) ?? 'architecture';
-  const explicit = argv.find((arg) => !arg.startsWith('--') && !TYPES.has(arg));
+async function commandInit(argv) {
+  const positionals = argv.filter((arg) => !arg.startsWith('--'));
+  // `init <type> [file]`. A lone argument that is not a type but looks like a
+  // path (`init my.json`) is still a file, as it always was; anything else that
+  // is not a type is a mistake worth naming, not a quiet architecture document.
+  const looksLikePath = (arg) => /[\\/]/.test(arg) || path.extname(arg) !== '';
+  let type = 'architecture';
+  let explicit;
+  if (positionals.length > 0 && TYPES.has(positionals[0])) {
+    [type, explicit] = positionals;
+  } else if (positionals.length === 1 && looksLikePath(positionals[0])) {
+    [explicit] = positionals;
+  } else if (positionals.length > 0) {
+    fail(`Unknown diagram type "${positionals[0]}". Valid types: ${DIAGRAM_TYPES.join(', ')}.`);
+  }
   const target = path.resolve(explicit ?? `${type}.json`);
 
   if (fs.existsSync(target)) {
     fail(`${target} already exists. Name a different file, or delete that one.`);
   }
 
-  const starters = {
-    architecture: {
-      components: [
-        { id: 'web', type: 'frontend', label: 'Web App', sublabel: 'browser' },
-        { id: 'api', type: 'backend', label: 'API', sublabel: 'HTTP' },
-        { id: 'db', type: 'database', label: 'Postgres', sublabel: 'primary' },
-      ],
-      connections: [
-        { from: 'web', to: 'api', label: 'requests' },
-        { from: 'api', to: 'db', label: 'reads / writes' },
-      ],
-      layout: { mode: 'grid', cols: 3 },
-    },
-  };
-  const body = starters[type] ?? starters.architecture;
-  if (!starters[type]) {
-    console.log(`init: no starter for ${type} yet, writing an architecture one.`);
-  }
-
-  const document = {
-    schema_version: 1,
-    diagram_type: 'architecture',
-    meta: { title: 'My system' },
-    ...(body.layout ? { layout: body.layout } : {}),
-    components: body.components.map((component, index) => ({
-      ...component,
-      row: Math.floor(index / 3),
-      col: index % 3,
-    })),
-    connections: body.connections,
-  };
+  // Loaded here, not at the top: a partial install must still answer `doctor`.
+  const { starterDocument } = await import('../renderers/shared/diagram-starters.mjs');
+  const document = starterDocument(type);
+  if (!document) fail(`No starter document exists for ${type} yet.`);
 
   fs.writeFileSync(target, `${JSON.stringify(document, null, 2)}${String.fromCharCode(10)}`);
   const shown = path.relative(process.cwd(), target) || target;
   console.log(`Wrote ${shown}`);
   console.log('');
   console.log('Edit it, then:');
-  console.log(`  mirofy validate architecture ${shown}     # says what is wrong, and how to fix it`);
-  console.log(`  mirofy render architecture ${shown}       # one HTML file you can open`);
+  console.log(`  mirofy validate ${type} ${shown}     # says what is wrong, and how to fix it`);
+  console.log(`  mirofy render ${type} ${shown}       # one HTML file you can open`);
 }
 
 function commandExamples() {
@@ -2763,7 +2749,7 @@ switch (command) {
     commandDemo(args);
     break;
   case 'init':
-    commandInit(args);
+    await commandInit(args);
     break;
   case 'import':
     await commandImport(args);

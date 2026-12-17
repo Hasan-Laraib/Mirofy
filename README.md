@@ -38,6 +38,7 @@
 
 <p align="center">
   <a href="#60-second-start"><strong>60-second start</strong></a> &nbsp;·&nbsp;
+  <a href="#ten-diagram-types">Ten diagram types</a> &nbsp;·&nbsp;
   <a href="#what-it-reads">What it reads</a> &nbsp;·&nbsp;
   <a href="#what-it-does-that-a-diagram-tool-doesnt">What it does</a> &nbsp;·&nbsp;
   <a href="#mirofy-and-archify">Mirofy and archify</a> &nbsp;·&nbsp;
@@ -103,14 +104,88 @@ by hand:
   node for the file, line range and commit behind it.
 </p>
 
+## Ten diagram types
+
+Mirofy builds four of them from a repository and one from a trace. The other
+five are JSON documents that you or your agent write, and three of the ten can
+also be imported from Mermaid. Every one renders to the same kind of single
+HTML file, with the same viewer.
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<a href="https://hasan-laraib.github.io/Mirofy/gallery/architecture--classic.html"><img src="assets/types/architecture.svg" alt="An architecture diagram: a web app's users, CDN, load balancer, API server, cache, database, queue and worker, inside an AWS region and a security group" width="100%"></a>
+<p><strong><a href="https://hasan-laraib.github.io/Mirofy/gallery/architecture--classic.html">architecture</a></strong> · Components, stores and the trust boundaries between them.
+<br><sub>From a repository: <code>mirofy map</code>. Also imported from a Mermaid <code>flowchart</code>.</sub></p>
+</td>
+<td width="50%" valign="top">
+<a href="https://hasan-laraib.github.io/Mirofy/gallery/workflow--classic.html"><img src="assets/types/workflow.svg" alt="A workflow diagram: an agent's tool call moving across lanes from user interface to policy boundary to tool execution, with an exception lane" width="100%"></a>
+<p><strong><a href="https://hasan-laraib.github.io/Mirofy/gallery/workflow--classic.html">workflow</a></strong> · Work moving across lanes, with its branches and its exceptions.</p>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<a href="https://hasan-laraib.github.io/Mirofy/gallery/sequence--classic.html"><img src="assets/types/sequence.svg" alt="A sequence diagram: a request passing from user to web app, API, auth, Redis and Postgres over time, with a cache miss and an asynchronous trace" width="100%"></a>
+<p><strong><a href="https://hasan-laraib.github.io/Mirofy/gallery/sequence--classic.html">sequence</a></strong> · One interaction over time, with its returns and asynchronous calls.
+<br><sub>Also imported from a Mermaid <code>sequenceDiagram</code>.</sub></p>
+</td>
+<td width="50%" valign="top">
+<a href="https://hasan-laraib.github.io/Mirofy/gallery/dataflow--classic.html"><img src="assets/types/dataflow.svg" alt="A dataflow diagram: product analytics events flowing from web and mobile through a consent gate, an event stream and a warehouse to dashboards and a model" width="100%"></a>
+<p><strong><a href="https://hasan-laraib.github.io/Mirofy/gallery/dataflow--classic.html">dataflow</a></strong> · Where data comes from, what transforms it, and who consumes it.</p>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<a href="https://hasan-laraib.github.io/Mirofy/gallery/lifecycle--classic.html"><img src="assets/types/lifecycle.svg" alt="A lifecycle diagram: an agent run moving from queued through planning, executing and reviewing, with interruptions, a recovery loop and terminal exits" width="100%"></a>
+<p><strong><a href="https://hasan-laraib.github.io/Mirofy/gallery/lifecycle--classic.html">lifecycle</a></strong> · States, retries, waits, and the outcomes that end a run.
+<br><sub>Also imported from a Mermaid <code>stateDiagram</code>.</sub></p>
+</td>
+<td width="50%" valign="top">
+<a href="https://hasan-laraib.github.io/Mirofy/gallery/tree--classic.html"><img src="assets/types/tree.svg" alt="A tree diagram: a commerce platform's services as a hierarchy of teams and what each one owns" width="100%"></a>
+<p><strong><a href="https://hasan-laraib.github.io/Mirofy/gallery/tree--classic.html">tree</a></strong> · One hierarchy, collapsible: folders and files, or teams and what they own.
+<br><sub>From a repository: <code>mirofy tree</code>.</sub></p>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<a href="https://hasan-laraib.github.io/Mirofy/gallery/timeline--classic.html"><img src="assets/types/timeline.svg" alt="A timeline diagram: a product's releases, upgrades and incidents on one time axis, in product, platform and operations lanes" width="100%"></a>
+<p><strong><a href="https://hasan-laraib.github.io/Mirofy/gallery/timeline--classic.html">timeline</a></strong> · Dated events and spans on one time axis, lane by lane.
+<br><sub>From git history: <code>mirofy timeline --diagram</code> draws its tags and its hotfix, revert and incident commits.</sub></p>
+</td>
+<td width="50%" valign="top">
+<a href="https://hasan-laraib.github.io/Mirofy/gallery/erd--classic.html"><img src="assets/types/erd.svg" alt="An entity-relationship diagram: a SaaS billing schema of accounts, plans, subscriptions, invoices, invoice lines and payments" width="100%"></a>
+<p><strong><a href="https://hasan-laraib.github.io/Mirofy/gallery/erd--classic.html">erd</a></strong> · Tables, their keys, and the column every relationship joins on.</p>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<a href="https://hasan-laraib.github.io/Mirofy/gallery/waterfall--classic.html"><img src="assets/types/waterfall.svg" alt="A waterfall diagram: a checkout request's spans across services on a millisecond axis" width="100%"></a>
+<p><strong><a href="https://hasan-laraib.github.io/Mirofy/gallery/waterfall--classic.html">waterfall</a></strong> · One request over time: its spans, where they ran, and what the end waited on.
+<br><sub>From a trace: <code>mirofy import trace</code> reads OpenTelemetry or Jaeger JSON.</sub></p>
+</td>
+<td width="50%" valign="top">
+<a href="https://hasan-laraib.github.io/Mirofy/gallery/class--classic.html"><img src="assets/types/class.svg" alt="A class diagram: a payments domain with an abstract payment class, its subclasses, an interface, a ledger and an enumeration" width="100%"></a>
+<p><strong><a href="https://hasan-laraib.github.io/Mirofy/gallery/class--classic.html">class</a></strong> · Classes and interfaces, supertypes above subtypes, in UML notation.
+<br><sub>From a repository: <code>mirofy class</code> reads TypeScript, JavaScript, Java, Kotlin and C#.</sub></p>
+</td>
+</tr>
+</table>
+
+<sub>Each tile is that type's own example from the registry, drawn by its own
+renderer and reduced to SVG by the code behind <code>--format svg-static</code>
+(<code>npm run build:type-previews</code>), not drawn for this page. Click one
+for the interactive file.</sub>
+
 ## Install
 
 **Nothing to install** — one command, and a diagram opens:
 
 ```bash
 npx mirofy-cli map .    # YOUR repository, mapped, in one command
+npx mirofy-cli tree .   # its directory tree
+npx mirofy-cli class .  # its class hierarchy
 npx mirofy-cli demo     # a finished artifact, to see what this produces
-npx mirofy-cli init     # a starter document of your own to edit
+npx mirofy-cli init     # a starter document of your own to edit (init <type> for any of the ten types)
 npx mirofy-cli render architecture architecture.json
 ```
 
@@ -601,8 +676,8 @@ and draws only what that evidence supports. The table compares what each
 project's own README states. Where archify is ahead, it says so.
 
 <!--
-  archify facts as of 2026-12-13, from https://github.com/tt-a1i/archify at
-  main at e49d268 (after v3.3.5), README sections:
+  archify facts as of 2026-12-17, from https://github.com/tt-a1i/archify at
+  main at 694919b (after v3.3.5), README sections:
     diagram types        "Choose the right diagram" (ten types, table)
     languages            "Diagnose a repository" (JS/TS, Python, Java, Go, Rust, C and C++)
     citations            "Why Archify" > engineering details ("Source evidence, only when requested")
