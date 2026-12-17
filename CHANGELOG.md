@@ -17,6 +17,17 @@ stops being one.
 
 ## 2026-12-17
 
+### Released as 0.10.0: ERDs from your database schema
+
+`mirofy-cli` 0.10.0 adds `mirofy erd`, which draws an entity-relationship
+diagram from SQL migrations (Postgres, MySQL and SQLite, replayed in
+migration order, Flyway's version order included) or from `schema.prisma`.
+A relationship is drawn only from a declared foreign key, never from a column
+named like one, and a statement it cannot read is a recorded gap at its
+line. `mirofy init <type>` now writes a starter of the type asked for, for all
+ten types, and the README shows every type with a preview generated from its
+registry example.
+
 ### `mirofy erd`: entity-relationship diagrams from SQL migrations and Prisma schemas
 
 The ERD type could only be drawn by hand. `mirofy erd [repo]` now reads the
