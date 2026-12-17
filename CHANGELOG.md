@@ -17,6 +17,31 @@ stops being one.
 
 ## 2026-12-17
 
+### The README shows all ten diagram types
+
+The README named ten diagram types in one sentence and showed two. It now has
+a "Ten diagram types" section: one tile per type, each with what the type
+shows, how Mirofy builds it from a repository or a trace where it does (`map`,
+`tree`, `timeline --diagram`, `class`, `import trace`), and a link to that
+type's live gallery page.
+
+The tiles are generated, not drawn. `npm run build:type-previews` renders each
+type's registry example with its own renderer and reduces it with the same
+`toStaticSvg` that `--format svg-static` uses. Two things differ from that
+export, and both are about where the tiles are read. They skip the second copy
+of the styling written as attributes, which only design tools need. They also
+carry both themes in one file, the dark one behind `prefers-color-scheme`,
+over the theme's own background. A pair of files per tile behind `<picture>`
+would have cost about 180 KB more, and the repository had under 1 MB of room
+in its 9 MB budget. The ten tiles together are 185 KB.
+
+`check:readme` now fails when a registered type has no tile, when a tile
+names a type the registry does not declare, when a tile's picture, name and
+link disagree, or when a tile lacks the generator's marker. It also checks
+the conformance badge against the matrix, which it had not. The archify
+comparison's sources are re-dated to 2026-12-17 (archify main at 694919b,
+still release v3.3.5); none of its cells changed.
+
 ### `init <type>` writes a starter of the type you ask for
 
 `mirofy init workflow` used to write an architecture document named
