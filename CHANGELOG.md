@@ -49,6 +49,14 @@ not a table.
   tables by default (`--max-tables`), most connected first, with the cut
   recorded.
 
+- **Names follow the database.** Unquoted identifiers fold to lower case and
+  double-quoted ones are exact, so `REFERENCES Mixed` is `mixed`, never
+  `"Mixed"`; a name two tables share only by case is a gap, not a pick.
+  `public.` and `main.` are dropped as the default schemas. Prisma's
+  `@@map` and `@map` names are drawn, with the model or field name in
+  parentheses, and are what a second SQL schema is compared against, so SQL
+  that matches a mapped schema is not reported as disagreeing.
+
 The ERD schema gains `gaps` and an optional per-column `sources`; the ERD
 renderer shows the gaps beside the diagram, and the exporters' loss report
 counts both where a format cannot hold them. Conformance row 1.26. The publish guard walks

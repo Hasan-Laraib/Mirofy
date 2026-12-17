@@ -266,6 +266,7 @@
               "unparsed-statement",
               "unparsed-prisma",
               "undeclared-table",
+              "ambiguous-name",
               "unknown-column",
               "unknown-constraint",
               "duplicate-table",

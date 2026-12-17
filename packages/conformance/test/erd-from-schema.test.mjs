@@ -256,6 +256,76 @@ test('erd: a column named key or index is a column, and a MySQL KEY or INDEX lin
   assert.deepEqual(document.gaps, []);
 });
 
+test('erd: names match exactly first (unquoted folds to lower case), and a name two tables share by case alone is a gap', () => {
+  const { document } = build({ 'a.sql': [
+    'CREATE TABLE "Mixed" (id int PRIMARY KEY);',
+    'CREATE TABLE mixed (id int PRIMARY KEY);',
+    'CREATE TABLE child (id int PRIMARY KEY, m_id int REFERENCES Mixed (id), q_id int REFERENCES "Mixed" (id));',
+    'CREATE TABLE "Abc" (id int PRIMARY KEY);',
+    'CREATE TABLE "ABC" (id int PRIMARY KEY);',
+    'CREATE TABLE other (id int PRIMARY KEY, a_id int REFERENCES abc (id));',
+    'ALTER TABLE abc ADD COLUMN note text;',
+    '',
+  ].join('\n') });
+  const id = (label) => entity(document, label).id;
+  assert.equal(column(document, 'child', 'm_id').fk.entity, id('mixed'), 'unquoted Mixed is mixed, not "Mixed"');
+  assert.equal(column(document, 'child', 'q_id').fk.entity, id('Mixed'));
+  assert.equal(column(document, 'other', 'a_id').fk, undefined);
+  assert.equal(entity(document, 'Abc').columns.length, 1, 'an ambiguous ALTER is applied to neither');
+  const gaps = document.gaps.map((gap) => `${gap.kind} ${gap.path}`).sort();
+  assert.deepEqual(gaps, ['ambiguous-name a.sql:7', 'fk-unresolved a.sql:6']);
+  assert.match(document.gaps.find((gap) => gap.kind === 'fk-unresolved').detail, /matches 2 tables that differ only in case/);
+  const rendered = renderDocument(document, 'case');
+  assert.equal(rendered.status, 0, rendered.stderr);
+});
+
+test('erd: block comments nest', () => {
+  const { document } = build({ 'a.sql': '/* outer /* inner */ CREATE TABLE ghost (id int); */\nCREATE TABLE real (id int);\n' });
+  assert.deepEqual(document.entities.map((e) => e.label), ['real']);
+  assert.deepEqual(document.gaps, []);
+});
+
+test('erd: Prisma @@map and @map draw database names, keep model names, and agree with SQL that uses them', () => {
+  const { document } = build({
+    'prisma/schema.prisma': [
+      'model User {',
+      '  id    Int    @id',
+      '  posts Post[]',
+      '  @@map("users")',
+      '}',
+      'model Post {',
+      '  id       Int  @id',
+      '  author   User @relation(fields: [authorId], references: [id])',
+      '  authorId Int  @map("author_id")',
+      '  @@map(name: "posts")',
+      '}',
+      '',
+    ].join('\n'),
+    'db/schema.sql': 'CREATE TABLE users (id int PRIMARY KEY);\nCREATE TABLE posts (id int PRIMARY KEY, author_id int REFERENCES users (id));\n',
+  });
+  assert.deepEqual(document.entities.map((e) => e.label).sort(), ['posts (Post)', 'users (User)']);
+  assert.deepEqual(column(document, 'posts (Post)', 'author_id (authorId)').fk, { entity: entity(document, 'users (User)').id, column: 'id' });
+  assert.deepEqual(edges(document), ['posts (Post) -> users (User) N:1']);
+  assert.deepEqual(document.gaps, [], 'the SQL agrees once compared by database name');
+  assert.match(document.meta.subtitle, /database names are drawn, with the Prisma model or field name in parentheses/);
+});
+
+test('erd: a one-line enum still declares its type, and a single column like a key reads in the singular', () => {
+  const { document } = build({ 'schema.prisma': [
+    'datasource db { provider = "postgresql" }',
+    'enum Role { USER ADMIN }',
+    'model User {',
+    '  id     Int  @id',
+    '  role   Role',
+    '  teamId Int',
+    '}',
+    '',
+  ].join('\n') });
+  assert.equal(column(document, 'User', 'role').type, 'Role');
+  assert.deepEqual(document.gaps.map((gap) => gap.kind).sort(), ['enum-not-drawn', 'undeclared-keys']);
+  assert.match(document.gaps.find((gap) => gap.kind === 'undeclared-keys').detail, /^1 column looks like a key but declares no foreign key/);
+});
+
 test('erd: migrations run in order -- path order, Flyway by version -- and down migrations are not replayed', () => {
   assert.deepEqual(orderMigrations([
     'db/V10__c.sql', 'db/V2__b.sql', 'db/V1_1__a.sql', 'db/R__views.sql',
@@ -427,11 +497,12 @@ test('erd: schema.prisma models, a composite key and optional relations', () => 
 test('erd: a table cap keeps the most connected tables and records the cut', () => {
   const files = { 'a.sql': ['CREATE TABLE hub (id int PRIMARY KEY);',
     ...Array.from({ length: 6 }, (_, i) => `CREATE TABLE leaf${i} (id int PRIMARY KEY, hub_id int NOT NULL REFERENCES hub(id));`),
-    'CREATE TABLE lonely (id int PRIMARY KEY);',
+    'CREATE TABLE lonely (id int PRIMARY KEY, team_id int);',
     'CREATE TABLE child (id int PRIMARY KEY, leaf5_id int REFERENCES leaf5(id));'].join('\n') };
   const { document, omitted } = build(files, { maxTables: 3 });
   assert.equal(omitted, 6);
   assert.equal(document.entities.length, 3);
+  assert.equal(document.gaps.some((gap) => gap.kind === 'undeclared-keys'), false, 'lonely.team_id is not drawn, so it is not reported as drawn without a key');
   assert.ok(document.entities.some((e) => e.label === 'hub'));
   const cap = document.gaps.find((gap) => gap.kind === 'node-cap');
   assert.match(cap.detail, /^6 tables and \d+ relationships not drawn: an ERD here holds at most 3 tables/);
@@ -552,6 +623,15 @@ test('[1.26] mirofy erd refuses an output that would replace its erd.json, a sch
   assert.equal(overSource.status, 2, overSource.stderr);
   assert.match(overSource.stderr, /^erd: .*schema\.sql/);
   assert.equal(fs.readFileSync(path.join(repo, 'schema.sql'), 'utf8'), 'CREATE TABLE t (id int PRIMARY KEY);\n');
+
+  // A page is HTML: an output named like a schema file is a slip, refused
+  // before it can shadow or replace one.
+  for (const name of ['new.sql', 'db.prisma']) {
+    const slip = spawnSync(process.execPath, [mirofy, 'erd', '.', name], { cwd: repo, encoding: 'utf8' });
+    assert.equal(slip.status, 2, slip.stderr);
+    assert.match(slip.stderr, new RegExp(`^erd: .*${name.replace('.', '\\.')}`));
+    assert.equal(fs.existsSync(path.join(repo, name)), false);
+  }
 
   fs.mkdirSync(path.join(repo, 'scan'), { recursive: true });
   const foreign = '{"diagram_type":"architecture"}\n';

@@ -2626,6 +2626,11 @@ async function commandErd(argv) {
   const input = path.join(outDir, 'erd.json');
   const output = path.resolve(positional[1] ?? path.join(outDir, 'erd.html'));
   const schemaFiles = listed.files.filter((file) => erdModule.isSqlFile(file) || erdModule.isPrismaFile(file));
+  // The page is HTML. An output named like a schema file is a slip: written,
+  // it would replace one, or be replayed as a migration on the next run.
+  if (erdModule.isSqlFile(output) || erdModule.isPrismaFile(output)) {
+    fail(`erd: ${positional[1]} is named like a schema file; the ERD is HTML. Name an .html output.`);
+  }
   try {
     resolveOutputPath({ requestedOutput: output, inputPaths: [input], inputDescription: `${input}, the ERD document it is rendered from` });
   } catch (error) {

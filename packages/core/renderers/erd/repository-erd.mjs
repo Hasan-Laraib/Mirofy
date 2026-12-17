@@ -191,10 +191,18 @@ export function sqlStatements(text) {
       continue;
     }
     if (ch === '/' && text[i + 1] === '*') {
-      const end = text.indexOf('*/', i + 2);
-      if (end === -1) { fail(line, 'unterminated /* comment'); return statements; }
-      count(i, end);
-      i = end + 2;
+      // Block comments nest, as Postgres and the SQL standard have them:
+      // /* a /* b */ still a comment */.
+      let depth = 0;
+      let k = i;
+      while (k < n) {
+        if (text[k] === '/' && text[k + 1] === '*') { depth += 1; k += 2; continue; }
+        if (text[k] === '*' && text[k + 1] === '/') { depth -= 1; k += 2; if (depth === 0) break; continue; }
+        k += 1;
+      }
+      if (depth > 0) { fail(line, 'unterminated /* comment'); return statements; }
+      count(i, k);
+      i = k;
       continue;
     }
     const start = line;
@@ -346,12 +354,12 @@ function makeName(parts) {
 
 /**
  * @typedef {{path: string, line: number, label: string}} Cite
- * @typedef {{name: string, key: string, type: string, notNull: boolean, cite: Cite, unresolvedKey?: boolean}} Column
+ * @typedef {{name: string, key: string, type: string, notNull: boolean, cite: Cite, unresolvedKey?: boolean, field?: string, dbName?: string}} Column
  * @typedef {{name: string|null, columns: Column[], cite: Cite}} KeySet
  * @typedef {{name: string|null, columns: Column[], ref: Table|null, refColumns: Column[]|null,
  *   pending: {name: Name, columns: string[]|null, dropped?: Cite}|null, cite: Cite}} ForeignKey
  * @typedef {{name: string, key: string, columns: Column[], pk: KeySet|null, uniques: KeySet[],
- *   fks: ForeignKey[], created: Cite, changed: Cite|null, order: number}} Table
+ *   fks: ForeignKey[], created: Cite, changed: Cite|null, order: number, dbName?: string, creating?: boolean}} Table
  */
 
 class Schema {
@@ -364,16 +372,45 @@ class Schema {
     this.indexes = new Map();
     this.enums = [];
     this.order = 0;
+    // Whether a Prisma map attribute made a drawn name differ from the model's.
+    this.mapped = false;
   }
 
+  /**
+   * The table a name means. Exact first: an unquoted name was folded to
+   * lower case when it was read (the Postgres rule) and a double-quoted one
+   * kept as written, so `Mixed` finds `mixed`, never `"Mixed"`. Failing
+   * that, a table that matches only when case is ignored: valid where the
+   * database folds case (MySQL, SQLite), and a migration that ran is valid,
+   * so one such table is the one it means. Two is not a choice to make: see
+   * `ambiguous`.
+   */
   find(name) {
     const exact = this.tables.find((t) => t.key === name.key);
     if (exact) return exact;
-    // A name that matches only when case is ignored: valid only where the
-    // database folds case (MySQL, SQLite), and a migration that ran is valid,
-    // so one such table is the one it means. Two is not a choice to make.
-    const loose = this.tables.filter((t) => t.key.toLowerCase() === name.key.toLowerCase());
+    const loose = this.loose(name);
     return loose.length === 1 ? loose[0] : null;
+  }
+
+  loose(name) {
+    return this.tables.filter((t) => t.key.toLowerCase() === name.key.toLowerCase());
+  }
+
+  /** The tables a name could mean when it means none exactly, if more than one. */
+  ambiguous(name) {
+    if (this.tables.some((t) => t.key === name.key)) return null;
+    const loose = this.loose(name);
+    return loose.length > 1 ? loose : null;
+  }
+
+  /** Record why a statement's table was not found: absent, or ambiguous. */
+  missing(name, cite, statement) {
+    const tables = this.ambiguous(name);
+    if (tables) {
+      this.gap('ambiguous-name', cite, `${statement}: ${name.display} matches ${tables.length} tables that differ only in case (${tables.map((t) => t.name).join(', ')}); not applied`);
+    } else {
+      this.gap('undeclared-table', cite, `${statement}: no CREATE TABLE before it declares ${name.display}; not drawn`);
+    }
   }
 
   gap(kind, cite, detail) {
@@ -778,7 +815,7 @@ function replayStatement(schema, file, statement) {
       for (const name of names) {
         const table = schema.find(name);
         if (!table) {
-          if (!ifExists) schema.gap('undeclared-table', here, `DROP TABLE ${name.display}: no CREATE TABLE before it declares ${name.display}`);
+          if (!ifExists || schema.ambiguous(name)) schema.missing(name, here, `DROP TABLE ${name.display}`);
           continue;
         }
         schema.drop(table, here, cascade);
@@ -822,7 +859,7 @@ function replayStatement(schema, file, statement) {
       const to = cur.name();
       const table = schema.find(from);
       if (!table) {
-        schema.gap('undeclared-table', here, `RENAME TABLE ${from.display}: no CREATE TABLE before it declares ${from.display}`);
+        schema.missing(from, here, `RENAME TABLE ${from.display}`);
         continue;
       }
       renameTable(schema, table, to, cite(statement.line, 'renamed'));
@@ -846,7 +883,8 @@ function createTable(schema, cur, statement, file, temporary) {
   const name = cur.name();
   if (!name) throw new Error('CREATE TABLE with no name');
   if (temporary) return; // A temporary table is gone when the session ends.
-  const existing = schema.find(name);
+  // Exact only: in Postgres "Users" and users are two tables.
+  const existing = schema.tables.find((t) => t.key === name.key);
   if (existing) {
     // IF NOT EXISTS against a table that exists does nothing, by definition.
     if (!ifNotExists) {
@@ -993,7 +1031,7 @@ function createIndex(schema, cur, statement, file) {
   const columns = columnList(cur.group() ?? []);
   const table = target && schema.find(target);
   if (!table) {
-    schema.gap('undeclared-table', here, `CREATE UNIQUE INDEX ON ${target?.display ?? '?'}: no CREATE TABLE before it declares it`);
+    if (target) schema.missing(target, here, `CREATE UNIQUE INDEX ON ${target.display}`);
     return;
   }
   // A partial index (WHERE ...) is unique over some rows, not all: it does
@@ -1028,7 +1066,7 @@ function alterTable(schema, cur, statement, file) {
   if (!table) {
     // Never a new table: something this did not read created it, and
     // drawing it from an ALTER would be drawing half a table.
-    schema.gap('undeclared-table', here, `ALTER TABLE ${name.display}: no CREATE TABLE before it declares ${name.display}; not drawn`);
+    schema.missing(name, here, `ALTER TABLE ${name.display}`);
     return;
   }
   for (const action of splitCommas(cur.tokens.slice(cur.i))) alterAction(schema, table, action, statement, file);
@@ -1219,9 +1257,12 @@ export function replaySql(sources) {
   for (const table of schema.tables) {
     for (const fk of [...table.fks]) {
       if (!fk.pending) continue;
-      const why = fk.pending.dropped
-        ? `which was dropped at ${fk.pending.dropped.path}:${fk.pending.dropped.line}`
-        : 'which no statement creates';
+      const candidates = schema.ambiguous(fk.pending.name);
+      const why = candidates
+        ? `which matches ${candidates.length} tables that differ only in case`
+        : fk.pending.dropped
+          ? `which was dropped at ${fk.pending.dropped.path}:${fk.pending.dropped.line}`
+          : 'which no statement creates';
       schema.gap('fk-unresolved', fk.cite, `${table.name}.${fk.columns.map((c) => c.name).join(',')} references ${fk.pending.name.display}, ${why}; not drawn`);
       table.fks = table.fks.filter((f) => f !== fk);
       for (const column of fk.columns) column.unresolvedKey = true;
@@ -1272,6 +1313,11 @@ function parenArgs(line, at) {
   return line.slice(open + 1);
 }
 
+// The name a Prisma map attribute gives, map("x") or map(name: "x"), or null.
+function mappedName(text) {
+  return /@@?map\(\s*(?:name\s*:\s*)?"([^"]+)"/.exec(text)?.[1] ?? null;
+}
+
 /**
  * Read Prisma schema files into the same schema state the SQL replay builds.
  * @param {Array<{path: string, text: string}>} sources
@@ -1286,6 +1332,18 @@ export function readPrisma(sources) {
       if (!line) continue;
       const head = /^(model|enum|view|type|generator|datasource)\s+([A-Za-z_]\w*)\s*\{\s*$/.exec(line);
       const cite = { path: file, line: k + 1, label: 'created' };
+      // A block on one line. Its name is enough for an enum (the type is
+      // declared, so a column of it is not unknown) and for the settings
+      // blocks; a model's fields are not split out of one line.
+      const oneLine = /^(model|enum|view|type|generator|datasource)\s+([A-Za-z_]\w*)\s*\{.*\}\s*$/.exec(line);
+      if (oneLine) {
+        if (oneLine[1] === 'model' || oneLine[1] === 'view' || oneLine[1] === 'type') {
+          schema.gap('unparsed-prisma', cite, `${oneLine[1]} ${oneLine[2]} is written on one line; its fields are not read`);
+        } else {
+          blocks.push({ kind: oneLine[1], name: oneLine[2], cite, body: [], file });
+        }
+        continue;
+      }
       if (!head) {
         schema.gap('unparsed-prisma', cite, `"${line.slice(0, 60)}": not a block this reads`);
         continue;
@@ -1323,7 +1381,14 @@ export function readPrisma(sources) {
   // Columns and keys first, relations once every model is known.
   const relationFields = [];
   for (const block of models.values()) {
-    const table = schema.create({ display: block.name, key: block.name, parts: [] }, block.cite);
+    // The database name is drawn, because it is what the SQL, the database
+    // and every other tool call the table; the model name follows in
+    // parentheses when @@map makes them differ, so neither is lost.
+    const tableMap = block.body.map((entry) => (entry.text.startsWith('@@map') ? mappedName(entry.text) : null)).find(Boolean);
+    const display = tableMap && tableMap !== block.name ? `${tableMap} (${block.name})` : block.name;
+    const table = schema.create({ display, key: tableMap ?? block.name, parts: [] }, block.cite);
+    table.dbName = tableMap ?? block.name;
+    if (tableMap && tableMap !== block.name) schema.mapped = true;
     block.table = table;
     for (const entry of block.body) {
       const cite = { path: block.file, line: entry.line, label: 'declared' };
@@ -1353,14 +1418,17 @@ export function readPrisma(sources) {
       if (!PRISMA_SCALARS.has(type) && !enums.has(type) && !composite.has(type) && !type.startsWith('Unsupported(')) {
         schema.gap('unparsed-prisma', cite, `${block.name}.${name}: type ${type} is not a scalar, enum or model this schema declares`);
       }
-      const column = { name: clip(name, MAX_NAME), key: name.toLowerCase(), type: clip(`${type.startsWith('Unsupported(') ? 'Unsupported' : type}${list ? '[]' : ''}`, MAX_TYPE), notNull: !optional, cite };
+      // Likewise a field's @map: the column name drawn, the field name kept.
+      const columnMap = /(^|\s)@map\b/.test(attrs) ? mappedName(attrs.slice(attrs.search(/(^|\s)@map\b/))) : null;
+      if (columnMap && columnMap !== name) schema.mapped = true;
+      const column = { name: clip(columnMap && columnMap !== name ? `${columnMap} (${name})` : name, MAX_NAME), field: name, dbName: columnMap ?? name, key: name.toLowerCase(), type: clip(`${type.startsWith('Unsupported(') ? 'Unsupported' : type}${list ? '[]' : ''}`, MAX_TYPE), notNull: !optional, cite };
       table.columns.push(column);
       if (/(^|\s)@id\b/.test(attrs)) table.pk = { name: null, columns: [column], cite };
       if (/(^|\s)@unique\b/.test(attrs)) table.uniques.push({ name: null, columns: [column], cite });
     }
     for (const entry of block.body) {
       if (!entry.keyed) continue;
-      const columns = (entry.keyed.names ?? []).map((n) => table.columns.find((c) => c.name === n));
+      const columns = (entry.keyed.names ?? []).map((n) => table.columns.find((c) => c.field === n));
       if (!entry.keyed.names || columns.some((c) => !c)) {
         schema.gap('unparsed-prisma', entry.keyed.cite, `${block.name} @@${entry.keyed.attr}: names a field the model does not declare`);
         continue;
@@ -1376,8 +1444,8 @@ export function readPrisma(sources) {
     if (!fields) continue;
     const table = rel.block.table;
     const parent = models.get(rel.type).table;
-    const columns = fields.map((n) => table.columns.find((c) => c.name === n));
-    const refColumns = (references ?? []).map((n) => parent.columns.find((c) => c.name === n));
+    const columns = fields.map((n) => table.columns.find((c) => c.field === n));
+    const refColumns = (references ?? []).map((n) => parent.columns.find((c) => c.field === n));
     if (!references || columns.some((c) => !c) || refColumns.some((c) => !c) || columns.length !== refColumns.length) {
       schema.gap('fk-unresolved', rel.cite, `${rel.block.name}.${rel.name}: @relation fields and references do not name declared fields; not drawn`);
       continue;
@@ -1483,11 +1551,13 @@ export function repositoryErd(files, { name, read, repository, maxTables = DEFAU
       // A second, independent schema source. Prisma is drawn; a table set
       // that disagrees with it is recorded, never merged.
       const sql = replaySql(others.map(load).filter(Boolean));
-      const fold = (t) => t.name.toLowerCase();
+      // Compared by database name: @@map("users") on model User agrees with
+      // a SQL table users.
+      const fold = (t) => (t.dbName ?? t.name).toLowerCase();
       const prismaNames = new Set(schema.tables.map(fold));
       const sqlNames = new Set(sql.tables.map(fold));
       const onlySql = sql.tables.filter((t) => !prismaNames.has(fold(t))).map((t) => t.name);
-      const onlyPrisma = schema.tables.filter((t) => !sqlNames.has(fold(t))).map((t) => t.name);
+      const onlyPrisma = schema.tables.filter((t) => !sqlNames.has(fold(t))).map((t) => t.dbName ?? t.name);
       if (sql.tables.length && (onlySql.length || onlyPrisma.length)) {
         gaps.push({
           kind: 'sources-disagree',
@@ -1511,25 +1581,6 @@ export function repositoryErd(files, { name, read, repository, maxTables = DEFAU
     gaps.push({ kind: 'enum-not-drawn', path: '.', detail: clip(`${plural(names.length, 'enum', 'enums')} noted, not drawn as tables (a column of one shows its name as the type): ${names.join(', ')}`, 160) });
   }
 
-  // The summary of what this refused to guess: columns named like keys with
-  // no key declared. Counted, never drawn.
-  const keyLike = [];
-  for (const table of schema.tables) {
-    for (const column of table.columns) {
-      if (!LOOKS_LIKE_KEY.test(column.name) || column.unresolvedKey) continue;
-      if (table.fks.some((fk) => fk.columns.includes(column))) continue;
-      keyLike.push(`${table.name}.${column.name}`);
-    }
-  }
-  if (keyLike.length) {
-    keyLike.sort();
-    gaps.push({
-      kind: 'undeclared-keys',
-      path: '.',
-      detail: clip(`${plural(keyLike.length, 'column looks', 'columns look')} like keys but declare no foreign key, so no relationship is drawn: ${keyLike.join(', ')}`, 160),
-    });
-  }
-
   // The cap. The most connected tables first, so a cut drops loners and
   // leaves rather than the tables that hold the picture together;
   // declaration order breaks ties.
@@ -1551,6 +1602,27 @@ export function repositoryErd(files, { name, read, repository, maxTables = DEFAU
       detail: `${plural(omitted, 'table', 'tables')} and ${plural(allKeys.length - keys.length, 'relationship', 'relationships')} not drawn: an ERD here holds at most ${maxTables} tables`,
     });
   }
+  // The summary of what this refused to guess: columns named like keys with
+  // no key declared. Counted, never drawn.
+  const keyLike = [];
+  // Over the tables drawn only: a gap about a table the cap removed
+  // describes nothing on the page.
+  for (const table of schema.tables.filter((t) => kept.has(t))) {
+    for (const column of table.columns) {
+      if (!LOOKS_LIKE_KEY.test(column.dbName ?? column.name) || column.unresolvedKey) continue;
+      if (table.fks.some((fk) => fk.columns.includes(column))) continue;
+      keyLike.push(`${table.name}.${column.name}`);
+    }
+  }
+  if (keyLike.length) {
+    keyLike.sort();
+    gaps.push({
+      kind: 'undeclared-keys',
+      path: '.',
+      detail: clip(`${keyLike.length === 1 ? '1 column looks like a key but declares' : `${keyLike.length} columns look like keys but declare`} no foreign key, so no relationship is drawn: ${keyLike.join(', ')}`, 160),
+    });
+  }
+
   if (gaps.length > MAX_GAPS) {
     const rest = gaps.length - (MAX_GAPS - 1);
     gaps.splice(MAX_GAPS - 1, gaps.length, { kind: 'truncated', path: '.', detail: `${rest} more gaps of the kinds above, not listed` });
@@ -1619,7 +1691,7 @@ export function repositoryErd(files, { name, read, repository, maxTables = DEFAU
     diagram_type: 'erd',
     meta: {
       title: `${name} database schema`,
-      subtitle: `Tables and declared foreign keys from ${from} ${where}${omitted ? `; ${plural(omitted, 'table', 'tables')} not drawn (at most ${maxTables})` : ''}.`,
+      subtitle: `Tables and declared foreign keys from ${from} ${where}${schema.mapped ? '; database names are drawn, with the Prisma model or field name in parentheses where @map differs' : ''}${omitted ? `; ${plural(omitted, 'table', 'tables')} not drawn (at most ${maxTables})` : ''}.`,
       ...(repository ? { repository } : {}),
     },
     entities,

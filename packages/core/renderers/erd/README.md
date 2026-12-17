@@ -127,7 +127,8 @@ or falls back to `erd.html` in the current working directory.
   (`Post[]`) is the many side of a relation, not a column. When a Prisma
   schema is present it is what is drawn, and the SQL under its `migrations/`
   is skipped with a note; any other SQL is replayed only to compare, and a
-  table set that disagrees is a gap.
+  table set that disagrees is a gap. A one-line `enum` or settings block is read by
+  its name; a one-line `model` is a gap, its fields unread.
 
 Statements understood: CREATE TABLE (columns, types, NOT NULL, inline and
 table-level PRIMARY KEY, UNIQUE, REFERENCES and FOREIGN KEY, composite keys,
@@ -142,6 +143,19 @@ indexes, and extensions, schemas, sequences, roles, policies and non-enum
 types. Everything else is a gap at its line: a view, a trigger, a function, a
 `DO` block, `EXECUTE`, `CREATE TABLE ... AS`, and an ALTER on a table no
 CREATE declared, which is never drawn as a new table.
+
+Names: an unquoted identifier folds to lower case and a double-quoted one is
+kept exactly (the Postgres rule), and an exact match always wins, so
+`REFERENCES Mixed` binds `mixed`, not `"Mixed"`. A name that matches no table
+exactly but one when case is ignored (MySQL and SQLite fold case) binds that
+table; one that matches two is an `ambiguous-name` gap, and nothing is bound.
+`CREATE TABLE` checks for an existing table by exact name only. `public.`
+(Postgres) and `main.` (SQLite), the default schemas, are dropped from a name;
+any other qualifier stays. From Prisma, the database names `@@map` and
+`@map` declare are drawn, with the model or field name in parentheses where
+they differ, and a second SQL schema is compared against those database names.
+Block comments nest, as in Postgres. An output path ending in `.sql` or
+`.prisma` is refused (exit 2): the page is HTML.
 
 Relationships come only from declared keys, one per foreign key, drawn from
 the table that holds it. A key whose columns are also unique, or are the
