@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-99%20rows%20proved-3b82f6?style=flat-square" alt="99 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-100%20rows%20proved-3b82f6?style=flat-square" alt="100 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -257,6 +257,25 @@ In every one of them, an import that names something inside this repository
 which is not there is a gap — never a dependency on a published copy of
 yourself.
 
+**Database schemas**, for `mirofy erd`: `*.sql` migrations and
+`schema.prisma`. `npx mirofy-cli erd .` draws an ERD of the tables and
+foreign keys they declare. SQL files are replayed as migrations in path order
+(Flyway's `V<version>__` files by version; `*.down.sql` and Flyway undo
+files are not replayed), in Postgres, MySQL and SQLite syntax: CREATE TABLE,
+ALTER TABLE (add, drop, rename, modify columns; add and drop keys; rename the
+table), RENAME TABLE, DROP TABLE and CREATE UNIQUE INDEX. Data statements
+(INSERT, UPDATE, DELETE, SELECT), transactions, session settings and grants
+are read past, because they cannot change a table. A `schema.prisma` is
+authoritative when present: its `model` blocks are drawn, and the migrations
+it generated are skipped with a note. A relationship is a declared foreign key
+and nothing else — a column named `user_id` with no `REFERENCES` is counted
+in one gap, never drawn — and cardinality comes only from keys: a foreign key
+that is also unique, or the whole primary key, is one-to-one, any other is
+many-to-one, and a nullable one is optional. A view, a trigger, a function, a
+`DO` block, and an `ALTER` on a table nothing created are gaps at their
+line, not tables. Pinned with `--revision` (or run on a clean checkout, which
+is `HEAD`), every table, column and key cites the line that last shaped it.
+
 `npx mirofy-cli guide "show an API request with a cache miss"` picks the
 diagram type for you if you are not sure which one you want.
 
@@ -373,7 +392,7 @@ architecture · workflow · sequence · dataflow · lifecycle · timeline · erd
 tree · waterfall · class — the same typed IR behind all of them.
 <br>
 <sub>Proved by conformance row 1.1, which renders every registered type from its
-fixture in one pass, row 1.22 for the timeline, 1.23 for the ERD, 1.24 for the tree, 4.19 for the waterfall and 1.25 for class diagrams · <a href="https://hasan-laraib.github.io/Mirofy/gallery/sequence--meridian.html">open this exact artifact ↗</a></sub></p>
+fixture in one pass, row 1.22 for the timeline, 1.23 for the ERD (1.26 for one read from SQL migrations or schema.prisma), 1.24 for the tree, 4.19 for the waterfall and 1.25 for class diagrams · <a href="https://hasan-laraib.github.io/Mirofy/gallery/sequence--meridian.html">open this exact artifact ↗</a></sub></p>
 </td>
 </tr>
 </table>
@@ -754,8 +773,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **120 rows**. **99 are proved without a browser**;
-20 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 119.
+The conformance matrix has **121 rows**. **100 are proved without a browser**;
+20 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 120.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit

@@ -69,6 +69,7 @@ function usage() {
   ${SELF} map [directory] [output.html] [--out dir] [--quiet]   map a repository end to end
   ${SELF} tree [directory] [output.html] [--depth 3] [--out dir] [--repo-url url --revision sha]   draw a repository's directory tree
   ${SELF} class [directory] [output.html] [--out dir] [--revision sha [--repo-url url]] [--max-classes 200]   draw a repository's class hierarchy (a clean checkout is cited at HEAD)
+  ${SELF} erd [directory] [output.html] [--out dir] [--revision sha [--repo-url url]] [--max-tables 150]   draw a database schema from SQL migrations or schema.prisma (a clean checkout is cited at HEAD)
   ${SELF} render <type> <input.json> [output.html] [--quality standard|showcase] [--repo-root path]
   ${SELF} compare architecture <base.json> <head.json> [output.html] [--receipt path] [--json] [--quality standard|showcase] [--repo-root path]
   ${SELF} deliver <type> <input.json> [output.html] [--json] [--open] [--quality standard|showcase] [--repo-root path]
@@ -2552,6 +2553,134 @@ async function commandClass(argv) {
   console.log(`NOTE: ${document.gaps.length} gap(s) recorded in ${input} and shown in the artifact.`);
 }
 
+// A repository's database schema, drawn as an ERD.
+//
+// Like `class`, no pipeline: SQL migrations are replayed in order and
+// schema.prisma is read directly, by renderers/erd/repository-erd.mjs. Every
+// table and key is one a statement declared; what it could not read is a
+// recorded gap, shown in the artifact. Pinned to --revision (or a clean
+// checkout, which is HEAD), every table, column and key cites the line that
+// last shaped it.
+async function commandErd(argv) {
+  const positional = [];
+  let outFlag = null;
+  let repoUrl = null;
+  let revision = null;
+  let maxTables = 150;
+  for (let i = 0; i < argv.length; i += 1) {
+    const value = argv[i];
+    if (value === '--out') { outFlag = argv[i + 1]; i += 1; continue; }
+    if (value === '--repo-url') { repoUrl = argv[i + 1]; i += 1; continue; }
+    if (value === '--revision') { revision = argv[i + 1]; i += 1; continue; }
+    if (value === '--max-tables') { maxTables = Number(argv[i + 1]); i += 1; continue; }
+    if (value.startsWith('--')) fail(`erd: unknown option ${value}`);
+    positional.push(value);
+  }
+  if (!Number.isInteger(maxTables) || maxTables < 1 || maxTables > 400) fail('erd: --max-tables must be a whole number from 1 to 400.');
+  if (repoUrl && !revision) fail('erd: --repo-url needs --revision: a link to a branch is not evidence of what was drawn.');
+  const target = path.resolve(positional[0] ?? '.');
+  if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) fail(`No such directory: ${target}`);
+
+  const inventory = pipelineStep('scanner/src/files.mjs');
+  if (!inventory) fail('This build has no scanner. Run it from a checkout, or reinstall mirofy-cli.');
+  const [{ repositoryFiles, SKIP_DIRS }, treeModule, erdModule, { resolveOutputPath }] = await Promise.all([
+    import(pathToFileURL(inventory).href),
+    import('../renderers/tree/repository-tree.mjs'),
+    import('../renderers/erd/repository-erd.mjs'),
+    import('../renderers/shared/output-path.mjs'),
+  ]);
+
+  const git = (...gitArgs) => spawnSync('git', gitArgs, { cwd: target, encoding: 'utf8' });
+  const originUrl = () => {
+    // The origin remote, as an https URL, is where the citations link.
+    const origin = git('remote', 'get-url', 'origin').stdout?.trim() ?? '';
+    const ssh = /^git@([\w.-]+):([\w.\/-]+?)(?:\.git)?$/.exec(origin);
+    return ssh ? `https://${ssh[1]}/${ssh[2]}` : /^https:\/\//.test(origin) ? origin.replace(/\.git$/, '') : null;
+  };
+  if (!revision) {
+    // Unpinned, but a clean checkout at its root IS HEAD: cite there. With
+    // anything uncommitted the working tree is drawn, uncited, as the
+    // subtitle says.
+    const atRoot = git('rev-parse', '--show-prefix');
+    const status = git('status', '--porcelain', '--untracked-files=all');
+    const dirty = status.status !== 0 || status.stdout.split('\n').filter(Boolean)
+      .some((line) => !SKIP_DIRS.has(line.slice(3).replace(/^"/, '').split('/')[0]));
+    if (atRoot.status === 0 && atRoot.stdout.trim() === '' && !dirty && (repoUrl || originUrl())) revision = 'HEAD';
+  }
+  let pinned = null;
+  let listed;
+  let read;
+  let repository;
+  if (revision) {
+    const top = git('rev-parse', '--show-toplevel');
+    if (top.status !== 0) fail(`erd: --revision needs a git repository, and ${target} is not one.`);
+    if (git('rev-parse', '--show-prefix').stdout.trim() !== '') {
+      fail(`erd: --revision reads a whole repository; run it on the repository root, ${top.stdout.trim()}.`);
+    }
+    const resolved = git('rev-parse', '--verify', '--quiet', `${revision}^{commit}`);
+    if (resolved.status !== 0) fail(`erd: ${revision} is not a commit in ${target}.`);
+    pinned = resolved.stdout.trim();
+    if (!repoUrl) {
+      repoUrl = originUrl();
+      if (!repoUrl) fail('erd: --revision cites lines at a repository URL, and origin has no https URL; pass --repo-url.');
+    }
+    repository = { url: repoUrl, revision: pinned };
+    listed = treeModule.inventoryAtRevision(target, pinned, SKIP_DIRS);
+    read = erdModule.readerAtRevision(target, pinned, listed.files);
+  } else {
+    listed = treeModule.inventoryOfWorkingTree(target, repositoryFiles(target), SKIP_DIRS);
+    read = erdModule.readerOfWorkingTree(target);
+  }
+
+  // Checked before anything is written. The page must not land on the
+  // document it is rendered from, nor on a schema file it read (`mirofy erd .
+  // schema.sql` would replace the schema with a picture of it), and an
+  // erd.json this command did not write is somebody else's file to keep.
+  const outDir = path.resolve(outFlag ?? path.join(target, 'scan'));
+  const input = path.join(outDir, 'erd.json');
+  const output = path.resolve(positional[1] ?? path.join(outDir, 'erd.html'));
+  const schemaFiles = listed.files.filter((file) => erdModule.isSqlFile(file) || erdModule.isPrismaFile(file));
+  try {
+    resolveOutputPath({ requestedOutput: output, inputPaths: [input], inputDescription: `${input}, the ERD document it is rendered from` });
+  } catch (error) {
+    fail(`erd: ${error.message} Name an output other than ${path.relative(process.cwd(), input) || input}.`);
+  }
+  for (const file of schemaFiles) {
+    try {
+      resolveOutputPath({ requestedOutput: output, inputPaths: [path.join(target, file)], inputDescription: `${file}, a schema file it reads` });
+    } catch (error) {
+      fail(`erd: ${error.message} Name an output other than ${file}.`);
+    }
+  }
+  if (fs.existsSync(input)) {
+    let previous;
+    try { previous = JSON.parse(fs.readFileSync(input, 'utf8')); } catch { previous = null; }
+    if (previous?.diagram_type !== 'erd') {
+      fail(`erd: ${input} exists and was not written by mirofy erd; move it or pass --out <dir>.`);
+    }
+  }
+
+  const { document, omitted, tables, sources, kind } = erdModule.repositoryErd(listed.files, {
+    name: path.basename(target), read, repository, maxTables,
+  });
+  if (!tables) {
+    const where = `${target}${pinned ? ` at ${pinned.slice(0, 7)}` : ''}`;
+    fail(`Nothing to draw: no tables found in ${schemaFiles.length} SQL or Prisma schema file(s) in ${where}.`);
+  }
+
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(input, `${JSON.stringify(document, null, 2)}${NEWLINE}`);
+  const result = runNode([rendererPath('erd'), input, output], {
+    env: rendererEnv(null, pinned ? target : null),
+  });
+  if (result.status !== 0) exitFrom(result);
+  const from = kind === 'prisma' ? `${sources.length} Prisma schema file(s)` : `${sources.length} SQL file(s)`;
+  console.log(`${NEWLINE}mirofy erd: ${document.entities.length} table(s), ${document.relationships.length} relationship(s) from ${from}`
+    + `${pinned ? ` at ${pinned.slice(0, 7)}` : ' in the working tree'} -> ${output}`);
+  if (omitted) console.log(`NOTE: an ERD here holds at most ${maxTables} tables, so ${omitted} are not drawn. Raise --max-tables, or point it at a subdirectory.`);
+  if (document.gaps.length) console.log(`NOTE: ${document.gaps.length} gap(s) recorded in ${input} and shown in the artifact.`);
+}
+
 if (registry === null && command !== 'doctor') {
   fail(`Mirofy is installed incompletely: renderers/shared/diagram-types.mjs, the diagram-type registry, `
     + `is missing, so no diagram type can be recognised. Run "${SELF} doctor" to list what else is missing, `
@@ -2573,6 +2702,9 @@ switch (command) {
     break;
   case 'class':
     await commandClass(args);
+    break;
+  case 'erd':
+    await commandErd(args);
     break;
   case 'render':
     commandRender(args);

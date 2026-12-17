@@ -193,6 +193,10 @@
                       "maxLength": 80
                     }
                   }
+                },
+                "sources": {
+                  "$ref": "common.schema.json#/$defs/sources",
+                  "description": "Where this column was last shaped: the line that declared, added, renamed, retyped or keyed it. Recorded for readers of the document; the rendered card cites its entity's lines."
                 }
               }
             }
@@ -239,6 +243,51 @@
           },
           "label": {
             "type": "string"
+          }
+        }
+      }
+    },
+    "gaps": {
+      "type": "array",
+      "maxItems": 200,
+      "description": "What a schema reader could not read, each at the file and line where reading stopped: a statement it does not understand, an ALTER on a table nothing created, a key naming nothing, tables beyond the cap. Shown beside the diagram.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "path",
+          "detail"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "node-cap",
+              "unparsed-statement",
+              "unparsed-prisma",
+              "undeclared-table",
+              "unknown-column",
+              "unknown-constraint",
+              "duplicate-table",
+              "fk-unresolved",
+              "undeclared-keys",
+              "enum-not-drawn",
+              "implicit-many-to-many",
+              "source-skipped",
+              "sources-disagree",
+              "unreadable",
+              "truncated"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "detail": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
           }
         }
       }

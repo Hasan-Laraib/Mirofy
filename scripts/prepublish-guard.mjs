@@ -150,6 +150,13 @@ try {
   // One class with a supertype, so `mirofy class` below has a hierarchy to draw.
   fs.writeFileSync(path.join(repo, 'src/store/repo.mjs'),
     ['export const save = () => 1;', 'export class StoreError extends Error {}', ''].join(NEWLINE));
+  // One migration with a foreign key, so `mirofy erd` below has a schema to draw.
+  fs.mkdirSync(path.join(repo, 'db/migrations'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'db/migrations/001_init.sql'), [
+    'CREATE TABLE accounts (id integer PRIMARY KEY);',
+    'CREATE TABLE users (id integer PRIMARY KEY, account_id integer NOT NULL REFERENCES accounts (id));',
+    '',
+  ].join(NEWLINE));
   // `assert` needs a rule file to have anything to say. A rule that actually
   // EVALUATES on this subject is the point: a walk proving only that the
   // command can refuse its arguments would not prove it can judge one.
@@ -238,6 +245,9 @@ try {
     // Likewise class: its default output is also <repo>/scan/.
     class: { mode: "runs", argv: ["class", ".", path.join(probe, "cl.html"),
       "--out", path.join(probe, "clscan")], cwd: repo },
+    // Likewise erd, which replays the probe's one migration.
+    erd: { mode: "runs", argv: ["erd", ".", path.join(probe, "er.html"),
+      "--out", path.join(probe, "erscan")], cwd: repo },
     drift: { mode: "runs", argv: ["drift",
       "--base", path.join(repo, "scan", "evidence-graph.json"),
       "--head", path.join(repo, "scan", "evidence-graph.json")], cwd: repo },
