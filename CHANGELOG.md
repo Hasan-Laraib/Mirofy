@@ -15,6 +15,21 @@ stops being one.
 
 ---
 
+## 2026-12-17
+
+### `init <type>` writes a starter of the type you ask for
+
+`mirofy init workflow` used to write an architecture document named
+`workflow.json` and say so, so the `validate workflow workflow.json` it
+suggested next failed. Every one of the ten types now has a small starter (a
+handful of objects, every required key, no optional ones) in
+`packages/core/renderers/shared/diagram-starters.mjs`, and `init <type>` writes that type's.
+An unknown type is refused with the list of valid ones. A test runs `init`,
+`validate` and `render` for every registry type, so a new type fails it until
+it has a starter.
+
+---
+
 ## 2026-12-13
 
 ### Released as 0.9.0: class diagrams, the tenth type, and a cross-cutting review
