@@ -1512,6 +1512,31 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '1.26',
+    name: 'ERD from a repository (SQL migrations replayed in order, or schema.prisma; keys only, never names)',
+    // The ERD type (row 1.23) drawn from code. `mirofy erd` replays SQL
+    // migrations in path order -- Flyway by version, down migrations never
+    // -- in Postgres, MySQL and SQLite syntax, or reads schema.prisma, which
+    // is authoritative over the migrations it generated. A relationship is a
+    // declared foreign key and nothing else: its cardinality comes from keys
+    // (unique or whole-primary-key FK is 1:1, otherwise N:1), and a `user_id`
+    // with no REFERENCES is counted in a summary gap, never drawn. Views,
+    // triggers, DO blocks and an ALTER on a table nothing created are gaps at
+    // their line. The proof builds repositories in three dialects' quoting
+    // and a Prisma schema with a composite key and optional relations,
+    // checks every table, column and key against its citation at the pinned
+    // revision, renders the result, and refuses outputs that would replace
+    // the document or a schema file.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'erd-from-schema.test.mjs',
+    testTitle: [
+      '[1.26] mirofy erd replays SQL migrations in Postgres, MySQL and SQLite syntax, citing each table, column and key at the pinned revision',
+      '[1.26] mirofy erd reads schema.prisma over its own migrations, and records a second schema that disagrees',
+      '[1.26] mirofy erd refuses an output that would replace its erd.json, a schema file, or an erd.json it did not write',
+    ],
+  },
+  {
     id: '1.11',
     name: 'Authored positions honoured as hard constraints',
     // Row 1.11 says explicit pos:[x,y] authoring is "replaced by intent +

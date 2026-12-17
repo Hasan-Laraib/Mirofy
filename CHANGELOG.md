@@ -17,6 +17,52 @@ stops being one.
 
 ## 2026-12-17
 
+### `mirofy erd`: entity-relationship diagrams from SQL migrations and Prisma schemas
+
+The ERD type could only be drawn by hand. `mirofy erd [repo]` now reads the
+schema a repository already declares: `*.sql` migrations replayed in path
+order (Flyway by version number; down migrations never), in Postgres, MySQL
+and SQLite syntax, or `schema.prisma`, which wins over the migrations it
+generated. The lexer knows each dialect's comments, strings, dollar quotes
+and quoted names, so a `CREATE TABLE` inside a comment or a default value is
+not a table.
+
+- **Relationships come only from keys.** One per declared foreign key;
+  one-to-one when the key's columns are also unique or are the whole primary
+  key, many-to-one otherwise, optional when nullable. A `user_id` with no
+  `REFERENCES` would be a guess, so such columns are counted in one gap and
+  never drawn.
+- **What it cannot read is a gap at its line**: views, triggers, functions,
+  `DO` blocks, `CREATE TABLE ... AS`, a key naming a table that was never
+  created or was dropped, and an `ALTER` on a table no migration created,
+  which is never drawn as half a table. Data statements, transactions,
+  settings and grants are read past, because none can change a table; the
+  ERD README lists which.
+- **Replay, not pattern matching.** A rename moves every key that pointed at
+  the old name; `DROP ... CASCADE` takes the referencing keys with it; a key
+  left dangling by a drop binds again when a table of that name returns,
+  which is how SQLite and Prisma rebuild a table.
+- Pinned with `--revision`, or on a clean checkout (cited at `HEAD`), every
+  table, column and relationship cites the line that last shaped it. The
+  output may not replace `erd.json`, a schema file it read, or an `erd.json`
+  it did not write; each is a one-line refusal with exit 2. At most 150
+  tables by default (`--max-tables`), most connected first, with the cut
+  recorded.
+
+- **Names follow the database.** Unquoted identifiers fold to lower case and
+  double-quoted ones are exact, so `REFERENCES Mixed` is `mixed`, never
+  `"Mixed"`; a name two tables share only by case is a gap, not a pick.
+  `public.` and `main.` are dropped as the default schemas. Prisma's
+  `@@map` and `@map` names are drawn, with the model or field name in
+  parentheses, and are what a second SQL schema is compared against, so SQL
+  that matches a mapped schema is not reported as disagreeing.
+
+The ERD schema gains `gaps` and an optional per-column `sources`; the ERD
+renderer shows the gaps beside the diagram, and the exporters' loss report
+counts both where a format cannot hold them. Conformance row 1.26. The publish guard walks
+`mirofy erd`, and its probe repository gains one migration with a foreign
+key so the command has a schema to draw.
+
 ### The README shows all ten diagram types
 
 The README named ten diagram types in one sentence and showed two. It now has

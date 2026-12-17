@@ -75,6 +75,7 @@ const MESSAGE_PAIRS = {
   'legend.class.association': ['association', '关联', '関連', '연관', 'asociación', 'Assoziation', 'association simple', 'associação', 'ارتباط'],
   'legend.class.dependency': ['dependency', '依赖', '依存', '의존', 'dependencia', 'Abhängigkeit', 'dépendance', 'dependência', 'اعتماد'],
   'class.gaps.title': ['Not read', '未读取', '読み取れなかった項目', '읽지 못한 항목', 'No leído', 'Nicht gelesen', 'Non lu', 'Não lido', 'لم تتم قراءته'],
+  'erd.gaps.title': ['Not read', '未读取', '読み取れなかった項目', '읽지 못한 항목', 'No leído', 'Nicht gelesen', 'Non lu', 'Não lido', 'لم تتم قراءته'],
   'node.focus': ['Focus {label}', '聚焦{label}', '{label} にフォーカス', '{label}에 포커스', 'Enfocar {label}', '{label} fokussieren', 'Cibler {label}', 'Focar {label}', 'التركيز على {label}'],
   'node.focus.detail': ['Focus {label}, {detail}', '聚焦{label}，{detail}', '{label} にフォーカス、{detail}', '{label}에 포커스, {detail}', 'Enfocar {label}, {detail}', '{label} fokussieren, {detail}', 'Cibler {label}, {detail}', 'Focar {label}, {detail}', 'التركيز على {label}، {detail}'],
   'node.context.architecture': ['Architecture component', '架构组件', 'アーキテクチャ コンポーネント', '아키텍처 구성 요소', 'Componente de arquitectura', 'Architekturkomponente', 'Composant d’architecture', 'Componente de arquitetura', 'مكوّن معماري'],

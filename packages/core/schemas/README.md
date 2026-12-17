@@ -14,7 +14,7 @@ against one of the schemas in this folder before any layout work happens.
 | `timeline.schema.json` | `diagram_type: "timeline"` | `lanes`, `events`, `spans`, `relationships` |
 | `tree.schema.json` | `diagram_type: "tree"` | `nodes` (each with an optional `parent`; exactly one root) |
 | `architecture.schema.json` | `diagram_type: "architecture"` | `components`, `boundaries`, `connections` |
-| `erd.schema.json` | `diagram_type: "erd"` | `entities` (each with `columns`), `relationships` |
+| `erd.schema.json` | `diagram_type: "erd"` | `entities` (each with `columns`), `relationships`, `gaps` |
 | `class.schema.json` | `diagram_type: "class"` | `classes` (each with `members`), `relations`, `gaps` |
 | `common.schema.json` | shared `$defs` only (no top-level document) | — |
 

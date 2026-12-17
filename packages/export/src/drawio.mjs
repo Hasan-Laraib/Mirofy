@@ -96,8 +96,11 @@ export function lossReport(document, relationships, carried = {}) {
   // Classes read from code cite their declaration line.
   const citedClasses = carried.citations ? 0 : (document.diagram_type === 'class' ? asArray(document.classes) : []).filter((c) => asArray(c?.sources).length > 0).length;
   if (citedClasses > 0) dropped.push(`${citedClasses} class(es) carry source citations; the exported format cannot hold them`);
-  // A class document's gaps say what was not read; no target has a place for them.
-  const gaps = document.diagram_type === 'class' ? asArray(document.gaps).length : 0;
+  // Columns read from a schema cite the line that last shaped them.
+  const citedColumns = carried.citations ? 0 : asArray(document.entities).flatMap((e) => asArray(e?.columns)).filter((c) => asArray(c?.sources).length > 0).length;
+  if (citedColumns > 0) dropped.push(`${citedColumns} column(s) carry source citations; the exported format cannot hold them`);
+  // A class or ERD document's gaps say what was not read; no target has a place for them.
+  const gaps = document.diagram_type === 'class' || document.diagram_type === 'erd' ? asArray(document.gaps).length : 0;
   if (gaps > 0) dropped.push(`${gaps} recorded gap(s) (what was not read) are not carried`);
 
   // Citations sit on relationships too (a connection, message, flow or

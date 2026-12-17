@@ -385,6 +385,18 @@ ${renderLegend()}
       </svg>`;
 }
 
+// The document's gaps, shown beside the diagram: a schema reader records
+// what it could not read, and a gap only the JSON holds is a gap only a tool
+// would find.
+const GAP_ITEMS_SHOWN = 12;
+function gapCards() {
+  const gaps = asArray(erd.gaps);
+  if (!gaps.length) return [];
+  const items = gaps.slice(0, GAP_ITEMS_SHOWN).map((gap) => `${gap.path} — ${gap.detail}`);
+  if (gaps.length > GAP_ITEMS_SHOWN) items.push(i18nText(locale, 'tree.gaps.more', { count: gaps.length - GAP_ITEMS_SHOWN }));
+  return [{ dot: 'amber', title: i18nText(locale, 'erd.gaps.title'), items }];
+}
+
 validate();
 writeDiagram({
   outPath,
@@ -392,6 +404,6 @@ writeDiagram({
   diagramType: 'erd',
   meta: erd.meta,
   svg: renderSvg(),
-  cards: erd.cards,
+  cards: [...asArray(erd.cards), ...gapCards()],
   sourceEvidence,
 });
