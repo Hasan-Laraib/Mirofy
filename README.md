@@ -185,7 +185,7 @@ npx mirofy-cli map .    # YOUR repository, mapped, in one command
 npx mirofy-cli tree .   # its directory tree
 npx mirofy-cli class .  # its class hierarchy
 npx mirofy-cli demo     # a finished artifact, to see what this produces
-npx mirofy-cli init     # a starter document of your own to edit
+npx mirofy-cli init     # a starter document of your own to edit (init <type> for any of the ten types)
 npx mirofy-cli render architecture architecture.json
 ```
 

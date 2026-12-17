@@ -42,6 +42,19 @@ the conformance badge against the matrix, which it had not. The archify
 comparison's sources are re-dated to 2026-12-17 (archify main at 694919b,
 still release v3.3.5); none of its cells changed.
 
+### `init <type>` writes a starter of the type you ask for
+
+`mirofy init workflow` used to write an architecture document named
+`workflow.json` and say so, so the `validate workflow workflow.json` it
+suggested next failed. Every one of the ten types now has a small starter (a
+handful of objects, every required key, no optional ones) in
+`packages/core/renderers/shared/diagram-starters.mjs`, and `init <type>` writes that type's.
+An unknown type is refused with the list of valid ones. A test runs `init`,
+`validate` and `render` for every registry type, so a new type fails it until
+it has a starter.
+
+---
+
 ## 2026-12-13
 
 ### Released as 0.9.0: class diagrams, the tenth type, and a cross-cutting review
