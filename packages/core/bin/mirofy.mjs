@@ -840,7 +840,7 @@ async function commandRender(args) {
 async function renderStaticSvg({ type, input, output, quality, repoRoot }) {
   const [{ toStaticSvg }, { resolveTokens }] = await Promise.all([
     import('../renderers/shared/svg-static.mjs'),
-    import(modules['viewer/src/tokens/tokens.mjs']),
+    import(bundledModule('viewer/src/tokens/tokens.mjs')),
   ]);
 
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-svg-static-'));
@@ -2377,7 +2377,7 @@ function removeDeltaWorktree({ repo, checkout }) {
   const removed = git('worktree', 'remove', '--force', checkout);
   git('worktree', 'prune');
   if (removed.status !== 0 && fs.existsSync(checkout)) {
-    console.warn(`delta: could not remove the scratch checkout ${checkout}; \`git worktree prune\` will clear it once it is deleted.`);
+    console.warn(`delta: could not remove the scratch checkout ${checkout}; "git worktree prune" will clear it once it is deleted.`);
   }
 }
 
@@ -2464,7 +2464,7 @@ async function commandDelta(argv) {
         import(modules['layout/src/document.mjs']),
         import('../delta/repository-delta-view.mjs'),
         import('../renderers/shared/svg-static.mjs'),
-        import(bundledModule('viewer/src/tokens/tokens.mjs')),
+        import(modules['viewer/src/tokens/tokens.mjs']),
       ]);
       const title = options.title ?? (repositoryUrl ? repositoryUrl.replace(/\.git$/, '').split(/[/:]/).filter(Boolean).pop() : path.basename(repo));
       const { document, nodeIds, edgeIds } = view.deltaDocument(delta, drawn, {
