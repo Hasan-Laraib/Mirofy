@@ -25,6 +25,13 @@
 // changes the file gets its rules evaluated as well, shown as proposed and
 // never counted.
 //
+// A baseline (row 6.60) changes what counts, not what is shown. A violation
+// the gating baseline lists is shown as known and not counted; a new one is
+// counted; one the baseline lists that is gone is shown for pruning. The
+// baseline gates from the base for the same reason the rules do: a pull
+// request that could add its own violations to the baseline would disarm the
+// gate as surely as one that deleted the rule.
+//
 // Everything printed here that came from the repository under review is
 // pull-request-controlled text, posted under the bot's name. It goes through
 // `code()` or `text()`, which keep it from closing a code span, opening a
@@ -32,6 +39,7 @@
 
 import { OUTCOMES } from './assert.mjs';
 import { deltaChanged, deltaMermaid, STATUS_MARK } from './repo-delta.mjs';
+import { BASELINE_STATES } from './baseline.mjs';
 
 /** The first line of every report. The action finds its own comment by it. */
 export const PR_REPORT_MARKER = '<!-- mirofy:pr-report -->';
@@ -90,7 +98,25 @@ function describeViolation(violation) {
   return `${code(violation.from)} → ${code(violation.to)}`;
 }
 
+/** A rule whose every violation the baseline already lists. */
+const knownOnly = (result) => result.outcome === OUTCOMES.FAIL && result.newViolations === 0;
+
+/**
+ * Rules that count toward `violations`. Without a baseline, every violated
+ * rule; with one, only a rule with a violation the baseline does not list (or
+ * a listed fan-in or fan-out that has grown).
+ */
+const gating = (assertResult) => asArray(assertResult?.results)
+  .filter((r) => r.outcome === OUTCOMES.FAIL && !(assertResult.baseline && knownOnly(r)));
+
+const STATE_LABEL = {
+  [BASELINE_STATES.NEW]: '**new**',
+  [BASELINE_STATES.UPDATED]: '**grown**',
+  [BASELINE_STATES.UNCHANGED]: 'known',
+};
+
 function outcomeLabel(result) {
+  if (knownOnly(result)) return 'known violations only (baseline)';
   if (result.outcome === OUTCOMES.FAIL) return '**violated**';
   if (result.outcome === OUTCOMES.UNPROVEN) return '**unproven**';
   const resting = Number(result.restsOnAcknowledgements) || 0;
@@ -110,26 +136,63 @@ function ruleLines(assertResult, limit) {
   if (results.length > rows) lines.push(`| …and ${results.length - rows} more rule(s) | | |`);
 
   for (const result of results.filter((r) => r.outcome === OUTCOMES.FAIL)) {
-    const violations = asArray(result.violations);
+    // New ones first: they are what a reviewer has to act on.
+    const violations = [...asArray(result.violations)].sort((a, b) =>
+      Number(a.baselineState === BASELINE_STATES.UNCHANGED) - Number(b.baselineState === BASELINE_STATES.UNCHANGED));
     const shown = Math.min(limit, 10);
     lines.push('', `**${code(result.id)}**`, '');
     for (const violation of violations.slice(0, shown)) {
-      const evidence = asArray(violation.evidence).slice(0, 3);
-      lines.push(`- ${describeViolation(violation)}${evidence.length ? ` — evidence: ${evidence.map((e) => code(e)).join(', ')}` : ''}`);
+      const sites = asArray(violation.sites);
+      const evidence = (sites.length ? sites.map(cite) : asArray(violation.evidence).map(cite)).slice(0, 3);
+      const state = violation.baselineState ? `${STATE_LABEL[violation.baselineState] ?? ''} ` : '';
+      lines.push(`- ${state}${describeViolation(violation)}${evidence.length ? ` — evidence: ${evidence.map((e) => code(e)).join(', ')}` : ''}`);
     }
     if (violations.length > shown) lines.push(`- …and ${violations.length - shown} more`);
   }
 
   if (counted(assertResult, OUTCOMES.UNPROVEN) > 0) {
     lines.push('', '> An unproven rule is not a passing rule. No violation was found, but the scan could not '
-      + 'read every file, and a violation could be in one it missed. It is not counted as a violation either.');
+      + 'read every file, and a violation could be in one it missed. It is not counted as a violation either.'
+      + `${assertResult.baseline ? ' A baseline does not cover it: it accepts violations, not missing evidence.' : ''}`);
   }
+  if (assertResult.baseline) lines.push('', ...baselineLines(assertResult.baseline, limit));
+  return lines;
+}
+
+/** A citation as text: `path:line`, or the path alone when no line was read. */
+function cite(ref) {
+  if (typeof ref === 'string') return ref;
+  if (ref && Number.isInteger(ref.startLine)) {
+    return `${ref.path}:${ref.startLine}${ref.endLine && ref.endLine !== ref.startLine ? `-${ref.endLine}` : ''}`;
+  }
+  if (ref && Array.isArray(ref.lines)) return `${ref.path}:${ref.lines[0]}`;
+  return String(ref?.path ?? ref?.document ?? '?');
+}
+
+function baselineLines(baseline, limit) {
+  const fixed = asArray(baseline.fixed);
+  const confirmed = fixed.filter((entry) => entry.confirmed).length;
+  const lines = [`**Baseline** ${code(baseline.path ?? 'baseline')}: ${number(baseline.new)} new, `
+    + `${number(baseline.updated)} grown, ${number(baseline.unchanged)} known, ${fixed.length} no longer found`
+    + `${fixed.length ? ` (${confirmed} confirmed fixed)` : ''}. Only new and grown violations count.`];
+  if (fixed.length) {
+    lines.push('', `<details><summary>No longer found (${fixed.length})</summary>`, '');
+    for (const entry of fixed.slice(0, limit)) {
+      lines.push(`- ${code(entry.fingerprint)} — ${entry.confirmed ? 'fixed; prune it with `mirofy assert --update-baseline`'
+        : 'not confirmed: the scan has unread files'}`);
+    }
+    if (fixed.length > limit) lines.push(`- …and ${fixed.length - limit} more`);
+    lines.push('', '</details>');
+  }
+  for (const warning of asArray(baseline.warnings).slice(0, Math.max(limit, 1))) lines.push('', `> **Baseline warning:** ${text(warning)}`);
   return lines;
 }
 
 function summaryOf(assertResult) {
   const total = asArray(assertResult.results).length;
-  return `${counted(assertResult, OUTCOMES.FAIL)} violated, ${counted(assertResult, OUTCOMES.UNPROVEN)} unproven, `
+  const known = assertResult.baseline ? asArray(assertResult.results).filter(knownOnly).length : 0;
+  return `${gating(assertResult).length} violated, ${counted(assertResult, OUTCOMES.UNPROVEN)} unproven, `
+    + `${known ? `${known} with known violations only, ` : ''}`
     + `${counted(assertResult, OUTCOMES.PASS)} passed of ${total}`;
 }
 
@@ -281,18 +344,22 @@ export function deltaSection(delta, limit = 20) {
  *        the head's rules when they differ from the gating ones; shown, never counted
  * @param {string} [options.artifactUrl] where the rendered head diagram was uploaded
  * @param {object} [options.delta] what repositoryDelta() returns, when the delta was drawn
- * @returns {{markdown: string, violations: number, unproven: number, rulesError: boolean}}
+ * @param {string} [options.baselineNote] one line about the baseline file itself (missing, changed)
+ * @returns {{markdown: string, violations: number, unproven: number, baselined: number|string,
+ *            fixed: number, rulesError: boolean}}
  */
 export function prReport({
   drift, assertResult, hasRules, rulesError = null, rulesPath = 'architecture-rules.json',
-  rulesFrom = 'base', failOn = 'none', proposed = null, artifactUrl = null, delta = null,
+  rulesFrom = 'base', failOn = 'none', proposed = null, artifactUrl = null, delta = null, baselineNote = null,
 }) {
   const evaluated = hasRules && !rulesError && assertResult;
-  const violations = evaluated ? counted(assertResult, OUTCOMES.FAIL) : 0;
+  const violations = evaluated ? gating(assertResult).length : 0;
   const unproven = evaluated ? counted(assertResult, OUTCOMES.UNPROVEN) : 0;
 
   const render = (limit) => {
     const rules = rulesSection({ assertResult, hasRules, rulesError, rulesPath, rulesFrom, failOn, proposed }, limit);
+    // Written by the bin from file names it was given, never from scanned text.
+    if (baselineNote) rules.lines.push('', `> ${baselineNote}`);
     const changes = driftSection(drift, limit);
     const drawn = deltaSection(delta, limit);
     const lines = [
@@ -315,5 +382,12 @@ export function prReport({
     if (markdown.length <= MAX_BODY) break;
     markdown = render(limit);
   }
-  return { markdown, violations, unproven, rulesError: Boolean(hasRules && (rulesError || !assertResult)) };
+  return {
+    markdown,
+    violations,
+    unproven,
+    baselined: evaluated && assertResult.baseline ? Number(assertResult.baseline.unchanged) || 0 : 0,
+    fixed: evaluated && assertResult.baseline ? asArray(assertResult.baseline.fixed).length : 0,
+    rulesError: Boolean(hasRules && (rulesError || !assertResult)),
+  };
 }
