@@ -5,7 +5,8 @@
 //
 //   explain callers api            what points at api
 //   explain dependencies api       what api points at
-//   explain impact api --depth 3   what is downstream of api
+//   explain downstream api --depth 3  what api depends on, transitively
+//   explain impact api             deprecated alias of downstream
 //   explain upstream api           what is upstream of api
 //   explain path web db            a directed route between two components
 //   explain find payment           components whose id, label, kind or metadata match
@@ -46,7 +47,7 @@ if (!flags.graph) flags.graph = path.join(repoRoot, 'scan', 'evidence-graph.json
 const [verb, ...args] = positional;
 if (!verb || !VERBS.includes(verb)) {
   console.error(`explain: expected one of ${VERBS.join(', ')}`);
-  console.error('  explain callers <id> | dependencies <id> | impact <id> | upstream <id>');
+  console.error('  explain callers <id> | dependencies <id> | downstream <id> | upstream <id>');
   console.error('  explain path <from> <to> | find <term> | orphans | gaps | summary');
   process.exit(2);
 }
@@ -102,6 +103,7 @@ if (verb === 'summary') {
     console.log(`  ${label(entry)}${depth}${cited ? ` — ${cited} citation(s)` : ' — no citations'}`);
   }
   if (answer.claim) console.log(`\n${answer.claim}`);
+  if (answer.deprecated) console.log(`\nDEPRECATED: ${answer.deprecated}`);
 }
 
 // Printed last and always, because it qualifies everything above it.

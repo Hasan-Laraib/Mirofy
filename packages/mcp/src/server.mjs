@@ -75,9 +75,25 @@ export const TOOLS = Object.freeze([
     inputSchema: componentArg,
   },
   {
+    name: 'downstream',
+    description: 'What this component depends on, transitively, to a bounded depth: its outgoing edges. This is '
+      + 'REACHABILITY in the model, not a prediction of breakage. For what a change to it affects, use upstream '
+      + '(components) or change_impact (files, from a git change).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Component id.' },
+        depth: { type: 'number', description: 'Maximum hops to follow. Defaults to 3.' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    // Kept so no client breaks; it answers exactly as downstream does.
     name: 'impact',
-    description: 'What is reachable downstream of this component, to a bounded depth. This is REACHABILITY '
-      + 'in the authored model, not a prediction of breakage: it says what is connected, never what will fail.',
+    description: 'DEPRECATED alias of downstream: what this component depends on, to a bounded depth. REACHABILITY, '
+      + 'not a prediction of breakage, and not what a change to it affects: for that, use upstream (components) or '
+      + 'change_impact (files, from a git change).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -204,7 +220,7 @@ export const TOOLS = Object.freeze([
       + 'touched component, with their outcome before and after. Give `files`, or `base` (and optionally '
       + '`head`) to diff two commits. This is import reachability, not breakage, and tests listed are not '
       + 'coverage. No risk score. Imports the scan could not resolve are listed as may-also-affect, not '
-      + 'proven. (`impact` is the different, component-level question: what one component depends on.)',
+      + 'proven.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -239,6 +255,7 @@ export function toolContent(answer) {
   if (answer.subject) lines.push(`${answer.verb} of ${answer.subject.label} (${answer.subject.id}):`);
   if (typeof answer.count === 'number') lines.push(`${answer.count} result(s).`);
   if (answer.claim) lines.push(answer.claim);
+  if (answer.deprecated) lines.push(`DEPRECATED: ${answer.deprecated}`);
 
   const { incompleteness } = answer;
   if (incompleteness.complete) {
@@ -441,6 +458,7 @@ function runTool(name, args, context) {
   const verbArgs = {
     callers: () => [String(args.id ?? '')],
     dependencies: () => [String(args.id ?? '')],
+    downstream: () => [String(args.id ?? '')],
     impact: () => [String(args.id ?? '')],
     upstream: () => [String(args.id ?? '')],
     path: () => [String(args.from ?? ''), String(args.to ?? '')],
