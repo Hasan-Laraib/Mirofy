@@ -27,10 +27,29 @@ export { ChangeSetError };
 const RULE_FILE = 'architecture-rules.json';
 
 /**
+ * A Go file's package clause, and its line, or null when none can be read.
+ * Comments are blanked first (newlines kept, so lines survive): a clause
+ * mentioned in a doc comment is not the file's package.
+ *
+ * @param {string} text
+ * @returns {{name: string, line: number}|null}
+ */
+export function goPackageClause(text) {
+  const code = String(text).replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, ' ')).replace(/\/\/[^\n]*/g, '');
+  const lines = code.split('\n');
+  for (let index = 0; index < lines.length; index += 1) {
+    const match = /^\s*package\s+([A-Za-z_][A-Za-z0-9_]*)\s*;?\s*$/.exec(lines[index]);
+    if (match) return { name: match[1], line: index + 1 };
+    if (lines[index].trim()) return null;
+  }
+  return null;
+}
+
+/**
  * Read one scanned state into the shape analyseImpact takes. Runs while the
  * checkout exists: manifests and the rule file are read from it.
  */
-function sideFrom({ graph, inventories }, { root, state, files, rulesPath }) {
+function sideFrom({ graph, inventories }, { root, state, files, rulesPath, withRules }) {
   const facts = graph.facts({});
   const inTree = new Set(files);
   const analysed = new Set();
@@ -50,10 +69,22 @@ function sideFrom({ graph, inventories }, { root, state, files, rulesPath }) {
   const { dependencies, unresolved } = classifyDependencies(facts, { inTree, declared: declaredDependencies(manifestTexts), workspaceNames });
   const { packages } = componentIndex(facts);
   const derived = deriveFromGraph(graph);
+  // Read now, while the checkout exists: Go files of one package are reached
+  // through their package clause, and the walk runs after cleanup.
+  /** @type {Map<string, {name: string, line: number}|null>} */
+  const clauses = new Map();
+  for (const file of analysed) {
+    if (linkage.get(file) !== 'package') continue;
+    let text = null;
+    try { text = fs.readFileSync(path.join(root, file), 'utf8'); } catch { text = null; }
+    clauses.set(file, text === null ? null : goPackageClause(text));
+  }
 
   let ruleFile = null;
   const rulesFull = rulesPath ? path.resolve(root, rulesPath) : path.join(root, RULE_FILE);
-  if (fs.existsSync(rulesFull)) {
+  // Only the head's rules judge the change, so only the head's file is read:
+  // a malformed rule file at the base must not abort an answer that never uses it.
+  if (withRules && fs.existsSync(rulesFull)) {
     let parsed;
     try {
       parsed = JSON.parse(fs.readFileSync(rulesFull, 'utf8'));
@@ -73,6 +104,7 @@ function sideFrom({ graph, inventories }, { root, state, files, rulesPath }) {
       scanGaps: graph.gaps().map((gap) => ({ path: gap.path ?? null, reason: gap.reason, adapter: gap.adapter })),
       linkageOf: (file) => linkage.get(file) ?? null,
       componentOf: (file) => ownerOf(file, packages)?.name ?? null,
+      goPackageClause: (file) => clauses.get(file) ?? null,
       model: { components: derived.components, relationships: derived.relationships },
       manifests: new Map(packages.map((entry) => [entry.name, entry.manifest])),
     },
@@ -94,7 +126,7 @@ function sideFrom({ graph, inventories }, { root, state, files, rulesPath }) {
  * @param {number|null} [settings.depth]
  * @param {number} [settings.maxFiles]
  * @param {string[]} [settings.testPatterns]
- * @param {string} [settings.rulesPath] relative to the scanned state, or absolute
+ * @param {string} [settings.rulesPath] relative to the scanned state (so a revision's own rule file is read), or absolute
  * @param {string[]} [settings.ownOutputs] files this command writes; never part of the change and never a reason for a clean checkout
  */
 export async function impactForRepository(dir, {
@@ -167,9 +199,9 @@ export async function impactForRepository(dir, {
     }
     return withRevisionCheckout(dir, revision, (root) => fn(root, 'a temporary checkout of the revision'), warnings);
   };
-  const read = (state, fileList) => async (root, scannedAt) => {
+  const read = (state, fileList, withRules = true) => async (root, scannedAt) => {
     const scanned = await scanRepository({ repoRoot: root, revision: state.revision });
-    return { ...sideFrom(scanned, { root, state, files: fileList, rulesPath }), scannedAt };
+    return { ...sideFrom(scanned, { root, state, files: fileList, rulesPath, withRules }), scannedAt };
   };
 
   let headRead;
@@ -185,7 +217,7 @@ export async function impactForRepository(dir, {
   let baseRead = null;
   if (scanBase && baseRevision && changes.length) {
     const baseState = { kind: /** @type {'revision'} */ ('revision'), revision: baseRevision, label: baseRevision };
-    baseRead = await scanRevision(baseRevision, read(baseState, filesOfState(dir, { revision: baseRevision })));
+    baseRead = await scanRevision(baseRevision, read(baseState, filesOfState(dir, { revision: baseRevision }), false));
   }
 
   const report = analyseImpact({

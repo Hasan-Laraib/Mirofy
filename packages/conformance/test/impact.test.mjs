@@ -230,21 +230,68 @@ test('[6.52] --depth and --max-files stop the walk and say so', async () => {
 });
 
 test('[6.52] the pure analysis walks a Go package import to every file of the package, and names implicit languages', () => {
+  const sha = 'a'.repeat(40);
+  // pkg/x.go, pkg/y.go and the internal test pkg/y_test.go are package pkg;
+  // pkg/ext_test.go is package pkg_test and imports pkg like any other importer.
+  const clauses = new Map([
+    ['pkg/x.go', { name: 'pkg', line: 1 }], ['pkg/y.go', { name: 'pkg', line: 2 }],
+    ['pkg/y_test.go', { name: 'pkg', line: 1 }], ['pkg/ext_test.go', { name: 'pkg_test', line: 1 }],
+    ['cmd/main.go', { name: 'main', line: 1 }],
+  ]);
   const side = {
-    state: { kind: /** @type {'revision'} */ ('revision'), revision: 'a'.repeat(40), label: 'a'.repeat(40) },
-    files: ['pkg/x.go', 'pkg/y.go', 'pkg/y_test.go', 'cmd/main.go', 'svc/A.java'],
-    analysed: ['pkg/x.go', 'pkg/y.go', 'pkg/y_test.go', 'cmd/main.go', 'svc/A.java'],
-    dependencies: [{ from: 'cmd/main.go', to: 'pkg/x.go', line: 3 }],
+    state: { kind: /** @type {'revision'} */ ('revision'), revision: sha, label: sha },
+    files: ['pkg/x.go', 'pkg/y.go', 'pkg/y_test.go', 'pkg/ext_test.go', 'cmd/main.go', 'svc/A.java'],
+    analysed: ['pkg/x.go', 'pkg/y.go', 'pkg/y_test.go', 'pkg/ext_test.go', 'cmd/main.go', 'svc/A.java'],
+    dependencies: [{ from: 'cmd/main.go', to: 'pkg/x.go', line: 3 }, { from: 'pkg/ext_test.go', to: 'pkg/x.go', line: 4 }],
     linkageOf: (file) => (file.endsWith('.go') ? 'package' : file.endsWith('.java') ? 'implicit' : 'file'),
     componentOf: (file) => file.split('/')[0],
+    goPackageClause: (file) => clauses.get(file) ?? null,
   };
   const go = analyseImpact({ changes: [{ status: 'modified', path: 'pkg/y.go' }, { status: 'modified', path: 'svc/A.java' }], head: side });
-  assert.deepEqual(go.files.map((file) => file.path), ['cmd/main.go']);
+  // Everything in pkg is depth 1: same-package files and the internal test by
+  // their package clause, the external test and cmd by their import of pkg.
+  assert.deepEqual(go.files.map((file) => `${file.depth} ${file.path} ${file.chain[0].cite}`), [
+    `1 cmd/main.go cmd/main.go:3@${sha}`,
+    `1 pkg/ext_test.go pkg/ext_test.go:4@${sha}`,
+    `1 pkg/x.go pkg/x.go:1@${sha}`,
+    `1 pkg/y_test.go pkg/y_test.go:1@${sha}`,
+  ]);
   assert.equal(go.files[0].chain[0].viaPackageFile, 'pkg/x.go');
+  assert.equal(go.files.find((file) => file.path === 'pkg/y_test.go').chain[0].samePackage, true);
+  assert.deepEqual(go.tests.map((test) => test.path), ['pkg/ext_test.go', 'pkg/y_test.go']);
   assert.ok(go.gaps.some((gap) => gap.kind === 'implicit-dependencies' && gap.paths.includes('svc/A.java')));
   // A _test.go file is compiled into its own package's tests only.
   const testOnly = analyseImpact({ changes: [{ status: 'modified', path: 'pkg/y_test.go' }], head: side });
   assert.deepEqual(testOnly.files, []);
+  // A package clause that cannot be read is a gap, never assumed membership.
+  const unread = analyseImpact({ changes: [{ status: 'modified', path: 'pkg/y.go' }],
+    head: { ...side, goPackageClause: (file) => (file === 'pkg/y_test.go' ? null : clauses.get(file) ?? null) } });
+  assert.ok(!unread.files.some((file) => file.path === 'pkg/y_test.go'));
+  assert.deepEqual(unread.gaps.find((gap) => gap.kind === 'same-package-unproven').paths, ['pkg/y_test.go']);
+});
+
+test('[6.52] repository text in the Markdown comment is quoted, so it cannot mention anyone or open HTML', () => {
+  const sha = 'b'.repeat(40);
+  const side = {
+    state: { kind: /** @type {'revision'} */ ('revision'), revision: sha, label: sha },
+    files: ['a/x.js', 'c/z.js', 'd/w.js'],
+    analysed: ['a/x.js', 'c/z.js', 'd/w.js'],
+    dependencies: [],
+    unresolved: [
+      { path: 'c/z.js', specifier: '@acme/a', line: 3, workspace: true },
+      { path: 'd/w.js', specifier: '</details><img src=x onerror=alert(1)>', line: 1, workspace: false },
+    ],
+    componentOf: (file) => (file.startsWith('a/') ? '@acme/a' : file.split('/')[0]),
+  };
+  const report = analyseImpact({ changes: [{ status: 'modified', path: 'a/x.js' }], head: side });
+  assert.deepEqual(report.mayAlsoAffect.map((entry) => entry.specifier), ['@acme/a', '</details><img src=x onerror=alert(1)>']);
+  const markdown = renderImpactMarkdown(report);
+  const prose = markdown.replace(/`[^`\n]*`/g, '');
+  assert.doesNotMatch(prose, /@(?!\u200b)/, 'an @ outside a code span is a live mention');
+  assert.doesNotMatch(prose, /<img/);
+  // Inside a code span it is literal text; outside, every fold closes once.
+  assert.equal(prose.split('</details>').length, prose.split('<details>').length);
+  assert.match(markdown, /`@acme\/a`/);
 });
 
 // ---------------------------------------------------------------------------
@@ -331,9 +378,20 @@ test('[6.53] mirofy impact refuses bad input with exit 2 and renders an offline 
   assert.match(refused.stderr, /git repository/);
 
   const out = path.join(tmp, 'html');
-  const page = runCli([repo, path.join(out, 'impact.html'), '--base', 'main', '--format', 'html', '--out', out]);
+  // A CI checkout often keeps a token in the remote URL. The page cites the
+  // repository, and must never carry the token with it.
+  git(repo, ['remote', 'add', 'origin', 'https://ci-user:secret-token-123@github.com/example/fixture.git']);
+  let page;
+  try {
+    page = runCli([repo, path.join(out, 'impact.html'), '--base', 'main', '--format', 'html', '--out', out]);
+  } finally {
+    git(repo, ['remote', 'remove', 'origin']);
+  }
   assert.equal(page.status, 0, page.stderr);
   const html = fs.readFileSync(path.join(out, 'impact.html'), 'utf8');
+  assert.doesNotMatch(html, /secret-token-123|ci-user/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'impact.architecture.json'), 'utf8')).meta.repository.url,
+    'https://github.com/example/fixture');
   assert.match(html, /reached · depth 1/);
   const document = JSON.parse(fs.readFileSync(path.join(out, 'impact.architecture.json'), 'utf8'));
   assert.ok(document.components.some((component) => component.tag === 'changed'));

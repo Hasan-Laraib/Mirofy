@@ -51,7 +51,7 @@ const MAX_CYCLES = 50;
 export const DEFAULT_TEST_PATTERNS = Object.freeze([
   '**/*.test.*', '**/*.spec.*', '**/__tests__/**', '**/test/**', '**/tests/**', '**/spec/**',
   '**/test_*.py', '**/*_test.py', '**/*_test.go', '**/*Test.java', '**/*Tests.java', '**/*Test.kt',
-  '**/*Test.cs', '**/*Tests.cs', '**/*_spec.rb', '**/*_test.rb', '**/*Test.php',
+  '**/*Test.cs', '**/*Tests.cs', '**/*_spec.*', '**/*_test.ts', '**/*_test.js', '**/*_test.rb', '**/*Test.php',
 ]);
 
 /**
@@ -89,6 +89,7 @@ export function globToRegExp(glob) {
  * @property {Array<{path: string|null, reason: string, adapter?: string}>} [scanGaps]
  * @property {(file: string) => 'file'|'package'|'implicit'|null} [linkageOf]
  * @property {(file: string) => string|null} componentOf
+ * @property {(file: string) => {name: string, line: number}|null} [goPackageClause] a Go file's package clause
  * @property {{components: object[], relationships: object[]}} [model] the derived model, for rules and component edges
  */
 
@@ -116,21 +117,55 @@ function reverseIndex(side) {
       byFile.get(edge.to).push(edge);
     }
   }
+  /** @type {Map<string, string[]>} files of each package-linked directory */
+  const packageFiles = new Map();
+  for (const file of asArray(side.files ? [...side.files] : [])) {
+    if (linkage(file) !== 'package') continue;
+    if (!packageFiles.has(dirOf(file))) packageFiles.set(dirOf(file), []);
+    packageFiles.get(dirOf(file)).push(file);
+  }
+  /** Files in a changed Go file's directory whose package clause could not be read. */
+  const unprovenSiblings = new Set();
+  const clauseOf = (file) => (typeof side.goPackageClause === 'function' ? side.goPackageClause(file) : null);
   const importersOf = (file) => {
     const direct = byFile.get(file) ?? [];
-    const viaPackage = linkage(file) === 'package' && !file.endsWith('_test.go')
-      ? (byPackage.get(dirOf(file)) ?? []).filter((edge) => dirOf(edge.from) !== dirOf(file))
+    const packaged = linkage(file) === 'package';
+    // An importer of the package reaches every non-test file of it. An
+    // external test (package x_test) sits in the same directory and imports
+    // the package like anyone else, so the directory is not a filter here.
+    const viaPackage = packaged && !file.endsWith('_test.go')
+      ? (byPackage.get(dirOf(file)) ?? []).filter((edge) => edge.from !== file)
         .map((edge) => ({ from: edge.from, to: file, line: edge.line, via: edge.to }))
       : [];
-    // One edge per importer: the lowest line, so the citation is stable.
+    // Files of the same package -- its internal tests included -- use a
+    // changed file with no import line at all: Go compiles a package as one
+    // unit. Each is cited at its own package clause, which is what makes it a
+    // member. A clause that cannot be read is a gap, never assumed
+    // membership. A changed _test.go file is compiled only into the
+    // package's tests, so it reaches nothing this way.
+    /** @type {Array<{from: string, to: string, line: number|null, samePackage: true}>} */
+    const samePackage = [];
+    if (packaged && !file.endsWith('_test.go')) {
+      const own = clauseOf(file);
+      for (const sibling of packageFiles.get(dirOf(file)) ?? []) {
+        if (sibling === file) continue;
+        const theirs = clauseOf(sibling);
+        if (!own || !theirs) { unprovenSiblings.add(sibling); continue; }
+        if (theirs.name === own.name) samePackage.push({ from: sibling, to: file, line: theirs.line, samePackage: true });
+      }
+    }
+    // One edge per importer: an import line beats package membership, then
+    // the lowest line wins, so the citation is stable.
+    const rank = (edge) => (edge.samePackage ? 1 : 0);
     const best = new Map();
-    for (const edge of [...direct, ...viaPackage]) {
+    for (const edge of [...direct, ...viaPackage, ...samePackage]) {
       const held = best.get(edge.from);
-      if (!held || (edge.line ?? Infinity) < (held.line ?? Infinity)) best.set(edge.from, edge);
+      if (!held || rank(edge) < rank(held)
+        || (rank(edge) === rank(held) && (edge.line ?? Infinity) < (held.line ?? Infinity))) best.set(edge.from, edge);
     }
     return [...best.values()].sort((a, b) => byText(a.from, b.from));
   };
-  return { importersOf, forward };
+  return { importersOf, forward, unprovenSiblings };
 }
 
 /** `path:line@label`, the citation every edge carries. */
@@ -142,7 +177,7 @@ const citeOf = (side, edge) => `${edge.from}:${edge.line ?? '?'}@${side.state.la
  * every run.
  */
 function reverseClosure(side, seeds, { depth, maxFiles }) {
-  const { importersOf } = reverseIndex(side);
+  const { importersOf, unprovenSiblings } = reverseIndex(side);
   /** @type {Map<string, {depth: number, edge: object|null}>} */
   const reached = new Map(seeds.map((file) => [file, { depth: 0, edge: null }]));
   let frontier = [...seeds].sort(byText);
@@ -188,10 +223,11 @@ function reverseClosure(side, seeds, { depth, maxFiles }) {
         component: side.componentOf(file),
         reaches: chain.length ? chain[chain.length - 1].to : null,
         chain: chain.map((edge) => ({ from: edge.from, to: edge.to, line: edge.line, cite: edge.cite,
-          ...(edge.via ? { viaPackageFile: edge.via } : {}) })),
+          ...(edge.via ? { viaPackageFile: edge.via } : {}), ...(edge.samePackage ? { samePackage: true } : {}) })),
       };
     });
-  return { files, truncated, notFollowed, reached };
+  const unproven = [...unprovenSiblings].filter((file) => !reached.has(file)).sort(byText);
+  return { files, truncated, notFollowed, reached, unprovenSiblings: unproven };
 }
 
 /** Strongly connected components, iteratively (Tarjan), over the forward edges. */
@@ -273,8 +309,8 @@ function cyclesThrough(side, seeds) {
   const cycles = [];
   for (const file of [...seeds].sort(byText)) {
     const entry = scc.get(file);
-    const selfLoop = (forward.get(file) ?? []).some((edge) => edge.to === file);
-    if (!entry || (entry.size < 2 && !selfLoop)) continue;
+    // Self-imports are dropped when the edges are indexed, so a cycle needs two files.
+    if (!entry || entry.size < 2) continue;
     const chain = shortestCycle(side, forward, file, (other) => scc.get(other)?.id === entry.id);
     if (!chain) continue;
     const key = chain.map((edge) => edge.from).sort(byText).join(String.fromCharCode(0));
@@ -321,7 +357,7 @@ function namesDeleted(importer, specifier, deleted) {
   for (const file of deleted) {
     const stem = file.replace(/\.[^./]+$/, '');
     // As written, without its extension, `./x.js` naming `x.ts`, or a directory's index.
-    if (file === base || stem === base || (stem === baseStem && /\.(m|c)?js$/.test(base)) || stem === `${base}/index`) return file;
+    if (file === base || stem === base || (stem === baseStem && /\.(m|c)?js$/.test(base) && /\.(?:ts|tsx|mts|cts)$/.test(file)) || stem === `${base}/index`) return file;
   }
   return null;
 }
@@ -555,10 +591,16 @@ export function analyseImpact({ changes, head, base = null, ruleFile = null, tes
   const inClosure = new Set([...headSeeds, ...headWalk.files.map((file) => file.path)]);
   const touchedComponents = new Set([...changedComponents, ...impactedComponents.keys()]);
   const mayAffect = new Map();
-  const note = (file, line, reason) => {
+  // The specifier is repository text, kept in its own field so a view can
+  // quote it as code rather than splice it into prose: a scoped package name
+  // is a live mention in a pull-request comment.
+  const note = (file, line, reason, specifier = null) => {
     if (!file || inClosure.has(file)) return;
-    const key = `${file}${String.fromCharCode(0)}${line ?? ''}${String.fromCharCode(0)}${reason}`;
-    if (!mayAffect.has(key)) mayAffect.set(key, { path: file, line, reason, cite: `${file}:${line ?? '?'}@${head.state.label}` });
+    const key = [file, line ?? '', reason, specifier ?? ''].join(String.fromCharCode(0));
+    if (!mayAffect.has(key)) {
+      mayAffect.set(key, { path: file, line, reason, ...(specifier === null ? {} : { specifier }),
+        cite: `${file}:${line ?? '?'}@${head.state.label}` });
+    }
   };
   for (const gap of asArray(head.scanGaps)) {
     const reason = String(gap.reason ?? '');
@@ -572,9 +614,9 @@ export function analyseImpact({ changes, head, base = null, ruleFile = null, tes
     if (entry.workspace) {
       const name = entry.specifier.startsWith('@') ? entry.specifier.split('/').slice(0, 2).join('/') : entry.specifier.split('/')[0];
       if (!touchedComponents.has(name)) continue;
-      note(entry.path, entry.line, `imports workspace package ${JSON.stringify(entry.specifier)} by name; which file it reaches is not resolved`);
+      note(entry.path, entry.line, 'imports a workspace package by name; which file it reaches is not resolved', entry.specifier);
     } else {
-      note(entry.path, entry.line, `import of ${JSON.stringify(entry.specifier)} names code in this repository the scan did not resolve to a file`);
+      note(entry.path, entry.line, 'an import names code in this repository the scan did not resolve to a file', entry.specifier);
     }
   }
   const mayAlsoAffect = [...mayAffect.values()].sort((a, b) => byText(a.path, b.path) || (a.line ?? 0) - (b.line ?? 0) || byText(a.reason, b.reason));
@@ -582,6 +624,11 @@ export function analyseImpact({ changes, head, base = null, ruleFile = null, tes
     gaps.push({ kind: 'may-also-affect', count: new Set(mayAlsoAffect.map((entry) => entry.path)).size,
       reason: `${new Set(mayAlsoAffect.map((entry) => entry.path)).size} file(s) outside the closure have an import the scan could not resolve. `
         + 'Any of them may also reach a changed file; that is not proven either way. Listed under mayAlsoAffect.' });
+  }
+  if (headWalk.unprovenSiblings.length) {
+    gaps.push({ kind: 'same-package-unproven', count: headWalk.unprovenSiblings.length, paths: headWalk.unprovenSiblings,
+      reason: `${headWalk.unprovenSiblings.length} file(s) sit in the directory of a changed Go file, but a package clause `
+        + 'could not be read, so whether they are compiled with it is not proven.' });
   }
   const changedGaps = asArray(head.scanGaps).filter((gap) => gap.path && headSeeds.includes(gap.path));
   if (changedGaps.length) {

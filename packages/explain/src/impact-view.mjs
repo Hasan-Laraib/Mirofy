@@ -139,7 +139,7 @@ export function renderImpactText(report, { top = 40 } = {}) {
 
   if (report.mayAlsoAffect.length) {
     lines.push(`May also be affected -- not proven (${report.mayAlsoAffect.length} import(s) the scan could not resolve):`);
-    for (const entry of report.mayAlsoAffect.slice(0, top)) lines.push(`  ${entry.path}:${entry.line ?? '?'}  ${entry.reason}`);
+    for (const entry of report.mayAlsoAffect.slice(0, top)) lines.push(`  ${entry.path}:${entry.line ?? '?'}  ${entry.reason}${entry.specifier !== undefined ? `: ${JSON.stringify(entry.specifier)}` : ''}`);
     lines.push(...more(Math.min(top, report.mayAlsoAffect.length), report.mayAlsoAffect.length, 'entries'));
     lines.push('');
   }
@@ -156,8 +156,16 @@ export function renderImpactText(report, { top = 40 } = {}) {
 
 /** A citation with its revision shortened to twelve characters, which is how the rest of a comment names it. */
 const shortCite = (cite) => String(cite).replace(/@([0-9a-f]{40,64})$/, (match, sha) => `@${sha.slice(0, 12)}`);
-const cell = (value) => String(value).replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' ');
-const code = (value) => `\`${String(value).replace(/`/g, 'ˋ')}\``;
+// Everything from the repository is text a pull-request comment must not
+// interpret. Outside code: HTML is escaped (a specifier "</details>" closed a
+// fold), "@" is broken with a zero-width space (a scoped package name was a
+// live team mention), and backticks and pipes are escaped. Inside code spans
+// GitHub renders neither HTML nor mentions; a pipe still splits a table cell,
+// so it is escaped there too, and a backtick cannot end the span early.
+const ZWSP = String.fromCharCode(0x200b);
+const cell = (value) => String(value).replace(/[\r\n]+/g, ' ').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/[\\`|*_[\]]/g, (ch) => `\\${ch}`).replace(/@/g, `@${ZWSP}`);
+const code = (value) => `\`${String(value).replace(/[\r\n]+/g, ' ').replace(/`/g, 'ˋ').replace(/\|/g, '\\|')}\``;
 
 /**
  * Markdown for a pull-request comment: the summary and components up front,
@@ -235,7 +243,7 @@ export function renderImpactMarkdown(report, { top = 40 } = {}) {
     lines.push('');
   }
   details(`May also be affected — not proven (${report.mayAlsoAffect.length})`, capped(report.mayAlsoAffect,
-    (entry) => `- ${code(shortCite(entry.cite))} ${cell(entry.reason)}`, 'entries'));
+    (entry) => `- ${code(shortCite(entry.cite))} ${cell(entry.reason)}${entry.specifier !== undefined ? `: ${code(entry.specifier)}` : ''}`, 'entries'));
   if (report.gaps.length) {
     lines.push('**Gaps** — what this could not establish:');
     lines.push('');

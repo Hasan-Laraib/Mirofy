@@ -78,11 +78,11 @@ function usage() {
   ${SELF} inspect <type> <input.json>
   ${SELF} check <output.html>
   ${SELF} mcp [--model scan/model.json] [--graph scan/evidence-graph.json]
-  ${SELF} explain <verb> [args] [--json] [--depth N]   callers, dependencies, impact, upstream, path, find, orphans, gaps, summary
+  ${SELF} explain <verb> [args] [--json] [--depth N]   callers, dependencies, downstream, upstream, path, find, orphans, gaps, summary (impact: deprecated alias of downstream)
   ${SELF} assert [--rules architecture-rules.json] [--json | --format text|json|sarif] [--allow-unproven] [--baseline file] [--update-baseline [--reason text]]   check rules; a baseline fails only new violations
   ${SELF} timeline [--limit 5] [--top 15] [--since <git-date>] [--json]
   ${SELF} hotspots [directory] [output.html] [--repo path] [--since 12.months] [--max-commits N] [--top 10] [--format text|json|html] [--json] [--out dir] [--min-revs 2] [--min-coupling-revs 5] [--min-shared 5] [--min-coupling 30] [--max-changeset 30]   churn × complexity × fan-in, and change coupling, from git history
-  ${SELF} impact [directory] [output.html] [--base ref] [--head ref] [--files a,b | --files -] [--staged | --working-tree] [--depth N] [--max-files 5000] [--test-pattern glob] [--rules path] [--no-base-scan] [--top 40] [--format text|json|markdown|html] [--json] [--out dir]   what a change reaches by imports: files, components, tests, cycles and rules, every link cited
+  ${SELF} impact [directory] [output.html] [--repo path] [--base ref] [--head ref] [--files a,b | --files -] [--staged | --working-tree] [--depth N] [--max-files 5000] [--test-pattern glob] [--rules path] [--no-base-scan] [--top 40] [--format text|json|markdown|html] [--json] [--out dir]   what a change reaches by imports: files, components, tests, cycles and rules, every link cited
   ${SELF} timeline --diagram <out.timeline.json> [--title text] [--events 60]   tags and hotfix/revert/incident commits as a timeline
   ${SELF} drift --base <graph.json> --head <graph.json> [--json] [--markdown]
   ${SELF} delta --base <rev> --head <rev> [--repo path] [--format html|svg|json|markdown] [--out file | --out-dir dir] [--theme light|dark] [--lang en] [--budget 24]   draw what changed between two revisions
@@ -2961,6 +2961,24 @@ async function commandErd(argv) {
 // running the adapters here is the same work the scan step would do. The
 // HTML is an ordinary architecture document rendered by the ordinary
 // renderer, so it inherits every check that renderer already passes.
+/**
+ * The origin remote with any credentials removed, or null.
+ *
+ * CI checkouts often store `https://user:token@host/...` as the remote, and
+ * every page that cites a repository writes this URL into a file that is
+ * shared. `withoutCredentials` (repo-delta.mjs) is the one place that knows
+ * how to strip it, for https, ssh and scp-style remotes alike.
+ *
+ * @param {string} cwd
+ * @returns {Promise<string|null>}
+ */
+async function originWithoutCredentials(cwd) {
+  const remote = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd, encoding: 'utf8' });
+  if (remote.status !== 0 || !String(remote.stdout ?? '').trim()) return null;
+  const { withoutCredentials } = await import(bundledModule('explain/src/repo-delta.mjs'));
+  return withoutCredentials(remote.stdout);
+}
+
 async function commandHotspots(argv) {
   const positional = [];
   const flags = { since: '12.months', top: '10', format: 'text' };
@@ -3045,10 +3063,8 @@ async function commandHotspots(argv) {
   // dropped, never shown unverifiable.
   let repository = null;
   try {
-    const url = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: target, encoding: 'utf8' });
-    if (url.status === 0 && url.stdout.trim()) {
-      repository = { url: url.stdout.trim().replace(/[.]git$/i, ''), revision: report.revision };
-    }
+    const url = await originWithoutCredentials(target);
+    if (url) repository = { url: url.replace(/[.]git$/i, ''), revision: report.revision };
   } catch {
     repository = null;
   }
@@ -3128,7 +3144,9 @@ async function commandImpact(argv) {
     analysed = await impactForRepository(target, {
       base: flags.base, head: flags.head, files, staged: Boolean(flags.staged), workingTree: Boolean(flags.workingTree),
       scanBase: !flags.noBaseScan, depth, maxFiles,
-      testPatterns: flags.testPatterns, rulesPath: flags.rules ? path.resolve(flags.rules) : undefined,
+      testPatterns: flags.testPatterns, // Relative to the scanned head, so a temporary checkout of a revision
+      // reads that revision's rule file, not the working tree's.
+      rulesPath: flags.rules,
       ownOutputs: [path.join(outDir, 'impact.json'), path.join(outDir, 'impact.architecture.json'), htmlOutput],
     });
   } catch (error) {
@@ -3162,10 +3180,8 @@ async function commandImpact(argv) {
   let repository = null;
   if (report.head.kind === 'revision') {
     try {
-      const url = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: target, encoding: 'utf8' });
-      if (url.status === 0 && url.stdout.trim()) {
-        repository = { url: url.stdout.trim().replace(/[.]git$/i, ''), revision: report.head.revision };
-      }
+      const url = await originWithoutCredentials(target);
+      if (url) repository = { url: url.replace(/[.]git$/i, ''), revision: report.head.revision };
     } catch {
       repository = null;
     }
