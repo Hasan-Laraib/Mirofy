@@ -724,7 +724,7 @@ project's own README states. Where archify is ahead, it says so.
 | pull-request walkthrough on the diagram | partial | ✅ | archify marks the change on the diagram, attaches it to GitHub PRs and GitLab MRs, draws an Architecture Delta, and its Action renders light and dark SVGs for the PR comment. Mirofy posts drift as text in one GitHub comment, with a link to the rendered head diagram. |
 | one-page explainer answers | — | ✅ | archify answers a question as a page in four styles. |
 | MCP server | ✅ | — | 11 tools over the same engine as the CLI. |
-| UI locales | ✅ 9 | ✅ 10 | Mirofy: `en`, `zh-CN`, `ja`, `ko`, `es`, `de`, `fr`, `pt-BR`, `ar`. archify: `en`, `zh-CN`, `zh-TW`, `es`, `ko`, `ar`, `ru`, `th`, `ja`, `pt-BR`, and any other language through `meta.translations`. Only archify has `zh-TW`, `ru` and `th`; only Mirofy has `de` and `fr`. |
+| UI locales | ✅ 12 | ✅ 10 | Mirofy: `en`, `zh-CN`, `ja`, `ko`, `es`, `de`, `fr`, `pt-BR`, `ar`, `zh-TW`, `ru`, `th`. archify: `en`, `zh-CN`, `zh-TW`, `es`, `ko`, `ar`, `ru`, `th`, `ja`, `pt-BR`, and any other language through `meta.translations`. archify has no locale Mirofy lacks; only Mirofy has `de` and `fr`. |
 | WCAG-audited palette | ✅ | partial | Mirofy: every preset's diagram colours meet WCAG AA in both themes, proved by conformance row 4.18. Viewer chrome, print, delta views and static export are not covered. archify's changelog reports that some light-preset text meets 4.5:1. Its README makes no WCAG claim. |
 | right-to-left chrome | ✅ | — | archify's Arabic catalogue translates the copy. Its locale notes say full RTL support is tracked as an open issue. |
 | export: draw.io | ✅ | — | Mirofy's four editor exports run from a checkout. They are not bundled into the published CLI. |
@@ -795,8 +795,8 @@ model — not a worse one, a different one. Ours is the second kind.
   preset already spends all seven of its hues on the seven semantic roles, so
   an eighth would be a distinction only some readers could see
 - **Guided views**, presentation mode, motion governor, and `?embed=1`
-- **9 Viewer locales**, set with `meta.locale`:
-  `en`, `zh-CN`, `ja`, `ko`, `es`, `de`, `fr`, `pt-BR`, `ar`. Arabic mirrors
+- **12 Viewer locales**, set with `meta.locale`:
+  `en`, `zh-CN`, `ja`, `ko`, `es`, `de`, `fr`, `pt-BR`, `ar`, `zh-TW`, `ru`, `th`. Arabic mirrors
   the chrome right to left and leaves the diagram's flow alone. The newer
   translations were machine-drafted; [docs/locales.md](docs/locales.md) says
   how, and how to correct one

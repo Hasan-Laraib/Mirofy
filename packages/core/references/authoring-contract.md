@@ -39,7 +39,8 @@ the request itself is language-neutral. Separately choose the Viewer locale.
 For supported languages, always write the matching `meta.locale`: `"en"` for
 English, `"zh-CN"` for Simplified Chinese, `"ja"` for Japanese, `"ko"` for
 Korean, `"es"` for Spanish, `"de"` for German, `"fr"` for French, `"pt-BR"`
-for Brazilian Portuguese, or `"ar"` for Arabic. `"ar"` also sets
+for Brazilian Portuguese, `"ar"` for Arabic, `"zh-TW"` for Traditional Chinese
+(Taiwan), `"ru"` for Russian, or `"th"` for Thai. `"ar"` also sets
 `dir="rtl"` on the page so the Viewer chrome mirrors; the diagram itself
 stays left to right, because its flow is the author's layout. The renderer consumes the authored
 locale without inferring language from diagram strings. Documents that omit it
@@ -54,7 +55,7 @@ guided views, legend label overrides, and cards. A bilingual diagram still
 chooses one primary locale for the Viewer; follow an explicit primary-language
 request, then prompt order or conversation dominance.
 
-For a requested language outside the nine supported locales, do not write an
+For a requested language outside the twelve supported locales, do not write an
 unsupported locale. Keep every reader-facing authored string in the requested language,
 omit `meta.locale` so the renderer safely uses English, and explicitly tell the
 user that fixed Viewer UI and `<html lang>` remain English and the artifact is
