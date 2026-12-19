@@ -74,13 +74,18 @@ The rules file format is the one `mirofy assert` reads. This repository's own
 | `github-token` | `${{ github.token }}` | The token used to comment. |
 | `base` | the pull request's base | The commit to compare against. On `pull_request` the default is the first parent of the merge commit `actions/checkout` checks out, which is the current tip of the base branch. If you check out something else, the default is its merge base with the PR's base. |
 | `artifact-name` | `mirofy-architecture` | The name of the workflow artifact holding the rendered head diagram. Change it if the action runs twice in one workflow. |
+| `baseline` | empty | A known-violations baseline written by `mirofy assert --update-baseline`, relative to the repository root. With one, only a violation it does not list counts toward `violations`. Read from the same side as the rules (see [Baselines](#baselines-adopting-the-gate-on-a-legacy-repository)). Empty means no baseline. |
+| `sarif` | empty | Write the gating rule results as SARIF 2.1.0 to this path, relative to the repository root, for `github/codeql-action/upload-sarif`. Its absolute path is the `sarif-path` output. See [Code scanning](#code-scanning-sarif). |
 
 ## Outputs
 
 | Output | What it holds |
 |---|---|
 | `ok` | `true` when a report was produced. |
-| `violations` | Number of violated **gating** rules. Unproven rules and proposed rules are not counted. |
+| `violations` | Number of violated **gating** rules. With a `baseline`, only rules with a violation the baseline does not list, or a listed fan-in or fan-out that grew. Unproven rules and proposed rules are not counted. |
+| `baselined` | Number of violations the gating baseline lists as known: shown in the report, not counted. |
+| `fixed` | Number of baseline entries no longer found, to prune with `mirofy assert --update-baseline`. |
+| `sarif-path` | Absolute path of the SARIF file, when `sarif` was set and the rules could be evaluated. |
 | `unproven` | Number of gating rules that found no violation over a scan with unread files. |
 | `rules-error` | `true` when the gating rules file exists but could not be evaluated. |
 | `report-path` | Absolute path of the markdown report, for a later step to upload, post or attach. |
@@ -103,6 +108,106 @@ toward `violations`.
 - The base has no rules file: rules are reported as not checked, and nothing
   fails, even if the pull request adds one.
 - The pull request deletes the file: the gate still uses the base's copy.
+
+## Baselines: adopting the gate on a legacy repository
+
+A repository that already breaks its rules cannot turn a rule gate on: the
+first run fails on every violation it has had for years. A baseline records
+those violations so that only a **new** one fails.
+
+```bash
+mirofy map . --out scan --quiet
+mirofy assert --update-baseline --reason "existing debt when the gate was adopted"
+git add architecture-baseline.json   # commit it on the default branch first
+```
+
+```yaml
+      - uses: Hasan-Laraib/Mirofy@v0.10.0
+        with:
+          baseline: architecture-baseline.json
+          fail-on: rule-violation
+```
+
+- **What a baseline entry is.** One violation, named by a fingerprint of rule
+  id, rule kind and the components involved, such as
+  `only-api-talks-to-the-database | forbid-dependency | web -> db`. No line
+  numbers and no file paths, so an unrelated edit or a moved import leaves it
+  alone. Entries are sorted, carry no date, and an optional `reason` survives
+  every rewrite, so the file reads well in a diff.
+- **What fails.** A violation the baseline does not list. Also a listed
+  fan-in or fan-out whose degree has grown: legacy debt may stay, not grow.
+- **What is listed for pruning.** A listed violation that is no longer found.
+  It is called fixed only when the scan has no unacknowledged gaps; over a
+  scan with unread files it may have moved into one of them, so it is listed
+  as not found, unconfirmed.
+- **Unproven is untouched.** A baseline accepts violations, and an unproven
+  rule has none: it found nothing over a scan that could not read every file.
+  It is never written to a baseline, never silenced by one, and is reported
+  exactly as it is without one (shown, not counted, never failing the action).
+- **Warnings, never silence.** An entry for a rule that no longer exists, an
+  entry whose rule changed kind, a repeated entry or a malformed entry is
+  named in the report. A baseline file that cannot be read at all is a rules
+  error, so `fail-on: rule-violation` fails.
+- **Which copy gates.** The base branch's, under the default `rules-from:
+  base`, for the same reason as the rules: a pull request that could add its
+  own violations to the baseline would disarm the gate. A pull request that
+  changes the baseline gets the line "This PR changes the baseline
+  `architecture-baseline.json`; the gate used the base version." A pull request
+  that adds the first baseline is gated without one, so land the baseline on
+  its own first. With `rules-from: head`, both come from the head.
+
+## Code scanning (SARIF)
+
+`sarif: <path>` writes the gating rule results as a SARIF 2.1.0 log, which
+`github/codeql-action/upload-sarif` turns into code scanning alerts. A full
+workflow is at
+[`examples/workflows/mirofy-code-scanning.yml`](../examples/workflows/mirofy-code-scanning.yml):
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+  security-events: write   # upload-sarif
+# ...
+      - id: mirofy
+        uses: Hasan-Laraib/Mirofy@v0.10.0
+        with:
+          baseline: architecture-baseline.json
+          sarif: mirofy-architecture.sarif
+          fail-on: rule-violation
+      - if: always() && steps.mirofy.outputs.sarif-path != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ steps.mirofy.outputs.sarif-path }}
+          category: mirofy-architecture
+```
+
+What the log holds:
+
+| Outcome | SARIF result |
+|---|---|
+| violation | `level: error`, located at the import its evidence cites (or the component's manifest, with no invented line), the citation `file:line@revision` in the message, and `partialFingerprints["mirofyViolation/v1"]`, a SHA-256 of the same fingerprint the baseline uses. |
+| known violation | the same, plus `baselineState: unchanged` and an `external` suppression whose justification is the baseline entry's reason. |
+| new or grown | `baselineState: new` or `updated`. |
+| fixed | `kind: pass`, `level: none`, `baselineState: absent`, located at its line in the baseline file. |
+| unproven | `level: note`, located at the rule's line in the rule file, with the unread files as related locations. Not an error and not left out. |
+| pass | no result; the rule is still listed in `tool.driver.rules`. |
+
+Every rule is listed in `tool.driver.rules` with its `$why` as the full
+description. Baseline warnings are `toolExecutionNotifications`. The output is
+deterministic: no timestamps, rules in file order, violations by fingerprint.
+How a consumer displays suppressed or absent results is up to the consumer.
+
+The same log comes from the CLI, for the default branch or any other CI:
+
+```bash
+mirofy assert --baseline architecture-baseline.json --format sarif > mirofy.sarif
+```
+
+Its exit code is the same as the text format's: `0` passed, `1` a new
+violation (or an unproven rule without `--allow-unproven`), `2` unreadable
+input.
 
 ## What it runs
 
