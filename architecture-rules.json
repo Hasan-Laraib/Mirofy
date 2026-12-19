@@ -58,7 +58,7 @@
     {
       "path": "packages/core/bin/mirofy.mjs",
       "reasonContains": "computed import specifier",
-      "because": "Every dynamic import names a fixed module of this repository through a path helper rather than a string: bundledModule('<pkg>/src/x.mjs') and pipelineStep('scanner/...') (also via a map or list of such paths built from literal names), or pathToFileURL(path.join(<installed root>, 'literal.mjs')). The helpers only pick the checkout or the installed copy of the same file, so none can introduce an architecture dependency the scanner has not recorded statically elsewhere. Re-reviewed on 2026-12-19 after a lexer fix made eight more of these call sites visible (20 in all); every one was read.",
+      "because": "Every dynamic import names a fixed module of this repository through a path helper rather than a string: bundledModule('<pkg>/src/x.mjs') and pipelineStep('scanner/...') (also via a map or list of such paths built from literal names), or pathToFileURL(path.join(<installed root>, 'literal.mjs')). The helpers only pick the checkout or the installed copy of the same file, so none can introduce an architecture dependency the scanner has not recorded statically elsewhere. Re-reviewed on 2026-12-19 after a lexer fix made eight more of these call sites visible, and again after mirofy impact and the origin helper added five (25 in all); every one was read.",
       "reviewedAt": "2026-12-19"
     },
     {

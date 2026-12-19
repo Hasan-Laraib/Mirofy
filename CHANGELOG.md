@@ -132,10 +132,11 @@ token before it, a template substitution is code (and may nest templates and
 braces), a line continuation keeps its newline, and a quote left open at the
 end of its line closes there, so the apostrophe in JSX text cannot swallow a
 file. Imports are matched over the whole file and cited at the specifier's
-line. On this repository the self-scan goes from 21 gaps to 28 (eight computed
-imports found, one false one in a regex in `packages/judge/src/gaps.mjs` gone), from
-1,714 facts to 1,755 (multi-line imports that were missed), and from 28
-relationships to 29 (`mirofy-cli -> @mirofy/export`, a real import the
+line. On this repository the self-scan goes from 27 gaps to 33 (eight computed
+imports found; two false ones gone, an import-shaped regex in
+`packages/judge/src/gaps.mjs` and an import inside a template literal in
+`packages/conformance/test/impact.test.mjs`), from 1,743 facts to 1,785
+(multi-line imports that were missed), and from 30 relationships to 31 (`mirofy-cli -> @mirofy/export`, a real import the
 scanner had been blind to). The README and `assets/pipeline.svg` say so. A
 file that ends inside a template literal or block comment is now a gap naming
 the line it opened on, instead of its later imports quietly going missing.
@@ -153,7 +154,7 @@ unclosed-file gap).
 unacknowledged gaps: the false one in `packages/judge/src/gaps.mjs`, now gone,
 and a real `import(helperUrl)` in `scripts/build-screenshots.mjs`, now
 acknowledged with its reason. The `mirofy.mjs` acknowledgement was re-read
-against the twenty call sites now visible and says what they are. Both rules
+against the 25 call sites now visible and says what they are. Both rules
 pass, and `npm run check:assert` (scan, model, assert) is part of
 `npm run check`, so CI fails the next time a gap leaves a rule unproven.
 
