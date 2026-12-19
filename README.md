@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-108%20rows%20proved-3b82f6?style=flat-square" alt="108 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-111%20rows%20proved-3b82f6?style=flat-square" alt="111 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -420,7 +420,7 @@ npm run layout                  # view        → positioned document
 node packages/core/bin/mirofy.mjs render architecture scan/diagram.json out.html --repo-root .
 ```
 
-Against **this repository** it records **1,525 facts** across **278 files**,
+Against **this repository** it records **1,710 facts** across **278 files**,
 with **21 gaps** it could not read; derives **19 components and 28
 relationships** — every one citing the file and line it came from — and draws
 **twelve**, recording what it left out and why.
@@ -636,6 +636,28 @@ fails to parse instead. And a rule that passes on the strength of one says so:
 2 of those rule(s) rest on acknowledged gaps, not on evidence.
 ```
 
+A repository that already breaks its rules can still turn the gate on. A
+**baseline** records today's violations, so only a new one fails:
+
+```bash
+mirofy assert --update-baseline --reason "existing debt"   # writes architecture-baseline.json
+mirofy assert --baseline architecture-baseline.json        # fails only on a new violation
+mirofy assert --baseline architecture-baseline.json --format sarif > mirofy.sarif
+```
+
+An entry is the rule, its kind and the components involved
+(`only-api-talks-to-the-database | forbid-dependency | web -> db`), never a line
+number, so an unrelated edit leaves it alone. It accepts a dependency between
+two components with the number of imports behind it, not each import: moving
+an import does not fail, a third import where two were accepted does. A cycle
+entry is one strongly connected component; it may shrink, and fails if it
+gains a member. A listed fan-out that grows fails too. A listed violation that
+is gone is offered for pruning, but only called fixed when the scan read every
+file; until then `--update-baseline` keeps it. An unproven rule is never
+baselined: a baseline accepts violations, not missing evidence.
+`--format sarif` writes SARIF 2.1.0 for GitHub code scanning, with each
+violation located at the line its evidence cites.
+
 ### It tells you what is moving
 
 ```bash
@@ -694,14 +716,17 @@ delta go into a workflow artifact the comment links to:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: Hasan-Laraib/Mirofy@v0.10.0   # needs pull-requests: write to comment
+      - uses: Hasan-Laraib/Mirofy@v0.11.0   # needs pull-requests: write to comment
         with:
           fail-on: rule-violation           # optional; the default, none, never fails
+          baseline: architecture-baseline.json   # optional, v0.11.0 or later; only new violations count
+          sarif: mirofy.sarif               # optional, v0.11.0 or later; for upload-sarif
 ```
 
 Drift never fails a build; only a violated rule can, and only when you opt in.
 The rules that gate are the base branch's, so a pull request cannot loosen the
-rules that judge it. An unproven rule is listed as unproven, never as passing. It runs Mirofy from
+rules that judge it, and so is the baseline, so a pull request cannot list its
+own violations as known. An unproven rule is listed as unproven, never as passing. It runs Mirofy from
 the action's own checkout, installs nothing in your repository, and never needs
 `pull_request_target`: fork pull requests get a two-workflow example instead.
 See [docs/github-action.md](docs/github-action.md).
@@ -749,6 +774,11 @@ project's own README states. Where archify is ahead, it says so.
                          order; no git-history churn in its code analysis (checked 2026-12-19)
   Not found in its README or its repository tree: an MCP server, or draw.io or
   Mermaid export.
+    baselines / SARIF    archify/modules/code-analysis/docs/USAGE.md ("Accepting known findings (baseline)",
+                         `check --baseline`, `--update-baseline [--reason]`) and schemas/baseline.schema.json:
+                         Code Analysis findings can be baselined. SARIF is IMPORTED only
+                         (import/sarif.mjs, docs/EXTERNAL-DIAGNOSTICS.md); no SARIF writer in the tree, and
+                         integrations/github-action has no sarif or security-events (all checked 2026-12-19).
   Released in v3.4.0: .excalidraw (renderers/shared/excalidraw-export.mjs, #1792),
   .pptx (story/story-pptx.mjs, #1791), GitHub Action (integrations/github-action, #1790).
   Mirofy's own cells are checked by scripts/check-readme-claims.mjs.
@@ -760,7 +790,8 @@ project's own README states. Where archify is ahead, it says so.
 | languages read from source | ✅ JavaScript, TypeScript, Python, Go, Java, Rust, Kotlin, C, C++, C#, PHP, Ruby | partial | archify's Architecture Diagnosis reads JS/TS, Python, Java, Go, Rust, C and C++, and Kotlin since v3.4.0. C#, PHP and Ruby are Mirofy's alone. Its architecture diagrams of a repository are written by the agent reading the code. |
 | evidence citations (`file:line@revision`) | ✅ | partial | archify cites Architecture nodes when asked, pinned to one public commit. Mirofy cites every derived relationship, by default. |
 | explicit gaps instead of guesses | ✅ | — | archify's viewer never invents topology, but its README does not describe a record of what a scan could not read. |
-| rule gate against the base branch | ✅ | partial | Mirofy's GitHub Action, opt-in with `fail-on: rule-violation`, judged by the base branch's rules, with "unproven" as a third answer. archify's Action (v3.4.0, `fail-on-drift`) fails on diagram regressions, new Code Analysis warnings or errors, and undeclared dependencies. It has no third "unproven" answer, and no rule file read from the base branch. |
+| rule gate against the base branch | ✅ | partial | Mirofy's GitHub Action, opt-in with `fail-on: rule-violation`, judged by the base branch's rules and known-violations baseline, with "unproven" as a third answer that no baseline can silence. archify's Action (v3.4.0, `fail-on-drift`) fails on diagram regressions, new Code Analysis warnings or errors, and undeclared dependencies. It has no third "unproven" answer, and no rule file read from the base branch. Both can baseline known findings with a reason per entry. archify's `code-analysis check --baseline` accepts one finding and re-fails it when its code changes; Mirofy's accepts a dependency between two components and fails when its import count, fan-in or fan-out, or cycle component grows. |
+| SARIF output for code scanning | ✅ | — | `mirofy assert --format sarif` and the Action's `sarif` input write SARIF 2.1.0: violations at the line their evidence cites, unproven rules as notes, baselined ones with `baselineState` and a suppression. archify imports SARIF from other tools; it does not write it. |
 | dependency cycles, coupling, hotspots | ✅ | ✅ | archify's Diagnosis draws a dependency star map and a 3D model, and orders hotspots by one commit's code: size × (1 + log2(1 + fan-in)), as a reading order. Mirofy's `hotspots` reads git history as well: commits in the window × indentation-weighted size × fan-in, with the formula in every answer. It adds change coupling, and marks as hidden the file pairs that change together with no direct dependency, where both use imports that name files or packages. Cycles, forbidden dependencies and fan-in or fan-out limits are rules. |
 | pull-request walkthrough on the diagram | ✅ | ✅ | Both mark added, removed and changed elements on the diagram with a Before / Delta / After view. Mirofy's marks cite `file:line@revision` from the side each change came from, never infer a rename, are measured for WCAG AA in both themes (conformance rows 6.40 to 6.43), and its page is translated into 12 locales. Mirofy's delta covers the architecture diagram derived from a repository; archify's covers every diagram type. archify also attaches to GitLab MRs, and its Action puts light and dark SVGs in the PR comment. Mirofy's comment draws the delta as Mermaid, which GitHub renders from text, and ships the SVGs as a workflow artifact, because showing an image in a comment needs hosting its token is not trusted with. |
 | one-page explainer answers | — | ✅ | archify answers a question as a page in four styles. |
@@ -907,8 +938,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **130 rows**. **108 are proved without a browser**;
-21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 129.
+The conformance matrix has **133 rows**. **111 are proved without a browser**;
+21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 132.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit

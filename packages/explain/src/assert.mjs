@@ -28,6 +28,8 @@ export const RULE_KINDS = Object.freeze([
 /** Outcomes. `unproven` is deliberately not a synonym for either of the others. */
 export const OUTCOMES = Object.freeze({ PASS: 'pass', FAIL: 'fail', UNPROVEN: 'unproven' });
 
+import { fingerprintViolation } from './baseline.mjs';
+
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
 /**
@@ -127,6 +129,60 @@ function findCycles(index) {
   return cycles;
 }
 
+/**
+ * Strongly connected components that contain a cycle (two or more nodes, or
+ * one with an edge to itself), each as a sorted id list, in sorted order.
+ * Tarjan's algorithm, iterative so a long chain cannot overflow the stack.
+ */
+function stronglyConnected(index) {
+  const order = new Map();
+  const low = new Map();
+  const onStack = new Set();
+  const stack = [];
+  const found = [];
+  let counter = 0;
+  const successors = (id) => (index.outgoing.get(id) || []).map((r) => r.to).filter((to) => index.components.has(to));
+
+  for (const root of index.components.keys()) {
+    if (order.has(root)) continue;
+    const work = [{ id: root, next: 0, succ: successors(root) }];
+    order.set(root, counter); low.set(root, counter); counter += 1;
+    stack.push(root); onStack.add(root);
+    while (work.length) {
+      const frame = work[work.length - 1];
+      if (frame.next < frame.succ.length) {
+        const to = frame.succ[frame.next];
+        frame.next += 1;
+        if (!order.has(to)) {
+          order.set(to, counter); low.set(to, counter); counter += 1;
+          stack.push(to); onStack.add(to);
+          work.push({ id: to, next: 0, succ: successors(to) });
+        } else if (onStack.has(to)) {
+          low.set(frame.id, Math.min(low.get(frame.id), order.get(to)));
+        }
+        continue;
+      }
+      work.pop();
+      if (work.length) {
+        const parent = work[work.length - 1].id;
+        low.set(parent, Math.min(low.get(parent), low.get(frame.id)));
+      }
+      if (low.get(frame.id) === order.get(frame.id)) {
+        const members = [];
+        let node;
+        do {
+          node = stack.pop();
+          onStack.delete(node);
+          members.push(node);
+        } while (node !== frame.id);
+        const selfLoop = members.length === 1 && successors(members[0]).includes(members[0]);
+        if (members.length > 1 || selfLoop) found.push(members.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+      }
+    }
+  }
+  return found.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+}
+
 /** Citations for one component, so a violation can be checked rather than believed. */
 function citations(index, id) {
   const component = index.components.get(id);
@@ -135,6 +191,38 @@ function citations(index, id) {
     ...asArray(component?.sources).map((s) => s.path ?? s.document ?? null).filter(Boolean),
   ];
 }
+
+/**
+ * Where a violation can be SEEN: the file and lines behind it.
+ *
+ * `evidence` cites the components a violation involves -- usually their
+ * manifests. A forbidden dependency is better shown at the import that makes
+ * it, so a relationship's own citations come first. Each site is
+ * `{path, startLine?, endLine?}`; a citation without lines stays a path, never
+ * a guessed line 1.
+ */
+function sitesOf(refs) {
+  const sites = [];
+  for (const ref of asArray(refs)) {
+    if (!ref) continue;
+    const file = typeof ref === 'string' ? ref : (ref.path ?? ref.document ?? null);
+    if (!file) continue;
+    const lines = typeof ref === 'string' ? null
+      : Array.isArray(ref.lines) ? ref.lines : (Number.isInteger(ref.line) ? [ref.line, ref.line] : null);
+    const site = { path: file };
+    if (lines && Number.isInteger(lines[0]) && lines[0] >= 1) {
+      site.startLine = lines[0];
+      site.endLine = Number.isInteger(lines[1]) && lines[1] >= lines[0] ? lines[1] : lines[0];
+    }
+    if (!sites.some((s) => s.path === site.path && s.startLine === site.startLine && s.endLine === site.endLine)) sites.push(site);
+  }
+  return sites;
+}
+
+const relationshipRefs = (relationship) => [
+  ...asArray(relationship?.evidenceRefs),
+  ...asArray(relationship?.sources).filter((s) => s.path || s.document),
+];
 
 /**
  * Gaps a human has examined and judged unable to hide a violation.
@@ -187,7 +275,8 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [])
   if (!RULE_KINDS.includes(rule.kind)) {
     throw new TypeError(`assert: unknown rule kind ${JSON.stringify(rule.kind)}; expected one of ${RULE_KINDS.join(', ')}`);
   }
-  const id = rule.id ?? rule.kind;
+  const id = rule.id ?? derivedRuleId(rule);
+  /** @type {Array<Record<string, any>>} */
   const violations = [];
   // Every rule reads through its own scope, so a dependency rule is not
   // confused by a sequence diagram's replies.
@@ -197,14 +286,39 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [])
     const from = new Set(resolveSelector(rule.from, index));
     const to = new Set(resolveSelector(rule.to, index));
     const allowed = new Set(asArray(rule.except));
+    // One violation per component pair, however many relationships the model
+    // holds for it. `imports` counts the import sites behind the pair, so a
+    // baseline that accepted `web -> db` with two imports fails on a third.
+    const pairs = new Map();
     for (const relationship of index.model.relationships ?? []) {
       if (!from.has(relationship.from) || !to.has(relationship.to)) continue;
       if (allowed.has(relationship.from)) continue;
-      violations.push({
+      const key = `${relationship.from}\u0000${relationship.to}`;
+      const counted = Number(relationship.metadata?.importCount);
+      const imports = Number.isInteger(counted) && counted > 0
+        ? counted : Math.max(1, asArray(relationship.evidenceRefs).length);
+      const pair = pairs.get(key);
+      if (pair) {
+        pair.imports += imports;
+        pair.refs.push(...relationshipRefs(relationship));
+        continue;
+      }
+      pairs.set(key, {
         from: relationship.from,
         to: relationship.to,
         via: relationship.id ?? null,
-        evidence: [...citations(index, relationship.from), ...citations(index, relationship.to)],
+        imports,
+        refs: relationshipRefs(relationship),
+      });
+    }
+    for (const pair of pairs.values()) {
+      violations.push({
+        from: pair.from,
+        to: pair.to,
+        via: pair.via,
+        imports: pair.imports,
+        evidence: [...citations(index, pair.from), ...citations(index, pair.to)],
+        sites: sitesOf([...pair.refs, ...citations(index, pair.from)]),
       });
     }
   } else if (rule.kind === 'require-dependency') {
@@ -213,12 +327,40 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [])
     for (const source of from) {
       const reaches = (index.outgoing.get(source) || []).some((r) => to.has(r.to));
       if (!reaches) {
-        violations.push({ from: source, to: rule.to, missing: true, evidence: citations(index, source) });
+        violations.push({
+          from: source, to: rule.to, missing: true, evidence: citations(index, source), sites: sitesOf(citations(index, source)),
+        });
       }
     }
   } else if (rule.kind === 'no-cycles') {
-    for (const cycle of findCycles(index)) {
-      violations.push({ cycle, evidence: cycle.flatMap((node) => citations(index, node)) });
+    // One violation per strongly connected component, not per elementary
+    // cycle. Which elementary cycles a depth-first search reports depends on
+    // edge order: adding a -> b -> c beside a <-> c can hide a <-> c from it,
+    // and removing b -> c brings it back. The component is the stable fact --
+    // these nodes cannot be untangled from one another -- and one elementary
+    // cycle inside it is kept as the evidence a reader can follow.
+    const cycles = findCycles(index);
+    for (const members of stronglyConnected(index)) {
+      const inside = new Set(members);
+      // DFS finds a back edge inside every component with a cycle, so this
+      // always finds one; the fallback exists only so a broken invariant
+      // throws below rather than printing a path nobody read.
+      const cycle = cycles.find((c) => c.every((node) => inside.has(node)));
+      if (!cycle) throw new Error(`assert: internal error: no cycle found inside component {${members.join(', ')}}`);
+      const edges = cycle.slice(0, -1).map((node, i) => (index.outgoing.get(node) || [])
+        .find((relationship) => relationship.to === cycle[i + 1]));
+      // Every edge inside the component, cited, so a baseline that finds the
+      // component GREW can show the new member's own edges first.
+      const internal = members.flatMap((node) => (index.outgoing.get(node) || [])
+        .filter((relationship) => inside.has(relationship.to))
+        .map((relationship) => ({ from: node, to: relationship.to, sites: sitesOf(relationshipRefs(relationship)) })));
+      violations.push({
+        cycle,
+        members,
+        edges: internal,
+        evidence: members.flatMap((node) => citations(index, node)),
+        sites: sitesOf([...edges.flatMap(relationshipRefs), ...cycle.flatMap((node) => citations(index, node))]),
+      });
     }
   } else if (rule.kind === 'max-fan-in' || rule.kind === 'max-fan-out') {
     const limit = Number(rule.limit);
@@ -227,12 +369,15 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [])
     for (const target of resolveSelector(rule.select ?? '*', index)) {
       const degree = (edges.get(target) || []).length;
       if (degree > limit) {
-        violations.push({ component: target, degree, limit, evidence: citations(index, target) });
+        violations.push({ component: target, degree, limit, evidence: citations(index, target), sites: sitesOf(citations(index, target)) });
       }
     }
   }
 
   if (violations.length > 0) {
+    // A stable identity per violation, for baselines and code scanning. It
+    // names what is violated, never a line, so an unrelated edit leaves it be.
+    for (const violation of violations) violation.fingerprint = fingerprintViolation(id, rule.kind, violation);
     return { id, kind: rule.kind, outcome: OUTCOMES.FAIL, violations, reason: `${violations.length} violation(s)` };
   }
   if (!incompleteness.complete) {
@@ -266,6 +411,63 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [])
 }
 
 /**
+ * The id a rule is known by when its file gives none, derived from what it
+ * says rather than where it sits: `forbid-dependency:web->kind:database`,
+ * `max-fan-out:kind:external`, `no-cycles` (plus `@<diagramType>` when
+ * scoped). Reordering the file never changes it, so a baseline keyed on it
+ * survives a reorder. A rule file that never wrote ids keeps working: two
+ * id-less rules of one kind are two ids, not a collision.
+ *
+ * @param {Record<string, any>} rule
+ * @returns {string}
+ */
+export function derivedRuleId(rule) {
+  const kind = String(rule?.kind ?? 'rule');
+  const scope = rule?.scope?.diagramType ? `@${rule.scope.diagramType}` : '';
+  const except = Array.isArray(rule?.except) && rule.except.length
+    ? ` except ${[...rule.except].map(String).sort().join(',')}` : '';
+  if (kind === 'forbid-dependency' || kind === 'require-dependency') {
+    return `${kind}:${rule.from ?? '*'}->${rule.to ?? '*'}${except}${scope}`;
+  }
+  if (kind === 'max-fan-in' || kind === 'max-fan-out') return `${kind}:${rule.select ?? '*'}${scope}`;
+  return `${kind}${scope}`;
+}
+
+/**
+ * Every rule's id, in rule order.
+ *
+ * An id the file WROTE must be unique: two rules sharing one would share one
+ * baseline namespace and one SARIF rule, so a baseline for one would silence
+ * the other, and that is refused. An id-less rule gets derivedRuleId(); two
+ * id-less rules that say exactly the same thing (or one that derives an id a
+ * written id already uses) get `#2`, `#3` in file order -- the one place
+ * order can matter, and only for rules that are otherwise identical.
+ *
+ * @param {Array<Record<string, any>>} rules
+ * @returns {string[]}
+ */
+export function ruleIds(rules) {
+  const written = new Set();
+  for (const rule of rules) {
+    if (rule?.id === undefined || rule?.id === null) continue;
+    const id = String(rule.id);
+    if (written.has(id)) {
+      throw new TypeError(`assert: two rules share the id ${JSON.stringify(id)}; give each rule its own "id".`);
+    }
+    written.add(id);
+  }
+  const used = new Set(written);
+  return rules.map((rule) => {
+    if (rule?.id !== undefined && rule?.id !== null) return String(rule.id);
+    const base = derivedRuleId(rule);
+    let id = base;
+    for (let n = 2; used.has(id); n += 1) id = `${base}#${n}`;
+    used.add(id);
+    return id;
+  });
+}
+
+/**
  * Evaluate every rule against a model.
  *
  * @param {object} options
@@ -280,7 +482,8 @@ export function assertRules({ index, incompleteness, rules, acknowledgements = [
   if (!Array.isArray(rules) || rules.length === 0) {
     throw new TypeError('assert: at least one rule is required; a rule file with no rules asserts nothing');
   }
-  const results = rules.map((rule) => evaluateRule(rule, index, incompleteness, acknowledgements));
+  const ids = ruleIds(rules);
+  const results = rules.map((rule, i) => evaluateRule({ ...rule, id: ids[i] }, index, incompleteness, acknowledgements));
   const counted = (outcome) => results.filter((r) => r.outcome === outcome).length;
   const failed = counted(OUTCOMES.FAIL);
   const unproven = counted(OUTCOMES.UNPROVEN);
@@ -295,6 +498,10 @@ export function assertRules({ index, incompleteness, rules, acknowledgements = [
     // an unchecked rule into a green check, and green checks are acted on.
     ok: failed === 0 && (allowUnproven || unproven === 0),
     allowUnproven,
+    // Gaps no acknowledgement covers. A baseline reads it: a recorded
+    // violation that is no longer found is confirmed fixed only when this is 0.
+    outstandingGaps: incompleteness.complete ? 0
+      : partitionGaps(incompleteness.gaps, acknowledgements).outstanding.length,
     // Counted in RULES, not gap-instances. Summing the gaps across rules gave
     // 16 for eight gaps and two rules, which is a number nobody can act on.
     acknowledged: results.filter((r) => (r.restsOnAcknowledgements ?? 0) > 0).length,

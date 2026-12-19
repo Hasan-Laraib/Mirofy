@@ -39,6 +39,14 @@ inputs:
     description: "`base` (default): the gate uses the base branch's rules file, so a pull request cannot loosen or delete the rules that judge it; a changed file is shown as proposed. `head`: the gate uses the pull request's own copy."
     required: false
     default: base
+  baseline:
+    description: "Path to a known-violations baseline (written by `mirofy assert --update-baseline`), relative to the repository root. Empty (default) means no baseline. With one, only a violation the baseline does not list counts toward `violations`. It is read from the same side as the rules (`rules-from`), so by default a pull request cannot add its own violations to it. Unproven rules are never covered by a baseline."
+    required: false
+    default: ''
+  sarif:
+    description: "Path, relative to the repository root, to write the gating rule results as SARIF 2.1.0 for `github/codeql-action/upload-sarif`. Empty (default) writes none. The absolute path is the `sarif-path` output."
+    required: false
+    default: ''
   fail-on:
     description: "`none` (default): never fail, not even when Mirofy itself breaks. `rule-violation`: fail when a gating rule is violated, when the rule file cannot be evaluated, or when no report could be produced. Drift and unproven rules never fail."
     required: false
@@ -69,11 +77,20 @@ outputs:
     description: "`true` when a report was produced."
     value: ${{ steps.report.outputs.ok }}
   violations:
-    description: Number of violated GATING rules. Unproven rules and proposed rules are not counted.
+    description: Number of violated GATING rules. With a `baseline`, only rules with a violation it does not list (or a listed fan-in or fan-out that grew). Unproven rules and proposed rules are not counted.
     value: ${{ steps.report.outputs.violations }}
   unproven:
     description: Number of gating rules that found no violation over a scan with unread files.
     value: ${{ steps.report.outputs.unproven }}
+  baselined:
+    description: Number of violations the gating baseline lists as known. They are shown, not counted in `violations`.
+    value: ${{ steps.report.outputs.baselined }}
+  fixed:
+    description: Number of baseline entries no longer found, to prune with `mirofy assert --update-baseline`.
+    value: ${{ steps.report.outputs.fixed }}
+  sarif-path:
+    description: Absolute path of the SARIF file, when the `sarif` input asked for one and the rules could be evaluated.
+    value: ${{ steps.report.outputs.sarif-path }}
   rules-error:
     description: "`true` when the gating rules file exists but could not be evaluated."
     value: ${{ steps.report.outputs.rules-error }}
@@ -269,6 +286,8 @@ runs:
         RULES: ${{ inputs.rules }}
         RULES_FROM: ${{ inputs.rules-from }}
         FAIL_ON: ${{ inputs.fail-on }}
+        BASELINE: ${{ inputs.baseline }}
+        SARIF: ${{ inputs.sarif }}
         ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
         DELTA_JSON: ${{ steps.delta.outputs.ok == 'true' && format('{0}/delta/architecture-delta.json', steps.prepare.outputs.out) || '' }}
       run: |
@@ -276,12 +295,17 @@ runs:
         rules=${RULES:-architecture-rules.json}
         # The base's copy gates by default: a pull request must not be able to
         # delete or loosen the rules that judge it. The head's copy is shown as
-        # proposed when it differs.
+        # proposed when it differs. The baseline follows the rules: a pull
+        # request must not be able to list its own violations as known.
         if [ "$RULES_FROM" = "head" ]; then
           set -- --gate-rules "$PWD/$rules"
+          [ -z "$BASELINE" ] || set -- "$@" --gate-baseline "$PWD/$BASELINE"
         else
           set -- --gate-rules "$OUT/base-src/$rules" --proposed-rules "$PWD/$rules"
+          [ -z "$BASELINE" ] || set -- "$@" --gate-baseline "$OUT/base-src/$BASELINE" --proposed-baseline "$PWD/$BASELINE"
         fi
+        [ -z "$BASELINE" ] || set -- "$@" --baseline-name "$BASELINE"
+        [ -z "$SARIF" ] || set -- "$@" --sarif "$PWD/$SARIF" --repo-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
         token=$(od -An -tx1 -N16 /dev/urandom 2>/dev/null | tr -d ' \n'); token=${token:-m$RANDOM$RANDOM$RANDOM$RANDOM}
         echo "::stop-commands::$token"
         node "$GITHUB_ACTION_PATH/packages/explain/bin/pr-report.mjs" \

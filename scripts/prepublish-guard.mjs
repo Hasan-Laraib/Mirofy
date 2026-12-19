@@ -236,7 +236,13 @@ try {
     // all four shipped unreachable. Passing --model here would walk past the
     // bug this walk exists to catch.
     explain: { mode: "runs", argv: ["explain", "summary"], cwd: repo },
-    assert: { mode: "runs", argv: ["assert", "--allow-unproven"], cwd: repo },
+    // Then the baseline and SARIF paths, from the same installed copy: write
+    // a baseline, check against it, and print SARIF. Each must load its
+    // modules from the staged pipeline and exit 0 over the probe's model.
+    assert: { mode: "runs", argv: ["assert", "--allow-unproven"], cwd: repo, also: [
+      ["assert", "--allow-unproven", "--update-baseline", "--baseline", path.join(probe, "baseline.json")],
+      ["assert", "--allow-unproven", "--baseline", path.join(probe, "baseline.json"), "--format", "sarif"],
+    ] },
     timeline: { mode: "runs", argv: ["timeline"], cwd: repo },
     // Reads the probe's one-commit history and scans it in-process, loading
     // the scanner, model, layout and explain modules from the staged pipeline.
@@ -299,17 +305,19 @@ try {
 
   const walked = [];
   for (const [name, spec] of Object.entries(WALK)) {
-    const result = run(spec.argv, spec.cwd);
-    const output = String(result.stdout ?? "") + String(result.stderr ?? "");
-    // The packaging failure, in every spelling Node gives it.
-    if (/Cannot find module|ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND/.test(output)) {
-      refuse(`mirofy ${name}: cannot resolve a module from the installed package. `
-        + `Something it needs is missing from the files list in packages/core/package.json.`
-        + NEWLINE + output.slice(0, 800));
-    }
-    if (spec.mode === "runs" && result.status !== 0) {
-      refuse(`mirofy ${name}: exited ${result.status} when installed from the tarball.`
-        + NEWLINE + output.slice(0, 800));
+    for (const argv of [spec.argv, ...(spec.also ?? [])]) {
+      const result = run(argv, spec.cwd);
+      const output = String(result.stdout ?? "") + String(result.stderr ?? "");
+      // The packaging failure, in every spelling Node gives it.
+      if (/Cannot find module|ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND/.test(output)) {
+        refuse(`mirofy ${name}: cannot resolve a module from the installed package. `
+          + `Something it needs is missing from the files list in packages/core/package.json.`
+          + NEWLINE + output.slice(0, 800));
+      }
+      if (spec.mode === "runs" && result.status !== 0) {
+        refuse(`mirofy ${argv.join(" ")}: exited ${result.status} when installed from the tarball.`
+          + NEWLINE + output.slice(0, 800));
+      }
     }
     walked.push(name);
   }
