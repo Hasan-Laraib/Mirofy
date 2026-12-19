@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-101%20rows%20proved-3b82f6?style=flat-square" alt="101 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-105%20rows%20proved-3b82f6?style=flat-square" alt="105 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -421,7 +421,7 @@ node packages/core/bin/mirofy.mjs render architecture scan/diagram.json out.html
 ```
 
 Against **this repository** it records **1,525 facts** across **278 files**,
-with **17 gaps** it could not read; derives **19 components and 24
+with **21 gaps** it could not read; derives **19 components and 28
 relationships** — every one citing the file and line it came from — and draws
 **twelve**, recording what it left out and why.
 
@@ -594,10 +594,10 @@ running system, and Mirofy has no evidence for that.
 
 ### Your agent can ask too
 
-The same queries over MCP — 11 tools, the same engine, not a second
-implementation that could disagree with the CLI. `assert` and `timeline` are
-there too, because "is this change allowed" and "what has been moving here" are
-questions an agent asks *while* editing, and one that has to shell out to ask
+The same queries over MCP — 12 tools, the same engine, not a second
+implementation that could disagree with the CLI. `assert`, `timeline` and
+`hotspots` are there too, because "is this change allowed" and "what has been
+moving here" are questions an agent asks *while* editing, and one that has to shell out to ask
 them will not ask at all:
 
 ```json
@@ -640,8 +640,32 @@ fails to parse instead. And a rule that passes on the strength of one says so:
 
 ```bash
 mirofy timeline                                # cited-file churn, newest first
+mirofy hotspots                                # churn × complexity × fan-in, and change coupling
 mirofy drift --base a.json --head b.json       # what two scans say differently
 ```
+
+`hotspots` asks where change and structure meet. It reads the last twelve
+months of history up to the scanned commit (`--since` counts back from that
+commit, not from today, so a rerun gives the same answer), scans the code at
+that same commit, and ranks files and components by a formula it prints every
+time:
+
+```
+score = churn × complexity × reach, each relative to the highest ranked item
+  churn      revisions in the window / the most revisions of any ranked item
+  complexity lines weighted by indentation, at the revision (not cyclomatic)
+  reach      (1 + log2(1 + fan-in)) / (1 + log2(1 + the highest fan-in))
+```
+
+Then it lists **change coupling**: pairs of files that keep changing in the
+same commits, as code-maat defines it, ignoring sweeps over thirty files. A pair
+is marked **hidden** only where both files use imports that name files or
+packages (JavaScript and TypeScript, Python, C and C++, Go) and the scan found no
+direct one between them. Files of one Go package are `same-package`. A pair
+with a Java, Kotlin, C#, Rust, PHP or Ruby file, an import the scan could not
+resolve, or a path alias such as `@/lib/x` is `unknown`. A shallow clone, merges, large commits, generated files and
+files with too few commits are each a named gap, and `--format html` draws the
+components with their coupling as dashed arrows.
 
 Drift reports changed facts and nothing else — no score, no risk label, no merge
 recommendation. It runs on every pull request and can never fail one.
@@ -706,6 +730,9 @@ project's own README states. Where archify is ahead, it says so.
     zero dependencies    "Choose the right diagram" ("the zero-dependency CLI")
     Mermaid              "Reference and scope" (automatic Mermaid parsing is outside its scope)
     licence              "License" (Apache-2.0; historical MIT grants remain)
+    hotspots             archify/modules/code-analysis/lib/architecture-brief.mjs and docs/USAGE.md:
+                         "Connected hotspots sort by loc * (1 + log2(1 + fanIn))", stated as a reading
+                         order; no git-history churn in its code analysis (checked 2026-12-19)
   Not found in its README or its repository tree: an MCP server, or draw.io or
   Mermaid export.
   Released in v3.4.0: .excalidraw (renderers/shared/excalidraw-export.mjs, #1792),
@@ -720,10 +747,10 @@ project's own README states. Where archify is ahead, it says so.
 | evidence citations (`file:line@revision`) | ✅ | partial | archify cites Architecture nodes when asked, pinned to one public commit. Mirofy cites every derived relationship, by default. |
 | explicit gaps instead of guesses | ✅ | — | archify's viewer never invents topology, but its README does not describe a record of what a scan could not read. |
 | rule gate against the base branch | ✅ | partial | Mirofy's GitHub Action, opt-in with `fail-on: rule-violation`, judged by the base branch's rules, with "unproven" as a third answer. archify's Action (v3.4.0, `fail-on-drift`) fails on diagram regressions, new Code Analysis warnings or errors, and undeclared dependencies. It has no third "unproven" answer, and no rule file read from the base branch. |
-| dependency cycles, coupling, hotspots | partial | ✅ | archify's Diagnosis draws a dependency star map and a 3D model. Mirofy checks cycles, forbidden dependencies and fan-in or fan-out limits as rules, with no coupling or hotspot view. |
+| dependency cycles, coupling, hotspots | ✅ | ✅ | archify's Diagnosis draws a dependency star map and a 3D model, and orders hotspots by one commit's code: size × (1 + log2(1 + fan-in)), as a reading order. Mirofy's `hotspots` reads git history as well: commits in the window × indentation-weighted size × fan-in, with the formula in every answer. It adds change coupling, and marks as hidden the file pairs that change together with no direct dependency, where both use imports that name files or packages. Cycles, forbidden dependencies and fan-in or fan-out limits are rules. |
 | pull-request walkthrough on the diagram | partial | ✅ | archify marks the change on the diagram, attaches it to GitHub PRs and GitLab MRs, draws an Architecture Delta, and its Action renders light and dark SVGs for the PR comment. Mirofy posts drift as text in one GitHub comment, with a link to the rendered head diagram. |
 | one-page explainer answers | — | ✅ | archify answers a question as a page in four styles. |
-| MCP server | ✅ | — | 11 tools over the same engine as the CLI. |
+| MCP server | ✅ | — | 12 tools over the same engine as the CLI. |
 | UI locales | ✅ 12 | ✅ 10 | Mirofy: `en`, `zh-CN`, `ja`, `ko`, `es`, `de`, `fr`, `pt-BR`, `ar`, `zh-TW`, `ru`, `th`. archify: `en`, `zh-CN`, `zh-TW`, `es`, `ko`, `ar`, `ru`, `th`, `ja`, `pt-BR`, and any other language through `meta.translations`. archify has no locale Mirofy lacks; only Mirofy has `de` and `fr`. |
 | WCAG-audited palette | ✅ | partial | Mirofy: every preset's diagram colours meet WCAG AA in both themes, proved by conformance row 4.18. Viewer chrome, print, delta views and static export are not covered. archify's changelog reports that some light-preset text meets 4.5:1. Its README makes no WCAG claim. |
 | right-to-left chrome | ✅ | — | archify's Arabic catalogue translates the copy. Its locale notes say full RTL support is tracked as an open issue. |
@@ -866,8 +893,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **122 rows**. **101 are proved without a browser**;
-20 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 121.
+The conformance matrix has **126 rows**. **105 are proved without a browser**;
+20 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 125.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit
@@ -922,7 +949,7 @@ a path from a sibling repo passes as evidence for this one.
 | `evidence` | append-only evidence graph, query, honest coverage |
 | `model` | the system model: stable ids, evidence refs, human overrides |
 | `compile` | view compiler and the planner seam |
-| `explain` | graph queries, architecture rules, drift, timeline |
+| `explain` | graph queries, architecture rules, drift, timeline, hotspots |
 | `mcp` | the model as agent context |
 | `import` | Mermaid into typed documents |
 | `export` | draw.io, Excalidraw, Mermaid and PowerPoint escape hatches |

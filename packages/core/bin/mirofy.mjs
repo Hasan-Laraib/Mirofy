@@ -81,6 +81,7 @@ function usage() {
   ${SELF} explain <verb> [args] [--json] [--depth N]   callers, dependencies, impact, upstream, path, find, orphans, gaps, summary
   ${SELF} assert [--rules architecture-rules.json] [--json] [--allow-unproven]
   ${SELF} timeline [--limit 5] [--top 15] [--since <git-date>] [--json]
+  ${SELF} hotspots [directory] [output.html] [--repo path] [--since 12.months] [--max-commits N] [--top 10] [--format text|json|html] [--json] [--out dir] [--min-revs 2] [--min-coupling-revs 5] [--min-shared 5] [--min-coupling 30] [--max-changeset 30]   churn × complexity × fan-in, and change coupling, from git history
   ${SELF} timeline --diagram <out.timeline.json> [--title text] [--events 60]   tags and hotfix/revert/incident commits as a timeline
   ${SELF} drift --base <graph.json> --head <graph.json> [--json] [--markdown]
   ${SELF} visual-check <output.html> [--json]
@@ -1398,6 +1399,7 @@ async function commandMcp(argv) {
 
   const { handleLine } = await import(bundledModule('mcp/src/server.mjs'));
   const { commitsForRepo } = await import(bundledModule('explain/src/git-log.mjs'));
+  const { hotspotsForRepository } = await import(bundledModule('explain/src/hotspots-repo.mjs'));
   const graphPath = path.resolve(flags.graph);
 
   // `assert` and `timeline` need more than the model: rules to check, and a
@@ -1427,6 +1429,9 @@ async function commandMcp(argv) {
     rules,
     acknowledgedGaps,
     commitsFor: commitsForRepo(process.cwd()),
+    // Read on demand, never at startup: it scans the code and reads the
+    // history, and a session that never asks should not pay for either.
+    hotspotsFor: async ({ since, maxCommits }) => (await hotspotsForRepository(process.cwd(), { since, maxCommits })).report,
   };
   if (!context.graph) {
     process.stderr.write('mirofy mcp: no evidence graph beside the model; answers will report '
@@ -1434,6 +1439,12 @@ async function commandMcp(argv) {
   }
 
   const rl = readline.createInterface({ input: process.stdin, terminal: false });
+  const write = (response) => {
+    if (response !== null) process.stdout.write(`${JSON.stringify(response)}${String.fromCharCode(10)}`);
+  };
+  // Answers still in flight when stdin closes. `hotspots` answers
+  // asynchronously, and exiting on close would drop its reply on the floor.
+  const pending = new Set();
   rl.on('line', (line) => {
     let response;
     try {
@@ -1444,9 +1455,16 @@ async function commandMcp(argv) {
       response = { jsonrpc: '2.0', id: null,
         error: { code: -32603, message: `mirofy mcp: ${error.message ?? error}` } };
     }
-    if (response !== null) process.stdout.write(`${JSON.stringify(response)}${String.fromCharCode(10)}`);
+    if (response && typeof response.then === 'function') {
+      const settled = response.then(write, (error) => write({ jsonrpc: '2.0', id: null,
+        error: { code: -32603, message: `mirofy mcp: ${error?.message ?? error}` } }))
+        .finally(() => pending.delete(settled));
+      pending.add(settled);
+      return;
+    }
+    write(response);
   });
-  rl.on('close', () => process.exit(0));
+  rl.on('close', () => { Promise.all([...pending]).then(() => process.exit(0)); });
   await new Promise(() => {});
 }
 
@@ -2672,6 +2690,120 @@ async function commandErd(argv) {
   if (document.gaps.length) console.log(`NOTE: ${document.gaps.length} gap(s) recorded in ${input} and shown in the artifact.`);
 }
 
+// Where change and structure meet, read from git history (rows 6.30, 6.31).
+//
+// In-process rather than a pipeline step: it needs the scan's facts AND the
+// list of files each adapter read, which the scan bin does not write, and
+// running the adapters here is the same work the scan step would do. The
+// HTML is an ordinary architecture document rendered by the ordinary
+// renderer, so it inherits every check that renderer already passes.
+async function commandHotspots(argv) {
+  const positional = [];
+  const flags = { since: '12.months', top: '10', format: 'text' };
+  const VALUED = new Set(['--repo', '--since', '--max-commits', '--top', '--format', '--out',
+    '--min-revs', '--min-coupling-revs', '--min-shared', '--min-coupling', '--max-changeset']);
+  for (let i = 0; i < argv.length; i += 1) {
+    const value = argv[i];
+    if (value === '--json') { flags.format = 'json'; continue; }
+    if (VALUED.has(value)) {
+      const next = argv[i + 1];
+      if (next === undefined || next.startsWith('--')) fail(`hotspots: ${value} needs a value.`);
+      flags[value.slice(2)] = next;
+      i += 1;
+      continue;
+    }
+    if (value.startsWith('--')) fail(`hotspots: unknown flag ${value}.${NEWLINE}${NEWLINE}${usage()}`);
+    positional.push(value);
+  }
+  if (!['text', 'json', 'html'].includes(flags.format)) {
+    fail(`hotspots: --format must be text, json or html, not ${JSON.stringify(flags.format)}.`);
+  }
+  // A count that is not a whole number is refused rather than read as NaN,
+  // which every comparison below would quietly treat as false.
+  const whole = (name, minimum) => {
+    if (flags[name] === undefined) return undefined;
+    const number = Number(flags[name]);
+    if (!Number.isInteger(number) || number < minimum) {
+      fail(`hotspots: --${name} must be a whole number of at least ${minimum}, not ${JSON.stringify(flags[name])}.`);
+    }
+    return number;
+  };
+  const top = whole('top', 1);
+  const maxCommits = whole('max-commits', 1) ?? null;
+  const options = {
+    // Two thresholds, two flags: --min-revs once set both, so asking to rank
+    // files with three commits quietly lowered the coupling floor from 5 to 3.
+    minRevisions: whole('min-revs', 1),
+    minCouplingRevisions: whole('min-coupling-revs', 1),
+    minSharedRevisions: whole('min-shared', 1),
+    minCouplingDegree: whole('min-coupling', 0),
+    maxChangeset: whole('max-changeset', 2),
+  };
+  const target = path.resolve(flags.repo ?? positional[0] ?? '.');
+  if (!fs.existsSync(target)) fail(`No such directory: ${target}`);
+
+  const { hotspotsForRepository } = await import(bundledModule('explain/src/hotspots-repo.mjs'));
+  const { renderHotspotsText, hotspotsDocument } = await import(bundledModule('explain/src/hotspots-view.mjs'));
+  const { SinceError } = await import(bundledModule('explain/src/git-history.mjs'));
+  const outDir = path.resolve(flags.out ?? path.join(target, 'scan'));
+  const htmlOutput = path.resolve(positional[1] ?? path.join(flags.out ? outDir : target, 'hotspots.html'));
+  let analysed;
+  try {
+    // The exact files an earlier --format html run wrote do not count as a
+    // change to the checkout; anything else that differs from the revision does.
+    const ownOutputs = [path.join(outDir, 'hotspots.json'), path.join(outDir, 'hotspots.architecture.json'), htmlOutput];
+    analysed = await hotspotsForRepository(target, { since: flags.since, maxCommits, options, ownOutputs });
+  } catch (error) {
+    if (error instanceof SinceError) fail(`hotspots: ${error.message}`);
+    const detail = String(error.stderr || error.message || error).split(NEWLINE)[0];
+    fail(`hotspots: could not read git history at ${target}: ${detail}${NEWLINE}`
+      + 'Hotspots are measured from commits, so the directory must be a git repository with at least one commit.');
+  }
+  const { report } = analysed;
+  for (const warning of report.warnings ?? []) process.stderr.write(`mirofy hotspots: warning: ${warning}${NEWLINE}`);
+
+  if (flags.format === 'json') {
+    console.log(JSON.stringify(report, null, 2));
+    return;
+  }
+  if (flags.format === 'text') {
+    console.log(renderHotspotsText(report, { top }));
+    return;
+  }
+
+  if (!report.components.length) {
+    fail('hotspots: no component has enough commits in the window to rank, so there is nothing to draw. '
+      + 'Widen --since, or use --format text to see why.', 1);
+  }
+  fs.mkdirSync(outDir, { recursive: true });
+  // The citations verify against a pinned public commit, read from the
+  // repository the same way `map` reads it. Without a remote they are
+  // dropped, never shown unverifiable.
+  let repository = null;
+  try {
+    const url = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: target, encoding: 'utf8' });
+    if (url.status === 0 && url.stdout.trim()) {
+      repository = { url: url.stdout.trim().replace(/[.]git$/i, ''), revision: report.revision };
+    }
+  } catch {
+    repository = null;
+  }
+  const document = hotspotsDocument(report, {
+    repository,
+    manifests: analysed.manifests,
+    componentDependencies: analysed.componentDependencies,
+    title: `${path.basename(target)} hotspots`,
+    top,
+  });
+  const input = path.join(outDir, 'hotspots.architecture.json');
+  fs.writeFileSync(path.join(outDir, 'hotspots.json'), `${JSON.stringify(report, null, 2)}${NEWLINE}`);
+  fs.writeFileSync(input, `${JSON.stringify(document, null, 2)}${NEWLINE}`);
+  const output = htmlOutput;
+  await commandRender(['architecture', input, output, '--repo-root', target]);
+  console.log(`${NEWLINE}mirofy hotspots: ${document.components.length} component(s), `
+    + `${report.coupling.components.length} coupled pair(s), ${report.gaps.length} gap(s) -> ${output}`);
+}
+
 if (registry === null && command !== 'doctor') {
   fail(`Mirofy is installed incompletely: renderers/shared/diagram-types.mjs, the diagram-type registry, `
     + `is missing, so no diagram type can be recognised. Run "${SELF} doctor" to list what else is missing, `
@@ -2726,6 +2858,9 @@ switch (command) {
     break;
   case 'timeline':
     commandExplainTool('timeline', args);
+    break;
+  case 'hotspots':
+    await commandHotspots(args);
     break;
   case 'drift':
     // Takes two explicit graph paths and reads no scan of its own, so it has

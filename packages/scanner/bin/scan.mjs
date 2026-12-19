@@ -13,27 +13,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { EvidenceGraph } from '../../evidence/src/graph.mjs';
 import { coverageReport, renderCoverage } from '../../evidence/src/coverage.mjs';
 import { repositoryFiles } from '../src/files.mjs';
-import { runAdapter } from '../src/adapter.mjs';
-import { workspaceAdapter } from '../src/adapters/workspace.mjs';
-import { importsAdapter } from '../src/adapters/imports.mjs';
-import { pythonAdapter } from '../src/adapters/python.mjs';
-import { goAdapter } from '../src/adapters/go.mjs';
-import { javaAdapter } from '../src/adapters/java.mjs';
-import { rustAdapter } from '../src/adapters/rust.mjs';
-import { kotlinAdapter } from '../src/adapters/kotlin.mjs';
-import { cppAdapter } from '../src/adapters/cpp.mjs';
-import { csharpAdapter } from '../src/adapters/csharp.mjs';
-import { phpAdapter } from '../src/adapters/php.mjs';
-import { rubyAdapter } from '../src/adapters/ruby.mjs';
-import { routesAdapter } from '../src/adapters/routes.mjs';
-import { composeAdapter } from '../src/adapters/compose.mjs';
-
-const ADAPTERS = [workspaceAdapter, importsAdapter, pythonAdapter, goAdapter, javaAdapter,
-  rustAdapter, kotlinAdapter, cppAdapter, csharpAdapter, phpAdapter, rubyAdapter,
-  routesAdapter, composeAdapter];
+import { scanRepository } from '../src/scan-repository.mjs';
 
 function parseArgs(argv) {
   const args = { repoRoot: process.cwd(), out: null };
@@ -60,19 +42,15 @@ try {
   process.exit(1);
 }
 
-const graph = new EvidenceGraph();
-const inventories = {};
+// The adapter list lives in src/scan-repository.mjs, shared with `mirofy
+// hotspots`, so both read a repository with exactly the same adapters.
+const { graph, inventories } = await scanRepository({
+  repoRoot,
+  revision,
+  onAdapter: ({ id, facts, gaps, files, ms }) => console.log(`scan: ${id.padEnd(10)} ${String(facts).padStart(5)} facts  ${String(gaps).padStart(3)} gaps  ${String(files).padStart(4)} files  ${ms} ms`),
+});
 const allFiles = new Set();
-
-for (const adapter of ADAPTERS) {
-  const started = Date.now();
-  const { facts, gaps, inventory } = await runAdapter(adapter, { repoRoot, revision });
-  for (const fact of facts) graph.append(fact);
-  for (const gap of gaps) graph.addGap(gap);
-  inventories[adapter.id] = inventory;
-  for (const file of inventory) allFiles.add(file);
-  console.log(`scan: ${adapter.id.padEnd(10)} ${String(facts.length).padStart(5)} facts  ${String(gaps.length).padStart(3)} gaps  ${String(inventory.length).padStart(4)} files  ${Date.now() - started} ms`);
-}
+for (const inventory of Object.values(inventories)) for (const file of inventory) allFiles.add(file);
 
 // THE DENOMINATOR IS THE REPOSITORY, not the union of what the adapters
 // managed to look at. Built from the union, a repository written in a language
