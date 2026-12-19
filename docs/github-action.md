@@ -361,9 +361,13 @@ mirofy delta --base v1.0.0 --head v1.1.0 --out-dir delta/  # all five files
 ```
 
 It exits 0 whatever it finds, 2 on a usage error, and 1 when a revision cannot
-be checked out or scanned. When neither revision has a component to draw it
-says so, writes the JSON and markdown, skips the page and the SVGs, and still
-exits 0. The scratch worktrees are removed on exit, on failure and on Ctrl-C;
+be checked out or scanned. When neither revision has a component to draw,
+`--out-dir` (what the action runs) says so, writes the JSON and markdown,
+skips the page and the SVGs, and still exits 0; a run that asked only for the
+picture (`--format html` or `--format svg`) writes no file and exits 1,
+naming `--format json` and `--format markdown`. Interrupted (Ctrl-C or a
+termination signal), it exits 130 or 143 once it has cleaned up, rather than
+reporting the scan as failed. The scratch worktrees are removed on exit, on failure and on Ctrl-C;
 they are checked out with hooks off and Git LFS smudging skipped, and a scan
 directory handed to `--base-scan` or `--head-scan` is only read.
 

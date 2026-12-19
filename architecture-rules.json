@@ -58,8 +58,14 @@
     {
       "path": "packages/core/bin/mirofy.mjs",
       "reasonContains": "computed import specifier",
-      "because": "Dynamic import of a literal module path whose base is a local variable (await import(pathToFileURL(path.join(root, \"literal.mjs\")).href)). The target is a fixed file inside this repository, not user input, so it cannot introduce an architecture dependency the scanner has not already recorded statically elsewhere. Reviewed by reading every call site.",
-      "reviewedAt": "2026-08-31"
+      "because": "Every dynamic import names a fixed module of this repository through a path helper rather than a string: bundledModule('<pkg>/src/x.mjs') and pipelineStep('scanner/...') (also via a map or list of such paths built from literal names), or pathToFileURL(path.join(<installed root>, 'literal.mjs')). The helpers only pick the checkout or the installed copy of the same file, so none can introduce an architecture dependency the scanner has not recorded statically elsewhere. Re-reviewed on 2026-12-19 after a lexer fix made eight more of these call sites visible, and again after mirofy impact and the origin helper added five (25 in all); every one was read.",
+      "reviewedAt": "2026-12-19"
+    },
+    {
+      "path": "scripts/build-screenshots.mjs",
+      "reasonContains": "computed import specifier",
+      "because": "Dynamic import of the conformance browser helper by a literal URL (await import(new URL('../packages/conformance/test/helpers/browser.mjs', import.meta.url).href)). The target is a fixed file inside this repository, and this is a build script for README screenshots, not part of any shipped component. Reviewed by reading the call site.",
+      "reviewedAt": "2026-12-19"
     }
   ]
 }

@@ -116,6 +116,60 @@ userinfo, keeping only the plain ssh `git` user. The renderer's
 check that a checkout matches the page's repository compares the origin without
 userinfo too, and no longer echoes a token in its refusal.
 
+### The import scanner reads regexes, template substitutions and multi-line imports
+
+The JavaScript and TypeScript scanner decided what was code with a character
+filter that knew strings and comments but not regex literals or `${...}`. One
+regex in `mirofy.mjs` -- `` /^\| `([^`]+)` \|$/ `` -- holds three backticks.
+Read as template delimiters, they flipped code and text for the next 160
+lines, and the eight computed `import()` calls in that stretch were never
+recorded as gaps. The same filter matched one line at a time, so an import
+written over several lines (`import {` … `} from './x.js'`) was not seen at
+all, and `import(` with its specifier on the next line was called computed.
+
+It is now a small lexer: a slash is a regex or a division according to the
+token before it, a template substitution is code (and may nest templates and
+braces), a line continuation keeps its newline, and a quote left open at the
+end of its line closes there, so the apostrophe in JSX text cannot swallow a
+file. Imports are matched over the whole file and cited at the specifier's
+line. On this repository the self-scan goes from 27 gaps to 33 (eight computed
+imports found; two false ones gone, an import-shaped regex in
+`packages/judge/src/gaps.mjs` and an import inside a template literal in
+`packages/conformance/test/impact.test.mjs`), from 1,743 facts to 1,785
+(multi-line imports that were missed), and from 30 relationships to 31 (`mirofy-cli -> @mirofy/export`, a real import the
+scanner had been blind to). The README and `assets/pipeline.svg` say so. A
+file that ends inside a template literal or block comment is now a gap naming
+the line it opened on, instead of its later imports quietly going missing.
+The lexer stays linear on minified files: a slash that might open a regex but
+never closes used to rescan to the end of its line, which for a one-line file
+was quadratic (400 KB of `x=(/[a;` took a minute; 5 MB now takes about a
+second), so a failed scan records where it already failed. Matching
+`import|export ... from` over the whole file is linear too: a lazy span from
+each keyword to the next `from` took 76 s on 80k lines of `export const cN =
+N`; each keyword now jumps once to the first `;` or quote after it.
+Conformance rows 6.70 (multi-line imports), 6.71 (the lexer) and 6.72 (the
+unclosed-file gap).
+
+`npm run assert` on this repository had both rules UNPROVEN on two
+unacknowledged gaps: the false one in `packages/judge/src/gaps.mjs`, now gone,
+and a real `import(helperUrl)` in `scripts/build-screenshots.mjs`, now
+acknowledged with its reason. The `mirofy.mjs` acknowledgement was re-read
+against the 25 call sites now visible and says what they are. Both rules
+pass, and `npm run check:assert` (scan, model, assert) is part of
+`npm run check`, so CI fails the next time a gap leaves a rule unproven.
+
+### `mirofy delta`: an interrupt is an interrupt, and a picture of nothing is not written
+
+A Ctrl-C reaches the whole process group, so the scan child dies of it first,
+and `delta` reported "scanning failed" with exit 1. A step stopped by a
+signal (or, on Windows, by the Ctrl-C exit status) is now reported as
+interrupted and exits 130 or 143 after the checkouts and the scratch directory
+are removed. And `--format html|svg --out file` with nothing to draw exited 0
+without creating the file; it now exits 1 naming `--format json` and
+`--format markdown`, as `map` and `hotspots` refuse a blank page. `--out-dir`,
+which the action uses, still keeps the JSON and markdown and succeeds.
+Conformance row 6.40.
+
 ### PNG, JPG and WebP become a long image that cites where it came from
 
 The three raster items already saved the whole diagram, but a file that leaves
