@@ -151,7 +151,7 @@ function indexBy(entries, keyOf) {
 /**
  * The gaps a delta records instead of guessing.
  */
-function deltaGaps({ components, baseComponents, headComponents, baseGaps, headGaps }) {
+function deltaGaps({ components, relationships, baseComponents, headComponents, baseGaps, headGaps }) {
   /** @type {Array<{code: string, message: string, ids?: string[], paths?: string[]}>} */
   const gaps = [];
 
@@ -167,6 +167,20 @@ function deltaGaps({ components, baseComponents, headComponents, baseGaps, headG
   };
   const baseGranularity = granularity(baseComponents);
   const headGranularity = granularity(headComponents);
+  // One side with no components at all is not a system that lost every part:
+  // it is a model that drew nothing (no package manifest left to read, no
+  // import between two modules). Calling everything on the other side removed
+  // or added would claim what the evidence does not show.
+  const emptySide = baseComponents.size === 0 && headComponents.size > 0 ? 'base'
+    : headComponents.size === 0 && baseComponents.size > 0 ? 'head' : null;
+  if (emptySide) {
+    gaps.push({
+      code: 'delta/side-empty',
+      message: `The ${emptySide} model has no components, so every component on the other side shows as `
+        + `${emptySide === 'head' ? 'removed' : 'added'}. That means the model of the ${emptySide} drew nothing, `
+        + 'not that the code is gone: check that revision\'s scan before reading the changes as real.',
+    });
+  }
   if (baseGranularity !== headGranularity && baseGranularity !== 'empty' && headGranularity !== 'empty') {
     gaps.push({
       code: 'delta/granularity-changed',
@@ -195,14 +209,45 @@ function deltaGaps({ components, baseComponents, headComponents, baseGaps, headG
     }
   }
 
-  if ((baseGaps > 0 || headGaps > 0) && removed.length + components.filter((entry) => entry.status === 'changed').length > 0) {
+  // A removal, or a change that LOST evidence files, is what an unread file
+  // looks like from the outside -- for a relationship most of all, since one
+  // unreadable importing file is enough to make an edge vanish.
+  const lostEvidence = (entry) => entry.status === 'changed'
+    && entry.changes.some((change) => change.field === 'evidence' && change.removed.length > 0);
+  const affected = [...components, ...relationships].filter((entry) => entry.status === 'removed' || lostEvidence(entry));
+  if ((baseGaps > 0 || headGaps > 0) && affected.length > 0) {
     gaps.push({
       code: 'delta/unread-files',
-      message: `The base scan left ${baseGaps} file(s) unread and the head scan ${headGaps}. Something shown as `
-        + 'removed, or as losing evidence, may have moved into a file the scanner could not read.',
+      message: `The base scan recorded ${baseGaps} gap(s) and the head scan ${headGaps} gap(s). ${affected.length} removal(s) `
+        + 'or loss(es) of evidence may be a file the scanner could not read rather than a real change.',
+      ids: affected.map((entry) => entry.id).sort(codepoint),
     });
   }
   return gaps.sort((left, right) => codepoint(left.code, right.code) || codepoint(left.message, right.message));
+}
+
+/**
+ * A remote URL with any credentials taken out. `https://user:token@host/o/r`
+ * is what a CI checkout often leaves in .git/config, and the delta writes the
+ * repository URL into JSON, HTML and markdown. Only the conventional `git`
+ * ssh user survives, because forges name repositories by it and it is no secret.
+ */
+export function withoutCredentials(remote) {
+  const raw = String(remote ?? '').trim();
+  if (!raw) return null;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) {
+    let url;
+    try { url = new URL(raw); } catch { return null; }
+    url.password = '';
+    if (!(url.protocol === 'ssh:' && url.username === 'git')) url.username = '';
+    return url.href;
+  }
+  // scp-style: [user@]host:path. Anything before the last @ of the host part is
+  // userinfo; keep it only when it is the plain `git` user.
+  const scp = /^([^/:]+)@([^/:@]+):(.*)$/.exec(raw);
+  if (scp) return scp[1] === 'git' ? raw : `${scp[2]}:${scp[3]}`;
+  if (raw.includes('@')) return null;
+  return raw;
 }
 
 /**
@@ -214,6 +259,7 @@ function deltaGaps({ components, baseComponents, headComponents, baseGaps, headG
  * @returns {object} the delta model; see docs/github-action.md for its shape
  */
 export function repositoryDelta(base, head, { repository = null } = {}) {
+  repository = withoutCredentials(repository);
   if (!base?.model || !head?.model) throw new TypeError('repositoryDelta: a base and a head model are required');
   const revisions = { base: base.revision ?? null, head: head.revision ?? null };
 
@@ -233,17 +279,23 @@ export function repositoryDelta(base, head, { repository = null } = {}) {
   const baseGaps = Number(base.gaps) || 0;
   const headGaps = Number(head.gaps) || 0;
   const gaps = deltaGaps({
-    components, baseComponents: baseComponents.map, headComponents: headComponents.map, baseGaps, headGaps,
+    components, relationships, baseComponents: baseComponents.map, headComponents: headComponents.map, baseGaps, headGaps,
   });
-  for (const { side, index } of [{ side: 'base', index: baseComponents }, { side: 'head', index: headComponents }]) {
+  for (const { side, index, what } of [
+    { side: 'base', index: baseComponents, what: 'component id(s)' },
+    { side: 'head', index: headComponents, what: 'component id(s)' },
+    { side: 'base', index: baseRelationships, what: 'relationship endpoint pair(s)' },
+    { side: 'head', index: headRelationships, what: 'relationship endpoint pair(s)' },
+  ]) {
     if (index.duplicates.length) {
       gaps.push({
         code: 'delta/duplicate-id',
-        message: `The ${side} model holds ${index.duplicates.length} duplicate component id(s); only the first of each is compared.`,
+        message: `The ${side} model holds ${new Set(index.duplicates).size} duplicate ${what}; only the first of each is compared.`,
         ids: [...new Set(index.duplicates)].sort(codepoint),
       });
     }
   }
+  gaps.sort((left, right) => codepoint(left.code, right.code) || codepoint(left.message, right.message));
 
   return {
     schemaVersion: 1,
@@ -253,13 +305,13 @@ export function repositoryDelta(base, head, { repository = null } = {}) {
       revision: revisions.base,
       components: baseComponents.map.size,
       relationships: baseRelationships.map.size,
-      unreadFiles: baseGaps,
+      scanGaps: baseGaps,
     },
     head: {
       revision: revisions.head,
       components: headComponents.map.size,
       relationships: headRelationships.map.size,
-      unreadFiles: headGaps,
+      scanGaps: headGaps,
     },
     identity: {
       components: 'model component id (package name or module directory); never matched by similarity',
@@ -350,16 +402,20 @@ export const STATUS_MARK = Object.freeze({ added: '+', removed: '\u2212', change
  * Action whose token can only comment. Every state is said twice, by a mark in
  * the label and by line style, so colour is never the only cue.
  *
- * The text comes from the repository under review. Labels are reduced to a
- * character set Mermaid and the fork-safe sanitiser both leave inert: no
- * quotes, brackets, `&`, `<`, `@`, `#` or backticks.
+ * The text comes from the repository under review. Each label is quoted, and
+ * letters, digits and marks in any script are kept as they are; every other
+ * character outside a small inert set is written as a Mermaid entity code
+ * (`#34;` for a quote), which Mermaid draws as the character but can never
+ * read as syntax. So a label cannot close its box, start a `click`, carry a
+ * URL or an `@` mention, and no name is mangled into underscores.
  *
  * @param {object} delta
  * @param {{budget?: number}} [options]
  */
 export function deltaMermaid(delta, { budget = 24 } = {}) {
   const { nodes, edges } = selectDrawn(delta, { budget });
-  const safe = (value) => String(value).replace(/[^A-Za-z0-9 ._/+~=-]/g, '_').slice(0, 60);
+  const safe = (value) => [...String(value).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ')].slice(0, 60)
+    .map((char) => (/^[\p{L}\p{M}\p{N} ._/+~=-]$/u.test(char) ? char : `#${char.codePointAt(0)};`)).join('');
   const ids = new Map(nodes.map((entry, index) => [entry.id, `n${index + 1}`]));
   const lines = ['flowchart LR'];
   for (const entry of nodes) {
@@ -373,7 +429,7 @@ export function deltaMermaid(delta, { budget = 24 } = {}) {
     const mark = STATUS_MARK[edge.status];
     const arrow = edge.status === 'removed' ? '-.->' : edge.status === 'added' ? '==>' : '-->';
     lines.push(`  ${from} ${arrow}${mark ? `|${mark}|` : ''} ${to}`);
-    if (edge.status !== 'unchanged') linkStyles.push(`  linkStyle ${index} stroke:${MERMAID_COLOURS[edge.status]},stroke-width:3px`);
+    if (edge.status !== 'unchanged') linkStyles.push(`  linkStyle ${index} stroke:${MERMAID_COLOURS[edge.status]},stroke-width:3px${MERMAID_DASH[edge.status]}`);
   });
   lines.push(
     `  classDef added stroke:${MERMAID_COLOURS.added},stroke-width:3px`,
@@ -390,4 +446,7 @@ export function deltaMermaid(delta, { budget = 24 } = {}) {
 
 // Mid-tone hues that hold 3:1 against both GitHub's light and dark canvas
 // (row 6.41 measures them); the mark in the label carries the meaning anyway.
+// One line style per state, the same for boxes and arrows: heavy, dashed, dotted.
+const MERMAID_DASH = Object.freeze({ added: '', removed: ',stroke-dasharray:6 4', changed: ',stroke-dasharray:2 3' });
+
 export const MERMAID_COLOURS = Object.freeze({ added: '#1f883d', removed: '#cf222e', changed: '#9a6700' });

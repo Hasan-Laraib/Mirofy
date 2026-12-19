@@ -141,9 +141,12 @@ relationship only on its endpoints, so a package renamed in place is a removal
 and an addition; when the two cite the same file, a `delta/unmatched-identity`
 gap says so instead of claiming a rename. "Changed" means a label, a kind or
 the set of files cited. Line numbers are cited on each side but not compared,
-because any edit above an import moves them. A switch between per-module and
-per-package modelling, and removals while a scan had unread files, are gaps
-too. A large change is capped at 24 drawn components, changes first, and
+because any edit above an import moves them. A citation reads
+`file[:line]@revision`: a package component cites its `package.json` without a
+line. A switch between per-module and per-package modelling, a side whose model
+has no components, a duplicate id, and any removal or loss of cited files
+(component or relationship) while a scan recorded gaps are gaps too. The
+repository URL is written with any credentials taken out of it. A large change is capped at 24 drawn components, changes first, and
 anything changed that does not fit is listed as not drawn.
 
 The page is one offline file, translated into all 12 locales (30 new catalog

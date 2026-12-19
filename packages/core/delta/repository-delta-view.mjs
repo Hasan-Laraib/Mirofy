@@ -58,6 +58,7 @@ export const DELTA_MARK_CSS = [
   '.delta-marks .delta-path-changed{stroke:var(--delta-changed);stroke-width:2.5;stroke-dasharray:2 3}',
   '.delta-marks .delta-struck{text-decoration:line-through}',
   '.delta-badge{display:none}',
+  '.delta-label-base{display:none}',
   '.delta-marks .delta-badge{display:inline}',
   '.delta-badge-added .delta-badge-dot{fill:var(--delta-added)}',
   '.delta-badge-removed .delta-badge-dot{fill:var(--delta-removed)}',
@@ -185,7 +186,14 @@ const round = (value) => Math.round(value * 10) / 10;
  */
 export function annotateDeltaSvg(svg, delta, { nodeIds, edgeIds }, { locale = 'en', marks = true } = {}) {
   const nodeState = new Map();
-  for (const entry of delta.components) if (nodeIds.has(entry.id)) nodeState.set(nodeIds.get(entry.id), entry.status);
+  const baseLabel = new Map();
+  for (const entry of delta.components) {
+    if (!nodeIds.has(entry.id)) continue;
+    nodeState.set(nodeIds.get(entry.id), entry.status);
+    // The union is drawn with the head's label; Before must show the base's.
+    const renamed = entry.changes.find((change) => change.field === 'label');
+    if (renamed) baseLabel.set(nodeIds.get(entry.id), String(renamed.base ?? ''));
+  }
   const edgeState = new Map();
   for (const entry of delta.relationships) if (edgeIds.has(entry.id)) edgeState.set(edgeIds.get(entry.id), entry.status);
   const stateWord = (status) => translateMessage(locale, `delta.status.${status}`);
@@ -208,6 +216,13 @@ export function annotateDeltaSvg(svg, delta, { nodeIds, edgeIds }, { locale = 'e
         return rectIndex === 2 ? addClass(tag, `delta-outline-${status}`) : tag;
       });
       if (status === 'removed') group = group.replace(/<text data-node-label=""[^>]*>/, (tag) => addClass(tag, 'delta-struck'));
+      if (baseLabel.has(range.id)) {
+        group = group.replace(/(<text data-node-label=""[^>]*>)([^<]*)(<\/text>)/, (_all, open, text, close) => {
+          const base = baseLabel.get(range.id);
+          const short = base.length > 26 ? `${base.slice(0, 12)}\u2026${base.slice(-12)}` : base;
+          return `${addClass(open, 'delta-label-head')}${text}${close}${addClass(open.replace(/\sdata-node-label=""/, ''), 'delta-label-base')}${esc(short)}${close}`;
+        });
+      }
       const box = group.match(/<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)"/);
       if (box) {
         const x = Number(box[1]) + Number(box[3]) - 2;
@@ -345,7 +360,8 @@ const PAGE_CSS = `
 @media (max-width:900px){.delta-layout{grid-template-columns:1fr}}
 .delta-stage{margin:0;border:1px solid var(--panel-border);border-radius:10px;background:var(--panel);padding:10px;overflow:auto}
 .delta-stage svg{display:block;width:100%;height:auto}
-.delta-stage[data-view="base"] .delta-added,.delta-stage[data-view="head"] .delta-removed{display:none}
+.delta-stage[data-view="base"] .delta-added,.delta-stage[data-view="head"] .delta-removed,.delta-stage[data-view="base"] .delta-label-head{display:none}
+.delta-stage[data-view="base"] .delta-label-base{display:inline}
 .delta-stage .delta-focus>rect:nth-of-type(2),.delta-stage path.delta-focus{stroke-width:5}
 .delta-side-panel{border:1px solid var(--panel-border);border-radius:10px;background:var(--panel);padding:14px;max-height:80vh;overflow:auto}
 .delta-side-panel h2{font-size:15px;margin:0 0 10px}

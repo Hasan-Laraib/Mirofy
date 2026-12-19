@@ -20,10 +20,10 @@ import { spawnSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { repositoryDelta, selectDrawn, deltaMermaid, MERMAID_COLOURS } from '../../explain/src/repo-delta.mjs';
+import { repositoryDelta, selectDrawn, deltaMermaid, MERMAID_COLOURS, withoutCredentials } from '../../explain/src/repo-delta.mjs';
 import { prReport, deltaSection, PR_REPORT_MARKER } from '../../explain/src/pr-report.mjs';
 import { evidenceDrift } from '../../explain/src/drift.mjs';
-import { DELTA_TOKENS, assertCamoSafe } from '../../core/delta/repository-delta-view.mjs';
+import { DELTA_TOKENS, DELTA_MARK_CSS, assertCamoSafe, annotateDeltaSvg } from '../../core/delta/repository-delta-view.mjs';
 import { SUPPORTED_LOCALES, catalogKeys, translateMessage } from '../../core/renderers/shared/i18n.mjs';
 import { resolveTokens } from '../../viewer/src/tokens/tokens.mjs';
 import { contrastRatio, compositeOver } from '../src/color-science.mjs';
@@ -141,6 +141,73 @@ test('[6.40] a change of modelling granularity and unread files are recorded as 
   assert.ok(delta.gaps.some((gap) => gap.code === 'delta/unread-files'));
 });
 
+test('[6.40] unread files are a gap for a lost relationship and for evidence lost, not only for components', () => {
+  const pair = [component('src/a', 'module', 'a', ['src/a/x.mjs']), component('src/b', 'module', 'b', ['src/b/y.mjs'])];
+  // Only an edge disappears: one unreadable importing file is enough for that.
+  const lostEdge = repositoryDelta(
+    { model: { components: pair, relationships: [relationship('src/a', 'src/b', [['src/a/x.mjs', 1]])] }, revision: BASE, gaps: 0 },
+    { model: { components: pair, relationships: [] }, revision: HEAD, gaps: 1 },
+  );
+  const gap = lostEdge.gaps.find((entry) => entry.code === 'delta/unread-files');
+  assert.ok(gap, 'a relationship removed while a scan had unread files must be a gap');
+  assert.deepEqual(gap.ids, ['src/a -> src/b']);
+  assert.match(gap.message, /1 gap\(s\)/);
+  // An edge that keeps its endpoints but loses a cited file.
+  const lostFile = repositoryDelta(
+    { model: { components: pair, relationships: [relationship('src/a', 'src/b', [['src/a/x.mjs', 1], ['src/a/z.mjs', 2]])] }, revision: BASE, gaps: 0 },
+    { model: { components: pair, relationships: [relationship('src/a', 'src/b', [['src/a/x.mjs', 1]])] }, revision: HEAD, gaps: 1 },
+  );
+  assert.deepEqual(lostFile.gaps.find((entry) => entry.code === 'delta/unread-files')?.ids, ['src/a -> src/b']);
+  // Evidence only gained, with unread files: nothing could have been hidden.
+  const gained = repositoryDelta(
+    { model: { components: pair, relationships: [relationship('src/a', 'src/b', [['src/a/x.mjs', 1]])] }, revision: BASE, gaps: 1 },
+    { model: { components: pair, relationships: [relationship('src/a', 'src/b', [['src/a/x.mjs', 1], ['src/a/z.mjs', 2]])] }, revision: HEAD, gaps: 1 },
+  );
+  assert.ok(!gained.gaps.some((entry) => entry.code === 'delta/unread-files'));
+});
+
+test('[6.40] a side whose model drew nothing is a gap, not a claim that everything was removed', () => {
+  // Two workspace packages, a -> b; the head deletes b, and a repository with
+  // one package left is modelled by module, of which it has none to draw.
+  const base = {
+    components: [component('@x/a', 'package', 'a', ['packages/a/package.json']), component('@x/b', 'package', 'b', ['packages/b/package.json'])],
+    relationships: [relationship('@x/a', '@x/b', [['packages/a/package.json', 5]])],
+  };
+  const delta = repositoryDelta({ model: base, revision: BASE }, { model: { components: [], relationships: [] }, revision: HEAD });
+  const gap = delta.gaps.find((entry) => entry.code === 'delta/side-empty');
+  assert.ok(gap, JSON.stringify(delta.gaps));
+  assert.match(gap.message, /The head model has no components/);
+  const reverse = repositoryDelta({ model: { components: [], relationships: [] }, revision: BASE }, { model: base, revision: HEAD });
+  assert.match(reverse.gaps.find((entry) => entry.code === 'delta/side-empty')?.message ?? '', /The base model has no components/);
+  const neither = repositoryDelta({ model: { components: [], relationships: [] } }, { model: { components: [], relationships: [] } });
+  assert.deepEqual(neither.gaps, []);
+});
+
+test('[6.40] a duplicate relationship is a gap, compared once', () => {
+  const pair = [component('src/a', 'module', 'a', ['src/a/x.mjs']), component('src/b', 'module', 'b', ['src/b/y.mjs'])];
+  const edge = relationship('src/a', 'src/b', [['src/a/x.mjs', 1]]);
+  const delta = repositoryDelta(
+    { model: { components: pair, relationships: [edge, edge] }, revision: BASE },
+    { model: { components: pair, relationships: [edge] }, revision: HEAD },
+  );
+  const gap = delta.gaps.find((entry) => entry.code === 'delta/duplicate-id');
+  assert.ok(gap);
+  assert.match(gap.message, /The base model holds 1 duplicate relationship endpoint pair/);
+  assert.equal(delta.relationships.length, 1);
+});
+
+test('[6.40] credentials in a remote URL never reach the delta', () => {
+  assert.equal(withoutCredentials('https://user:tok@github.com/example/shop.git'), 'https://github.com/example/shop.git');
+  assert.equal(withoutCredentials('https://x-access-token:ghs_secret@github.com/example/shop'), 'https://github.com/example/shop');
+  assert.equal(withoutCredentials('ssh://git:pw@github.com/example/shop.git'), 'ssh://git@github.com/example/shop.git');
+  assert.equal(withoutCredentials('git@github.com:example/shop.git'), 'git@github.com:example/shop.git');
+  assert.equal(withoutCredentials('deploy-token@gitlab.com:example/shop.git'), 'gitlab.com:example/shop.git');
+  assert.equal(withoutCredentials('a:b@c@host/x'), null);
+  const delta = repositoryDelta({ model: baseModel, revision: BASE }, { model: headModel, revision: HEAD },
+    { repository: 'https://user:tok@github.com/example/shop' });
+  assert.equal(delta.repository, 'https://github.com/example/shop');
+});
+
 test('[6.40] the delta is deterministic and independent of input order', () => {
   const shuffled = {
     components: [...headModel.components].reverse(),
@@ -202,6 +269,52 @@ test('[6.40] mirofy delta draws two revisions of a real repository, citing each 
     for (const file of ['architecture-delta.json', 'architecture-delta.html', 'architecture-delta.light.svg']) {
       assert.equal(fs.readFileSync(path.join(again, file), 'utf8'), fs.readFileSync(path.join(out, file), 'utf8'), `${file} differs between runs`);
     }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('[6.40] mirofy delta writes no credential from the origin URL, https or scp-style', () => {
+  const { dir, repo } = fixtureRepo();
+  try {
+    /** @type {Array<{remote: string, secret: RegExp, name: string}>} */
+    const remotes = [
+      { remote: 'https://someone:tok_s3cret@github.com/example/shop.git', secret: /tok_s3cret|someone/, name: 'https' },
+      { remote: 'deploytoken_s3cret@gitlab.com:example/shop.git', secret: /deploytoken_s3cret/, name: 'scp' },
+    ];
+    for (const { remote, secret, name } of remotes) {
+      spawnSync('git', ['remote', 'remove', 'origin'], { cwd: repo });
+      execFileSync('git', ['remote', 'add', 'origin', remote], { cwd: repo });
+      const out = path.join(dir, `out-${name}`);
+      const ran = runCli(['delta', '--base', 'HEAD~1', '--head', 'HEAD', '--repo', repo, '--out-dir', out], dir);
+      assert.equal(ran.status, 0, ran.stderr + ran.stdout);
+      assert.doesNotMatch(ran.stdout + ran.stderr, secret);
+      for (const file of fs.readdirSync(out)) {
+        assert.doesNotMatch(fs.readFileSync(path.join(out, file), 'utf8'), secret, `${file} carries a credential from ${remote}`);
+      }
+    }
+    // The flag is cleaned the same way as the configured remote.
+    const flagged = runCli(['delta', '--base', 'HEAD~1', '--head', 'HEAD', '--repo', repo, '--format', 'json',
+      '--repo-url', 'https://u:flag_s3cret@github.com/example/shop', '--out', path.join(dir, 'flag.json')], dir);
+    assert.equal(flagged.status, 0, flagged.stderr);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'flag.json'), 'utf8')).repository, 'https://github.com/example/shop');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('[6.40] mirofy delta reads a scan directory without writing into it', () => {
+  const { dir, repo } = fixtureRepo();
+  try {
+    const scanner = path.join(repoRoot, 'packages/scanner/bin/scan.mjs');
+    const scan = path.join(dir, 'scan');
+    const made = spawnSync(process.execPath, [scanner, '--out', scan, '--root', repo], { cwd: repo, encoding: 'utf8' });
+    assert.equal(made.status, 0, made.stderr);
+    const before = fs.readdirSync(scan).sort();
+    assert.ok(!before.includes('model.json'), before.join(','));
+    const ran = runCli(['delta', '--base-scan', scan, '--head-scan', scan, '--format', 'json', '--out', path.join(dir, 'd.json')], dir);
+    assert.equal(ran.status, 0, ran.stderr + ran.stdout);
+    assert.deepEqual(fs.readdirSync(scan).sort(), before);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -276,6 +389,17 @@ test('[6.41] the Before / Delta / After page is labelled, keyboard operable and 
   }
 });
 
+test('[6.41] the Before view shows a changed component under its base label', () => {
+  const at = (label) => ({ components: [component('src/x', 'module', label, ['src/x/a.mjs'])], relationships: [] });
+  const delta = repositoryDelta({ model: at('old-name'), revision: BASE }, { model: at('new-name'), revision: HEAD });
+  const svg = '<svg viewBox="0 0 10 10" role="graphics-document"><g id="node-x" data-node-id="src/x" aria-label="Focus new-name">'
+    + '<rect x="0"/><rect x="1" class="c-k"/><text data-node-label="" x="1" class="t-primary">new-name</text></g></svg>';
+  const out = annotateDeltaSvg(svg, delta, { nodeIds: new Map([['src/x', 'src/x']]), edgeIds: new Map() });
+  assert.match(out, /<text data-node-label="" x="1" class="t-primary delta-label-head">new-name<\/text><text x="1" class="t-primary delta-label-base">old-name<\/text>/);
+  // Hidden unless the page shows Before, so the Delta view and the static SVGs carry the head label only.
+  assert.match(DELTA_MARK_CSS, /\.delta-label-base\{display:none\}/);
+});
+
 test('[6.41] every delta string is translated in all 12 locales', () => {
   const keys = catalogKeys().filter((key) => key.startsWith('delta.'));
   assert.ok(keys.length >= 25, `only ${keys.length} delta keys`);
@@ -345,7 +469,13 @@ test('[6.42] the PR report draws the delta as Mermaid, marks never colour alone,
   );
   const block = deltaMermaid(hostile);
   assert.doesNotMatch(block, /https?:|@|<|&|"]; click/);
-  assert.ok(block.includes('["+ a___ click n1 _https_//evil.test_ _octocat _b__"]'), block);
+  assert.ok(block.includes('["+ a#34;#93;#59; click n1 #34;https#58;//evil.test#34; #64;octocat #60;b#62;#38;"]'), block);
+  // A name in any script is kept as written, not reduced to underscores.
+  const named = repositoryDelta(
+    { model: { components: [], relationships: [] }, revision: BASE },
+    { model: { components: [component('y', 'module', 'café-服务 مخزن', ['y.mjs'])], relationships: [] }, revision: HEAD },
+  );
+  assert.ok(deltaMermaid(named).includes('["+ café-服务 مخزن"]'), deltaMermaid(named));
 });
 
 test('[6.42] an unchanged delta says so, and a report cut for size drops the picture first', () => {

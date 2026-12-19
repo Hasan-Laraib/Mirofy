@@ -840,7 +840,7 @@ async function commandRender(args) {
 async function renderStaticSvg({ type, input, output, quality, repoRoot }) {
   const [{ toStaticSvg }, { resolveTokens }] = await Promise.all([
     import('../renderers/shared/svg-static.mjs'),
-    import(bundledModule('viewer/src/tokens/tokens.mjs')),
+    import(modules['viewer/src/tokens/tokens.mjs']),
   ]);
 
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-svg-static-'));
@@ -2320,11 +2320,14 @@ function deltaStep(rel, args, cwd, what) {
 }
 
 /** A scan directory's graph and model, deriving the model when only the graph is there. */
-function readDeltaScan(dir, side) {
+function readDeltaScan(dir, side, scratch) {
   const graphFile = path.join(dir, 'evidence-graph.json');
   if (!fs.existsSync(graphFile)) throw new DeltaFailure(`delta: no evidence graph at ${graphFile} (--${side}-scan).`);
-  const modelFile = path.join(dir, 'model.json');
+  let modelFile = path.join(dir, 'model.json');
   if (!fs.existsSync(modelFile)) {
+    // Derived into the scratch directory: a scan directory the caller handed
+    // over is read, never written.
+    modelFile = path.join(scratch, `${side}-model.json`);
     deltaStep('model/bin/model.mjs', ['--from-graph', '--graph', graphFile, '--out', modelFile, '--root', dir], dir, `modelling the ${side} scan`);
   }
   const graph = JSON.parse(fs.readFileSync(graphFile, 'utf8'));
@@ -2339,9 +2342,12 @@ function readDeltaScan(dir, side) {
   };
 }
 
+/** Git with hooks off and LFS smudging skipped: a scratch checkout runs nothing. */
+const deltaGitEnv = () => ({ ...process.env, GIT_LFS_SKIP_SMUDGE: '1' });
+
 /** Check a revision out into a fresh worktree, scan and model it. */
-function scanRevision(repo, ref, side, scratch) {
-  const git = (...args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+function scanRevision(repo, ref, side, scratch, live) {
+  const git = (...args) => spawnSync('git', ['-c', `core.hooksPath=${os.devNull}`, ...args], { cwd: repo, encoding: 'utf8', env: deltaGitEnv() });
   const sha = git('rev-parse', '--verify', '--quiet', `${ref}^{commit}`);
   if (sha.status !== 0) throw new DeltaFailure(`delta: ${ref} is not a commit in ${repo} (--${side}).`);
   const revision = sha.stdout.trim();
@@ -2349,6 +2355,7 @@ function scanRevision(repo, ref, side, scratch) {
   // directory name can tell the two sides apart.
   const checkout = path.join(scratch, side, path.basename(repo) || 'repository');
   fs.mkdirSync(path.dirname(checkout), { recursive: true });
+  live.push({ repo, checkout });
   const added = git('worktree', 'add', '--detach', checkout, revision);
   if (added.status !== 0) throw new DeltaFailure(`delta: could not check out ${ref}: ${added.stderr.trim()}`);
   const out = path.join(scratch, `${side}-scan`);
@@ -2357,40 +2364,74 @@ function scanRevision(repo, ref, side, scratch) {
     deltaStep('model/bin/model.mjs', ['--from-graph', '--graph', path.join(out, 'evidence-graph.json'),
       '--out', path.join(out, 'model.json'), '--root', checkout], checkout, `modelling ${ref}`);
   } finally {
-    git('worktree', 'remove', '--force', checkout);
-    git('worktree', 'prune');
+    removeDeltaWorktree({ repo, checkout });
+    live.splice(live.findIndex((entry) => entry.checkout === checkout), 1);
   }
-  const scan = readDeltaScan(out, side);
+  const scan = readDeltaScan(out, side, scratch);
   return { ...scan, revision };
+}
+
+/** Remove a scratch worktree; a failure here is a warning, never the verdict. */
+function removeDeltaWorktree({ repo, checkout }) {
+  const git = (...args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8', env: deltaGitEnv() });
+  const removed = git('worktree', 'remove', '--force', checkout);
+  git('worktree', 'prune');
+  if (removed.status !== 0 && fs.existsSync(checkout)) {
+    console.warn(`delta: could not remove the scratch checkout ${checkout}; \`git worktree prune\` will clear it once it is deleted.`);
+  }
+}
+
+/** Remove the scratch directory, retrying past Windows' transient locks. */
+function removeDeltaScratch(scratch) {
+  try {
+    fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+  } catch (error) {
+    console.warn(`delta: could not remove ${scratch}: ${error.message}`);
+  }
 }
 
 async function commandDelta(argv) {
   const options = parseDeltaArgs(argv);
   const repo = path.resolve(options.repo ?? '.');
-  let repositoryUrl = options.repoUrl ?? null;
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-delta-'));
+  // Every module is found before anything is created, so a broken install
+  // fails with nothing to clean up.
+  const modules = Object.fromEntries(['explain/src/repo-delta.mjs', 'explain/src/pr-report.mjs',
+    'layout/src/document.mjs', 'viewer/src/tokens/tokens.mjs'].map((rel) => [rel, bundledModule(rel)]));
+  // Canonical: macOS hands out /var for /private/var and Windows a RUNNER~1
+  // short name, and git reports worktrees by their long, real path.
+  const scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-delta-')));
+  /** @type {Array<{repo: string, checkout: string}>} */
+  const live = [];
+  const interrupted = (signal) => {
+    for (const entry of live.splice(0)) removeDeltaWorktree(entry);
+    removeDeltaScratch(scratch);
+    process.exit(signal === 'SIGINT' ? 130 : 143);
+  };
+  process.once('SIGINT', interrupted);
+  process.once('SIGTERM', interrupted);
   let failure = null;
   try {
+    const { repositoryDelta, selectDrawn, withoutCredentials } = await import(modules['explain/src/repo-delta.mjs']);
+    let repositoryUrl = options.repoUrl ? withoutCredentials(options.repoUrl) : null;
     let base;
     let head;
     if (options.byRef) {
       const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: repo, encoding: 'utf8' });
       if (top.status !== 0) throw new DeltaFailure(`delta: ${repo} is not a git repository (--repo).`);
       const root = path.resolve(top.stdout.trim());
-      base = scanRevision(root, options.base, 'base', scratch);
-      head = scanRevision(root, options.head, 'head', scratch);
+      base = scanRevision(root, options.base, 'base', scratch, live);
+      head = scanRevision(root, options.head, 'head', scratch, live);
       if (!repositoryUrl) {
         // Read from the repository's own configuration, never inferred. A
         // remote no forge adapter recognises simply yields unlinked citations.
         const remote = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: root, encoding: 'utf8' });
-        if (remote.status === 0 && remote.stdout.trim()) repositoryUrl = remote.stdout.trim();
+        if (remote.status === 0 && remote.stdout.trim()) repositoryUrl = withoutCredentials(remote.stdout);
       }
     } else {
-      base = readDeltaScan(path.resolve(options.baseScan), 'base');
-      head = readDeltaScan(path.resolve(options.headScan), 'head');
+      base = readDeltaScan(path.resolve(options.baseScan), 'base', scratch);
+      head = readDeltaScan(path.resolve(options.headScan), 'head', scratch);
     }
 
-    const { repositoryDelta, selectDrawn } = await import(bundledModule('explain/src/repo-delta.mjs'));
     const delta = repositoryDelta(base, head, { repository: repositoryUrl });
     const formats = options.outDir ? ['json', 'markdown', 'html', 'svg-light', 'svg-dark']
       : [options.format === 'svg' ? `svg-${options.theme ?? 'light'}` : options.format];
@@ -2407,17 +2448,20 @@ async function commandDelta(argv) {
     };
     if (formats.includes('json')) write('json', `${JSON.stringify(delta, null, 2)}\n`);
     if (formats.includes('markdown')) {
-      const { deltaSection } = await import(bundledModule('explain/src/pr-report.mjs'));
+      const { deltaSection } = await import(modules['explain/src/pr-report.mjs']);
       write('markdown', `${deltaSection(delta).lines.join('\n')}\n\n> ${delta.claim}\n`);
     }
 
-    if (formats.some((format) => format === 'html' || format.startsWith('svg-'))) {
-      const drawn = selectDrawn(delta, { budget: options.budget });
-      if (!drawn.nodes.length) {
-        throw new DeltaFailure('delta: nothing to draw: neither revision has a component with a relationship, and nothing changed.');
-      }
+    const drawn = selectDrawn(delta, { budget: options.budget });
+    // An empty picture is an answer, not an error: the JSON and markdown still
+    // say what changed (nothing that can be drawn), so they are kept.
+    const nothingToDraw = !drawn.nodes.length;
+    if (nothingToDraw && formats.some((format) => format === 'html' || format.startsWith('svg-'))) {
+      console.log('delta: nothing to draw: neither revision has a component to show, so no diagram was written.');
+    }
+    if (!nothingToDraw && formats.some((format) => format === 'html' || format.startsWith('svg-'))) {
       const [{ viewToDocument, safeId }, view, { toStaticSvg }, { resolveTokens }] = await Promise.all([
-        import(bundledModule('layout/src/document.mjs')),
+        import(modules['layout/src/document.mjs']),
         import('../delta/repository-delta-view.mjs'),
         import('../renderers/shared/svg-static.mjs'),
         import(bundledModule('viewer/src/tokens/tokens.mjs')),
@@ -2461,7 +2505,10 @@ async function commandDelta(argv) {
     if (!(error instanceof DeltaFailure)) throw error;
     failure = error.message;
   } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
+    for (const entry of live.splice(0)) removeDeltaWorktree(entry);
+    removeDeltaScratch(scratch);
+    process.removeListener('SIGINT', interrupted);
+    process.removeListener('SIGTERM', interrupted);
   }
   if (failure) fail(failure, 1);
 }

@@ -194,9 +194,19 @@ switch between them.
 - **Changed** means a different label, kind, or set of files cited as
   evidence. Line numbers are cited on each side but not compared, because any
   edit above an import moves them.
+- **Citations** read `file[:line]@revision`: an import cites its line, while a
+  package component cites its `package.json` with no line, because the
+  component is the manifest rather than any one line of it.
 - **Gaps** are listed: a change between per-module and per-package modelling
-  (`delta/granularity-changed`), and removals while either scan had unread
-  files (`delta/unread-files`).
+  (`delta/granularity-changed`); one side whose model has no components at
+  all (`delta/side-empty`), where everything on the other side would
+  otherwise read as removed or added; a removal, or a change that lost cited
+  files, while either scan recorded a gap (`delta/unread-files`, components and
+  relationships alike); and a duplicate component id or relationship
+  (`delta/duplicate-id`).
+- **Credentials never travel.** The repository URL, read from `origin` or
+  given with `--repo-url`, has any username, password or token taken out
+  before it is written anywhere; only the plain `git` ssh user is kept.
 - A large change is bounded by a drawing budget (24 components). Changes are
   drawn first; anything changed that does not fit is listed as "changed but not
   drawn", never dropped.
@@ -205,7 +215,7 @@ What goes where:
 
 | Output | Where | What it is |
 |---|---|---|
-| Mermaid flowchart | the comment | The delta, drawn. GitHub renders Mermaid from text, so it needs no image hosting and no permission beyond commenting. Labels from the repository are reduced to an inert character set. |
+| Mermaid flowchart | the comment | The delta, drawn. GitHub renders Mermaid from text, so it needs no image hosting and no permission beyond commenting. Labels from the repository are quoted, keep their letters in any script, and carry every other character as a Mermaid entity code, so none can act as syntax. |
 | `architecture-delta.html` | workflow artifact | One offline page: a **Before / Delta / After** switch (a labelled radio group, arrow keys, Home and End), a legend, a light or dark theme, and a change list where each entry links to its node and lists its citations, linked to the forge at the cited revision. Translated into the 12 viewer locales with `--lang`. |
 | `architecture-delta.light.svg`, `architecture-delta.dark.svg` | workflow artifact | Static SVGs of the delta, with no script, no `foreignObject`, no event handler and no reference outside the file, so an image proxy such as GitHub's Camo will serve them. |
 | `architecture-delta.json` | workflow artifact | The delta model, with every citation. |
@@ -228,7 +238,11 @@ mirofy delta --base v1.0.0 --head v1.1.0 --out-dir delta/  # all five files
 ```
 
 It exits 0 whatever it finds, 2 on a usage error, and 1 when a revision cannot
-be checked out or scanned.
+be checked out or scanned. When neither revision has a component to draw it
+says so, writes the JSON and markdown, skips the page and the SVGs, and still
+exits 0. The scratch worktrees are removed on exit, on failure and on Ctrl-C;
+they are checked out with hooks off and Git LFS smudging skipped, and a scan
+directory handed to `--base-scan` or `--head-scan` is only read.
 
 ## A sample comment
 
