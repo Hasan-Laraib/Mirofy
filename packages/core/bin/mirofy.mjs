@@ -2427,8 +2427,7 @@ async function commandDelta(argv) {
       if (!repositoryUrl) {
         // Read from the repository's own configuration, never inferred. A
         // remote no forge adapter recognises simply yields unlinked citations.
-        const remote = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: root, encoding: 'utf8' });
-        if (remote.status === 0 && remote.stdout.trim()) repositoryUrl = withoutCredentials(remote.stdout);
+        repositoryUrl = await originWithoutCredentials(root);
       }
     } else {
       base = readDeltaScan(path.resolve(options.baseScan), 'base', scratch);
@@ -2760,12 +2759,9 @@ async function commandClass(argv) {
   let listed;
   let read;
   let repository;
-  const originUrl = () => {
-    // The origin remote, as an https URL, is where the citations link.
-    const origin = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: target, encoding: 'utf8' }).stdout?.trim() ?? '';
-    const ssh = /^git@([\w.-]+):([\w.\/-]+?)(?:\.git)?$/.exec(origin);
-    return ssh ? `https://${ssh[1]}/${ssh[2]}` : /^https:\/\//.test(origin) ? origin.replace(/\.git$/, '') : null;
-  };
+  // The origin remote, as an https URL without credentials, is where the citations link.
+  const webOrigin = await originWebUrlOf(target);
+  const originUrl = () => webOrigin;
   if (!revision) {
     // Unpinned, but a clean checkout at its root IS HEAD: cite there, so the
     // lines link to something. Anything uncommitted (outside the directories
@@ -2859,12 +2855,9 @@ async function commandErd(argv) {
   ]);
 
   const git = (...gitArgs) => spawnSync('git', gitArgs, { cwd: target, encoding: 'utf8' });
-  const originUrl = () => {
-    // The origin remote, as an https URL, is where the citations link.
-    const origin = git('remote', 'get-url', 'origin').stdout?.trim() ?? '';
-    const ssh = /^git@([\w.-]+):([\w.\/-]+?)(?:\.git)?$/.exec(origin);
-    return ssh ? `https://${ssh[1]}/${ssh[2]}` : /^https:\/\//.test(origin) ? origin.replace(/\.git$/, '') : null;
-  };
+  // The origin remote, as an https URL without credentials, is where the citations link.
+  const webOrigin = await originWebUrlOf(target);
+  const originUrl = () => webOrigin;
   if (!revision) {
     // Unpinned, but a clean checkout at its root IS HEAD: cite there. With
     // anything uncommitted the working tree is drawn, uncited, as the
@@ -2966,17 +2959,28 @@ async function commandErd(argv) {
  *
  * CI checkouts often store `https://user:token@host/...` as the remote, and
  * every page that cites a repository writes this URL into a file that is
- * shared. `withoutCredentials` (repo-delta.mjs) is the one place that knows
- * how to strip it, for https, ssh and scp-style remotes alike.
+ * shared. Every command reads the origin through evidence/src/origin.mjs,
+ * whose `withoutCredentials` is the one place that knows how to strip it, for
+ * https, ssh and scp-style remotes alike.
  *
  * @param {string} cwd
  * @returns {Promise<string|null>}
  */
 async function originWithoutCredentials(cwd) {
-  const remote = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd, encoding: 'utf8' });
-  if (remote.status !== 0 || !String(remote.stdout ?? '').trim()) return null;
-  const { withoutCredentials } = await import(bundledModule('explain/src/repo-delta.mjs'));
-  return withoutCredentials(remote.stdout);
+  const { originRemote } = await import(bundledModule('evidence/src/origin.mjs'));
+  return originRemote(cwd);
+}
+
+/**
+ * The origin as an https web URL for citation links, credential-free
+ * (evidence/src/origin.mjs), or null.
+ *
+ * @param {string} cwd
+ * @returns {Promise<string|null>}
+ */
+async function originWebUrlOf(cwd) {
+  const { originWebUrl } = await import(bundledModule('evidence/src/origin.mjs'));
+  return originWebUrl(cwd);
 }
 
 async function commandHotspots(argv) {

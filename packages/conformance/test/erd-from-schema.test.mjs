@@ -592,7 +592,8 @@ test('[1.26] mirofy erd reads schema.prisma over its own migrations, and records
   write(repo, 'prisma/migrations/20240101000000_init/migration.sql', 'CREATE TABLE "Author" ("id" INTEGER NOT NULL PRIMARY KEY);\nCREATE TABLE "Old" ("id" INTEGER);\n');
   write(repo, 'prisma/migrations/migration_lock.toml', 'provider = "sqlite"\n');
   write(repo, 'sql/legacy.sql', 'CREATE TABLE legacy_audit (id int PRIMARY KEY);\n');
-  const head = gitRepo(repo, 'https://example.com/acme/blog.git');
+  // A CI checkout often keeps a token in the remote; it must never reach the page.
+  const head = gitRepo(repo, 'https://ci-user:secret-token-123@example.com/acme/blog.git');
 
   const out = path.join(tmp, 'blog-out');
   const result = spawnSync(process.execPath, [mirofy, 'erd', repo, path.join(out, 'erd.html'), '--out', out], { encoding: 'utf8' });
@@ -600,6 +601,10 @@ test('[1.26] mirofy erd reads schema.prisma over its own migrations, and records
   const document = JSON.parse(fs.readFileSync(path.join(out, 'erd.json'), 'utf8'));
   // A clean checkout is HEAD, so it is cited there.
   assert.deepEqual(document.meta.repository, { url: 'https://example.com/acme/blog', revision: head });
+  for (const file of fs.readdirSync(out, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name)) {
+    assert.doesNotMatch(fs.readFileSync(path.join(out, file), 'utf8'), /secret-token-123|ci-user/, `${file} carries the remote's credentials`);
+  }
+  assert.doesNotMatch(result.stdout + result.stderr, /secret-token-123/);
   assert.deepEqual(document.entities.map((e) => e.label).sort(), ['Author', 'Book']);
   assert.deepEqual(edges(document), ['Book -> Author N:1']);
   const gaps = Object.fromEntries(document.gaps.map((gap) => [gap.kind, gap]));

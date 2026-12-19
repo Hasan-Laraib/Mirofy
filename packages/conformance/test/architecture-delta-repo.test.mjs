@@ -18,11 +18,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import { repositoryDelta, selectDrawn, deltaMermaid, MERMAID_COLOURS, withoutCredentials } from '../../explain/src/repo-delta.mjs';
 import { prReport, deltaSection, PR_REPORT_MARKER } from '../../explain/src/pr-report.mjs';
 import { evidenceDrift } from '../../explain/src/drift.mjs';
+import { originRemote, originWebUrl } from '../../evidence/src/origin.mjs';
 import { DELTA_TOKENS, DELTA_MARK_CSS, assertCamoSafe, annotateDeltaSvg } from '../../core/delta/repository-delta-view.mjs';
 import { SUPPORTED_LOCALES, catalogKeys, translateMessage } from '../../core/renderers/shared/i18n.mjs';
 import { resolveTokens } from '../../viewer/src/tokens/tokens.mjs';
@@ -206,6 +208,33 @@ test('[6.40] credentials in a remote URL never reach the delta', () => {
   const delta = repositoryDelta({ model: baseModel, revision: BASE }, { model: headModel, revision: HEAD },
     { repository: 'https://user:tok@github.com/example/shop' });
   assert.equal(delta.repository, 'https://github.com/example/shop');
+});
+
+test('[6.40] every command reads the origin through one credential-free reader', () => {
+  // class, erd, hotspots, impact, delta and layout cite the repository through
+  // evidence/src/origin.mjs, so a token in a CI remote reaches none of them.
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-origin-'));
+  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' });
+  try {
+    git('init', '-q');
+    assert.equal(originRemote(repo), null, 'no origin is null, never a guess');
+    assert.equal(originWebUrl(repo), null);
+    const cases = [
+      ['https://ci-user:secret-token-123@github.com/example/shop.git', 'https://github.com/example/shop.git', 'https://github.com/example/shop'],
+      ['ssh://git:pw@github.com/example/shop.git', 'ssh://git@github.com/example/shop.git', 'https://github.com/example/shop'],
+      ['git@github.com:example/shop.git', 'git@github.com:example/shop.git', 'https://github.com/example/shop'],
+      ['deploy-token@gitlab.com:example/shop.git', 'gitlab.com:example/shop.git', null],
+    ];
+    let first = true;
+    for (const [remote, safe, web] of cases) {
+      git('remote', first ? 'add' : 'set-url', 'origin', remote);
+      first = false;
+      assert.equal(originRemote(repo), safe, remote);
+      assert.equal(originWebUrl(repo), web, remote);
+    }
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
 });
 
 test('[6.40] the delta is deterministic and independent of input order', () => {

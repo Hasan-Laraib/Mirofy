@@ -441,7 +441,8 @@ test('class: from code, an inheritance cycle is a recorded gap, and a clean chec
   git('init', '-q');
   git('config', 'user.email', 'test@example.com');
   git('config', 'user.name', 'Test');
-  git('remote', 'add', 'origin', 'https://example.com/acme/cycle.git');
+  // A CI checkout often keeps a token in the remote; it must never reach the page.
+  git('remote', 'add', 'origin', 'https://ci-user:secret-token-123@example.com/acme/cycle.git');
   git('add', '.');
   git('commit', '-q', '-m', 'initial');
   const head = git('rev-parse', 'HEAD');
@@ -458,6 +459,10 @@ test('class: from code, an inheritance cycle is a recorded gap, and a clean chec
   assert.equal(document.relations.length, 2);
   // Nothing uncommitted: the working tree is HEAD, so it is cited there.
   assert.deepEqual(document.meta.repository, { url: 'https://example.com/acme/cycle', revision: head });
+  for (const file of fs.readdirSync(out, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name)) {
+    assert.doesNotMatch(fs.readFileSync(path.join(out, file), 'utf8'), /secret-token-123|ci-user/, `${file} carries the remote's credentials`);
+  }
+  assert.doesNotMatch(result.stdout + result.stderr, /secret-token-123/);
   assert.ok(document.classes.every((c) => c.sources?.[0]?.path === 'A.java'));
   assert.doesNotMatch(document.meta.subtitle, /not cited/);
 

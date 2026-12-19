@@ -25,6 +25,8 @@
 // Like drift, this states and does not judge: no score, no risk label, no
 // merge recommendation.
 
+import { withoutCredentials } from '../../evidence/src/origin.mjs';
+
 const asArray = (value) => (Array.isArray(value) ? value : []);
 const codepoint = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
 const byId = (left, right) => codepoint(String(left.id), String(right.id));
@@ -226,29 +228,9 @@ function deltaGaps({ components, relationships, baseComponents, headComponents, 
   return gaps.sort((left, right) => codepoint(left.code, right.code) || codepoint(left.message, right.message));
 }
 
-/**
- * A remote URL with any credentials taken out. `https://user:token@host/o/r`
- * is what a CI checkout often leaves in .git/config, and the delta writes the
- * repository URL into JSON, HTML and markdown. Only the conventional `git`
- * ssh user survives, because forges name repositories by it and it is no secret.
- */
-export function withoutCredentials(remote) {
-  const raw = String(remote ?? '').trim();
-  if (!raw) return null;
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) {
-    let url;
-    try { url = new URL(raw); } catch { return null; }
-    url.password = '';
-    if (!(url.protocol === 'ssh:' && url.username === 'git')) url.username = '';
-    return url.href;
-  }
-  // scp-style: [user@]host:path. Anything before the last @ of the host part is
-  // userinfo; keep it only when it is the plain `git` user.
-  const scp = /^([^/:]+)@([^/:@]+):(.*)$/.exec(raw);
-  if (scp) return scp[1] === 'git' ? raw : `${scp[2]}:${scp[3]}`;
-  if (raw.includes('@')) return null;
-  return raw;
-}
+// withoutCredentials lives with the origin reader every command uses
+// (evidence/src/origin.mjs); re-exported here for the delta's callers.
+export { withoutCredentials };
 
 /**
  * Compare two models of one repository.

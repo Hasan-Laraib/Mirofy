@@ -103,9 +103,11 @@ its answer and tool description say it is a deprecated alias and point to
 
 ### No credential from a remote URL reaches a page
 
-`hotspots` (pre-existing) and `impact` cited the origin URL as `git remote`
-printed it, so a CI checkout with a token in the remote put the token in the
-page. Both now drop userinfo with the helper `delta` uses. The renderer's
+`class`, `erd`, `hotspots` and the layout step (all pre-existing) and `impact`
+cited the origin URL as `git remote` printed it, so a CI checkout with a token
+in the remote put the token in the page. Every command, `delta` included, now
+reads the origin through one reader (`packages/evidence/src/origin.mjs`) that drops
+userinfo, keeping only the plain ssh `git` user. The renderer's
 check that a checkout matches the page's repository compares the origin without
 userinfo too, and no longer echoes a token in its refusal.
 
