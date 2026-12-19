@@ -647,6 +647,14 @@ mirofyCell('the long-image row cites a proved conformance row', 'export: long im
     && longImageRow !== undefined && Boolean(longImageRow.proof),
   longImageRow ? `row 6.30 proof: ${longImageRow.proof ?? 'none'}` : 'the matrix has no row 6.30');
 
+// The walkthrough row cites the delta rows; each must exist and name a proof,
+// or the tick rests on a test that is not there.
+const deltaRows = ['6.40', '6.41', '6.42', '6.43'].map((id) => rows.find((row) => row.id === id));
+mirofyCell('the PR-walkthrough row cites proved conformance rows', 'pull-request walkthrough on the diagram',
+  (cell, row) => cell === '✅' && row[3].includes('conformance rows 6.40 to 6.43')
+    && deltaRows.every((entry) => entry !== undefined && Boolean(entry.proof)),
+  `rows 6.40-6.43: ${deltaRows.map((entry) => (entry ? entry.proof : 'missing')).join(', ')}`);
+
 const rootLicense = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')).license
   ?? manifest.license;
 mirofyCell('licence matches the manifest', 'licence',

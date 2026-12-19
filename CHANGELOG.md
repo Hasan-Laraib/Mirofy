@@ -124,6 +124,54 @@ help line, and the MCP host's asynchronous answers) and `packages/core/README.md
 command and the tool count). No golden digest moved: no renderer, schema or
 viewer file changed.
 
+### A pull request's change, drawn on the diagram
+
+Mirofy told a reviewer *which facts* changed and left them to find those facts
+on the picture. `mirofy delta --base <rev> --head <rev>` now draws it: both
+revisions are checked out into their own worktrees, scanned and modelled, and
+their union is laid out once, so the Before, Delta and After views share one
+geometry and switching between them moves nothing. Added, removed and changed
+components and relationships carry a glyph (`+`, `−`, `~`) and a line style as
+well as a colour, the state is in each node's accessible name, and a change
+list links every entry to its node with its citations, each pinned to the
+revision it came from: a removal cites the base, an addition the head.
+
+Identity is never guessed. A component matches only on its id and a
+relationship only on its endpoints, so a package renamed in place is a removal
+and an addition; when the two cite the same file, a `delta/unmatched-identity`
+gap says so instead of claiming a rename. "Changed" means a label, a kind or
+the set of files cited. Line numbers are cited on each side but not compared,
+because any edit above an import moves them. A citation reads
+`file[:line]@revision`: a package component cites its `package.json` without a
+line. A switch between per-module and per-package modelling, a side whose model
+has no components, a duplicate id, and any removal or loss of cited files
+(component or relationship) while a scan recorded gaps are gaps too. The
+repository URL is written with any credentials taken out of it. A large change is capped at 24 drawn components, changes first, and
+anything changed that does not fit is listed as not drawn.
+
+The page is one offline file, translated into all 12 locales (30 new catalog
+keys, `delta.*`), keyboard operable, light or dark. The mark colours are
+measured against every preset's canvas and node mask in both themes, and the
+badge glyph against its disc (row 6.41); axe-core finds nothing serious in
+either theme (row 6.43, Chrome). `--format svg --theme light|dark` writes a
+static SVG with no script, no `foreignObject` and no reference outside the file,
+and `assertCamoSafe` refuses anything else.
+
+The GitHub Action runs it after both scans. The comment draws the delta as a
+Mermaid flowchart, which GitHub renders from text, with labels from the
+repository reduced to a character set neither Mermaid nor the fork-safe
+sanitiser acts on. The light and dark SVGs, the interactive page and the JSON
+ship in the workflow artifact: showing an image in a comment needs hosting it
+somewhere GitHub can fetch, and the action's token is only trusted to comment.
+The drift text and the rules are unchanged, and a delta that cannot be drawn
+leaves them to stand on their own. `prepublish-guard` walks the new command
+from the installed tarball.
+
+Scope, stated: only the architecture diagram derived from a repository has a
+delta. The other nine diagram types do not, and there is no GitLab integration.
+The core manifest is re-baselined for `packages/core/bin/mirofy.mjs`, `packages/core/renderers/shared/i18n.mjs`, the npm page `packages/core/README.md`
+and the new `packages/core/delta/repository-delta-view.mjs`; no golden digest moved.
+
 ### The Viewer speaks Traditional Chinese, Russian and Thai
 
 Mirofy shipped nine Viewer locales and archify shipped a different set, so the

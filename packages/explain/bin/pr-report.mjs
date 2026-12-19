@@ -1,7 +1,8 @@
 // `pr-report --base <scan> --head <scan>
 //            [--gate-rules <file>] [--proposed-rules <file>] [--rules <file>] [--rules-name <name>]
 //            [--rules-from base|head] [--fail-on none|rule-violation] [--model <model.json>]
-//            [--artifact-url <url>] [--out <report.md>] [--github-output <file>]`
+//            [--artifact-url <url>] [--delta <architecture-delta.json>]
+//            [--out <report.md>] [--github-output <file>]`
 //
 // The report the GitHub Action posts on a pull request (row 6.27): drift
 // between two scans, plus the architecture rules evaluated against the head.
@@ -94,6 +95,22 @@ function evaluate(source) {
   }
 }
 
+/**
+ * The drawn delta, when `mirofy delta` produced one. Optional: a delta that
+ * could not be drawn leaves the drift and the rules to stand on their own, so
+ * an unreadable file is said in the log and left out rather than failing.
+ */
+function readDelta(file) {
+  if (!file) return null;
+  try {
+    const delta = readJson(path.resolve(file));
+    return delta?.kind === 'architecture-delta' ? delta : null;
+  } catch (error) {
+    console.error(`pr-report: the architecture delta at ${file} could not be read (${error.message}); it is left out.`);
+    return null;
+  }
+}
+
 const gateFile = flags['gate-rules'] || flags.rules || 'architecture-rules.json';
 const rulesName = flags['rules-name'] || flags.rules || 'architecture-rules.json';
 const gateSource = readText(path.resolve(gateFile));
@@ -118,6 +135,7 @@ const report = prReport({
   failOn: flags['fail-on'] === 'rule-violation' ? 'rule-violation' : 'none',
   proposed,
   artifactUrl: flags['artifact-url'] || null,
+  delta: readDelta(flags.delta),
 });
 
 if (flags.out) {

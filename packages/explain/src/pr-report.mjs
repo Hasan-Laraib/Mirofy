@@ -31,6 +31,7 @@
 // link, pinging a user or injecting HTML.
 
 import { OUTCOMES } from './assert.mjs';
+import { deltaChanged, deltaMermaid, STATUS_MARK } from './repo-delta.mjs';
 
 /** The first line of every report. The action finds its own comment by it. */
 export const PR_REPORT_MARKER = '<!-- mirofy:pr-report -->';
@@ -217,6 +218,55 @@ function driftSection(drift, limit) {
 }
 
 /**
+ * The architecture delta: the change drawn on the diagram, as Mermaid.
+ *
+ * GitHub renders a mermaid block in a comment with nothing hosted and nothing
+ * fetched, so the picture needs no permission the comment does not already
+ * have. Every state carries a mark in its label and a line style, never colour
+ * alone. Each listed change names the file it rests on, at the revision it
+ * came from; the full citations are in the delta artifact.
+ *
+ * @param {object} delta what repositoryDelta() returns
+ * @param {number} [limit] list entries per group
+ */
+export function deltaSection(delta, limit = 20) {
+  const lines = ['### Architecture delta', ''];
+  if (!delta) return { lines: [], summary: null };
+  const { components: c, relationships: r } = delta.summary;
+  const summary = `components +${c.added} −${c.removed} ~${c.changed}, relationships +${r.added} −${r.removed} ~${r.changed}`;
+  if (!deltaChanged(delta)) {
+    lines.push(`No component or relationship changed. ${number(delta.head.components)} component(s) in both revisions.`);
+    return { lines, summary: 'no change' };
+  }
+  lines.push('| | added | removed | changed | unchanged |', '|---|---|---|---|---|',
+    `| components | ${c.added} | ${c.removed} | ${c.changed} | ${c.unchanged} |`,
+    `| relationships | ${r.added} | ${r.removed} | ${r.changed} | ${r.unchanged} |`);
+  if (limit > 0) {
+    lines.push('', '```mermaid', deltaMermaid(delta), '```',
+      '', '<sub>`+` added (heavy line) · `−` removed (dashed) · `~` changed (dotted)</sub>');
+  }
+  const changed = [
+    ...asArray(delta.components).filter((entry) => entry.status !== 'unchanged'),
+    ...asArray(delta.relationships).filter((entry) => entry.status !== 'unchanged'),
+  ];
+  const cited = (entry) => {
+    const side = entry.status === 'removed' ? entry.base : entry.head;
+    const first = asArray(side?.evidence)[0];
+    return first ? ` — ${code(first.ref)}` : '';
+  };
+  const what = (entry) => asArray(entry.changes).map((change) => change.field).join(', ');
+  lines.push('', `<details><summary>Changes (${changed.length})</summary>`, '');
+  for (const entry of changed.slice(0, limit)) {
+    const name = entry.from !== undefined ? `${code(entry.from)} → ${code(entry.to)}` : code(entry.id);
+    lines.push(`- ${STATUS_MARK[entry.status]} ${entry.status} ${name}${entry.status === 'changed' ? ` (${text(what(entry))})` : ''}${cited(entry)}`);
+  }
+  if (changed.length > limit) lines.push(`- …and ${changed.length - limit} more`);
+  lines.push('', '</details>');
+  for (const gap of asArray(delta.gaps)) lines.push('', `> ${code(gap.code)} ${text(gap.message)}`);
+  return { lines, summary };
+}
+
+/**
  * Build the pull-request report.
  *
  * @param {object} options
@@ -230,11 +280,12 @@ function driftSection(drift, limit) {
  * @param {{assertResult?: object, rulesError?: string, deleted?: boolean}} [options.proposed]
  *        the head's rules when they differ from the gating ones; shown, never counted
  * @param {string} [options.artifactUrl] where the rendered head diagram was uploaded
+ * @param {object} [options.delta] what repositoryDelta() returns, when the delta was drawn
  * @returns {{markdown: string, violations: number, unproven: number, rulesError: boolean}}
  */
 export function prReport({
   drift, assertResult, hasRules, rulesError = null, rulesPath = 'architecture-rules.json',
-  rulesFrom = 'base', failOn = 'none', proposed = null, artifactUrl = null,
+  rulesFrom = 'base', failOn = 'none', proposed = null, artifactUrl = null, delta = null,
 }) {
   const evaluated = hasRules && !rulesError && assertResult;
   const violations = evaluated ? counted(assertResult, OUTCOMES.FAIL) : 0;
@@ -243,14 +294,18 @@ export function prReport({
   const render = (limit) => {
     const rules = rulesSection({ assertResult, hasRules, rulesError, rulesPath, rulesFrom, failOn, proposed }, limit);
     const changes = driftSection(drift, limit);
+    const drawn = deltaSection(delta, limit);
     const lines = [
       PR_REPORT_MARKER,
       '## Mirofy architecture report',
       '',
-      `**Rules:** ${rules.summary} · **Drift:** ${changes.summary}`,
+      `**Rules:** ${rules.summary} · **Drift:** ${changes.summary}${drawn.summary ? ` · **Delta:** ${drawn.summary}` : ''}`,
     ];
-    if (artifactUrl) lines.push('', `[Rendered head diagram](${encodeURI(String(artifactUrl))}) (workflow artifact)`);
-    lines.push('', ...rules.lines, '', ...changes.lines, '', '---',
+    if (artifactUrl) {
+      lines.push('', `[Rendered head diagram](${encodeURI(String(artifactUrl))}) (workflow artifact)`
+        + `${delta ? ', with the interactive Before / Delta / After page and light and dark SVGs of the delta' : ''}`);
+    }
+    lines.push('', ...rules.lines, '', ...changes.lines, ...(drawn.lines.length ? ['', ...drawn.lines] : []), '', '---',
       '<sub>Drift never fails a build. Only a violated rule can, and only with `fail-on: rule-violation`.</sub>');
     return lines.join('\n');
   };

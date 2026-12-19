@@ -1118,6 +1118,103 @@ export const IMPORTED_ROWS = [
     testTitle: '[6.27] an unproven rule is listed as unproven, never as passing, and not counted',
   },
   {
+    id: '6.40',
+    name: 'Architecture delta between two revisions (repository-derived, evidence-cited)',
+    // Drift (6.17) lists changed facts; a reviewer reads a pull request as a
+    // picture. This merges the base and head MODELS into one diagram where
+    // every component and relationship is added, removed, changed or
+    // unchanged, and each state cites the evidence that caused it at the
+    // revision it came from: a removal cites the base, an addition the head.
+    //
+    // Identity is never guessed. A component matches only on its id, a
+    // relationship only on its endpoints; a rename is a removal and an
+    // addition, and when the two cite the same file a Gap says so instead of
+    // claiming the rename. "Changed" is a label, a kind, or the SET of files
+    // cited: line numbers are cited on each side but not compared, because
+    // every edit above an import moves them. The repository-root module is
+    // labelled with the checkout's directory name, so its label is not
+    // compared either: two checkouts of one commit would otherwise differ.
+    //
+    // `mirofy delta --base <rev> --head <rev>` checks each revision out into
+    // its own worktree, scans and models it, and removes the worktree again.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'architecture-delta-repo.test.mjs',
+    testTitle: [
+      '[6.40] every component and relationship is added, removed, changed or unchanged, citing the side it came from',
+      '[6.40] a rename is never guessed: removal plus addition, and a gap when they share evidence',
+      '[6.40] the delta is deterministic and independent of input order',
+      '[6.40] a change the drawing budget cannot hold is named as omitted, never dropped',
+      '[6.40] mirofy delta draws two revisions of a real repository, citing each at its commit',
+      '[6.40] mirofy delta exits 2 on a usage error and 1 on a revision it cannot read',
+    ],
+  },
+  {
+    id: '6.41',
+    name: 'Before / Delta / After view, delta marks, and Camo-safe SVGs',
+    // The union is laid out ONCE, so the three views share one geometry and
+    // switching between them moves nothing. A mark is never colour alone:
+    // added is a heavy outline and a "+" badge, removed a dashed outline, a
+    // struck label and a "−", changed a dotted outline and a "~", and the
+    // state is in each node's accessible name. The switch is a labelled radio
+    // group driven by arrow keys, Home and End, in all 12 locales, with the
+    // diagram kept left to right in an Arabic page.
+    //
+    // The mark colours are measured like row 4.18: 3:1 against every preset's
+    // canvas and node mask in both themes, and the badge glyph 4.5:1 against
+    // its disc. axe-core first failed the dark page on a mid-transition
+    // sample of the artifact's animated theme change; row 6.43 now
+    // measures the settled page.
+    //
+    // The static SVGs for a pull request run nothing and fetch nothing: no
+    // script, no foreignObject, no handler, no reference outside the file.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'architecture-delta-repo.test.mjs',
+    testTitle: [
+      '[6.41] the PR-comment SVGs have no script, no foreignObject and no reference outside themselves',
+      '[6.41] the Before / Delta / After page is labelled, keyboard operable and translated',
+      '[6.41] every delta string is translated in all 12 locales',
+      '[6.41] the delta marks clear WCAG AA against every preset canvas in both themes',
+    ],
+  },
+  {
+    id: '6.42',
+    name: 'Architecture delta in the pull-request comment',
+    // An image in a comment needs a URL GitHub can fetch, and the action's
+    // token is only trusted to comment, so the comment draws the delta as a
+    // Mermaid block, which GitHub renders from text. The light and dark SVGs
+    // and the interactive page ship in the workflow artifact. Labels from the
+    // repository under review are reduced to a character set neither Mermaid
+    // nor the fork-safe sanitiser will act on, which a planted `"]; click`
+    // label with a URL and a mention tests. The text drift summary stays.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'architecture-delta-repo.test.mjs',
+    testTitle: [
+      '[6.42] the PR report draws the delta as Mermaid, marks never colour alone, text inert',
+      '[6.42] the action draws the delta, ships it as an artifact and keeps the text summary',
+    ],
+  },
+  {
+    id: '6.43',
+    name: 'Before / Delta / After in a real browser (keyboard, focus, axe)',
+    // Which elements the browser stops painting, where focus goes and what is
+    // announced as selected are runtime facts, so they are proved in Chrome:
+    // arrow keys and End move the selection with focus following it, Before
+    // stops painting what the head added and After what it removed, a change
+    // in the list returns to Delta and focuses its node, and axe-core finds no
+    // serious or critical violation in either theme. Defers without Chrome.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'architecture-delta.browser.test.mjs',
+    browser: true,
+    testTitle: [
+      '[6.43] Before, Delta and After switch from the keyboard and show only that side',
+      '[6.43] axe-core finds no serious or critical violation on the delta page, light or dark',
+    ],
+  },
+  {
     id: '4.16',
     name: 'meridian preset (editorial visual language)',
     // Every inherited preset shares one habit: saturated component fills and

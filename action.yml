@@ -60,7 +60,7 @@ inputs:
     required: false
     default: ''
   artifact-name:
-    description: Name of the workflow artifact holding the rendered head diagram. Change it if the action runs twice in one workflow.
+    description: Name of the workflow artifact holding the rendered head diagram and the architecture delta (an interactive page, light and dark SVGs, JSON). Change it if the action runs twice in one workflow.
     required: false
     default: mirofy-architecture
 
@@ -212,6 +212,38 @@ runs:
         echo "ok=true" >> "$GITHUB_OUTPUT"
         exit 0
 
+    - name: Draw the architecture delta
+      id: delta
+      if: steps.base.outputs.ok == 'true'
+      shell: bash --noprofile --norc {0}
+      env:
+        OUT: ${{ steps.prepare.outputs.out }}
+        REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+      run: |
+        # The base and head scans merged into one diagram, every change marked
+        # and cited at its revision: an interactive Before / Delta / After page,
+        # light and dark SVGs, and the JSON the report draws its Mermaid from.
+        # Optional like the head diagram: without it the report still carries
+        # drift and rules.
+        #
+        # The SVGs go into the workflow artifact, not the comment. Showing an
+        # image in a comment means hosting it somewhere GitHub will fetch it --
+        # a commit to the repository or a third-party upload -- and this
+        # action's token is only trusted to comment. The comment gets the same
+        # picture as a Mermaid block, which GitHub renders from text.
+        token=$(od -An -tx1 -N16 /dev/urandom 2>/dev/null | tr -d ' \n'); token=${token:-m$RANDOM$RANDOM$RANDOM$RANDOM}
+        echo "::stop-commands::$token"
+        node "$GITHUB_ACTION_PATH/packages/core/bin/mirofy.mjs" delta --base-scan "$OUT/base" --head-scan "$OUT/head" \
+          --repo-url "$REPO_URL" --out-dir "$OUT/delta"
+        drawn=$?
+        echo "::$token::"
+        if [ "$drawn" -eq 0 ] && [ -f "$OUT/delta/architecture-delta.json" ]; then
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "::notice::Mirofy drew no architecture delta; the report still covers drift and rules."
+        fi
+        exit 0
+
     - name: Upload the head diagram
       id: upload
       if: steps.base.outputs.ok == 'true'
@@ -222,6 +254,10 @@ runs:
         path: |
           ${{ steps.prepare.outputs.out }}/head/architecture.html
           ${{ steps.prepare.outputs.out }}/head/coverage.md
+          ${{ steps.prepare.outputs.out }}/delta/architecture-delta.html
+          ${{ steps.prepare.outputs.out }}/delta/architecture-delta.json
+          ${{ steps.prepare.outputs.out }}/delta/architecture-delta.light.svg
+          ${{ steps.prepare.outputs.out }}/delta/architecture-delta.dark.svg
         if-no-files-found: ignore
 
     - name: Build the report
@@ -234,6 +270,7 @@ runs:
         RULES_FROM: ${{ inputs.rules-from }}
         FAIL_ON: ${{ inputs.fail-on }}
         ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        DELTA_JSON: ${{ steps.delta.outputs.ok == 'true' && format('{0}/delta/architecture-delta.json', steps.prepare.outputs.out) || '' }}
       run: |
         fail() { printf '%s\n' "$1" > "$OUT/failure"; exit 0; }
         rules=${RULES:-architecture-rules.json}
@@ -250,7 +287,7 @@ runs:
         node "$GITHUB_ACTION_PATH/packages/explain/bin/pr-report.mjs" \
           --base "$OUT/base" --head "$OUT/head" "$@" --rules-name "$rules" \
           --rules-from "$RULES_FROM" --fail-on "$FAIL_ON" \
-          --artifact-url "$ARTIFACT_URL" --out "$OUT/report.md" --github-output "$GITHUB_OUTPUT"
+          --artifact-url "$ARTIFACT_URL" --delta "$DELTA_JSON" --out "$OUT/report.md" --github-output "$GITHUB_OUTPUT"
         built=$?
         echo "::$token::"
         [ "$built" -eq 0 ] && [ -f "$OUT/report.md" ] || fail "the report could not be built (the step log says why)."
