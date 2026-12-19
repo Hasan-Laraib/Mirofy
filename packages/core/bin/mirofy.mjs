@@ -2747,7 +2747,11 @@ async function commandHotspots(argv) {
   const { SinceError } = await import(bundledModule('explain/src/git-history.mjs'));
   let analysed;
   try {
-    analysed = await hotspotsForRepository(target, { since: flags.since, maxCommits, options });
+    // The command's own output never counts as a change to the checkout:
+    // writing hotspots.html must not make the next run scan a temporary copy.
+    const ignore = [path.resolve(flags.out ?? path.join(target, 'scan'))];
+    if (positional[1]) ignore.push(path.resolve(positional[1]));
+    analysed = await hotspotsForRepository(target, { since: flags.since, maxCommits, options, ignore });
   } catch (error) {
     if (error instanceof SinceError) fail(`hotspots: ${error.message}`);
     const detail = String(error.stderr || error.message || error).split(NEWLINE)[0];
@@ -2755,6 +2759,7 @@ async function commandHotspots(argv) {
       + 'Hotspots are measured from commits, so the directory must be a git repository with at least one commit.');
   }
   const { report } = analysed;
+  for (const warning of report.warnings ?? []) process.stderr.write(`mirofy hotspots: warning: ${warning}${NEWLINE}`);
 
   if (flags.format === 'json') {
     console.log(JSON.stringify(report, null, 2));

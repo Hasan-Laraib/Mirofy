@@ -5,9 +5,10 @@
 // same repository the same question get the same ranking -- not two
 // implementations that agree until one of them is edited.
 
+import path from 'node:path';
 import { ADAPTERS, scanRepository, CONFIG_ADAPTERS } from '../../scanner/src/scan-repository.mjs';
 import { classifyTarget, componentIndex, deriveFromGraph, ownerOf } from '../../model/src/derive.mjs';
-import { blobsAt, generatedPaths, readChangeHistory, withRevisionCheckout, workingTreeDiffers } from './git-history.mjs';
+import { blobsAt, generatedPaths, readChangeHistory, withRevisionCheckout, workingTreeChanges } from './git-history.mjs';
 import { analyseHotspots, LINKAGE } from './hotspots.mjs';
 
 const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
@@ -20,18 +21,36 @@ function packageNameOf(specifier) {
 
 /**
  * @param {string} dir the repository, or a directory inside it
- * @param {{since?: string, maxCommits?: number|null, options?: object}} [settings]
+ * @param {{since?: string, maxCommits?: number|null, options?: object, ignore?: string[]}} [settings]
+ *   ignore: directories inside `dir` (relative or absolute) whose contents never count as a working-tree
+ *   change -- the command's own output directory
  * @returns {Promise<{report: ReturnType<typeof analyseHotspots>, graph: object,
  *   componentDependencies: Array<{from: string, to: string}>, manifests: Map<string, string>}>}
  */
-export async function hotspotsForRepository(dir, { since = '12.months', maxCommits = null, options = {} } = {}) {
+export async function hotspotsForRepository(dir, { since = '12.months', maxCommits = null, options = {}, ignore = [] } = {}) {
   const history = readChangeHistory(dir, { revision: 'HEAD', since, maxCommits });
-  // History and sizes are read at the revision, so the structure is too. A
-  // dirty or untracked-file checkout is scanned as a temporary clean checkout
-  // of the revision instead, so fan-in never describes uncommitted code.
-  const dirty = workingTreeDiffers(dir);
+  // History and sizes are read at the revision, so the structure is too. The
+  // checkout is scanned as it is; if any file an adapter read differs from the
+  // revision, or a committed one is missing, it is scanned again as a
+  // temporary clean checkout of the revision, so fan-in never describes
+  // uncommitted code. A change no adapter reads -- the command's own output,
+  // an untracked note, a build artefact -- cannot move a number, so it does
+  // not cost a second scan.
   const scan = (root) => scanRepository({ repoRoot: root, revision: history.revision });
-  const { graph, inventories } = dirty ? await withRevisionCheckout(dir, history.revision, scan) : await scan(dir);
+  /** @type {string[]} */
+  const warnings = [];
+  let { graph, inventories } = await scan(dir);
+  const ignored = ignore.map((entry) => path.relative(dir, path.resolve(dir, entry)).split(path.sep).join('/'))
+    .filter((entry) => entry && !entry.startsWith('..'));
+  const outside = (file) => !ignored.some((entry) => file === entry || file.startsWith(`${entry}/`));
+  const { changed, deleted } = workingTreeChanges(dir);
+  const read = new Set(Object.values(inventories).flat());
+  const committed = new Set(history.tree);
+  const differs = changed.filter(outside).some((file) => read.has(file))
+    || deleted.filter(outside).some((file) => committed.has(file));
+  if (differs) {
+    ({ graph, inventories } = await withRevisionCheckout(dir, history.revision, scan, warnings));
+  }
   const facts = graph.facts({});
   const inTree = new Set(history.tree);
 
@@ -108,9 +127,10 @@ export async function hotspotsForRepository(dir, { since = '12.months', maxCommi
     componentOf: (file) => ownerOf(file, packages)?.name ?? null,
     linkageOf: (file) => linkage.get(file) ?? null,
     componentDependencies,
-    scannedAtRevision: true,
+    scannedAt: differs ? 'a temporary checkout of the revision' : 'the checkout, which matches the revision in every file read',
     options,
   });
+  report.warnings = warnings;
   const manifests = new Map(packages.map((entry) => [entry.name, entry.manifest]));
   return { report, graph, componentDependencies, manifests };
 }

@@ -179,9 +179,10 @@ const GIT_FLAGS = ['--no-pager', '-c', 'log.showSignature=false', '-c', 'core.qu
  * @param {string} repoRoot
  * @returns {(args: string[], input?: string) => string}
  */
-function gitRunner(repoRoot) {
+function gitRunner(repoRoot, env = undefined) {
   return (args, input) => execFileSync('git', [...GIT_FLAGS, ...args], {
     cwd: repoRoot,
+    ...(env ? { env: { ...process.env, ...env } } : {}),
     encoding: 'utf8',
     stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     maxBuffer: 1024 * 1024 * 1024,
@@ -329,20 +330,101 @@ export function blobsAt(dir, revision, paths) {
 }
 
 /**
- * Whether the checkout under `dir` differs from HEAD in anything the scanner
- * would read: a modified, staged, deleted or untracked (and not ignored) file.
+ * What in the checkout under `dir` differs from HEAD: modified, staged,
+ * deleted and untracked (not ignored) files, as paths relative to `dir`.
+ *
+ * Not a yes/no: most of what differs cannot change the analysis (the
+ * command's own output, notes, build artefacts), and the caller decides which
+ * paths could.
  *
  * @param {string} dir
- * @returns {boolean}
+ * @returns {{changed: string[], deleted: string[]}}
  */
-export function workingTreeDiffers(dir) {
+export function workingTreeChanges(dir) {
   const git = gitRunner(dir);
-  return git(['status', '--porcelain', '-z', '--untracked-files=all', '--', '.']).length > 0;
+  const prefix = git(['rev-parse', '--show-prefix']).trim();
+  const fields = git(['status', '--porcelain', '-z', '--untracked-files=all', '--', '.']).split(NUL);
+  const changed = [];
+  const deleted = [];
+  for (let index = 0; index < fields.length; index += 1) {
+    const field = fields[index];
+    if (field.length < 4) continue;
+    const status = field.slice(0, 2);
+    // Porcelain paths are relative to the repository root.
+    const file = field.slice(3);
+    const relative = prefix && file.startsWith(prefix) ? file.slice(prefix.length) : file;
+    // A rename or copy is followed by its source path.
+    if (status.includes('R') || status.includes('C')) {
+      const source = fields[index + 1] ?? '';
+      deleted.push(prefix && source.startsWith(prefix) ? source.slice(prefix.length) : source);
+      index += 1;
+    }
+    if (status.includes('D')) deleted.push(relative);
+    else changed.push(relative);
+  }
+  return { changed, deleted };
+}
+
+const SCRATCH_PREFIX = 'mirofy-hotspots-';
+
+/** Whether a process with this id is running. */
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return /** @type {any} */ (error).code === 'EPERM';
+  }
+}
+
+/**
+ * Remove temporary checkouts an earlier run left registered, because it was
+ * killed before it could clean up. Only ours (the scratch prefix, in the temp
+ * directory) and only those whose process is gone: a run in progress keeps its own.
+ *
+ * @param {(args: string[]) => string} git
+ * @param {string[]} warnings
+ */
+function pruneStaleCheckouts(git, warnings) {
+  let list = '';
+  try { list = git(['worktree', 'list', '--porcelain']); } catch { return; }
+  const temp = path.resolve(os.tmpdir());
+  for (const line of list.split(NEWLINE)) {
+    if (!line.startsWith('worktree ')) continue;
+    const tree = path.resolve(line.slice('worktree '.length));
+    const scratch = path.dirname(tree);
+    const match = new RegExp(`^${SCRATCH_PREFIX}(\\d+)-`).exec(path.basename(scratch));
+    if (!match || path.dirname(scratch).toLowerCase() !== temp.toLowerCase() || alive(Number(match[1]))) continue;
+    removeCheckout(git, scratch, tree, warnings);
+  }
+}
+
+/**
+ * Remove a temporary checkout. Never throws: on Windows a virus scanner or an
+ * indexer can hold a file open for a moment after the scan, and a report that
+ * was computed must not become a failure because a temp directory lingered.
+ * What could not be removed is a warning, with the path to remove by hand.
+ *
+ * @param {(args: string[]) => string} git
+ * @param {string} scratch
+ * @param {string} tree
+ * @param {string[]} warnings
+ */
+function removeCheckout(git, scratch, tree, warnings) {
+  try { git(['worktree', 'remove', '--force', tree]); } catch { /* the directory is removed below either way */ }
+  try {
+    fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch (error) {
+    warnings.push(`could not remove the temporary checkout ${scratch} (${/** @type {any} */ (error).code ?? error}); `
+      + 'it is safe to delete');
+  }
+  try { git(['worktree', 'prune']); } catch { /* a stale entry is harmless and pruned next run */ }
 }
 
 /**
  * Run `fn` against a clean checkout of `revision`, made in a temporary
- * detached worktree and always removed afterwards.
+ * detached worktree and always removed afterwards -- on success, on an
+ * error, and on Ctrl-C or SIGTERM while it exists.
  *
  * The scan reads files from disk. Scanning a dirty checkout mixed working-tree
  * imports into a ranking whose history and sizes were read at the revision: an
@@ -350,26 +432,46 @@ export function workingTreeDiffers(dir) {
  * Scanning the revision itself makes every number in the report a fact about
  * one commit.
  *
+ * Hooks are off (a post-checkout hook is the user's to run, not a side effect
+ * of asking which files change most) and Git LFS does not download content:
+ * the pointer files are what the scan would read in any checkout without LFS.
+ *
  * @template T
  * @param {string} dir the directory analysed, possibly inside the repository
  * @param {string} revision a full sha
  * @param {(checkoutDir: string) => Promise<T>} fn receives the same directory inside the checkout
+ * @param {string[]} [warnings] what cleanup could not do is appended here
  * @returns {Promise<T>}
  */
-export async function withRevisionCheckout(dir, revision, fn) {
-  const git = gitRunner(dir);
+export async function withRevisionCheckout(dir, revision, fn, warnings = []) {
+  const git = gitRunner(dir, { GIT_LFS_SKIP_SMUDGE: '1' });
   const prefix = git(['rev-parse', '--show-prefix']).trim();
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-hotspots-'));
+  pruneStaleCheckouts(git, warnings);
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), `${SCRATCH_PREFIX}${process.pid}-`));
   const tree = path.join(scratch, 'tree');
+  let removed = false;
+  const cleanup = () => {
+    if (removed) return;
+    removed = true;
+    removeCheckout(git, scratch, tree, warnings);
+  };
+  /** @param {NodeJS.Signals} signal */
+  const onSignal = (signal) => {
+    cleanup();
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+    // With no other handler, end as the signal would have.
+    if (process.listenerCount(signal) === 0) process.exit(signal === 'SIGINT' ? 130 : 143);
+  };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
   try {
-    // No hooks: a post-checkout hook in the user's repository is theirs to run,
-    // not a side effect of asking which files change most.
     fs.mkdirSync(path.join(scratch, 'no-hooks'));
     git(['-c', `core.hooksPath=${path.join(scratch, 'no-hooks')}`, 'worktree', 'add', '--detach', '--quiet', tree, revision]);
     return await fn(prefix ? path.join(tree, prefix) : tree);
   } finally {
-    try { git(['worktree', 'remove', '--force', tree]); } catch { /* removed below either way */ }
-    fs.rmSync(scratch, { recursive: true, force: true });
-    try { git(['worktree', 'prune']); } catch { /* a stale entry is harmless and pruned next time */ }
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+    cleanup();
   }
 }

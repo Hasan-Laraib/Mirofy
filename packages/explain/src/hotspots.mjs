@@ -143,22 +143,38 @@ export function resolveRenames(commits, tree) {
  */
 /** @type {ReadonlyArray<[string, RegExp]>} */
 export const GENERATED_MARKERS = Object.freeze([
-  ['@generated', /@generated\b/],
-  ['Code generated ... DO NOT EDIT.', /^\/\/ Code generated .* DO NOT EDIT\.$/m],
-  ['DO NOT EDIT', /\bDO NOT EDIT\b/],
-  ['Do not edit by hand', /\bdo not edit by hand\b/i],
+  // Go's convention, exactly: https://go.dev/s/generatedcode
+  ['Code generated ... DO NOT EDIT.', /^\/\/ Code generated .* DO NOT EDIT\.$/],
+  ['@generated', /^(?:\/\/|#|\/?\*+|--|;)\s*@generated\b/],
+  ['Do not edit by hand', /^(?:\/\/|#|\/?\*+|--|;)\s*.*\bdo not edit by hand\b/i],
+  ['DO NOT EDIT', /^(?:\/\/|#|\/?\*+|--|;)\s*(?:this file (?:is|was) )?(?:auto-?)?generated\b.*\bDO NOT EDIT\b/i],
 ]);
 
 /**
- * The generated-file marker in the first five lines of `text`, or null.
+ * The generated-file marker in the file's leading comment, or null.
+ *
+ * Only a comment line among the first five counts, each marker matched
+ * against the whole line: a string literal or code that merely mentions
+ * "@generated" or "DO NOT EDIT" is not a declaration. Blank lines, a shebang
+ * and `package` / `"use strict"` style first statements are passed over;
+ * anything else ends the header.
  *
  * @param {string|null|undefined} text
  * @returns {string|null}
  */
 export function generatedHeader(text) {
   if (typeof text !== 'string') return null;
-  const head = text.split(/\r?\n/, 5).join('\n');
-  for (const [name, pattern] of GENERATED_MARKERS) if (pattern.test(head)) return name;
+  const lines = text.split(/\r?\n/, 5);
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#!')) continue;
+    const comment = /^(?:\/\/|#|\/?\*+|--|;)/.test(line);
+    if (!comment) {
+      if (/^(?:package\s|['"]use strict['"])/.test(line)) continue;
+      return null;
+    }
+    for (const [name, pattern] of GENERATED_MARKERS) if (pattern.test(line)) return name;
+  }
   return null;
 }
 
@@ -291,12 +307,12 @@ function couplingPairs(changesets, shas, options) {
  * @param {(path: string) => 'file'|'package'|'implicit'|null} [input.linkageOf] how the file's imports name
  *   their targets (see LINKAGE); defaults to `file`
  * @param {Array<{from: string, to: string}>} [input.componentDependencies]
- * @param {boolean} [input.scannedAtRevision] the scan read a checkout of the revision, not a dirty tree
+ * @param {string} [input.scannedAt] which checkout the structure was read from; it always matches the revision
  * @param {Partial<HotspotSettings>} [input.options]
  */
 export function analyseHotspots({
   history, analysed, generated = new Map(), texts, dependencies, scanGaps = [], unresolved = [], componentOf,
-  linkageOf = () => 'file', componentDependencies = [], scannedAtRevision = true, options = {},
+  linkageOf = () => 'file', componentDependencies = [], scannedAt = 'the revision', options = {},
 }) {
   if (!history || !Array.isArray(history.commits)) throw new TypeError('hotspots: a history is required');
   if (typeof componentOf !== 'function') throw new TypeError('hotspots: componentOf(path) is required');
@@ -368,8 +384,11 @@ export function analyseHotspots({
     dirEdgeSet.add(`${dirOf(edge.from)}${SEP}${dirOf(edge.to)}`);
     const packageEdge = linkage(edge.to) === 'package';
     if (!packageEdge) edgeSet.add(`${edge.from}${SEP}${edge.to}`);
+    // A Go test file (_test.go) is compiled only into its own package's
+    // tests; an importer of the package cannot reach it, so it gets no fan-in.
     const targets = packageEdge
-      ? (filesInDir.get(dirOf(edge.to)) ?? [edge.to]).filter((file) => linkage(file) === 'package')
+      ? (filesInDir.get(dirOf(edge.to)) ?? [edge.to])
+        .filter((file) => linkage(file) === 'package' && !file.endsWith('_test.go'))
       : [edge.to];
     for (const target of targets) {
       if (target === edge.from) continue;
@@ -598,7 +617,7 @@ export function analyseHotspots({
     schemaVersion: 1,
     measures: 'hotspots (churn × complexity × reach) and change coupling, from git history',
     revision: history.revision,
-    scannedAt: scannedAtRevision ? 'the revision' : 'the working tree',
+    scannedAt,
     window: {
       since: history.since.spec,
       cutoff: history.since.cutoff,

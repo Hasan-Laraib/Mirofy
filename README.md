@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-101%20rows%20proved-3b82f6?style=flat-square" alt="101 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-105%20rows%20proved-3b82f6?style=flat-square" alt="105 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -659,10 +659,11 @@ score = churn × complexity × reach, each relative to the highest ranked item
 
 Then it lists **change coupling**: pairs of files that keep changing in the
 same commits, as code-maat defines it, ignoring sweeps over thirty files. A pair
-is marked **hidden** only where the scan reads file-to-file imports and found
-none between them; files of one Go, Java, Kotlin or C# package are
-`same-package`, and a file with an import the scan could not resolve makes the
-pair `unknown`. A shallow clone, merges, large commits, generated files and
+is marked **hidden** only where both files use imports that name files or
+packages (JavaScript and TypeScript, Python, C and C++, Go) and the scan found no
+direct one between them. Files of one Go package are `same-package`. A pair
+with a Java, Kotlin, C#, Rust, PHP or Ruby file, an import the scan could not
+resolve, or a path alias such as `@/lib/x` is `unknown`. A shallow clone, merges, large commits, generated files and
 files with too few commits are each a named gap, and `--format html` draws the
 components with their coupling as dashed arrows.
 
@@ -746,7 +747,7 @@ project's own README states. Where archify is ahead, it says so.
 | evidence citations (`file:line@revision`) | ✅ | partial | archify cites Architecture nodes when asked, pinned to one public commit. Mirofy cites every derived relationship, by default. |
 | explicit gaps instead of guesses | ✅ | — | archify's viewer never invents topology, but its README does not describe a record of what a scan could not read. |
 | rule gate against the base branch | ✅ | partial | Mirofy's GitHub Action, opt-in with `fail-on: rule-violation`, judged by the base branch's rules, with "unproven" as a third answer. archify's Action (v3.4.0, `fail-on-drift`) fails on diagram regressions, new Code Analysis warnings or errors, and undeclared dependencies. It has no third "unproven" answer, and no rule file read from the base branch. |
-| dependency cycles, coupling, hotspots | ✅ | ✅ | archify's Diagnosis draws a dependency star map and a 3D model, and orders hotspots by one commit's code: size × (1 + log2(1 + fan-in)), as a reading order. Mirofy's `hotspots` reads git history as well: commits in the window × indentation-weighted size × fan-in, with the formula in every answer. It adds change coupling, and marks as hidden the file pairs that change together with no dependency the scan could have seen. Cycles, forbidden dependencies and fan-in or fan-out limits are rules. |
+| dependency cycles, coupling, hotspots | ✅ | ✅ | archify's Diagnosis draws a dependency star map and a 3D model, and orders hotspots by one commit's code: size × (1 + log2(1 + fan-in)), as a reading order. Mirofy's `hotspots` reads git history as well: commits in the window × indentation-weighted size × fan-in, with the formula in every answer. It adds change coupling, and marks as hidden the file pairs that change together with no direct dependency, where both use imports that name files or packages. Cycles, forbidden dependencies and fan-in or fan-out limits are rules. |
 | pull-request walkthrough on the diagram | partial | ✅ | archify marks the change on the diagram, attaches it to GitHub PRs and GitLab MRs, draws an Architecture Delta, and its Action renders light and dark SVGs for the PR comment. Mirofy posts drift as text in one GitHub comment, with a link to the rendered head diagram. |
 | one-page explainer answers | — | ✅ | archify answers a question as a page in four styles. |
 | MCP server | ✅ | — | 12 tools over the same engine as the CLI. |
@@ -892,8 +893,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **122 rows**. **101 are proved without a browser**;
-20 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 121.
+The conformance matrix has **126 rows**. **105 are proved without a browser**;
+20 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 125.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit

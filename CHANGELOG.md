@@ -72,13 +72,13 @@ defines it.
   because that import could be the missing edge. Before review, every
   same-package Go pair and every pair behind an alias read as hidden.
 - **Go fan-in counts per package.** An import of a Go package credits every
-  file of it. The scanner cites one file, and the first version gave that file
+  file of it except its `_test.go` files, which no importer can reach. The scanner cites one file, and the first version gave that file
   all the fan-in and its siblings none. Each item says which unit it counts in.
 - **What history cannot say is a gap.** That covers a shallow clone, a
   `--max-commits` cut, merges (left out so a branch's changes are not counted
   twice), commits over 30 files (kept as revisions, left out of coupling), files
-  marked `linguist-generated` or `linguist-vendored` or whose first lines say
-  they are generated (`@generated`, Go's `Code generated ... DO NOT EDIT.`,
+  marked `linguist-generated` or `linguist-vendored` or whose leading comment
+  says they are generated (`@generated`, Go's `Code generated ... DO NOT EDIT.`,
   "Do not edit by hand"), files with too few commits to rank, and imports the
   scan could not resolve. Each gap is listed with its paths in `--format json`.
   Without the header check, Mirofy's own generated validators led its
@@ -87,10 +87,15 @@ defines it.
   every file it holds. Counted, it gave every file a revision and its whole size
   as added lines, and the gap's "lower bound" was false.
 - **Every number comes from one revision.** History and sizes are read at the
-  commit; a checkout with edits or untracked files is scanned as a temporary
-  clean checkout of that commit, removed afterwards, so an untracked importer
-  cannot raise a fan-in. A subdirectory of a repository works, with paths
-  relative to it.
+  commit. If a file the scan read differs from it, or a committed one is
+  missing, the scan is redone in a temporary clean checkout of that commit, so
+  an edit or an untracked importer cannot move a fan-in. The command's own
+  output and files no adapter reads do not count as differences. The temporary
+  checkout is made without hooks or Git LFS downloads. It is removed on
+  success, on error, and on Ctrl-C or SIGTERM. A checkout left by a killed run
+  is removed by the next one. On Windows, a file still held open is retried and
+  then reported as a warning, not as a failure. A subdirectory of a repository
+  works, with paths relative to it.
 - **`--since` is the same on every machine.** A date with no offset is UTC, a
   date that does not exist is refused, and a month step from the 31st clamps to
   the end of the shorter month. Over MCP the tool reads at most 5,000 commits

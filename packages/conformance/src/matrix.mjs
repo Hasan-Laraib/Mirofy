@@ -1445,6 +1445,7 @@ export const IMPORTED_ROWS = [
       '[6.38] hotspots over MCP answers asynchronously, and says so when it has no history',
       '[6.38] a subdirectory of a repository is ranked with paths relative to it',
       '[6.38] untracked and modified files never move a ranking measured at the revision',
+      '[6.38] the command\'s own output and files no adapter reads do not make the checkout dirty',
     ],
   },
   {
