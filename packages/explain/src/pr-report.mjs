@@ -92,10 +92,15 @@ export function text(value) {
 const number = (value) => (Number.isFinite(Number(value)) ? Number(value) : '?');
 
 function describeViolation(violation) {
-  if (violation.cycle) return `cycle ${asArray(violation.cycle).map((id) => code(id)).join(' → ')}`;
+  if (violation.cycle) {
+    const among = Array.isArray(violation.members) ? ` among ${violation.members.map((id) => code(id)).join(', ')}` : '';
+    return `cycle${among}: ${asArray(violation.cycle).map((id) => code(id)).join(' → ')}`;
+  }
   if (violation.missing) return `${code(violation.from)} reaches nothing matching ${code(violation.to)}`;
   if (violation.component) return `${code(violation.component)}: ${number(violation.degree)} > ${number(violation.limit)}`;
-  return `${code(violation.from)} → ${code(violation.to)}`;
+  const imports = Number.isFinite(Number(violation.imports)) && violation.imports
+    ? ` (${number(violation.imports)} imports${violation.baselineImports !== undefined ? `, baseline ${number(violation.baselineImports)}` : ''})` : '';
+  return `${code(violation.from)} → ${code(violation.to)}${imports}`;
 }
 
 /** A rule whose every violation the baseline already lists. */

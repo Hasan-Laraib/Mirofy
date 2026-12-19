@@ -82,8 +82,8 @@ The rules file format is the one `mirofy assert` reads. This repository's own
 | `github-token` | `${{ github.token }}` | The token used to comment. |
 | `base` | the pull request's base | The commit to compare against. On `pull_request` the default is the first parent of the merge commit `actions/checkout` checks out, which is the current tip of the base branch. If you check out something else, the default is its merge base with the PR's base. |
 | `artifact-name` | `mirofy-architecture` | The name of the workflow artifact holding the rendered head diagram and the architecture delta (`architecture-delta.html`, `.json`, `.light.svg`, `.dark.svg`). Change it if the action runs twice in one workflow. |
-| `baseline` | empty | A known-violations baseline written by `mirofy assert --update-baseline`, relative to the repository root. With one, only a violation it does not list counts toward `violations`. Read from the same side as the rules (see [Baselines](#baselines-adopting-the-gate-on-a-legacy-repository)). Empty means no baseline. |
-| `sarif` | empty | Write the gating rule results as SARIF 2.1.0 to this path, relative to the repository root, for `github/codeql-action/upload-sarif`. Its absolute path is the `sarif-path` output. See [Code scanning](#code-scanning-sarif). |
+| `baseline` | empty | Requires v0.11.0 or later. A known-violations baseline written by `mirofy assert --update-baseline`, relative to the repository root. With one, only a violation it does not list counts toward `violations`. Read from the same side as the rules (see [Baselines](#baselines-adopting-the-gate-on-a-legacy-repository)). Empty means no baseline. |
+| `sarif` | empty | Requires v0.11.0 or later. Write the gating rule results as SARIF 2.1.0 to this path, relative to the repository root, for `github/codeql-action/upload-sarif`. Its absolute path is the `sarif-path` output. See [Code scanning](#code-scanning-sarif). |
 
 ## Outputs
 
@@ -130,7 +130,7 @@ git add architecture-baseline.json   # commit it on the default branch first
 ```
 
 ```yaml
-      - uses: Hasan-Laraib/Mirofy@v0.10.0
+      - uses: Hasan-Laraib/Mirofy@v0.11.0   # baseline needs v0.11.0 or later
         with:
           baseline: architecture-baseline.json
           fail-on: rule-violation
@@ -142,12 +142,22 @@ git add architecture-baseline.json   # commit it on the default branch first
   numbers and no file paths, so an unrelated edit or a moved import leaves it
   alone. Entries are sorted, carry no date, and an optional `reason` survives
   every rewrite, so the file reads well in a diff.
-- **What fails.** A violation the baseline does not list. Also a listed
-  fan-in or fan-out whose degree has grown: legacy debt may stay, not grow.
+- **Granularity.** A `forbid-dependency` entry accepts the dependency between
+  two components, with the number of imports behind it (`imports`), not each
+  import: an import moved to another file does not fail, one more import
+  along the same pair does. A `no-cycles` entry is one strongly connected
+  component, by its sorted members (`cycle among {a, b, c}`): it may shrink or
+  split and still pass, and fails if it gains a member. Which elementary loops
+  a search reports depends on edge order, so they are the evidence, not the
+  identity. A fan-in or fan-out entry is one component at its `degree`.
+- **What fails.** A violation the baseline does not list, and a listed one
+  that grew (more imports, a higher degree, a bigger cycle component): legacy
+  debt may stay, not grow.
 - **What is listed for pruning.** A listed violation that is no longer found.
   It is called fixed only when the scan has no unacknowledged gaps; over a
   scan with unread files it may have moved into one of them, so it is listed
-  as not found, unconfirmed.
+  as not found, unconfirmed, and `--update-baseline` keeps it (and its
+  reason) until a complete scan confirms it gone.
 - **Unproven is untouched.** A baseline accepts violations, and an unproven
   rule has none: it found nothing over a scan that could not read every file.
   It is never written to a baseline, never silenced by one, and is reported
@@ -176,9 +186,10 @@ permissions:
   contents: read
   pull-requests: write
   security-events: write   # upload-sarif
+  actions: read            # upload-sarif, in private repositories
 # ...
       - id: mirofy
-        uses: Hasan-Laraib/Mirofy@v0.10.0
+        uses: Hasan-Laraib/Mirofy@v0.11.0   # sarif needs v0.11.0 or later
         with:
           baseline: architecture-baseline.json
           sarif: mirofy-architecture.sarif
@@ -197,15 +208,18 @@ What the log holds:
 |---|---|
 | violation | `level: error`, located at the import its evidence cites (or the component's manifest, with no invented line), the citation `file:line@revision` in the message, and `partialFingerprints["mirofyViolation/v1"]`, a SHA-256 of the same fingerprint the baseline uses. |
 | known violation | the same, plus `baselineState: unchanged` and an `external` suppression whose justification is the baseline entry's reason. |
-| new or grown | `baselineState: new` or `updated`. |
-| fixed | `kind: pass`, `level: none`, `baselineState: absent`, located at its line in the baseline file. |
-| unproven | `level: note`, located at the rule's line in the rule file, with the unread files as related locations. Not an error and not left out. |
+| new or grown | `baselineState: new` or `updated`, `suppressions: []`. |
+| fixed | `kind: pass`, `level: none`, `baselineState: absent`, `suppressions: []`, located at its line in the baseline file (at its rule when the baseline file is not in the checkout). |
+| unproven | `level: note`, located at the rule's line in the rule file, with the unread files as related locations; with a baseline, `baselineState: new` and `suppressions: []`. Not an error and not left out. SARIF's exact term is `kind: open`, but it requires `level: none`, which code scanning does not show, so a note is used and `properties.outcome` says `unproven`. |
 | pass | no result; the rule is still listed in `tool.driver.rules`. |
 
-Every rule is listed in `tool.driver.rules` with its `$why` as the full
+With a baseline, `baselineState` and `suppressions` are on every result, as
+SARIF 2.1.0 requires (§3.27.23, §3.27.24). File names are percent-encoded
+relative URIs. Every rule is listed in `tool.driver.rules` with its `$why` as the full
 description. Baseline warnings are `toolExecutionNotifications`. The output is
 deterministic: no timestamps, rules in file order, violations by fingerprint.
-How a consumer displays suppressed or absent results is up to the consumer.
+How a consumer displays suppressed or absent results is up to the consumer;
+this has not been checked against a live code scanning upload.
 
 The same log comes from the CLI, for the default branch or any other CI:
 

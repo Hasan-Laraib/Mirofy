@@ -129,6 +129,60 @@ function findCycles(index) {
   return cycles;
 }
 
+/**
+ * Strongly connected components that contain a cycle (two or more nodes, or
+ * one with an edge to itself), each as a sorted id list, in sorted order.
+ * Tarjan's algorithm, iterative so a long chain cannot overflow the stack.
+ */
+function stronglyConnected(index) {
+  const order = new Map();
+  const low = new Map();
+  const onStack = new Set();
+  const stack = [];
+  const found = [];
+  let counter = 0;
+  const successors = (id) => (index.outgoing.get(id) || []).map((r) => r.to).filter((to) => index.components.has(to));
+
+  for (const root of index.components.keys()) {
+    if (order.has(root)) continue;
+    const work = [{ id: root, next: 0, succ: successors(root) }];
+    order.set(root, counter); low.set(root, counter); counter += 1;
+    stack.push(root); onStack.add(root);
+    while (work.length) {
+      const frame = work[work.length - 1];
+      if (frame.next < frame.succ.length) {
+        const to = frame.succ[frame.next];
+        frame.next += 1;
+        if (!order.has(to)) {
+          order.set(to, counter); low.set(to, counter); counter += 1;
+          stack.push(to); onStack.add(to);
+          work.push({ id: to, next: 0, succ: successors(to) });
+        } else if (onStack.has(to)) {
+          low.set(frame.id, Math.min(low.get(frame.id), order.get(to)));
+        }
+        continue;
+      }
+      work.pop();
+      if (work.length) {
+        const parent = work[work.length - 1].id;
+        low.set(parent, Math.min(low.get(parent), low.get(frame.id)));
+      }
+      if (low.get(frame.id) === order.get(frame.id)) {
+        const members = [];
+        let node;
+        do {
+          node = stack.pop();
+          onStack.delete(node);
+          members.push(node);
+        } while (node !== frame.id);
+        const selfLoop = members.length === 1 && successors(members[0]).includes(members[0]);
+        if (members.length > 1 || selfLoop) found.push(members.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+      }
+    }
+  }
+  return found.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+}
+
 /** Citations for one component, so a violation can be checked rather than believed. */
 function citations(index, id) {
   const component = index.components.get(id);
@@ -232,15 +286,39 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [])
     const from = new Set(resolveSelector(rule.from, index));
     const to = new Set(resolveSelector(rule.to, index));
     const allowed = new Set(asArray(rule.except));
+    // One violation per component pair, however many relationships the model
+    // holds for it. `imports` counts the import sites behind the pair, so a
+    // baseline that accepted `web -> db` with two imports fails on a third.
+    const pairs = new Map();
     for (const relationship of index.model.relationships ?? []) {
       if (!from.has(relationship.from) || !to.has(relationship.to)) continue;
       if (allowed.has(relationship.from)) continue;
-      violations.push({
+      const key = `${relationship.from}\u0000${relationship.to}`;
+      const counted = Number(relationship.metadata?.importCount);
+      const imports = Number.isInteger(counted) && counted > 0
+        ? counted : Math.max(1, asArray(relationship.evidenceRefs).length);
+      const pair = pairs.get(key);
+      if (pair) {
+        pair.imports += imports;
+        pair.refs.push(...relationshipRefs(relationship));
+        continue;
+      }
+      pairs.set(key, {
         from: relationship.from,
         to: relationship.to,
         via: relationship.id ?? null,
-        evidence: [...citations(index, relationship.from), ...citations(index, relationship.to)],
-        sites: sitesOf([...relationshipRefs(relationship), ...citations(index, relationship.from)]),
+        imports,
+        refs: relationshipRefs(relationship),
+      });
+    }
+    for (const pair of pairs.values()) {
+      violations.push({
+        from: pair.from,
+        to: pair.to,
+        via: pair.via,
+        imports: pair.imports,
+        evidence: [...citations(index, pair.from), ...citations(index, pair.to)],
+        sites: sitesOf([...pair.refs, ...citations(index, pair.from)]),
       });
     }
   } else if (rule.kind === 'require-dependency') {
@@ -255,13 +333,22 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [])
       }
     }
   } else if (rule.kind === 'no-cycles') {
-    for (const cycle of findCycles(index)) {
-      // The edges that close the loop are where it can be seen.
+    // One violation per strongly connected component, not per elementary
+    // cycle. Which elementary cycles a depth-first search reports depends on
+    // edge order: adding a -> b -> c beside a <-> c can hide a <-> c from it,
+    // and removing b -> c brings it back. The component is the stable fact --
+    // these nodes cannot be untangled from one another -- and one elementary
+    // cycle inside it is kept as the evidence a reader can follow.
+    const cycles = findCycles(index);
+    for (const members of stronglyConnected(index)) {
+      const inside = new Set(members);
+      const cycle = cycles.find((c) => c.every((node) => inside.has(node))) ?? [...members, members[0]];
       const edges = cycle.slice(0, -1).map((node, i) => (index.outgoing.get(node) || [])
         .find((relationship) => relationship.to === cycle[i + 1]));
       violations.push({
         cycle,
-        evidence: cycle.flatMap((node) => citations(index, node)),
+        members,
+        evidence: members.flatMap((node) => citations(index, node)),
         sites: sitesOf([...edges.flatMap(relationshipRefs), ...cycle.flatMap((node) => citations(index, node))]),
       });
     }
@@ -327,6 +414,16 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [])
 export function assertRules({ index, incompleteness, rules, acknowledgements = [], allowUnproven = false }) {
   if (!Array.isArray(rules) || rules.length === 0) {
     throw new TypeError('assert: at least one rule is required; a rule file with no rules asserts nothing');
+  }
+  // Two rules with one id would share one fingerprint namespace and one SARIF
+  // rule entry, so a baseline for one would silence the other.
+  const ids = new Set();
+  for (const rule of rules) {
+    const id = rule?.id ?? rule?.kind;
+    if (ids.has(id)) {
+      throw new TypeError(`assert: two rules share the id ${JSON.stringify(id)}; give each rule its own "id".`);
+    }
+    ids.add(id);
   }
   const results = rules.map((rule) => evaluateRule(rule, index, incompleteness, acknowledgements));
   const counted = (outcome) => results.filter((r) => r.outcome === outcome).length;

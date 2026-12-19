@@ -9,15 +9,21 @@
 //   unproven  one result per rule, `level: note`, located at the rule's own
 //             line in the rule file, with the unread files as related
 //             locations. It is not a violation, so it is never an error; it is
-//             not a pass, so it is never left out.
+//             not a pass, so it is never left out. SARIF's own word for it is
+//             `kind: open` ("unable to prove that there is none"), but that
+//             requires `level: none`, which code scanning does not show; a
+//             note is shown, and `properties.outcome` says `unproven`.
 //   pass      no result. The rule is still listed in tool.driver.rules, so a
 //             consumer can tell "checked and clean" from "not checked".
 //
-// With a baseline, every violation carries `baselineState` (new, unchanged,
-// updated) and an unchanged one also carries an `external` suppression whose
-// justification is the baseline entry -- the two mechanisms SARIF defines for
-// exactly this. A recorded violation that is no longer found is an `absent`
-// result of `kind: pass`, located at its entry in the baseline file.
+// With a baseline, EVERY result carries `baselineState` (§3.27.24: on all
+// results or on none) -- an unproven note is `new`, since no baseline can
+// record one -- and EVERY result carries `suppressions` (§3.27.23: all
+// present or all absent): an `external` suppression whose justification is
+// the baseline entry for an unchanged violation, `[]` (evaluated, not
+// suppressed) for everything else. A recorded violation that is no longer
+// found is an `absent` result of `kind: pass`, located at its entry in the
+// baseline file, or at its rule when the baseline file is not in the checkout.
 //
 // `partialFingerprints` carries the same fingerprint the baseline uses,
 // hashed, so a consumer tracking alerts across runs and the baseline agree on
@@ -38,7 +44,12 @@ const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** A path as a SARIF artifact URI: forward slashes, relative to the repository root. */
 export function artifactUri(file) {
-  return String(file).replace(/\\/g, '/').replace(/^\.\//, '');
+  const text = String(file);
+  if (/^file:\/\//.test(text)) return text;
+  // Each segment percent-encoded, so a space, `#` or `%` in a file name is
+  // still a valid URI reference. `@` is kept readable.
+  return text.replace(/\\/g, '/').replace(/^\.\//, '').split('/')
+    .map((segment) => encodeURIComponent(segment).replace(/%40/g, '@')).join('/');
 }
 
 /** 1-based line of the first match of `pattern` in `text`, or null. */
@@ -87,12 +98,15 @@ export function describeRule(rule) {
 }
 
 function violationText(ruleId, violation) {
-  if (violation.cycle) return `Dependency cycle ${asArray(violation.cycle).join(' -> ')} violates rule ${ruleId}.`;
+  if (violation.cycle) {
+    const among = violation.members ? ` among {${violation.members.join(', ')}}` : '';
+    return `Dependency cycle${among} violates rule ${ruleId}: ${asArray(violation.cycle).join(' -> ')}.`;
+  }
   if (violation.missing) return `${violation.from} reaches nothing matching ${violation.to}, which rule ${ruleId} requires.`;
   if (violation.component) {
     return `${violation.component} has ${violation.degree} dependencies, over rule ${ruleId}'s limit of ${violation.limit}.`;
   }
-  return `${violation.from} -> ${violation.to} is forbidden by rule ${ruleId}.`;
+  return `${violation.from} -> ${violation.to}${violation.imports ? ` (${violation.imports} imports)` : ''} is forbidden by rule ${ruleId}.`;
 }
 
 /**
@@ -152,7 +166,10 @@ export function toSarif(report, {
         if (primary) text += ` Evidence: ${citation(primary, revision)}.`;
         if (violation.baselineState === BASELINE_STATES.UNCHANGED) text += ' Known violation, listed in the baseline.';
         if (violation.baselineState === BASELINE_STATES.UPDATED) {
-          text += ` Listed in the baseline at ${violation.baselineDegree}; it has grown, so it counts as new.`;
+          const recorded = violation.baselineMembers ? `{${violation.baselineMembers.join(', ')}}`
+            : violation.baselineImports !== undefined ? `${violation.baselineImports} imports`
+              : violation.baselineDegree;
+          text += ` Listed in the baseline at ${recorded}; it has grown, so it counts as new.`;
         }
         const entry = withRule(result.id, {
           level: 'error',
@@ -167,15 +184,15 @@ export function toSarif(report, {
           }));
         }
         if (violation.fingerprint) entry.partialFingerprints = { [FINGERPRINT_KEY]: fingerprintHash(violation.fingerprint) };
-        if (baselined && violation.baselineState) entry.baselineState = violation.baselineState;
-        if (violation.baselineState === BASELINE_STATES.UNCHANGED) {
-          entry.suppressions = [{
+        if (baselined) {
+          entry.baselineState = violation.baselineState ?? BASELINE_STATES.NEW;
+          entry.suppressions = violation.baselineState === BASELINE_STATES.UNCHANGED ? [{
             kind: 'external',
             status: 'accepted',
             justification: violation.baselineReason
               ? `Listed in the baseline: ${violation.baselineReason}`
               : 'Listed in the architecture baseline as a known violation.',
-          }];
+          }] : [];
         }
         entry.properties = { outcome: 'fail', fingerprint: violation.fingerprint ?? null };
         results.push(entry);
@@ -199,6 +216,11 @@ export function toSarif(report, {
           message: { text: `not analysed: ${gap.reason}` },
         }));
       }
+      // No baseline can record an unproven rule, so relative to one it is new.
+      if (baselined) {
+        entry.baselineState = BASELINE_STATES.NEW;
+        entry.suppressions = [];
+      }
       results.push(entry);
     }
   }
@@ -215,9 +237,13 @@ export function toSarif(report, {
           ? `Baselined violation ${fixed.fingerprint} is no longer found. Remove it from the baseline (mirofy assert --update-baseline).`
           : `Baselined violation ${fixed.fingerprint} is no longer found, but the scan has unread files, so it is not confirmed fixed.`,
       },
-      locations: [physical(baselineUri ?? 'architecture-baseline.json', line)],
+      // At its baseline line; at its rule when the baseline file is not in
+      // the analysed checkout (a pull request that deletes it).
+      locations: [typeof baselineText === 'string' ? physical(baselineUri ?? 'architecture-baseline.json', line)
+        : ruleLocation(fixed.rule)],
       partialFingerprints: { [FINGERPRINT_KEY]: fingerprintHash(fixed.fingerprint) },
       baselineState: BASELINE_STATES.ABSENT,
+      suppressions: [],
       properties: { outcome: 'fixed', fingerprint: fixed.fingerprint, confirmed: fixed.confirmed },
     }));
   }

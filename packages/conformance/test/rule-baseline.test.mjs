@@ -72,6 +72,7 @@ const RULES = [
 const complete = incompletenessFor({ gaps: [] });
 const gappy = incompletenessFor({ gaps: [{ path: 'web/src/dynamic.js', reason: 'computed import specifier at line 4' }] });
 
+/** @param {object} m @param {{incompleteness?: object, rules?: Array<Record<string, any>>, allowUnproven?: boolean}} [options] */
 const run = (m, { incompleteness = complete, rules = RULES, allowUnproven = false } = {}) =>
   assertRules({ index: indexModel(m), incompleteness, rules, allowUnproven });
 
@@ -103,9 +104,11 @@ test('[6.60] fingerprints survive an unrelated edit and a line shift, and name n
   assert.deepEqual(before, ['only-api-talks-to-the-database | forbid-dependency | web -> db']);
   // The sites moved; the identity did not.
   assert.equal(run(model({ shift: 25 })).results[0].violations[0].sites[0].startLine, 37);
-  // One cycle, whichever node a scan starts it from.
+  // One cycle component, whichever node or loop a scan starts it from.
   assert.equal(fingerprintViolation('c', 'no-cycles', { cycle: ['b', 'c', 'a', 'b'] }),
     fingerprintViolation('c', 'no-cycles', { cycle: ['a', 'b', 'c', 'a'] }));
+  assert.equal(fingerprintViolation('c', 'no-cycles', { cycle: ['a', 'c', 'a'], members: ['c', 'b', 'a'] }),
+    'c | no-cycles | cycle among {a, b, c}');
 });
 
 test('[6.60] only a new violation fails; known ones are shown and fixed ones are listed for pruning', () => {
@@ -255,6 +258,20 @@ function sarifProblems(log) {
       for (const suppression of result.suppressions ?? []) need(SUPPRESSION_KINDS.has(suppression.kind), `${at} suppression kind`);
     }
   }
+  // Cross-result rules within one run.
+  for (const [r, run] of (log.runs ?? []).entries()) {
+    const results = run.results ?? [];
+    // §3.27.24: baselineState on every result, or on none.
+    const withState = results.filter((result) => result.baselineState !== undefined).length;
+    need(withState === 0 || withState === results.length, `runs[${r}]: baselineState is on ${withState} of ${results.length} results; SARIF requires all or none`);
+    // §3.27.23: suppressions all null or all non-null.
+    const withSuppressions = results.filter((result) => result.suppressions !== undefined && result.suppressions !== null).length;
+    need(withSuppressions === 0 || withSuppressions === results.length,
+      `runs[${r}]: suppressions is on ${withSuppressions} of ${results.length} results; SARIF requires all or none`);
+    for (const result of results) {
+      if (result.suppressions !== undefined) need(Array.isArray(result.suppressions), 'suppressions must be an array');
+    }
+  }
   // JSON round trip: no undefined, no functions, nothing that serialises away.
   need(JSON.stringify(JSON.parse(JSON.stringify(log))) === JSON.stringify(log), 'log does not survive a JSON round trip');
   return problems;
@@ -356,6 +373,12 @@ test('[6.61] the validator rejects what SARIF consumers reject', () => {
   for (const expected of [/version/, /level fatal/, /ruleIndex/, /startLine/, /kind pass needs level none/]) {
     assert.match(problems, expected);
   }
+  // The cross-result rules: a baseline state or a suppression on only some results.
+  const partial = JSON.parse(JSON.stringify(good));
+  partial.runs[0].results.push({ ...partial.runs[0].results[0], baselineState: 'new', suppressions: [] });
+  const crossProblems = sarifProblems(partial).join('\n');
+  assert.match(crossProblems, /baselineState is on 1 of 2 results/);
+  assert.match(crossProblems, /suppressions is on 1 of 2 results/);
 });
 
 test('[6.61] the scan revision is read from the graph only when it is one revision', () => {
@@ -404,7 +427,7 @@ test('[6.62] mirofy assert: a baseline turns a legacy failure into a pass, and a
 
     const written = mirofy(dir, '--update-baseline', '--reason', 'legacy');
     assert.equal(written.status, 0, written.stderr);
-    assert.match(written.stdout, /Wrote 1 known violation\(s\) to .*architecture-baseline\.json \(1 added, 0 removed\)/);
+    assert.match(written.stdout, /Wrote 1 known violation\(s\) to .*architecture-baseline\.json \(1 added, 0 removed, 0 kept unconfirmed\)/);
     const baselineFile = path.join(dir, 'architecture-baseline.json');
     assert.ok(fs.existsSync(baselineFile), 'written beside the rules');
 
@@ -442,7 +465,7 @@ test('[6.62] mirofy assert: a baseline turns a legacy failure into a pass, and a
     assert.match(fixed.stdout, /fixed: only-api-talks-to-the-database \| forbid-dependency \| web -> db/);
     assert.match(fixed.stdout, /Prune fixed entries with --update-baseline/);
     const pruned = mirofy(dir, '--update-baseline');
-    assert.match(pruned.stdout, /Wrote 0 known violation\(s\) .*\(0 added, 1 removed\)/);
+    assert.match(pruned.stdout, /Wrote 0 known violation\(s\) .*\(0 added, 1 removed, 0 kept unconfirmed\)/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -553,11 +576,17 @@ test('[6.62] the action takes baseline and sarif inputs, reads the baseline from
   assert.match(example, /github\/codeql-action\/upload-sarif@[0-9a-f]{40}/, 'third-party actions are pinned by commit');
   assert.match(example, /sarif_file: \$\{\{ steps\.mirofy\.outputs\.sarif-path \}\}/);
   assert.match(example, /baseline: architecture-baseline\.json/);
+  // The inputs ship in v0.11.0; an older pin would ignore them with a warning.
+  assert.match(example, /uses: Hasan-Laraib\/Mirofy@v0\.11\.0/);
+  assert.doesNotMatch(example, /Mirofy@v0\.(?:[0-9]|10)\./);
+  assert.match(example, /actions: read/, 'upload-sarif needs it in private repositories');
+  assert.match(example, /push:\n\s+branches: \[main\]/, 'code scanning needs a default-branch analysis');
   assert.doesNotMatch(example, /^\s*pull_request_target\s*:/m);
   const docs = fs.readFileSync(path.join(repoRoot, 'docs/github-action.md'), 'utf8');
   assert.match(docs, /mirofy-code-scanning\.yml/);
   assert.match(docs, /\| `baseline` \|/);
-  assert.match(docs, /\| `sarif` \|/);
+  assert.match(docs, /\| `sarif` \| empty \| Requires v0\.11\.0 or later\./);
+  assert.match(docs, /\| `baseline` \| empty \| Requires v0\.11\.0 or later\./);
 });
 
 const bash = spawnSync('bash', ['--version'], { encoding: 'utf8' }).status === 0;
@@ -621,4 +650,147 @@ test('[6.61] a violation\'s sites are its cited lines first, each file and line 
     { path: 'web/src/legacy.js', startLine: 12, endLine: 12 },
     { path: 'web/package.json' },
   ]);
+});
+
+// ------------------------------------------------- review fixes (#86) ----
+
+/** A plain component graph from `a>b` edge strings, every edge an architecture import. */
+function graphModel(edges, { importCount = {} } = {}) {
+  const ids = [...new Set(edges.flatMap((edge) => edge.split('>')))].sort();
+  return {
+    schemaVersion: 1,
+    components: ids.map((id) => ({ id, kind: 'package', labels: [id], evidenceRefs: [{ path: `${id}/package.json` }] })),
+    relationships: edges.map((edge, i) => {
+      const [from, to] = edge.split('>');
+      return {
+        id: `e${i}`, from, to, kind: 'relationship',
+        sources: [{ path: `${from}/src/index.js`, line: i + 1, diagramType: 'architecture' }],
+        evidenceRefs: [{ path: `${from}/src/index.js`, lines: [i + 1, i + 1] }],
+        metadata: { importCount: importCount[edge] ?? 1 },
+      };
+    }),
+  };
+}
+const CYCLES = [{ id: 'no-cycles', kind: 'no-cycles' }];
+
+test('[6.60] a cycle is one strongly connected component: a hidden loop is never called fixed, and removing an edge never fails', () => {
+  // The repro: a <-> c recorded; then a -> b -> c joins it. A depth-first
+  // search reports only a -> b -> c -> a, which used to read as "a -> c -> a
+  // confirmed fixed" plus a new cycle.
+  const recorded = run(graphModel(['a>c', 'c>a']), { rules: CYCLES });
+  assert.equal(recorded.results[0].violations[0].fingerprint, 'no-cycles | no-cycles | cycle among {a, c}');
+  const baseline = baselineOf(recorded);
+  assert.deepEqual(baseline.entries[0].members, ['a', 'c']);
+
+  const grown = applyBaseline(run(graphModel(['a>b', 'b>c', 'a>c', 'c>a']), { rules: CYCLES }), baseline);
+  assert.equal(grown.ok, false, 'the tangle gained a member: it grew');
+  assert.equal(grown.results[0].violations[0].baselineState, BASELINE_STATES.UPDATED);
+  assert.deepEqual(grown.results[0].violations[0].baselineMembers, ['a', 'c']);
+  assert.deepEqual(grown.baseline.fixed, [], 'a -> c -> a is still there; it is not fixed');
+
+  // Accept the grown tangle, then a pull request that only REMOVES b -> c.
+  const rebaselined = baselineOf(run(graphModel(['a>b', 'b>c', 'a>c', 'c>a']), { rules: CYCLES }));
+  const reduced = applyBaseline(run(graphModel(['a>b', 'a>c', 'c>a']), { rules: CYCLES }), rebaselined);
+  assert.equal(reduced.ok, true, 'a pull request that reduced coupling is not blamed for an old cycle');
+  assert.equal(reduced.results[0].violations[0].baselineState, BASELINE_STATES.UNCHANGED);
+  assert.deepEqual(reduced.baseline.fixed, []);
+
+  // An entry written without members is read from its fingerprint, so an
+  // overlapping live cycle still keeps it from being called fixed.
+  const legacy = readBaseline({ schemaVersion: 1, violations: [
+    { rule: 'no-cycles', kind: 'no-cycles', fingerprint: 'no-cycles | no-cycles | cycle a -> c -> a' },
+  ] });
+  const fromLegacy = applyBaseline(run(graphModel(['a>b', 'b>c', 'a>c', 'c>a']), { rules: CYCLES }), legacy);
+  assert.equal(fromLegacy.results[0].violations[0].baselineState, BASELINE_STATES.UPDATED);
+  assert.deepEqual(fromLegacy.baseline.fixed, []);
+
+  // Two separate tangles stay two entries; untangling one confirms only it.
+  const two = baselineOf(run(graphModel(['a>b', 'b>a', 'x>y', 'y>x']), { rules: CYCLES }));
+  const one = applyBaseline(run(graphModel(['a>b', 'b>a', 'x>y']), { rules: CYCLES }), two);
+  assert.equal(one.ok, true);
+  assert.deepEqual(one.baseline.fixed.map((f) => [f.fingerprint, f.confirmed]), [['no-cycles | no-cycles | cycle among {x, y}', true]]);
+});
+
+test('[6.60] a forbidden dependency records its imports, and more imports along it fail', () => {
+  const rules = [{ id: 'web-not-db', kind: 'forbid-dependency', from: 'web', to: 'db' }];
+  const baseline = baselineOf(run(graphModel(['web>db'], { importCount: { 'web>db': 2 } }), { rules }));
+  assert.equal(baseline.entries[0].imports, 2);
+  const same = applyBaseline(run(graphModel(['web>db'], { importCount: { 'web>db': 2 } }), { rules }), baseline);
+  assert.equal(same.ok, true, 'the same imports, wherever they moved, are the accepted dependency');
+  const more = applyBaseline(run(graphModel(['web>db'], { importCount: { 'web>db': 3 } }), { rules }), baseline);
+  assert.equal(more.ok, false, 'a third import along an accepted dependency is new debt');
+  assert.equal(more.results[0].violations[0].baselineState, BASELINE_STATES.UPDATED);
+  assert.equal(more.results[0].violations[0].baselineImports, 2);
+  const sarif = toSarif(more, { rules });
+  assert.deepEqual(sarifProblems(sarif), []);
+  assert.match(sarif.runs[0].results[0].message.text, /Listed in the baseline at 2 imports; it has grown/);
+  // An entry without a size is said to be unable to show growth.
+  const legacy = readBaseline({ schemaVersion: 1, violations: [{ rule: 'web-not-db', kind: 'forbid-dependency', fingerprint: 'x' }] });
+  assert.match(legacy.warnings[0], /no numeric "imports"/);
+});
+
+test('[6.61] with a baseline, every SARIF result carries baselineState and suppressions, unproven and fixed included', () => {
+  const baseline = baselineOf(run(model(), { rules: [RULES[0]] }));
+  const cleaned = model();
+  cleaned.relationships = cleaned.relationships.filter((r) => r.id !== 'r3');
+  const report = applyBaseline(run(cleaned, { incompleteness: gappy, rules: [RULES[0]] }), baseline);
+  const sarif = toSarif(report, { rules: [RULES[0]], rulesText: RULES_TEXT, baselineText: null });
+  assert.deepEqual(sarifProblems(sarif), []);
+  const states = sarif.runs[0].results.map((r) => [r.properties.outcome, r.baselineState, r.suppressions]);
+  assert.deepEqual(states, [['unproven', 'new', []], ['fixed', 'absent', []]]);
+  // With no baseline file in the checkout, the absent result points at its rule.
+  assert.equal(sarif.runs[0].results[1].locations[0].physicalLocation.artifactLocation.uri, 'architecture-rules.json');
+});
+
+test('[6.61] SARIF URIs are percent-encoded relative references', () => {
+  const m = model();
+  m.relationships[2].evidenceRefs = [{ path: 'web/src/old #1/legacy 100%.js', lines: [3, 3] }];
+  const uri = toSarif(run(m), { rules: RULES }).runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri;
+  assert.equal(uri, 'web/src/old%20%231/legacy%20100%25.js');
+});
+
+test('[6.60] two rules sharing an id are refused, not merged', () => {
+  assert.throws(() => run(model(), { rules: [{ kind: 'no-cycles' }, { kind: 'no-cycles', scope: { diagramType: 'architecture' } }] }),
+    /two rules share the id "no-cycles"/);
+});
+
+test('[6.62] --update-baseline keeps entries it cannot confirm fixed, and says how many', () => {
+  // The repro: two recorded violations; then a file goes unread, both rules
+  // turn unproven, and the old update wrote an empty baseline -- the debt
+  // would come back as new the day the gap closed.
+  const { dir, writeScan } = scratch(model({ worker: true, workerFanOut: 2 }));
+  try {
+    assert.equal(mirofy(dir, '--update-baseline', '--reason', 'legacy').status, 0);
+    const before = JSON.parse(fs.readFileSync(path.join(dir, 'architecture-baseline.json'), 'utf8'));
+    assert.equal(before.violations.length, 3);
+    const cleaned = model();
+    cleaned.relationships = cleaned.relationships.filter((r) => r.id !== 'r3');
+    writeScan(cleaned, [{ path: 'web/src/dynamic.js', reason: 'computed import specifier' }]);
+    const kept = mirofy(dir, '--update-baseline');
+    assert.equal(kept.status, 0);
+    assert.match(kept.stdout, /\(0 added, 0 removed, 3 kept unconfirmed\)/);
+    assert.match(kept.stdout, /3 entries were not found but kept: the scan has unread files/);
+    const after = JSON.parse(fs.readFileSync(path.join(dir, 'architecture-baseline.json'), 'utf8'));
+    assert.deepEqual(after.violations, before.violations, 'entries and reasons survive');
+    // Once a complete scan no longer finds them, they go.
+    writeScan(cleaned, []);
+    assert.match(mirofy(dir, '--update-baseline').stdout, /\(0 added, 3 removed, 0 kept unconfirmed\)/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('[6.62] the text summary counts known-only rules apart, and a baseline beside the rules is pointed out', () => {
+  const { dir } = scratch(model());
+  try {
+    mirofy(dir, '--update-baseline');
+    const plain = mirofy(dir);
+    assert.equal(plain.status, 1, 'not applied silently');
+    assert.match(plain.stdout, /A baseline exists at .*architecture-baseline\.json but was not applied\. Pass --baseline to use it\./);
+    const known = mirofy(dir, '--baseline', 'architecture-baseline.json');
+    assert.equal(known.status, 0);
+    assert.match(known.stdout, /1 passed, 0 failed, 1 with known violations only, 0 unproven of 2/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -26,25 +26,32 @@ nobody turns on; the usual way out was to delete the rule. `mirofy assert
 (dependency-cruiser's known-violations idea; archify baselines its Code
 Analysis findings the same way). A fingerprint is rule id, kind and the
 components involved, with no line or path, so an unrelated edit leaves it
-alone. A listed fan-in or fan-out that grows fails like a new violation, so
-legacy debt can stay but not grow. A listed violation that is gone is offered
-for pruning, and called fixed only when the scan had no unacknowledged gap: over
-unread files it may just have moved out of sight. An unproven rule is never
-written to a baseline and never silenced by one. A baseline accepts violations,
-not missing evidence.
+alone. An entry accepts a dependency between two components with its import
+count; a cycle entry is one strongly connected component, because which
+elementary loops a search reports depends on edge order, and fingerprinting
+those called a live cycle fixed and blamed an edge removal for an old one.
+Growth fails like a new violation: one more import along an accepted pair, a
+higher fan-in or fan-out, a cycle component that gained a member. Legacy debt
+can stay but not grow. A listed violation that is gone is offered for pruning
+and called fixed only when the scan had no unacknowledged gap; until then
+`--update-baseline` keeps it, reason and all, so the debt does not come back as
+new the day the gap closes. An unproven rule is never written to a baseline and
+never silenced by one. A baseline accepts violations, not missing evidence.
 
 `--format sarif` writes SARIF 2.1.0 for code scanning. Each violation is placed
 at the import its evidence cites, with `file:line@revision` in the message and
 the baseline fingerprint as its `partialFingerprints`. Unproven rules are notes
-at their own line in the rule file, and baselined results carry `baselineState`
-and an external suppression. The Action gains `baseline` and `sarif` inputs and
+at their own line in the rule file. With a baseline, every result carries
+`baselineState` and `suppressions`, as SARIF requires: an external suppression
+for a known violation, an empty list for the rest. The Action gains `baseline` and `sarif` inputs and
 `baselined`, `fixed` and `sarif-path` outputs, and its existing inputs are
-unchanged. The baseline is read from the base branch, like the rules, so a pull
+unchanged; they ship in v0.11.0, and the docs and example pin it. The baseline is read from the base branch, like the rules, so a pull
 request cannot list its own violations as known. Rows 6.60–6.62; an example
 workflow uploads the SARIF in `examples/workflows/mirofy-code-scanning.yml`.
 
 `assert` printed evidence objects as `[object Object]`; it now prints
-`path:line`.
+`path:line`. Two rules that share an id are refused, since they would share one
+baseline namespace and one SARIF rule.
 
 ### PNG, JPG and WebP become a long image that cites where it came from
 

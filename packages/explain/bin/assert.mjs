@@ -25,11 +25,11 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { indexModel, incompletenessFor } from '../src/query.mjs';
 import { assertRules, OUTCOMES } from '../src/assert.mjs';
 import {
-  applyBaseline, buildBaseline, readBaseline, serializeBaseline, BASELINE_STATES,
+  applyBaseline, updateBaseline as rewriteBaseline, readBaseline, serializeBaseline, BASELINE_STATES,
 } from '../src/baseline.mjs';
 import { toSarif, revisionOfGraph, artifactUri } from '../src/sarif.mjs';
 
@@ -80,7 +80,10 @@ function read(file, what, hint) {
 /** A file as the repository knows it: relative to the root, forward slashes. */
 function repoRelative(file) {
   const relative = path.relative(repoRoot, file);
-  return artifactUri(relative && !relative.startsWith('..') && !path.isAbsolute(relative) ? relative : file);
+  // Outside the repository a path is not a relative reference; say so as an
+  // absolute file URI rather than a Windows path no URI parser accepts.
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return pathToFileURL(file).href;
+  return artifactUri(relative);
 }
 
 /** The CLI's own version, from whichever layout this file was installed in. */
@@ -137,15 +140,22 @@ if (updateBaseline) {
       process.exit(2);
     }
   }
-  const next = buildBaseline(report, { previous, reason: flags.reason ?? null });
-  const before = new Set((previous?.violations ?? []).map((entry) => entry?.fingerprint));
-  const after = new Set(next.violations.map((entry) => entry.fingerprint));
-  const added = [...after].filter((fingerprint) => !before.has(fingerprint)).length;
-  const removed = [...before].filter((fingerprint) => fingerprint && !after.has(fingerprint)).length;
+  let update;
+  try {
+    update = rewriteBaseline(report, { previous, reason: flags.reason ?? null });
+  } catch (error) {
+    console.error(`assert: could not read the existing baseline at ${baselinePath}: ${error.message.replace(/^baseline: /, '')}`);
+    process.exit(2);
+  }
+  const { baseline: next, added, removed, kept } = update;
   fs.mkdirSync(path.dirname(baselinePath), { recursive: true });
   fs.writeFileSync(baselinePath, serializeBaseline(next));
   console.log(`Wrote ${next.violations.length} known violation(s) to ${baselinePath} `
-    + `(${added} added, ${removed} removed).`);
+    + `(${added} added, ${removed} removed, ${kept} kept unconfirmed).`);
+  if (kept > 0) {
+    console.log(`${kept} entr${kept === 1 ? 'y was' : 'ies were'} not found but kept: the scan has unread files, `
+      + 'so they are not confirmed fixed. They are pruned once a complete scan no longer finds them.');
+  }
   if (report.unproven > 0) {
     // Said every time: the one thing a baseline must not be mistaken for.
     console.log(`${report.unproven} unproven rule(s) are not in the baseline and cannot be: they have no `
@@ -219,19 +229,30 @@ for (const result of report.results) {
     : result.violations;
   for (const violation of shown.slice(0, 10)) {
     const state = violation.baselineState ? `(${STATE_MARK[violation.baselineState]}) ` : '';
-    if (violation.cycle) console.log(`         ${state}cycle: ${violation.cycle.join(' -> ')}`);
+    if (violation.cycle) {
+      const among = violation.members ? `cycle among {${violation.members.join(', ')}}: ` : 'cycle: ';
+      console.log(`         ${state}${among}${violation.cycle.join(' -> ')}`
+        + `${violation.baselineMembers ? ` (baseline: {${violation.baselineMembers.join(', ')}})` : ''}`);
+    }
     else if (violation.missing) console.log(`         ${state}${violation.from} reaches nothing matching ${violation.to}`);
     else if (violation.component) {
       console.log(`         ${state}${violation.component}: ${violation.degree} > ${violation.limit}`
         + `${violation.baselineState === BASELINE_STATES.UPDATED ? ` (baseline: ${violation.baselineDegree})` : ''}`);
-    } else console.log(`         ${state}${violation.from} -> ${violation.to}`);
+    } else {
+      const recorded = violation.baselineImports !== undefined ? `; baseline: ${violation.baselineImports}` : '';
+      const imports = violation.imports ? ` (${violation.imports} imports${recorded})` : '';
+      console.log(`         ${state}${violation.from} -> ${violation.to}${imports}`);
+    }
     const where = violation.sites?.length ? violation.sites.map(cite) : (violation.evidence ?? []).map(cite);
     if (where.length) console.log(`         evidence: ${where.slice(0, 3).join(', ')}`);
   }
   if (shown.length > 10) console.log(`         …and ${shown.length - 10} more`);
 }
 
-console.log(`\n${report.passed} passed, ${report.failed} failed, ${report.unproven} unproven of ${report.total}`);
+const knownRules = report.baseline
+  ? report.results.filter((r) => r.outcome === OUTCOMES.FAIL && r.newViolations === 0).length : 0;
+console.log(`\n${report.passed} passed, ${report.failed - knownRules} failed, `
+  + `${knownRules ? `${knownRules} with known violations only, ` : ''}${report.unproven} unproven of ${report.total}`);
 if (report.baseline) {
   const b = report.baseline;
   const confirmed = b.fixed.filter((entry) => entry.confirmed).length;
@@ -242,6 +263,14 @@ if (report.baseline) {
   }
   if (confirmed > 0) console.log('Prune fixed entries with --update-baseline.');
   for (const warning of b.warnings) console.log(`warning: ${warning}`);
+}
+if (!report.baseline && report.failed > 0) {
+  const defaultBaseline = path.join(path.dirname(rulesPath), 'architecture-baseline.json');
+  if (fs.existsSync(defaultBaseline)) {
+    // Not applied silently: which violations are accepted must be visible in
+    // the command that gates, not inferred from a file lying beside it.
+    console.log(`A baseline exists at ${defaultBaseline} but was not applied. Pass --baseline to use it.`);
+  }
 }
 if (report.acknowledged > 0) {
   // Never silent. A pass resting on a human judgement must not read like a

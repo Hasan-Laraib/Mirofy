@@ -1,4 +1,5 @@
 # Mirofy's architecture rules in GitHub code scanning, with a baseline.
+# Requires Mirofy v0.11.0 or later (the `baseline` and `sarif` inputs).
 #
 # Copy to .github/workflows/mirofy-code-scanning.yml. On every pull request it
 # posts the sticky report, fails only on a NEW rule violation (one the base
@@ -16,6 +17,11 @@
 # request cannot list its own violations as known. Unproven rules are never in
 # a baseline; they are reported as notes and do not fail the build.
 #
+# The second job analyses the default branch on push, so code scanning has a
+# base analysis to compare pull-request alerts with and the Security tab shows
+# the current state. The Action needs a pull request to compare, so that job
+# runs the CLI directly at the same version.
+#
 # Pull requests from forks get a read-only token, so on them the comment is
 # skipped and the SARIF upload (which needs security-events: write) is refused;
 # continue-on-error keeps that refusal from failing the job, and the report
@@ -26,11 +32,14 @@ name: mirofy-code-scanning
 
 on:
   pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
   pull-requests: write     # the sticky comment
   security-events: write   # upload-sarif
+  actions: read            # upload-sarif, in private repositories
 
 concurrency:
   group: mirofy-code-scanning-${{ github.event.pull_request.number || github.ref }}
@@ -38,13 +47,14 @@ concurrency:
 
 jobs:
   architecture:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0   # the base commit must be reachable
       - id: mirofy
-        uses: Hasan-Laraib/Mirofy@v0.10.0
+        uses: Hasan-Laraib/Mirofy@v0.11.0
         with:
           rules: architecture-rules.json
           baseline: architecture-baseline.json   # known violations; only new ones count
@@ -56,4 +66,27 @@ jobs:
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ steps.mirofy.outputs.sarif-path }}
+          category: mirofy-architecture
+
+  default-branch:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      # assert exits 1 on a violation and 2 when it cannot read its input; only
+      # 2 stops the upload. The gate itself is the pull-request job's.
+      - name: Write SARIF for the default branch
+        run: |
+          npx --yes mirofy-cli@0.11.0 map . --out scan --quiet
+          status=0
+          npx --yes mirofy-cli@0.11.0 assert --baseline architecture-baseline.json --format sarif \
+            --repo-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" > mirofy-architecture.sarif || status=$?
+          [ "$status" -le 1 ]
+      - continue-on-error: true
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: mirofy-architecture.sarif
           category: mirofy-architecture

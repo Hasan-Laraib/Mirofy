@@ -1555,10 +1555,15 @@ export const IMPORTED_ROWS = [
     // recorded ones that are gone, for pruning.
     //
     // A fingerprint is rule id + kind + the components involved: no line, no
-    // path, no count, so an unrelated edit or a moved import leaves it alone,
-    // and it is readable in a diff. A cycle is rotated to its smallest node so
-    // one loop is one fingerprint. A recorded fan-in or fan-out that GROWS
-    // gates like a new violation: legacy debt may stay, not grow.
+    // path, so an unrelated edit or a moved import leaves it alone, and it is
+    // readable in a diff. A cycle is its strongly connected component, by
+    // sorted member set: which elementary loops a search reports depends on
+    // edge order, and fingerprinting those once called a live cycle "fixed"
+    // and blamed an edge REMOVAL for an old one (both observed, both tested).
+    // Growth gates like a new violation -- more imports along a forbidden
+    // pair, a higher fan-in or fan-out, a component that gained members:
+    // legacy debt may stay, not grow. `--update-baseline` drops only entries
+    // confirmed fixed; unconfirmed ones are kept with their reasons.
     //
     // The baseline accepts violations, never missing evidence. An unproven
     // rule has no violation to accept, so it is never written and never
@@ -1579,6 +1584,9 @@ export const IMPORTED_ROWS = [
       '[6.60] stale entries, removed rules and malformed files are warned about, never ignored',
       '[6.60] --update-baseline keeps existing reasons and fills new ones',
       '[6.60] assert over MCP takes a baseline and still never covers unproven',
+      '[6.60] a cycle is one strongly connected component: a hidden loop is never called fixed, and removing an edge never fails',
+      '[6.60] a forbidden dependency records its imports, and more imports along it fail',
+      '[6.60] two rules sharing an id are refused, not merged',
     ],
   },
   {
@@ -1592,6 +1600,8 @@ export const IMPORTED_ROWS = [
     // rule file with the unread files as related locations -- never an error,
     // never omitted. Baselined results carry baselineState and an external
     // suppression; a fixed one is an `absent` pass at its baseline line.
+    // With a baseline, baselineState and suppressions are on EVERY result
+    // (§3.27.23-24), and the validator enforces both cross-result rules.
     //
     // Checked by a structural validator written in the test, so no schema
     // library joins the tree. The validator is itself shown to reject a wrong
@@ -1606,6 +1616,8 @@ export const IMPORTED_ROWS = [
       '[6.61] the validator rejects what SARIF consumers reject',
       '[6.61] the scan revision is read from the graph only when it is one revision',
       '[6.61] a violation\'s sites are its cited lines first, each file and line once',
+      '[6.61] with a baseline, every SARIF result carries baselineState and suppressions, unproven and fixed included',
+      '[6.61] SARIF URIs are percent-encoded relative references',
     ],
   },
   {
@@ -1627,6 +1639,8 @@ export const IMPORTED_ROWS = [
       '[6.62] --update-baseline over unread files says unproven rules are not covered',
       '[6.62] pr-report gates on the base baseline, shows a changed one, and writes SARIF',
       '[6.62] the action takes baseline and sarif inputs, reads the baseline from the base, and keeps its old inputs',
+      '[6.62] --update-baseline keeps entries it cannot confirm fixed, and says how many',
+      '[6.62] the text summary counts known-only rules apart, and a baseline beside the rules is pointed out',
     ],
   },
   {
