@@ -17,11 +17,19 @@ stops being one.
 
 ## 2026-12-19
 
+### Simple Icons moves to 16.41.0, and the brand marks are regenerated
+
+Same procedure as the 16.40.0 bump: `generated-brand-marks.mjs` is regenerated
+through `packages/core/scripts/generate-brand-marks.mjs`, never by hand. Still
+107 marks, and no path data changed, only the pinned version they cite. The core
+manifest is re-baselined for that generated module and `packages/core/package.json`.
+
 ### parse5 moves to 8.1.1
 
 parse5 is used only by the test helper that parses rendered HTML, so nothing a
 user installs changes. The pin stays exact (`8.1.1`, not `^8.1.1`): the lockfile
-Dependabot wrote used a range and is corrected to match `packages/core/package.json`.
+Dependabot wrote used a range and is corrected to match `packages/core/package.json`,
+and the same correction is made for the Simple Icons pin.
 The core manifest is re-baselined for `packages/core/package.json` only.
 
 ## 2026-12-17
