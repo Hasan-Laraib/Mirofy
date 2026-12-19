@@ -578,7 +578,8 @@ drawing is never mistaken for a claim about the evidence.
 
 ```bash
 mirofy explain callers api     # what points at api
-mirofy explain impact api      # what is downstream of it
+mirofy explain upstream api    # what depends on it, transitively
+mirofy explain downstream api  # what it depends on, transitively
 mirofy explain find payment    # id, label, kind or metadata match
 mirofy explain gaps            # what the scan could not read
 ```
@@ -588,13 +589,16 @@ PaymentService"* is useful if the scanner read everything and reckless if six
 files failed to parse — so an empty result means **not found**, never **does not
 exist**.
 
-`impact` answers as *reachability* and refuses to be more. What is connected is
-a fact about the graph; whether a change breaks it is a judgement about a
-running system, and Mirofy has no evidence for that.
+`upstream` and `downstream` answer as *reachability* and refuse to be more. What
+is connected is a fact about the graph; whether a change breaks it is a judgement
+about a running system, and Mirofy has no evidence for that. (`explain impact` is
+a deprecated alias of `downstream`: it walks what a component depends on, which
+is the opposite of what a change to it affects. For that, ask `upstream`, or
+`mirofy impact` below for the files a git change reaches.)
 
 ### Your agent can ask too
 
-The same queries over MCP — 13 tools, the same engine, not a second
+The same queries over MCP — 14 tools, the same engine, not a second
 implementation that could disagree with the CLI. `assert`, `timeline`,
 `hotspots` and `change_impact` are there too, because "is this change allowed",
 "what has been moving here" and "what does my edit reach" are questions an agent
@@ -715,18 +719,24 @@ mirofy impact --format markdown                # ready for a pull-request commen
 ```
 
 The blast-radius question, answered from the scan and nothing else. The change
-set comes from git with renames detected and deletions recorded. Every file that
-imports a changed file, directly or through others, is listed with its depth and
-the chain that leads there, each link a `file:line@revision`:
+set comes from git with renames detected and deletions recorded. Every file the
+scan records as importing a changed file, directly or through others, is listed
+with its depth and the chain that leads there, each link a `file:line@revision`:
 
 ```
   d3  src/web/app.js  [src/web]
        src/web/app.js:1 → src/api/routes.js:2 → src/api/server.js:2 → src/core/engine.js
 ```
 
+The list is bounded by what the scanner reads. An import it could not resolve
+becomes a gap and a file it does not read is named as one, but an import written
+in a shape the scanner does not recognise is not in the answer at all.
+
 Then the components those files belong to; the **tests** among them, stated as
 import reachability and never as coverage, because a test that imports a module
-may never run the changed line; the import **cycles** through a changed file; and
+may never run the changed line (tests are found by path globs such as
+`**/*.test.*`, `**/*_test.go` and `**/test/**`, all listed in the JSON report and
+replaced by `--test-pattern`); the import **cycles** through a changed file; and
 the **rules** in `architecture-rules.json` that select a touched component, with
 their outcome at the base and at the head. A deleted file is walked at the base,
 and an import at the head that still names it is reported by line.
@@ -831,10 +841,10 @@ project's own README states. Where archify is ahead, it says so.
 | rule gate against the base branch | ✅ | partial | Mirofy's GitHub Action, opt-in with `fail-on: rule-violation`, judged by the base branch's rules and known-violations baseline, with "unproven" as a third answer that no baseline can silence. archify's Action (v3.4.0, `fail-on-drift`) fails on diagram regressions, new Code Analysis warnings or errors, and undeclared dependencies. It has no third "unproven" answer, and no rule file read from the base branch. Both can baseline known findings with a reason per entry. archify's `code-analysis check --baseline` accepts one finding and re-fails it when its code changes; Mirofy's accepts a dependency between two components and fails when its import count, fan-in or fan-out, or cycle component grows. |
 | SARIF output for code scanning | ✅ | — | `mirofy assert --format sarif` and the Action's `sarif` input write SARIF 2.1.0: violations at the line their evidence cites, unproven rules as notes, baselined ones with `baselineState` and a suppression. archify imports SARIF from other tools; it does not write it. |
 | dependency cycles, coupling, hotspots | ✅ | ✅ | archify's Diagnosis draws a dependency star map and a 3D model, and orders hotspots by one commit's code: size × (1 + log2(1 + fan-in)), as a reading order. Mirofy's `hotspots` reads git history as well: commits in the window × indentation-weighted size × fan-in, with the formula in every answer. It adds change coupling, and marks as hidden the file pairs that change together with no direct dependency, where both use imports that name files or packages. Cycles, forbidden dependencies and fan-in or fan-out limits are rules. |
-| change impact (blast radius) | ✅ | partial | archify's Code Analysis PR mode lists the direct callers and importers of changed definitions, bounded to 32 changed files, and its usage notes call this "not complete transitive impact". Mirofy's `impact` follows imports transitively, cites every link with `file:line@revision`, lists the tests and rules it reaches, and names what it could not resolve, with no risk score. |
+| change impact (blast radius) | ✅ | partial | archify is ahead on granularity: its Code Analysis PR mode fingerprints changed definitions and lists their direct, bound call sites, symbol by symbol. Mirofy follows file imports and does not identify the callers of a changed function. archify's walk stops at direct callers, bounded to 32 changed files, and its usage notes call it "not complete transitive impact". Mirofy's `impact` follows imports transitively, cites every link with `file:line@revision`, lists the tests and rules it reaches, and names what it could not resolve, with no risk score. |
 | pull-request walkthrough on the diagram | ✅ | ✅ | Both mark added, removed and changed elements on the diagram with a Before / Delta / After view. Mirofy's marks cite `file:line@revision` from the side each change came from, never infer a rename, are measured for WCAG AA in both themes (conformance rows 6.40 to 6.43), and its page is translated into 12 locales. Mirofy's delta covers the architecture diagram derived from a repository; archify's covers every diagram type. archify also attaches to GitLab MRs, and its Action puts light and dark SVGs in the PR comment. Mirofy's comment draws the delta as Mermaid, which GitHub renders from text, and ships the SVGs as a workflow artifact, because showing an image in a comment needs hosting its token is not trusted with. |
 | one-page explainer answers | — | ✅ | archify answers a question as a page in four styles. |
-| MCP server | ✅ | — | 13 tools over the same engine as the CLI. |
+| MCP server | ✅ | — | 14 tools over the same engine as the CLI. |
 | UI locales | ✅ 12 | ✅ 10 | Mirofy: `en`, `zh-CN`, `ja`, `ko`, `es`, `de`, `fr`, `pt-BR`, `ar`, `zh-TW`, `ru`, `th`. archify: `en`, `zh-CN`, `zh-TW`, `es`, `ko`, `ar`, `ru`, `th`, `ja`, `pt-BR`, and any other language through `meta.translations`. archify has no locale Mirofy lacks; only Mirofy has `de` and `fr`. |
 | WCAG-audited palette | ✅ | partial | Mirofy: every preset's diagram colours meet WCAG AA in both themes, proved by conformance row 4.18, and the delta marks against every preset's canvas by row 6.41. Viewer chrome, print and static export are not covered. archify's changelog reports that some light-preset text meets 4.5:1. Its README makes no WCAG claim. |
 | right-to-left chrome | ✅ | — | archify's Arabic catalogue translates the copy. Its locale notes say full RTL support is tracked as an open issue. |

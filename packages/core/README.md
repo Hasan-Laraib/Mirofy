@@ -104,7 +104,7 @@ others:
 npx skills add Hasan-Laraib/Mirofy
 ```
 
-**As an MCP server** — thirteen tools that answer what depends on what, each answer
+**As an MCP server** — fourteen tools that answer what depends on what, each answer
 carrying a file, a line and a commit rather than a recollection. Listed in the
 official registry as `io.github.Hasan-Laraib/mirofy`:
 

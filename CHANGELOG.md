@@ -83,10 +83,31 @@ ends. A computed or aliased import is "may also be affected, not proven",
 never folded in and never dropped; implicit-import languages, unread changed
 files, `--depth` and the `--max-files` cap are named gaps. Text, JSON, Markdown
 for a pull-request comment, and an ordinary architecture page; over MCP as
-`change_impact` (the existing `impact` tool is the component-level query and
-keeps its name). `hotspots` and `impact` now share one dependency classifier,
-so they cannot disagree about which imports are edges. Conformance rows
-6.50–6.53. The core manifest is re-baselined for the new CLI command.
+`change_impact`. `hotspots` and `impact` now share one dependency classifier,
+so they cannot disagree about which imports are edges. Go files of one package
+reach each other, internal tests included, cited at their package clause; one
+whose clause cannot be read is a gap. Test files are found by path globs, listed
+in the report and replaced by `--test-pattern`. The Markdown quotes every
+specifier as code and escapes HTML and `@` elsewhere, so a scoped package name
+cannot mention a team and a crafted specifier cannot close a fold. Conformance
+rows 6.50–6.53. The core manifest is re-baselined for the new CLI command.
+
+### `explain downstream`, and `explain impact` says what it is
+
+The component query `explain impact` walked what a component depends on, and
+its comment said that was "what changes if I modify this", which is the
+opposite direction. It is now `downstream`, on the CLI and as an MCP tool
+(fourteen tools). `impact` answers exactly as before so no client breaks, and
+its answer and tool description say it is a deprecated alias and point to
+`upstream` and `change_impact` for what a change affects.
+
+### No credential from a remote URL reaches a page
+
+`hotspots` (pre-existing) and `impact` cited the origin URL as `git remote`
+printed it, so a CI checkout with a token in the remote put the token in the
+page. Both now drop userinfo with the helper `delta` uses. The renderer's
+check that a checkout matches the page's repository compares the origin without
+userinfo too, and no longer echoes a token in its refusal.
 
 ### PNG, JPG and WebP become a long image that cites where it came from
 
