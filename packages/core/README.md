@@ -54,6 +54,13 @@ npx mirofy-cli timeline                # how often each component's cited files 
 npx mirofy-cli drift --base a.json --head b.json   # what two scans say differently
 ```
 
+And one draws a change between two revisions, Before / Delta / After, with
+every mark citing the file, line and commit it came from:
+
+```bash
+npx mirofy-cli delta --base main --head HEAD       # architecture-delta.html
+```
+
 `assert` has **three** outcomes, not two. A rule that found no violation over a
 scan with unread files has not been *shown* to hold, so `unproven` is its own
 result and never counts as passing.

@@ -255,6 +255,11 @@ try {
     drift: { mode: "runs", argv: ["drift",
       "--base", path.join(repo, "scan", "evidence-graph.json"),
       "--head", path.join(repo, "scan", "evidence-graph.json")], cwd: repo },
+    // Both revisions are the probe's one commit: the walk proves the command
+    // checks a revision out, scans, models, lays out and renders from the
+    // installed package, and a delta that finds nothing still draws.
+    delta: { mode: "runs", argv: ["delta", "--base", "HEAD", "--head", "HEAD",
+      "--out-dir", path.join(probe, "delta")], cwd: repo },
     render: { mode: "runs", argv: ["render", "architecture", ARCH, path.join(probe, "r.html")] },
     compare: { mode: "runs", argv: ["compare", "architecture",
       example("checkout-platform.base.architecture.json"),

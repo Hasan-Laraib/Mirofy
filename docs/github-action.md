@@ -7,7 +7,15 @@ comment** that it edits on every push. The comment holds:
   *violated*, *unproven* or *pass*.
 - **Architecture drift**: the facts that were added, removed or moved between
   base and head (`web imports db`, with the file it was read from).
-- A link to the **rendered head diagram**, uploaded as a workflow artifact.
+- The **architecture delta**, drawn: the base and head merged into one
+  diagram, rendered in the comment as a Mermaid flowchart, with every added,
+  removed or changed component and relationship marked by a glyph (`+`, `−`,
+  `~`) and a line style as well as a colour, and each change citing
+  `file:line@revision` from the side it came from. See
+  [The architecture delta](#the-architecture-delta).
+- A link to the **rendered head diagram**, uploaded as a workflow artifact
+  together with the interactive delta page and light and dark SVGs of the
+  delta.
 
 Two rules govern what it does:
 
@@ -73,7 +81,7 @@ The rules file format is the one `mirofy assert` reads. This repository's own
 | `comment-author` | `github-actions[bot]` | The login that owns the sticky comment. Only a comment by this login that starts with the marker is ever edited. Set it to your bot's login if `github-token` is not the default token. |
 | `github-token` | `${{ github.token }}` | The token used to comment. |
 | `base` | the pull request's base | The commit to compare against. On `pull_request` the default is the first parent of the merge commit `actions/checkout` checks out, which is the current tip of the base branch. If you check out something else, the default is its merge base with the PR's base. |
-| `artifact-name` | `mirofy-architecture` | The name of the workflow artifact holding the rendered head diagram. Change it if the action runs twice in one workflow. |
+| `artifact-name` | `mirofy-architecture` | The name of the workflow artifact holding the rendered head diagram and the architecture delta (`architecture-delta.html`, `.json`, `.light.svg`, `.dark.svg`). Change it if the action runs twice in one workflow. |
 
 ## Outputs
 
@@ -170,6 +178,57 @@ the marker nor another bot ever has a comment overwritten. If the comment it
 found cannot be edited (deleted meanwhile, 403 or 404), it posts a new one.
 The example workflows set `concurrency` per pull request, so two pushes never
 race to create two comments.
+
+## The architecture delta
+
+After both scans, the action runs `mirofy delta --base-scan … --head-scan …`.
+It compares the base and head **models** and lays out their union once, so the
+Before, Delta and After views share one geometry and nothing moves when you
+switch between them.
+
+- **Identity is never guessed.** A component is the same on both sides only
+  when its id is (a package name, or a module's directory). A package renamed in
+  place is shown as one removal and one addition; when the two cite the same
+  file, a `delta/unmatched-identity` gap says so, and no rename is claimed. A
+  relationship's identity is its two endpoints.
+- **Changed** means a different label, kind, or set of files cited as
+  evidence. Line numbers are cited on each side but not compared, because any
+  edit above an import moves them.
+- **Gaps** are listed: a change between per-module and per-package modelling
+  (`delta/granularity-changed`), and removals while either scan had unread
+  files (`delta/unread-files`).
+- A large change is bounded by a drawing budget (24 components). Changes are
+  drawn first; anything changed that does not fit is listed as "changed but not
+  drawn", never dropped.
+
+What goes where:
+
+| Output | Where | What it is |
+|---|---|---|
+| Mermaid flowchart | the comment | The delta, drawn. GitHub renders Mermaid from text, so it needs no image hosting and no permission beyond commenting. Labels from the repository are reduced to an inert character set. |
+| `architecture-delta.html` | workflow artifact | One offline page: a **Before / Delta / After** switch (a labelled radio group, arrow keys, Home and End), a legend, a light or dark theme, and a change list where each entry links to its node and lists its citations, linked to the forge at the cited revision. Translated into the 12 viewer locales with `--lang`. |
+| `architecture-delta.light.svg`, `architecture-delta.dark.svg` | workflow artifact | Static SVGs of the delta, with no script, no `foreignObject`, no event handler and no reference outside the file, so an image proxy such as GitHub's Camo will serve them. |
+| `architecture-delta.json` | workflow artifact | The delta model, with every citation. |
+
+**Why the SVGs are not in the comment.** A comment can only show an image that
+GitHub can fetch from a URL. Workflow artifacts need a signed-in download and
+are zipped, so they cannot be linked as images; the other options are
+committing the images to your repository or uploading them to a third-party
+host, and this action's token is only trusted to comment. So the SVGs ship in
+the artifact, and the comment carries the same picture as Mermaid. If you do
+host them (on a branch of your own, say), use them in a `<picture>` element with
+`prefers-color-scheme` sources.
+
+The same command runs locally on two revisions:
+
+```bash
+mirofy delta --base main --head HEAD                       # architecture-delta.html
+mirofy delta --base main --head HEAD --format svg --theme dark --out delta.dark.svg
+mirofy delta --base v1.0.0 --head v1.1.0 --out-dir delta/  # all five files
+```
+
+It exits 0 whatever it finds, 2 on a usage error, and 1 when a revision cannot
+be checked out or scanned.
 
 ## A sample comment
 

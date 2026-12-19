@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-105%20rows%20proved-3b82f6?style=flat-square" alt="105 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-108%20rows%20proved-3b82f6?style=flat-square" alt="108 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -642,6 +642,7 @@ fails to parse instead. And a rule that passes on the strength of one says so:
 mirofy timeline                                # cited-file churn, newest first
 mirofy hotspots                                # churn × complexity × fan-in, and change coupling
 mirofy drift --base a.json --head b.json       # what two scans say differently
+mirofy delta --base main --head HEAD           # the same change, drawn on the diagram
 ```
 
 `hotspots` asks where change and structure meet. It reads the last twelve
@@ -670,11 +671,24 @@ components with their coupling as dashed arrows.
 Drift reports changed facts and nothing else — no score, no risk label, no merge
 recommendation. It runs on every pull request and can never fail one.
 
+`delta` checks out both revisions, scans each, and draws their union once, so
+the **Before / Delta / After** views share one layout and nothing moves when you
+switch. Added, removed and changed components and relationships are marked by a
+glyph (`+`, `−`, `~`) and a line style as well as a colour, and every mark cites
+`file:line@revision` from the side it came from: a removal cites the base, an
+addition the head. Identity is never guessed — a renamed package is a removal
+and an addition, and when both cite the same file a gap says so rather than
+claiming the rename. `--format svg --theme light|dark` writes a static SVG with
+no script and no external reference, `--format json` the delta model, and
+`--out-dir` all of them. Only the architecture diagram derived from a
+repository has a delta; the other nine types do not.
+
 ### In CI
 
-A GitHub Action posts the drift and the rule results as one pull-request
-comment, edited in place on every push, with a link to the rendered head
-diagram:
+A GitHub Action posts the drift, the delta drawn as a Mermaid diagram, and the
+rule results as one pull-request comment, edited in place on every push. The
+rendered head diagram, the interactive delta page and light and dark SVGs of the
+delta go into a workflow artifact the comment links to:
 
 ```yaml
       - uses: actions/checkout@v4
@@ -748,11 +762,11 @@ project's own README states. Where archify is ahead, it says so.
 | explicit gaps instead of guesses | ✅ | — | archify's viewer never invents topology, but its README does not describe a record of what a scan could not read. |
 | rule gate against the base branch | ✅ | partial | Mirofy's GitHub Action, opt-in with `fail-on: rule-violation`, judged by the base branch's rules, with "unproven" as a third answer. archify's Action (v3.4.0, `fail-on-drift`) fails on diagram regressions, new Code Analysis warnings or errors, and undeclared dependencies. It has no third "unproven" answer, and no rule file read from the base branch. |
 | dependency cycles, coupling, hotspots | ✅ | ✅ | archify's Diagnosis draws a dependency star map and a 3D model, and orders hotspots by one commit's code: size × (1 + log2(1 + fan-in)), as a reading order. Mirofy's `hotspots` reads git history as well: commits in the window × indentation-weighted size × fan-in, with the formula in every answer. It adds change coupling, and marks as hidden the file pairs that change together with no direct dependency, where both use imports that name files or packages. Cycles, forbidden dependencies and fan-in or fan-out limits are rules. |
-| pull-request walkthrough on the diagram | partial | ✅ | archify marks the change on the diagram, attaches it to GitHub PRs and GitLab MRs, draws an Architecture Delta, and its Action renders light and dark SVGs for the PR comment. Mirofy posts drift as text in one GitHub comment, with a link to the rendered head diagram. |
+| pull-request walkthrough on the diagram | ✅ | ✅ | Both mark added, removed and changed elements on the diagram with a Before / Delta / After view. Mirofy's marks cite `file:line@revision` from the side each change came from, never infer a rename, are measured for WCAG AA in both themes (conformance rows 6.40 to 6.43), and its page is translated into 12 locales. Mirofy's delta covers the architecture diagram derived from a repository; archify's covers every diagram type. archify also attaches to GitLab MRs, and its Action puts light and dark SVGs in the PR comment. Mirofy's comment draws the delta as Mermaid, which GitHub renders from text, and ships the SVGs as a workflow artifact, because showing an image in a comment needs hosting its token is not trusted with. |
 | one-page explainer answers | — | ✅ | archify answers a question as a page in four styles. |
 | MCP server | ✅ | — | 12 tools over the same engine as the CLI. |
 | UI locales | ✅ 12 | ✅ 10 | Mirofy: `en`, `zh-CN`, `ja`, `ko`, `es`, `de`, `fr`, `pt-BR`, `ar`, `zh-TW`, `ru`, `th`. archify: `en`, `zh-CN`, `zh-TW`, `es`, `ko`, `ar`, `ru`, `th`, `ja`, `pt-BR`, and any other language through `meta.translations`. archify has no locale Mirofy lacks; only Mirofy has `de` and `fr`. |
-| WCAG-audited palette | ✅ | partial | Mirofy: every preset's diagram colours meet WCAG AA in both themes, proved by conformance row 4.18. Viewer chrome, print, delta views and static export are not covered. archify's changelog reports that some light-preset text meets 4.5:1. Its README makes no WCAG claim. |
+| WCAG-audited palette | ✅ | partial | Mirofy: every preset's diagram colours meet WCAG AA in both themes, proved by conformance row 4.18, and the delta marks against every preset's canvas by row 6.41. Viewer chrome, print and static export are not covered. archify's changelog reports that some light-preset text meets 4.5:1. Its README makes no WCAG claim. |
 | right-to-left chrome | ✅ | — | archify's Arabic catalogue translates the copy. Its locale notes say full RTL support is tracked as an open issue. |
 | export: draw.io | ✅ | — | Mirofy's four editor exports run from a checkout. They are not bundled into the published CLI. |
 | export: Excalidraw | ✅ | ✅ | archify: since v3.4.0. |
@@ -893,8 +907,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **126 rows**. **105 are proved without a browser**;
-20 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 125.
+The conformance matrix has **130 rows**. **108 are proved without a browser**;
+21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 129.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit
