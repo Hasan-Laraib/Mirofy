@@ -199,6 +199,191 @@ test('[2.8] imports inside comments and strings are not facts', async () => {
   assert.deepEqual(objects, ['src/real.js'], `commented or quoted imports leaked into facts: ${JSON.stringify(objects)}`);
 });
 
+// The lexer under these tests decides which characters are code. Each case
+// below once put it in the wrong state for the rest of the file, so every
+// import after it was read as text, or text after it as code. The fixtures put
+// a computed import AFTER the construct: if the lexer is still lost there, the
+// Gap goes missing, which is exactly how a self-scan came out seven gaps short.
+
+const BT = String.fromCharCode(96); // a backtick, kept out of this file's own templates
+const BS = String.fromCharCode(92); // a backslash
+
+/**
+ * Scan one file and return its computed-import gap lines and its facts.
+ *
+ * @param {string[]} lines @param {Record<string, string>} [extra]
+ */
+async function scanLines(lines, extra = {}) {
+  const { importsAdapter } = await import('../../scanner/src/adapters/imports.mjs');
+  const { runAdapter } = await import('../../scanner/src/adapter.mjs');
+  const repoRoot = makeRepo({ 'src/a.js': lines.join(NEWLINE) + NEWLINE, ...extra });
+  const { facts, gaps } = await runAdapter(importsAdapter, { repoRoot, revision: REVISION });
+  const computed = gaps.filter((g) => g.path === 'src/a.js' && /computed import/.test(g.reason))
+    .map((g) => Number(/line (\d+)/.exec(g.reason)[1]));
+  const edges = facts.filter((f) => f.subject === 'src/a.js' && f.predicate === 'depends-on');
+  return { computed, edges, gaps };
+}
+
+test('[2.8] an escaped backtick inside a template literal does not end it', async () => {
+  const { computed } = await scanLines([
+    'const help = ' + BT + 'use ' + BS + BT + 'x' + BS + BT + ' here' + BT + ';',
+    'const m = await import(name);',
+  ]);
+  assert.deepEqual(computed, [2]);
+});
+
+test('[6.71] nested templates, strings and braces inside ${...} are read as code', async () => {
+  const { computed } = await scanLines([
+    'const a = ' + BT + 'outer ${ cond ? ' + BT + 'inner ${ "q\'" + { k: 1 }.k } done' + BT + " : '" + BT + "' } tail" + BT + ';',
+    'const b = ' + BT + '${ import(here) }' + BT + ';',
+    'const c = await import(later);',
+  ]);
+  assert.deepEqual(computed, [2, 3], 'an import inside a substitution is code, and so is everything after the template');
+});
+
+test('[6.71] a regex literal holding quotes or backticks is not a string', async () => {
+  const { computed } = await scanLines([
+    'const r1 = /' + BT + '/;',
+    "const r2 = s.replace(/[\"'" + BT + "]/g, '');",
+    'const r3 = /[/' + BS + "]']/.test(x) && /a" + BS + '/"/.test(y);',
+    'function f(x) { return /\'/.test(x); }',
+    '// the line that hid seven computed imports in mirofy.mjs: three backticks in one regex',
+    'const rows = [...text.matchAll(/^' + BS + '| ' + BT + '([^' + BT + ']+)' + BT + ' ' + BS + '| (' + BS + 'd+) ' + BS + '|$/gm)];',
+    'const m = await import(after);',
+  ]);
+  assert.deepEqual(computed, [7]);
+});
+
+test('[6.71] division is not mistaken for the start of a regex', async () => {
+  const { computed } = await scanLines([
+    "const half = total / 2; const s = '/';",
+    'const ratio = (a + b) / c / d; const t = "x";',
+    'const q = arr[0] / arr[1] / 3; const u = ' + BT + "it's" + BT + ';',
+    'const m = await import(after);',
+  ]);
+  assert.deepEqual(computed, [4]);
+});
+
+test('[2.8] quotes and backticks inside comments are not strings', async () => {
+  const { computed } = await scanLines([
+    "// don't " + BT + ' quote me',
+    '/* " \' ' + BT + ' */ const m1 = await import(one);',
+    '#!/not/a/hashbang/after/line/one',
+    'const m2 = await import(two);',
+  ]);
+  assert.deepEqual(computed, [2, 4]);
+});
+
+test('[2.8] escaped quotes and line continuations keep the state and the line numbers', async () => {
+  const { computed } = await scanLines([
+    "const a = 'it" + BS + "'s'; const b = \"say " + BS + '"hi' + BS + '"";',
+    "const c = 'one" + BS,
+    "two';",
+    'const m = await import(after);',
+  ]);
+  assert.deepEqual(computed, [4]);
+});
+
+test('[2.8] an unterminated quote ends at the line, so JSX text cannot swallow the file', async () => {
+  const { computed } = await scanLines([
+    "const el = <p>Don't stop</p>;",
+    'const m = await import(after);',
+  ]);
+  assert.deepEqual(computed, [2]);
+});
+
+test('[6.70] imports written over several lines are read, with the specifier line', async () => {
+  const { edges, gaps } = await scanLines([
+    'import {',
+    '  b,',
+    '  c,',
+    "} from './b.js';",
+    'export * from',
+    "  './c.js';",
+    'const e = await import(',
+    "  './e.js'",
+    ');',
+    'const d = require(',
+    "  './d.js');",
+  ], {
+    'src/b.js': 'export const b = 1;\n',
+    'src/c.js': 'export const c = 1;\n',
+    'src/d.js': 'module.exports = 1;\n',
+    'src/e.js': 'export default 1;\n',
+  });
+  assert.deepEqual(gaps, [], 'a literal import split over lines was called computed');
+  const at = Object.fromEntries(edges.map((f) => [f.object, f.location.lines[0]]));
+  assert.deepEqual(at, { 'src/b.js': 4, 'src/c.js': 6, 'src/e.js': 8, 'src/d.js': 11 });
+});
+
+test('[2.8] static imports after a template, regex or comment are still facts', async () => {
+  const { edges } = await scanLines([
+    'const t = ' + BT + 'a ' + BS + BT + ' ${ ' + BT + 'b' + BT + ' } c' + BT + ';',
+    'const r = /' + BT + "'/;",
+    '/* ' + BT + ' */',
+    "import { b } from './b.js';",
+    "const d = require('./d.js');",
+  ], { 'src/b.js': 'export const b = 1;\n', 'src/d.js': 'module.exports = 1;\n' });
+  assert.deepEqual(edges.map((f) => f.object).sort(), ['src/b.js', 'src/d.js']);
+});
+
+test('[6.71] an import-shaped regex is not an import', async () => {
+  // packages/judge/src/gaps.mjs:40 matches gap reasons with exactly this
+  // regex, and the old filter read the `import (` inside it as a call.
+  const { computed, gaps } = await scanLines([
+    'const kinds = [',
+    "  { kind: 'computed', re: /^computed import (?:specifier )?at line (" + BS + "d+); the target cannot be known statically$/ },",
+    "  { kind: 'require', re: /require" + BS + "(x" + BS + ")/ },",
+    '];',
+  ]);
+  assert.deepEqual(computed, []);
+  assert.deepEqual(gaps, []);
+});
+
+test('[6.70] a multi-line export from and import type are read across lines', async () => {
+  const { edges, gaps } = await scanLines([
+    'export {',
+    '  b as default,',
+    "} from './b.js';",
+    'import type {',
+    '  C,',
+    "} from './c.js';",
+  ], { 'src/b.js': 'export const b = 1;\n', 'src/c.js': 'export const c = 1;\n' });
+  assert.deepEqual(gaps, []);
+  assert.deepEqual(Object.fromEntries(edges.map((f) => [f.object, f.location.lines[0]])), { 'src/b.js': 3, 'src/c.js': 6 });
+});
+
+test('[6.72] a file that ends inside a template literal or comment is a Gap, not a quiet stop', async () => {
+  for (const [opener, kind] of [[BT + 'never closed ${ x }', 'template literal'], ['/* never closed', 'block comment']]) {
+    const { gaps, edges } = await scanLines([
+      "import { b } from './b.js';",
+      'const t = ' + opener,
+      "import { c } from './c.js';",
+    ], { 'src/b.js': 'export const b = 1;\n', 'src/c.js': 'export const c = 1;\n' });
+    assert.deepEqual(edges.map((f) => f.object), ['src/b.js'], 'the import before it is still a fact');
+    const gap = gaps.find((g) => g.reason.includes('never closes'));
+    assert.ok(gap, `no gap for an unclosed ${kind}`);
+    assert.match(gap.reason, new RegExp(`^${kind} opened at line 2 never closes`));
+  }
+  const { gaps } = await scanLines(['const ok = ' + BT + 'closed' + BT + '; /* closed */']);
+  assert.deepEqual(gaps, [], 'a closed template or comment is no gap');
+});
+
+test('[2.8] stripNonCode keeps every character position and every newline', async () => {
+  const { stripNonCode } = await import('../../scanner/src/adapters/imports.mjs');
+  const source = [
+    'const t = ' + BT + 'x ${ y + ' + BT + 'z' + BT + ' } ' + BS + BT + BT + '; // ' + BT,
+    "const s = 'a" + BS,
+    "b'; const r = /'/g; /* x",
+    'y */ const q = a / b;',
+  ].join(NEWLINE);
+  const stripped = stripNonCode(source);
+  assert.equal(stripped.length, source.length);
+  assert.deepEqual([...stripped].map((ch, i) => (ch === NEWLINE) === (source[i] === NEWLINE)).every(Boolean), true);
+  assert.match(stripped, /const q = a \/ b;/, 'code after the comment is kept verbatim');
+  assert.match(stripped, /y \+ /, 'a substitution is kept as code');
+});
+
 // ---------------------------------------------------------------------------
 // Row 2.10 — HTTP routes
 // ---------------------------------------------------------------------------

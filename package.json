@@ -36,7 +36,7 @@
     "scan": "node packages/scanner/bin/scan.mjs",
     "model": "node packages/model/bin/model.mjs",
     "compile": "node packages/compile/bin/compile.mjs",
-    "check": "npm run lint && npm run typecheck && npm run test && npm run test:golden && npm run check:template && npm run check:drift && npm run test:conformance && npm run check:artifacts && npm run check:brand-marks && npm run check:size && npm run check:audit && npm run check:shell && npm run check:readme && npm run check:server-json && npm run check:changelog && npm run check:lockfile && npm run check:scratch",
+    "check": "npm run lint && npm run typecheck && npm run test && npm run test:golden && npm run check:template && npm run check:drift && npm run test:conformance && npm run check:artifacts && npm run check:brand-marks && npm run check:size && npm run check:audit && npm run check:shell && npm run check:readme && npm run check:assert && npm run check:server-json && npm run check:changelog && npm run check:lockfile && npm run check:scratch",
     "test:quarantine": "node scripts/run-tests.mjs --quarantine",
     "explain": "node packages/explain/bin/explain.mjs",
     "assert": "node packages/explain/bin/assert.mjs",
@@ -48,7 +48,8 @@
     "judge": "node packages/judge/bin/judge.mjs",
     "check:brand-marks": "node packages/core/scripts/generate-brand-marks.mjs --check",
     "check:server-json": "node scripts/check-server-json.mjs",
-    "check:shell": "node scripts/check-shell.mjs"
+    "check:shell": "node scripts/check-shell.mjs",
+    "check:assert": "node packages/scanner/bin/scan.mjs && node packages/model/bin/model.mjs --from-graph --graph scan/evidence-graph.json && node packages/explain/bin/assert.mjs"
   },
   "devDependencies": {
     "@types/node": "^26",

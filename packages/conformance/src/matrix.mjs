@@ -1215,6 +1215,50 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.70',
+    name: 'Scanner: TS/JS imports written over several lines',
+    // The import adapter matched one line at a time, so `import {\n a,\n} from
+    // './a.js'`, a multi-line `export { } from` and `require(\n './x')` were
+    // never recorded, and `import(` with its specifier on the next line was
+    // called computed. Imports are now matched over the whole file and cited
+    // at the line of the specifier, which is the line that names the target.
+    origin: 'N',
+    phase: 'P1c',
+    proof: 'scanners.test.mjs',
+    testTitle: [
+      '[6.70] imports written over several lines are read, with the specifier line',
+      '[6.70] a multi-line export from and import type are read across lines',
+    ],
+  },
+  {
+    id: '6.71',
+    name: 'Scanner: TS/JS lexer reads regex literals, template substitutions and comments',
+    // A regex holding backticks inverted code and text for 160 lines of
+    // mirofy.mjs and hid eight computed imports; an import-shaped regex in
+    // judge/src/gaps.mjs was reported as a computed import. A slash is a regex
+    // or a division by the token before it, and ${...} is code that may nest.
+    origin: 'N',
+    phase: 'P1c',
+    proof: 'scanners.test.mjs',
+    testTitle: [
+      '[6.71] a regex literal holding quotes or backticks is not a string',
+      '[6.71] an import-shaped regex is not an import',
+      '[6.71] nested templates, strings and braces inside ${...} are read as code',
+      '[6.71] division is not mistaken for the start of a regex',
+    ],
+  },
+  {
+    id: '6.72',
+    name: 'Scanner: a TS/JS file ending inside a template or comment is a Gap',
+    // Everything after an unclosed template literal or block comment was read
+    // as text, so its imports were unknown -- and silently absent. That is
+    // now a Gap naming the line where the construct opened.
+    origin: 'N',
+    phase: 'P1c',
+    proof: 'scanners.test.mjs',
+    testTitle: '[6.72] a file that ends inside a template literal or comment is a Gap, not a quiet stop',
+  },
+  {
     id: '4.16',
     name: 'meridian preset (editorial visual language)',
     // Every inherited preset shares one habit: saturated component fills and
