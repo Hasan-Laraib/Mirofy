@@ -560,7 +560,7 @@ omission. Every fact is labelled with one of six provenance classes, so
 
 The same rule holds where a decision has to be made that evidence cannot
 settle. A derived component's kind is `package` — the scanner knows a manifest
-exists, not whether something is a "backend". 979 imports of Node builtins are
+exists, not whether something is a "backend". 1,093 imports of Node builtins are
 *counted and named*, not drawn and not dropped in silence. In Python a computed
 `importlib.import_module(name)` is a gap with its line, and docstrings are
 blanked before parsing — a docstring full of example imports would otherwise
