@@ -136,7 +136,7 @@ async function loadArtifact(browser, artifactPath) {
 }
 
 test('zh-CN localizes renderer-owned output across all five modes without translating authored content', () => {
-  assert.deepEqual(SUPPORTED_LOCALES, ['en', 'zh-CN', 'ja', 'ko', 'es', 'de', 'fr', 'pt-BR', 'ar']);
+  assert.deepEqual(SUPPORTED_LOCALES, ['en', 'zh-CN', 'ja', 'ko', 'es', 'de', 'fr', 'pt-BR', 'ar', 'zh-TW', 'ru', 'th']);
   for (const type of Object.keys(EXAMPLES)) {
     const document = example(type);
     const authoredTitle = document.meta.title;
@@ -505,6 +505,8 @@ test('CJK and Arabic chrome text has per-language system font fallbacks', () => 
     ['ja', ['Hiragino Sans', 'Yu Gothic', 'Noto Sans CJK JP']],
     ['ko', ['Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR']],
     ['ar', ['Geeza Pro', 'Segoe UI', 'Noto Sans Arabic']],
+    ['zh-TW', ['PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC']],
+    ['th', ['Thonburi', 'Leelawadee UI', 'Noto Sans Thai']],
   ]) {
     const at = template.indexOf(`html:lang(${lang}) body {`);
     assert.ok(at >= 0, `no font stack for ${lang}`);

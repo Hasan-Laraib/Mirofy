@@ -2,7 +2,7 @@
 
 Mirofy's Viewer chrome (toolbar, panels, Node Finder, Route Probe, Semantic
 Passport, Lens, Radar, export menu, accessibility names and error messages)
-ships in nine locales:
+ships in twelve locales:
 
 | `meta.locale` | Language | Direction |
 | --- | --- | --- |
@@ -15,6 +15,9 @@ ships in nine locales:
 | `fr` | French | left to right |
 | `pt-BR` | Brazilian Portuguese | left to right |
 | `ar` | Arabic | right to left (chrome only) |
+| `zh-TW` | Traditional Chinese (Taiwan) | left to right |
+| `ru` | Russian | left to right |
+| `th` | Thai | left to right |
 
 A locale translates only what the renderer itself writes. It never
 translates your diagram: titles, labels, notes, cards and guided views stay
@@ -76,12 +79,17 @@ accounts for where everything else ended up.
 
 ## Fonts
 
-Nothing is bundled. Each CJK locale and Arabic gets its own system fallback
+Nothing is bundled. Each CJK locale, Arabic and Thai gets its own system fallback
 stack (`Hiragino Sans`, `Yu Gothic` and `Noto Sans CJK JP` for Japanese;
 `Apple SD Gothic Neo`, `Malgun Gothic` and `Noto Sans CJK KR` for Korean;
-`Geeza Pro`, `Segoe UI` and `Noto Sans Arabic` for Arabic). The order matters
+`Geeza Pro`, `Segoe UI` and `Noto Sans Arabic` for Arabic; `PingFang TC`,
+`Microsoft JhengHei` and `Noto Sans CJK TC` for Traditional Chinese; `Thonburi`,
+`Leelawadee UI` and `Noto Sans Thai` for Thai). Russian needs no stack of its
+own: the Latin faces already carry Cyrillic. The order matters
 for Japanese: Han characters are shared with Chinese, and a stack that named a
-Chinese face first would draw kanji with Chinese glyph shapes.
+Chinese face first would draw kanji with Chinese glyph shapes. The same
+reasoning gives Traditional Chinese its own stack, so `zh-TW` is not drawn with
+Simplified glyph forms.
 
 ## How these translations were made
 
@@ -99,7 +107,10 @@ Known simplifications:
 
 - Plurals use two forms, `one` (count is exactly 1) and `other`. That is right
   for English, Spanish, German and Portuguese, close enough for French, and a
-  simplification for Arabic, which has six plural categories.
+  simplification for Arabic, which has six plural categories, and for
+  Russian, which has three. Where a count could take the wrong form, the Russian strings put the noun first
+  (`Узлов: {count}`) so one string fits every number. Thai and Traditional
+  Chinese have no plural forms.
 - Keyboard shortcut letters (`T`, `S`, `F`, `/`) are physical keys and are not
   translated.
 
