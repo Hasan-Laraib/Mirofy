@@ -17,6 +17,28 @@ stops being one.
 
 ## 2026-12-19
 
+### Released as 0.11.0: hotspots, change impact, PR deltas and a gate legacy code can adopt
+
+`mirofy-cli` 0.11.0 adds four commands and one gate mode:
+
+- `mirofy hotspots` ranks files and components by git history times
+  structure, and finds files that change together without importing each other.
+- `mirofy impact` lists what a change reaches through imports, with the tests,
+  the rules and the cycles involved, and every link cited.
+- `mirofy delta` draws a pull request's change on the architecture diagram,
+  with Before, Delta and After views.
+- `explain downstream` names the direction the old `explain impact` always
+  walked.
+- `mirofy assert --baseline` fails only on new violations, and
+  `--format sarif` feeds GitHub code scanning. The Action's `baseline` and
+  `sarif` inputs need this release.
+
+The viewer adds Traditional Chinese, Russian and Thai, making twelve locales.
+The whole diagram exports as a captioned PNG, WebP or JPG long image. The
+import scanner now reads regex literals, template substitutions and multi-line
+imports correctly, which is why the self-scan counts moved. No remote URL's
+credential reaches any page.
+
 ### The rule gate adopts a legacy repository, and speaks SARIF
 
 A rule gate that fails on every violation a repository already has is a gate
