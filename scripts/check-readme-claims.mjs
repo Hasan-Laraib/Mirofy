@@ -639,6 +639,14 @@ mirofyCell('the WCAG palette row cites a proved conformance row', 'WCAG-audited 
     && paletteRow !== undefined && Boolean(paletteRow.proof),
   paletteRow ? `row 4.18 proof: ${paletteRow.proof ?? 'none'}` : 'the matrix has no row 4.18');
 
+// Same rule for the long-image row: its tick rests on row 6.30, which must
+// exist and name a proof.
+const longImageRow = rows.find((row) => row.id === '6.30');
+mirofyCell('the long-image row cites a proved conformance row', 'export: long images (PNG, WebP, JPG)',
+  (cell, row) => cell === '✅' && row[3].includes('conformance row 6.30')
+    && longImageRow !== undefined && Boolean(longImageRow.proof),
+  longImageRow ? `row 6.30 proof: ${longImageRow.proof ?? 'none'}` : 'the matrix has no row 6.30');
+
 const rootLicense = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')).license
   ?? manifest.license;
 mirofyCell('licence matches the manifest', 'licence',

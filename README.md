@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-100%20rows%20proved-3b82f6?style=flat-square" alt="100 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-101%20rows%20proved-3b82f6?style=flat-square" alt="101 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -733,7 +733,7 @@ project's own README states. Where archify is ahead, it says so.
 | export: print / PDF | ✅ | ✅ | |
 | export: static SVG | ✅ | ✅ | |
 | export: share cards | ✅ | ✅ | Both have Share, Route and Reach cards. |
-| export: long images (PNG, WebP, JPG) | partial | ✅ | Mirofy's only raster export is the 1200×630 share card. |
+| export: long images (PNG, WebP, JPG) | ✅ | ✅ | Mirofy exports the whole diagram, not the viewport, at up to 4× in the current theme and preset, with a caption band carrying the title, the verified `repository @ revision` and attribution. It shrinks only as far as the browser's canvas limits force, and says so. Proved by conformance row 6.30. |
 | export: story video | — | ✅ | archify records a guided story at 1080p, 60 fps, as WebM or MP4. |
 | one offline HTML file | ✅ | ✅ | Mirofy's one network request is an optional webfont. |
 | zero runtime dependencies | ✅ | ✅ | Every Mirofy package. archify's README calls its CLI zero-dependency. |
@@ -803,6 +803,11 @@ model — not a worse one, a different one. Ours is the second kind.
   - **Export → Share Card** — a 1200×630 PNG in the current theme and preset
   - **Export → Route Share Card** — the exact route a Route Probe resolved
   - **Export → Reach Share Card** — the set a reachability query returned
+- **Export → PNG, JPG or WebP** — a long image of the whole diagram, not
+  the viewport, at up to 4× in the current theme and preset, with a caption
+  band carrying the title, the verified repository and full revision, and
+  attribution. It shrinks only as far as the browser's canvas limits force
+  and says so, and refuses with a message rather than saving a blank image
 - **Export → Print / PDF** (or Ctrl/⌘+P) — the diagram, legend and cards on
   a landscape page with every viewer control stripped and the light theme
   forced. The browser's "Save as PDF" keeps it vector; a diagram built with
@@ -823,7 +828,7 @@ cannot go on quietly describing an older one.
 
 ## Taking it elsewhere
 
-The interactive file is ~720 KB and earns it. None of that survives a README, a
+The interactive file is ~785 KB and earns it. None of that survives a README, a
 pull request or a Notion page, though — all of them strip scripts. So:
 
 ```bash
@@ -859,8 +864,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **121 rows**. **100 are proved without a browser**;
-20 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 120.
+The conformance matrix has **122 rows**. **101 are proved without a browser**;
+20 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 121.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit

@@ -26,7 +26,7 @@ Story transitions classify only the exact relationship between adjacent authored
 
 ## Canonical exports
 
-The export menu can copy/download full-diagram PNG, download JPEG/WebP, download a dual-theme SVG, and record a trace-enabled WebM. Viewer state—Guide, Lens, finder, focus, route, story, camera, radar, presentation, motion ownership, and temporary overlays—must be removed from canonical export.
+The export menu can copy/download a full-diagram PNG and download the same long image as JPG or WebP, download a dual-theme SVG, and record a trace-enabled WebM. The long image is the whole diagram at up to 4x in the current theme and preset, painted opaque, with a caption band carrying the title, the verified repository and full revision when the artifact has them, and attribution. It shrinks only as far as the browser's canvas limits force and says so, refuses with a message rather than saving an illegible or blank image, and is named for the format the browser actually encoded. Viewer state—Guide, Lens, finder, focus, route, story, camera, radar, presentation, motion ownership, and temporary overlays—must be removed from canonical export.
 
 ### Print / PDF
 

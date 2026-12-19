@@ -1302,6 +1302,31 @@ export const IMPORTED_ROWS = [
     testTitle: '[6.29] a deck exports with editable shapes, bound connectors and evidence in the notes',
   },
   {
+    id: '6.30',
+    name: 'Long image: the whole diagram as PNG, JPG or WebP, with a caption band',
+    // The whole diagram, never the viewport, rendered in the page through the
+    // same serializeSvg the share card uses -- no headless browser, no
+    // dependency, no request. Under it a caption band: the title, the
+    // verified repository@revision in full when the artifact has one, and
+    // attribution, so the image still says where it came from.
+    //
+    // Browsers blank a canvas past their limits without an error. The scale
+    // shrinks only as far as the side and area caps force, a render whose
+    // diagram region comes back one flat colour is retried smaller, and
+    // below half size it refuses with a message rather than saving 5px text.
+    // A toBlob that encoded PNG when WebP was asked is saved as .png and
+    // reported. Observed failing on a planted round-up in the fit (a 16385px
+    // side) and on a planted .webp name for PNG bytes. The Chrome half --
+    // a non-blank file of the reported size -- is in viewer.browser.test.mjs.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'long-image.test.mjs',
+    testTitle: [
+      '[6.30] the long image shrinks only to fit canvas limits, refuses an illegible one, and names, types and cites the file honestly',
+      'the long-image menu items are labelled, keyboard-reachable and translated in every locale (6.30)',
+    ],
+  },
+  {
     id: '2.12',
     name: 'Docker Compose adapter',
     // A compose file is the closest thing most repositories have to a written

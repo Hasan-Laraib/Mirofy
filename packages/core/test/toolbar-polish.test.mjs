@@ -47,7 +47,7 @@ test('toolbar is one grouped bar with separated groups and explicit open states'
 test('export menu has grouped, single-column rows and a zoom-safe width', () => {
   const sectionCss = template.match(/\.export-menu-section \{[\s\S]*?\}/)?.[0] || '';
   assert.match(template, /class="export-menu-section" role="group" aria-label="\{\{i18n:viewer\.export\.share\}\}"/);
-  assert.match(template, /class="export-menu-section" role="group" aria-label="\{\{i18n:viewer\.export\.raster\}\}"/);
+  assert.match(template, /class="export-menu-section" role="group" aria-label="\{\{i18n:viewer\.export\.longImage\.group\}\}"/);
   assert.match(template, /class="export-menu-section" role="group" aria-label="\{\{i18n:viewer\.export\.vectorMotion\}\}"/);
   assert.match(template, /class="export-menu-header" role="presentation"/);
   assert.match(template, /\.toolbar \.export-menu \{[\s\S]*?width: 19rem;[\s\S]*?max-width: calc\(100vw - 2rem\);/);

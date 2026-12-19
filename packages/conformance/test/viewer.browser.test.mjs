@@ -590,6 +590,78 @@ test('printing keeps the repository and full revision as a caption under the dia
   }
 });
 
+// The Chrome half of row 6.30 (its pure half is long-image.test.mjs): the
+// encoded file decodes to the size reported, its diagram region and its
+// caption band are not blank, and the menu click saves it under the
+// sanitised name. Same artifact as [2.2], so the caption has a citation to
+// carry. The viewBox is enlarged in place to reach the canvas limits
+// without a fixture of that size, and restored.
+test('Export -> PNG, JPG and WebP save the whole diagram as a non-blank long image of the reported size, shrinking or refusing at canvas limits', { skip }, async () => {
+  const result = await evaluate(`(async function () {
+    async function inspect(format) {
+      var r = await Mirofy.exportMenu.longImage(format);
+      var bitmap = await createImageBitmap(r.blob);
+      var canvas = document.createElement('canvas');
+      canvas.width = bitmap.width; canvas.height = bitmap.height;
+      var ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0);
+      function varies(y, h) {
+        var d = ctx.getImageData(0, y, canvas.width, h).data;
+        for (var i = 4; i < d.length; i += 4) if (d[i] !== d[0] || d[i + 1] !== d[1] || d[i + 2] !== d[2]) return true;
+        return false;
+      }
+      var vb = document.querySelector('.diagram-container svg').viewBox.baseVal;
+      var band = canvas.height - Math.floor(vb.height * r.scale);
+      return { type: r.blob.type, extension: r.extension, width: r.width, height: r.height,
+        decodedWidth: bitmap.width, decodedHeight: bitmap.height, scale: r.scale, reduced: r.reduced,
+        opaque: ctx.getImageData(0, 0, 1, 1).data[3] === 255,
+        diagramVaries: varies(0, Math.min(400, canvas.height - band)), bandVaries: varies(canvas.height - band + 2, band - 4) };
+    }
+    var out = { png: await inspect('png'), jpeg: await inspect('jpeg'), webp: await inspect('webp') };
+    var svg = document.querySelector('.diagram-container svg');
+    var original = svg.getAttribute('viewBox');
+    try {
+      svg.setAttribute('viewBox', '0 0 3000 3000');
+      var reduced = await Mirofy.exportMenu.longImage('png');
+      out.reduced = { width: reduced.width, height: reduced.height, scale: reduced.scale, reduced: reduced.reduced };
+      svg.setAttribute('viewBox', '0 0 20000 20000');
+      out.tooLarge = await Mirofy.exportMenu.longImage('png').then(function () { return null; }, function (e) { return e.message; });
+    } finally {
+      svg.setAttribute('viewBox', original);
+    }
+    var clickOriginal = HTMLAnchorElement.prototype.click;
+    var saved = null;
+    HTMLAnchorElement.prototype.click = function () { saved = this.download; };
+    try {
+      Mirofy.exportMenu.open();
+      document.querySelector('#export-menu button[data-format="jpeg"]').click();
+      for (var i = 0; i < 100 && !saved; i++) await new Promise(function (r) { setTimeout(r, 50); });
+    } finally {
+      HTMLAnchorElement.prototype.click = clickOriginal;
+    }
+    out.saved = saved;
+    out.receipt = { format: document.documentElement.getAttribute('data-last-export-format'),
+      width: document.documentElement.getAttribute('data-last-export-width') };
+    return out;
+  })()`);
+  for (const [format, mime, extension] of [['png', 'image/png', 'png'], ['jpeg', 'image/jpeg', 'jpg'], ['webp', 'image/webp', 'webp']]) {
+    const r = result[format];
+    assert.equal(r.type, mime, `${format}: encoded as ${r.type}`);
+    assert.equal(r.extension, extension);
+    assert.equal(r.decodedWidth, r.width, `${format}: decoded width differs from the reported one`);
+    assert.equal(r.decodedHeight, r.height, `${format}: decoded height differs from the reported one`);
+    assert.equal(r.scale, 4, `${format}: an ordinary diagram was not exported at full scale`);
+    assert.equal(r.opaque, true, `${format}: the image is not opaque`);
+    assert.equal(r.diagramVaries, true, `${format}: the diagram region is blank`);
+    assert.equal(r.bandVaries, true, `${format}: the caption band is blank`);
+  }
+  assert.equal(result.reduced.reduced, true, 'a 3000x3000 diagram was not reduced');
+  assert.ok(result.reduced.width * result.reduced.height <= 33554432, JSON.stringify(result.reduced));
+  assert.match(result.tooLarge || '', /too large/i, `a 20000x20000 diagram was not refused: ${result.tooLarge}`);
+  assert.equal(result.saved, 'beacon-test-architecture.jpg');
+  assert.equal(result.receipt.format, 'jpeg');
+});
+
 test('viewer raised no uncaught exceptions or console.error calls during the whole run', { skip }, async () => {
   // errors[] is appended to synchronously as each watched CDP event
   // resolves during the tests above, so anything that already happened is
