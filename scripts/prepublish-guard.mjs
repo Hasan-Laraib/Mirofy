@@ -238,6 +238,10 @@ try {
     explain: { mode: "runs", argv: ["explain", "summary"], cwd: repo },
     assert: { mode: "runs", argv: ["assert", "--allow-unproven"], cwd: repo },
     timeline: { mode: "runs", argv: ["timeline"], cwd: repo },
+    // Reads the probe's one-commit history and scans it in-process, loading
+    // the scanner, model, layout and explain modules from the staged pipeline.
+    // One commit ranks nothing, which is an answer, and exits 0.
+    hotspots: { mode: "runs", argv: ["hotspots"], cwd: repo },
     // Explicit output paths: by default tree writes into <repo>/scan/, which
     // drift below reads as its evidence graph.
     tree: { mode: "runs", argv: ["tree", ".", path.join(probe, "t.html"),

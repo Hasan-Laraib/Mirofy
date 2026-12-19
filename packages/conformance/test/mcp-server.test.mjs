@@ -68,7 +68,9 @@ test('[6.18] a notification draws no response at all', () => {
 // a repository to read history from. Both arrive on the context, so the server
 // stays a pure function of (message, context) and these tests keep driving it
 // without a filesystem.
-const NON_VERB_TOOLS = new Set(['assert', 'timeline']);
+// `hotspots` joined them later: it reads history and scans code, both through
+// a host-supplied function, and answers asynchronously.
+const NON_VERB_TOOLS = new Set(['assert', 'timeline', 'hotspots']);
 
 test('[6.18] every advertised tool is either a query verb or a declared extra', () => {
   assert.ok(TOOLS.length >= 8, `only ${TOOLS.length} tools advertised`);

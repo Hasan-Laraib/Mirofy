@@ -15,6 +15,8 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { handleLine } from '../src/server.mjs';
+import { commitsForRepo } from '../../explain/src/git-log.mjs';
+import { hotspotsForRepository } from '../../explain/src/hotspots-repo.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -42,6 +44,9 @@ const context = {
     ? JSON.parse(fs.readFileSync(path.resolve(flags.graph), 'utf8'))
     : null,
   serverInfo: { name: 'mirofy', version: '0.1.0' },
+  // The same two history readers `mirofy mcp` supplies, bound to this checkout.
+  commitsFor: commitsForRepo(repoRoot),
+  hotspotsFor: async ({ since }) => (await hotspotsForRepository(repoRoot, { since })).report,
 };
 
 if (!context.graph) {
@@ -50,6 +55,11 @@ if (!context.graph) {
 }
 
 const rl = readline.createInterface({ input: process.stdin, terminal: false });
+const write = (response) => {
+  if (response !== null) process.stdout.write(`${JSON.stringify(response)}\n`);
+};
+// Answers still in flight when stdin closes: `hotspots` answers asynchronously.
+const pending = new Set();
 rl.on('line', (line) => {
   let response;
   try {
@@ -64,7 +74,14 @@ rl.on('line', (line) => {
       error: { code: -32603, message: `mirofy-mcp: ${error.message ?? error}` },
     };
   }
-  if (response !== null) process.stdout.write(`${JSON.stringify(response)}\n`);
+  if (response && typeof response.then === 'function') {
+    const settled = response.then(write, (error) => write({ jsonrpc: '2.0', id: null,
+      error: { code: -32603, message: `mirofy-mcp: ${error?.message ?? error}` } }))
+      .finally(() => pending.delete(settled));
+    pending.add(settled);
+    return;
+  }
+  write(response);
 });
 
-rl.on('close', () => process.exit(0));
+rl.on('close', () => { Promise.all([...pending]).then(() => process.exit(0)); });

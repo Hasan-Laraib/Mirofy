@@ -58,6 +58,17 @@ npx mirofy-cli drift --base a.json --head b.json   # what two scans say differen
 scan with unread files has not been *shown* to hold, so `unproven` is its own
 result and never counts as passing.
 
+One more reads git history as well as the code, and needs no map first:
+
+```bash
+npx mirofy-cli hotspots                # churn × complexity × fan-in, and files that change together
+```
+
+It ranks files and components by commits in the window times indentation-weighted
+size times fan-in, prints that formula with every answer, and lists pairs that
+change in the same commits — marking as **hidden** the pairs with no recorded
+dependency between them, which no import graph can show.
+
 ## Give it to your agent
 
 The same tool, reached three other ways. All of them run this package — the
@@ -71,7 +82,7 @@ others:
 npx skills add Hasan-Laraib/Mirofy
 ```
 
-**As an MCP server** — nine tools that answer what depends on what, each answer
+**As an MCP server** — twelve tools that answer what depends on what, each answer
 carrying a file, a line and a commit rather than a recollection. Listed in the
 official registry as `io.github.Hasan-Laraib/mirofy`:
 

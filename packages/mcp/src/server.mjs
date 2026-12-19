@@ -28,6 +28,7 @@
 import { explain, VERBS, indexModel, incompletenessFor } from '../../explain/src/query.mjs';
 import { assertRules, OUTCOMES } from '../../explain/src/assert.mjs';
 import { buildTimeline } from '../../explain/src/timeline.mjs';
+import { renderHotspotsText } from '../../explain/src/hotspots-view.mjs';
 
 /** The MCP revision this server implements. */
 export const PROTOCOL_VERSION = '2024-11-05';
@@ -168,6 +169,23 @@ export const TOOLS = Object.freeze([
       },
     },
   },
+  {
+    name: 'hotspots',
+    description: 'Where change and complexity meet, from git history: files and components ranked by '
+      + 'churn × whitespace complexity × fan-in (the formula is in the answer), and pairs that change in '
+      + 'the same commits. A HIDDEN pair has no recorded dependency between its two files, so the '
+      + 'architecture diagram cannot show it. A hotspot is a place to look first, not a defect, and '
+      + 'coupling says two files changed together, not why. Gaps (shallow clone, merges, large commits, '
+      + 'unranked files) are listed in the answer.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        since: { type: 'string', description: 'Window, counted back from the scanned revision: all, '
+          + '<n>.days, <n>.weeks, <n>.months, <n>.years or an ISO date. Defaults to 12.months.' },
+        top: { type: 'number', description: 'How many items to list in the text. Defaults to 10.' },
+      },
+    },
+  },
 ]);
 
 const result = (id, value) => ({ jsonrpc: JSONRPC, id, result: value });
@@ -290,14 +308,39 @@ function timelineTool(args, context) {
 }
 
 /**
+ * `hotspots` over the repository the host is standing in.
+ *
+ * The one tool that answers asynchronously: it reads git history and scans
+ * the code, both of which the host supplies through `context.hotspotsFor`,
+ * so this module still never touches a repository itself.
+ */
+function hotspotsTool(args, context) {
+  if (typeof context.hotspotsFor !== 'function') {
+    return unavailable('hotspots: this session has no access to git history. Start the server from '
+      + 'inside the repository the model was built from.');
+  }
+  const top = Number.isInteger(Number(args.top)) && Number(args.top) > 0 ? Number(args.top) : 10;
+  return Promise.resolve(context.hotspotsFor({ since: typeof args.since === 'string' ? args.since : '12.months' }))
+    .then((report) => ({
+      content: [
+        { type: 'text', text: renderHotspotsText(report, { top }) },
+        { type: 'text', text: JSON.stringify(report, null, 2) },
+      ],
+      isError: false,
+    }));
+}
+
+/**
  * Run one tool and return MCP content.
  *
- * The nine query verbs share one shape and one formatter; `assert` and
- * `timeline` answer different questions and carry their own.
+ * The nine query verbs share one shape and one formatter; `assert`,
+ * `timeline` and `hotspots` answer different questions and carry their own.
+ * `hotspots` returns a promise; everything else answers synchronously.
  */
 export function callTool(name, args, context) {
   if (name === 'assert') return assertTool(args, context);
   if (name === 'timeline') return timelineTool(args, context);
+  if (name === 'hotspots') return hotspotsTool(args, context);
   return toolContent(runTool(name, args, context));
 }
 
@@ -337,8 +380,10 @@ function runTool(name, args, context) {
  * @param {object} message
  * @param {{model: object, graph: object|null, serverInfo?: object,
  *          rules?: Array<object>|null, acknowledgedGaps?: Array<object>,
- *          commitsFor?: (path: string) => Array<object>}} context
- * @returns {object|null} the response, or null for a notification
+ *          commitsFor?: (path: string) => Array<object>,
+ *          hotspotsFor?: (options: {since: string}) => Promise<object>|object}} context
+ * @returns {object|null|Promise<object>} the response, null for a notification, or a
+ *   promise of the response for a tool that answers asynchronously (`hotspots`)
  */
 export function handleMessage(message, context) {
   if (!message || message.jsonrpc !== JSONRPC || typeof message.method !== 'string') {
@@ -367,8 +412,18 @@ export function handleMessage(message, context) {
     case 'tools/call': {
       const { name, arguments: args = {} } = message.params ?? {};
       if (!name) return failure(message.id, ERRORS.INVALID_PARAMS, 'tools/call needs a tool name.');
+      const asContent = (error) => result(message.id, {
+        content: [{ type: 'text', text: String(error.message ?? error) }],
+        isError: true,
+      });
       try {
-        return result(message.id, callTool(name, args, context));
+        const answer = /** @type {any} */ (callTool(name, args, context));
+        // An asynchronous tool answers with a promise of the same response,
+        // and its failure is tool content exactly like a synchronous one's.
+        if (answer && typeof answer.then === 'function') {
+          return answer.then((value) => result(message.id, value), asContent);
+        }
+        return result(message.id, answer);
       } catch (error) {
         // A bad component id is the caller's mistake, not a server fault, and
         // it comes back as tool content rather than a protocol error: the

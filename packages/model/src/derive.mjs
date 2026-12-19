@@ -235,15 +235,30 @@ export function classifyTarget(object) {
  *   directory name, which only the caller knows
  * @returns {{components: object[], relationships: object[], notModelled: object[]}}
  */
-export function deriveFromGraph(graph, { includeExternal = true, rootLabel = '(repository root)' } = {}) {
-  const facts = factsOf(graph);
+/**
+ * The units a repository's files are grouped into, and which kind they are.
+ *
+ * Exported so that a second reader of the same evidence -- `mirofy hotspots`,
+ * which ranks components as well as files -- groups files exactly as the map
+ * does. A second copy of this choice would let a hotspot report name a
+ * component the diagram does not draw.
+ *
+ * @param {object[]} facts
+ * @returns {{byModule: boolean, packages: Array<{name: string, dir: string, manifest: string, root?: boolean, files?: Set<string>}>}}
+ */
+export function componentIndex(facts) {
   const declared = packageIndex(facts);
   // One package is the same problem as none: the whole repository collapses to a
   // single node with every edge suppressed as internal. Both fall back to
   // modules. A workspace with two or more packages keeps package granularity,
   // so this repository's own model -- and every golden digest -- is untouched.
   const byModule = declared.length <= 1;
-  const packages = byModule ? moduleIndex(facts) : declared;
+  return { byModule, packages: byModule ? moduleIndex(facts) : declared };
+}
+
+export function deriveFromGraph(graph, { includeExternal = true, rootLabel = '(repository root)' } = {}) {
+  const facts = factsOf(graph);
+  const { byModule, packages } = componentIndex(facts);
 
   /** @type {Map<string, object>} */
   const components = new Map();

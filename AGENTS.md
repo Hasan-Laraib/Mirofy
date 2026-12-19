@@ -101,7 +101,7 @@ node packages/core/bin/mirofy.mjs map .   # the whole pipeline in one command
 | `evidence` | append-only evidence graph, query, honest coverage |
 | `model` | the system model: stable ids, evidence refs, human overrides |
 | `compile` | view compiler and the planner seam |
-| `explain` | graph queries, architecture rules, drift, timeline |
+| `explain` | graph queries, architecture rules, drift, timeline, hotspots |
 | `mcp` | the model as agent context |
 | `import` | Mermaid into typed documents |
 | `export` | draw.io, Excalidraw, Mermaid and PowerPoint escape hatches |

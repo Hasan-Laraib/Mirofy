@@ -1331,6 +1331,100 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.30',
+    name: 'hotspots (churn × complexity × fan-in, from git history)',
+    // A ranking read from one commit -- size times fan-in -- names the files
+    // that are big and widely imported. Most are foundations, not problems.
+    // The files that cost a team are complicated AND keep changing, which only
+    // history shows: Tornhill's hotspot, churn multiplied by complexity, with
+    // fan-in kept as a third factor because a churning file forty others import
+    // puts all forty at risk.
+    //
+    // Deterministic by construction. The window is counted back from the
+    // revision's own commit date, not from today, so a rerun on the same commit
+    // gives the same list; history, sizes and blobs are read AT the revision;
+    // ties break by revisions, lines, then path in code-unit order, never the
+    // machine's locale. The formula is in every report and every factor is in
+    // every item, so a score can be recomputed by hand.
+    //
+    // Complexity is indentation-weighted lines and is named as that, never as
+    // cyclomatic. Indentation alone scored flat files zero and the product then
+    // erased their churn: observed on the first fixture, where every file but
+    // one scored 0.0000.
+    //
+    // The proof is a scripted repository with dated commits, a rename, a merge
+    // and a sweep, and counts done by hand in the test's header.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'hotspots.test.mjs',
+    testTitle: [
+      '[6.30] churn counts come from the history at the revision, merges excluded and renames followed',
+      '[6.30] the score is churn × complexity × reach, its formula is in the report, and ties break by name',
+      '[6.30] the window is counted back from the revision, not from today',
+    ],
+  },
+  {
+    id: '6.31',
+    name: 'change coupling, with hidden coupling named',
+    // Two files that keep changing in the same commits are coupled whatever the
+    // import graph says. code-maat's degree -- shared commits over the mean of
+    // the two files' revisions -- with its thresholds, and commits over the
+    // changeset limit left out, because a sweep makes every pair it touches
+    // look coupled.
+    //
+    // HIDDEN is the finding no static tool can give: coupled, and the scan
+    // recorded no dependency either way. It is claimed only when the scan read
+    // both files fully. If either has an import the scanner could not resolve,
+    // the missing edge could be that import, so the pair is UNKNOWN rather than
+    // hidden -- the three-outcome rule of `assert` applied to history.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'hotspots.test.mjs',
+    testTitle: [
+      '[6.31] change coupling finds the hidden pair: changed together, no dependency between them',
+      '[6.31] a commit over the changeset limit is left out of coupling but still counts as a revision',
+      '[6.31] coupling with a file the scanner could not fully read is unknown, never hidden',
+    ],
+  },
+  {
+    id: '6.32',
+    name: 'hotspots gaps: shallow history, merges, generated files, unranked files',
+    // History has limits a ranking must not paper over. A shallow clone makes
+    // every count a lower bound; a --max-commits cut leaves part of the window
+    // unread; merges are left out so a branch's changes are not counted twice;
+    // files marked linguist-generated or linguist-vendored are the repository's
+    // own declaration of what it did not write; a file with too few commits is
+    // UNRANKED, not ranked low. Each is a named gap with its paths, and none is
+    // a silent omission.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'hotspots.test.mjs',
+    testTitle: [
+      '[6.32] a shallow clone is a recorded gap, and merges, generated files and non-source are named',
+      '[6.32] a file with too few commits is listed as unranked, not ranked low',
+      '[6.32] --max-commits that cuts the window says so',
+    ],
+  },
+  {
+    id: '6.33',
+    name: 'hotspots on the CLI, as an offline page, and over MCP',
+    // One analysis, three readers. The CLI prints the formula with the
+    // ranking, refuses a bad flag, format or window with exit 2 rather than
+    // guessing, and draws an ordinary architecture document -- coupling as the
+    // dashed variant row 4.18 already proves in both themes -- so the page
+    // needs no new colour to be readable. Over MCP the tool answers
+    // asynchronously and, with no history to read, says so instead of
+    // reporting an empty ranking.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'hotspots.test.mjs',
+    testTitle: [
+      '[6.33] mirofy hotspots prints the formula, the ranking and the hidden pair, and exits 0',
+      '[6.33] mirofy hotspots refuses bad input with exit 2 and renders an offline page',
+      '[6.33] hotspots over MCP answers asynchronously, and says so when it has no history',
+    ],
+  },
+  {
     id: '2.12',
     name: 'Docker Compose adapter',
     // A compose file is the closest thing most repositories have to a written
