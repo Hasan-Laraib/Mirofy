@@ -20,6 +20,7 @@ import { spawnSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { repositoryDelta, selectDrawn, deltaMermaid, MERMAID_COLOURS, withoutCredentials } from '../../explain/src/repo-delta.mjs';
 import { prReport, deltaSection, PR_REPORT_MARKER } from '../../explain/src/pr-report.mjs';
@@ -362,6 +363,76 @@ test('[6.40] mirofy delta exits 2 on a usage error and 1 on a revision it cannot
     assert.equal(unchanged.status, 0, 'a delta that finds nothing is still a delta');
     const same = JSON.parse(fs.readFileSync(path.join(dir, 'same.json'), 'utf8'));
     assert.equal(same.summary.components.added + same.summary.components.removed + same.summary.components.changed, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('[6.40] mirofy delta asked for one picture with nothing to draw exits 1 and writes no empty file', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-delta-empty-'));
+  try {
+    const repo = path.join(dir, 'repo');
+    fs.mkdirSync(repo);
+    fs.writeFileSync(path.join(repo, 'README.md'), '# nothing to read\n');
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: repo, stdio: 'ignore' });
+    git('init', '-q');
+    git('add', '.');
+    git('commit', '-q', '-m', 'empty');
+    const scan = path.join(dir, 'scan');
+    const scanner = path.join(repoRoot, 'packages/scanner/bin/scan.mjs');
+    const made = spawnSync(process.execPath, [scanner, '--out', scan, '--root', repo], { cwd: repo, encoding: 'utf8' });
+    assert.equal(made.status, 0, made.stderr);
+    // A named picture of nothing is not a success: `map` and `hotspots` refuse
+    // the same way, and a script that went on to publish the file would find
+    // none there.
+    for (const format of ['html', 'svg']) {
+      const target = path.join(dir, `delta.${format}`);
+      const ran = runCli(['delta', '--base-scan', scan, '--head-scan', scan, '--format', format, '--out', target], dir);
+      assert.equal(ran.status, 1, `--format ${format}: ${ran.stderr}${ran.stdout}`);
+      assert.match(ran.stderr, /nothing to draw/);
+      assert.match(ran.stderr, /--format json|--format markdown/, 'the message names what can still be written');
+      assert.ok(!fs.existsSync(target), `--format ${format} left a file behind`);
+    }
+    // --out-dir is the action's call, and asks for everything there is: the
+    // text is the answer and is kept, and the run still succeeds.
+    const out = path.join(dir, 'out');
+    const all = runCli(['delta', '--base-scan', scan, '--head-scan', scan, '--out-dir', out], dir);
+    assert.equal(all.status, 0, all.stderr + all.stdout);
+    assert.match(all.stdout, /nothing to draw/);
+    assert.deepEqual(fs.readdirSync(out).sort(), ['architecture-delta.json', 'architecture-delta.md']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('[6.40] mirofy delta whose scan is interrupted exits as interrupted, after cleaning up', { skip: process.platform === 'win32' && 'POSIX signals' }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-delta-signal-'));
+  try {
+    const { dir: fixtureDir, repo } = fixtureRepo();
+    try {
+      // The scan child dies of the signal a Ctrl-C sends the whole process
+      // group; the parent is spared here so the test observes how it reacts.
+      const preload = path.join(dir, 'interrupt-scan.mjs');
+      fs.writeFileSync(preload, "if (/scan\\.mjs$/.test(process.argv[1] ?? '')) process.kill(process.pid, process.env.MIROFY_TEST_SIGNAL);\n");
+      const tmp = path.join(dir, 'tmp');
+      fs.mkdirSync(tmp);
+      for (const { signal, code } of [{ signal: 'SIGINT', code: 130 }, { signal: 'SIGTERM', code: 143 }]) {
+        const ran = spawnSync(process.execPath, [cli, 'delta', '--base', 'HEAD~1', '--head', 'HEAD', '--repo', repo,
+          '--format', 'json', '--out', path.join(dir, 'd.json')], {
+          cwd: dir, encoding: 'utf8',
+          env: { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`, MIROFY_TEST_SIGNAL: signal, TMPDIR: tmp },
+        });
+        assert.equal(ran.status, code, `${signal}: ${ran.stderr}${ran.stdout}`);
+        assert.match(ran.stderr, new RegExp(`interrupted \\(${signal}\\)`));
+        assert.doesNotMatch(ran.stderr, /scanning .* failed/);
+        assert.ok(!fs.existsSync(path.join(dir, 'd.json')));
+        assert.deepEqual(fs.readdirSync(tmp), [], 'the scratch directory was left behind');
+        const worktrees = execFileSync('git', ['worktree', 'list'], { cwd: repo, encoding: 'utf8' }).trim().split('\n');
+        assert.equal(worktrees.length, 1, worktrees.join('\n'));
+      }
+    } finally {
+      fs.rmSync(fixtureDir, { recursive: true, force: true });
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

@@ -2269,7 +2269,10 @@ function coverageNote(outDir) {
 // Exit codes: 0 when the delta was written, whatever it found (a delta is
 // information, like drift); 2 for a usage error; 1 when a revision could not
 // be checked out or scanned, because a delta of a scan that never happened
-// would claim "nothing changed".
+// would claim "nothing changed", and when the one picture asked for (--format
+// html or svg) has nothing to draw, as `map` and `hotspots` refuse a blank
+// page; 130 or 143 when an interrupt or termination stopped a step, after the
+// checkouts are cleaned up -- the scan did not fail, it was stopped.
 const DELTA_FORMATS = ['html', 'svg', 'json', 'markdown'];
 const DELTA_FILES = {
   html: 'architecture-delta.html',
@@ -2310,13 +2313,41 @@ function parseDeltaArgs(argv) {
  * the worktrees and the scratch directory are removed on the way out: an exit
  * from inside a try skips its finally.
  */
-class DeltaFailure extends Error {}
+class DeltaFailure extends Error {
+  /** @param {string} message @param {number} [exitCode] */
+  constructor(message, exitCode = 1) {
+    super(message);
+    this.exitCode = exitCode;
+  }
+}
+
+// What Windows reports for a console process ended by Ctrl-C
+// (STATUS_CONTROL_C_EXIT): it has no signals, only this exit status.
+const WINDOWS_CTRL_C_EXIT = 0xC000013A;
+
+/**
+ * If a child was stopped by a signal rather than failing, a DeltaFailure that
+ * says so and exits as the shell expects (128 + the signal number). A Ctrl-C
+ * reaches the whole process group, so the scan dies of it first; reporting
+ * that as "scanning failed" with exit 1 blamed the repository for the user's
+ * keypress.
+ *
+ * @param {{signal?: NodeJS.Signals | null, status: number | null}} result @param {string} what
+ */
+function deltaInterruption(result, what) {
+  const signal = result.signal ?? (result.status === WINDOWS_CTRL_C_EXIT ? 'SIGINT' : null);
+  if (!signal) return null;
+  const number = os.constants.signals[signal];
+  return new DeltaFailure(`delta: interrupted (${signal}) while ${what}.`, number ? 128 + number : 1);
+}
 
 /** Run one pipeline step; a failure carries the step's own output. */
 function deltaStep(rel, args, cwd, what) {
   const script = pipelineStep(rel);
   if (!script) throw new DeltaFailure(`This build has no ${rel.split('/')[0]} step. Run it from a checkout, or reinstall mirofy-cli.`);
   const result = spawnSync(process.execPath, [script, ...args], { cwd, encoding: 'utf8' });
+  const interruption = deltaInterruption(result, what);
+  if (interruption) throw interruption;
   if (result.status !== 0) {
     throw new DeltaFailure(`delta: ${what} failed.\n${String(result.stderr || result.stdout || '').trim().slice(0, 2000)}`);
   }
@@ -2360,6 +2391,8 @@ function scanRevision(repo, ref, side, scratch, live) {
   fs.mkdirSync(path.dirname(checkout), { recursive: true });
   live.push({ repo, checkout });
   const added = git('worktree', 'add', '--detach', checkout, revision);
+  const interruption = deltaInterruption(added, `checking out ${ref}`);
+  if (interruption) throw interruption;
   if (added.status !== 0) throw new DeltaFailure(`delta: could not check out ${ref}: ${added.stderr.trim()}`);
   const out = path.join(scratch, `${side}-scan`);
   try {
@@ -2458,6 +2491,15 @@ async function commandDelta(argv) {
     // An empty picture is an answer, not an error: the JSON and markdown still
     // say what changed (nothing that can be drawn), so they are kept.
     const nothingToDraw = !drawn.nodes.length;
+    // ...but a run that asked for nothing BUT the picture gets no picture, and
+    // exiting 0 there left a script to find no file at the path it named. It
+    // fails as `map` and `hotspots` do on a blank page, naming the formats
+    // that still answer. --out-dir (the action's call) asks for everything
+    // there is, so it keeps the text and succeeds.
+    if (nothingToDraw && !options.outDir && formats.every((format) => format === 'html' || format.startsWith('svg-'))) {
+      throw new DeltaFailure(`delta: nothing to draw: neither revision has a component to show, so no ${options.format} was written.\n`
+        + 'The delta itself is still an answer: --format json or --format markdown writes what changed.');
+    }
     if (nothingToDraw && formats.some((format) => format === 'html' || format.startsWith('svg-'))) {
       console.log('delta: nothing to draw: neither revision has a component to show, so no diagram was written.');
     }
@@ -2476,6 +2518,8 @@ async function commandDelta(argv) {
       const artifactFile = path.join(scratch, 'delta.html');
       fs.writeFileSync(documentFile, JSON.stringify(document));
       const rendered = runNode([rendererPath('architecture'), documentFile, artifactFile], { stdio: ['ignore', 'pipe', 'pipe'] });
+      const interruption = deltaInterruption(rendered, 'rendering the union diagram');
+      if (interruption) throw interruption;
       if (rendered.status !== 0) {
         throw new DeltaFailure(`delta: the union diagram did not render.\n${String(rendered.stderr || rendered.stdout || '').trim().slice(0, 2000)}`);
       }
@@ -2505,14 +2549,14 @@ async function commandDelta(argv) {
     for (const target of written) console.log(`wrote ${target}`);
   } catch (error) {
     if (!(error instanceof DeltaFailure)) throw error;
-    failure = error.message;
+    failure = error;
   } finally {
     for (const entry of live.splice(0)) removeDeltaWorktree(entry);
     removeDeltaScratch(scratch);
     process.removeListener('SIGINT', interrupted);
     process.removeListener('SIGTERM', interrupted);
   }
-  if (failure) fail(failure, 1);
+  if (failure) fail(failure.message, failure.exitCode);
 }
 
 function commandMap(argv) {
