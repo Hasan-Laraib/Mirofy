@@ -33,6 +33,7 @@
 // fingerprint, no timestamps.
 
 import { BASELINE_STATES, fingerprintHash } from './baseline.mjs';
+import { ruleIds } from './assert.mjs';
 
 export const SARIF_SCHEMA = 'https://json.schemastore.org/sarif-2.1.0.json';
 export const FINGERPRINT_KEY = 'mirofyViolation/v1';
@@ -40,6 +41,8 @@ const INFORMATION_URI = 'https://github.com/Hasan-Laraib/Mirofy';
 const MAX_RELATED = 20;
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
+/** `1 import`, `2 imports`. */
+const importsWord = (n) => `${n} ${Number(n) === 1 ? 'import' : 'imports'}`;
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** A path as a SARIF artifact URI: forward slashes, relative to the repository root. */
@@ -52,20 +55,31 @@ export function artifactUri(file) {
     .map((segment) => encodeURIComponent(segment).replace(/%40/g, '@')).join('/');
 }
 
-/** 1-based line of the first match of `pattern` in `text`, or null. */
-function lineOf(text, pattern) {
+/** 1-based line of the `nth` (0-based) match of `pattern` in `text`, or null. */
+function lineOf(text, pattern, nth = 0) {
   if (typeof text !== 'string') return null;
-  const match = pattern.exec(text);
-  if (!match) return null;
+  const global = new RegExp(pattern.source, 'g');
+  let match;
+  for (let i = 0; i <= nth; i += 1) {
+    match = global.exec(text);
+    if (!match) return null;
+  }
   return text.slice(0, match.index).split('\n').length;
 }
 
 const escapeRegExp = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Where a rule is written: its `"id"` line, or its `"kind"` line for a rule with no id. */
-function ruleLine(rulesText, rule) {
-  if (rule.id) return lineOf(rulesText, new RegExp(`"id"\\s*:\\s*"${escapeRegExp(rule.id)}"`));
-  return lineOf(rulesText, new RegExp(`"kind"\\s*:\\s*"${escapeRegExp(rule.kind)}"`));
+/**
+ * Where a rule is written: its `"id"` line, or, for a rule with no id, the
+ * `nth` `"kind"` line of its kind, where `nth` is its index among the rules
+ * of that kind. So the second id-less forbid rule points at the second
+ * `"kind": "forbid-dependency"`, not the first.
+ */
+function ruleLine(rulesText, rule, nth) {
+  if (rule.id !== undefined && rule.id !== null) {
+    return lineOf(rulesText, new RegExp(`"id"\\s*:\\s*"${escapeRegExp(rule.id)}"`));
+  }
+  return lineOf(rulesText, new RegExp(`"kind"\\s*:\\s*"${escapeRegExp(rule.kind)}"`), nth);
 }
 
 function physical(uri, startLine, endLine) {
@@ -106,7 +120,7 @@ function violationText(ruleId, violation) {
   if (violation.component) {
     return `${violation.component} has ${violation.degree} dependencies, over rule ${ruleId}'s limit of ${violation.limit}.`;
   }
-  return `${violation.from} -> ${violation.to}${violation.imports ? ` (${violation.imports} imports)` : ''} is forbidden by rule ${ruleId}.`;
+  return `${violation.from} -> ${violation.to}${violation.imports ? ` (${importsWord(violation.imports)})` : ''} is forbidden by rule ${ruleId}.`;
 }
 
 /**
@@ -129,10 +143,13 @@ export function toSarif(report, {
   baselineUri = null, baselineText = null, revision = null, repositoryUri = null, toolVersion = null,
 }) {
   const ruleList = asArray(rules);
+  // The same ids assertRules() gave the results: written ones as written,
+  // id-less ones derived from their content.
+  const ids = ruleIds(ruleList);
   const ruleIndex = new Map();
   const driverRules = [];
-  for (const rule of ruleList) {
-    const id = rule.id ?? rule.kind;
+  for (const [i, rule] of ruleList.entries()) {
+    const id = ids[i];
     if (ruleIndex.has(id)) continue;
     ruleIndex.set(id, driverRules.length);
     const short = describeRule(rule);
@@ -147,10 +164,12 @@ export function toSarif(report, {
     });
   }
 
-  const ruleById = new Map(ruleList.map((rule) => [rule.id ?? rule.kind, rule]));
+  const ruleById = new Map(ruleList.map((rule, i) => [ids[i], {
+    rule, nth: ruleList.slice(0, i).filter((other) => other.kind === rule.kind).length,
+  }]));
   const ruleLocation = (id) => {
-    const rule = ruleById.get(id);
-    return physical(rulesUri, rule ? ruleLine(rulesText, rule) : null);
+    const found = ruleById.get(id);
+    return physical(rulesUri, found ? ruleLine(rulesText, found.rule, found.nth) : null);
   };
   const withRule = (id, result) => (ruleIndex.has(id) ? { ruleId: id, ruleIndex: ruleIndex.get(id), ...result } : { ruleId: id, ...result });
   const baselined = Boolean(report.baseline);
@@ -167,7 +186,7 @@ export function toSarif(report, {
         if (violation.baselineState === BASELINE_STATES.UNCHANGED) text += ' Known violation, listed in the baseline.';
         if (violation.baselineState === BASELINE_STATES.UPDATED) {
           const recorded = violation.baselineMembers ? `{${violation.baselineMembers.join(', ')}}`
-            : violation.baselineImports !== undefined ? `${violation.baselineImports} imports`
+            : violation.baselineImports !== undefined ? importsWord(violation.baselineImports)
               : violation.baselineDegree;
           text += ` Listed in the baseline at ${recorded}; it has grown, so it counts as new.`;
         }

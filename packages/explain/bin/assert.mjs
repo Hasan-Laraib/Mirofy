@@ -40,6 +40,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const selfRoot = path.resolve(here, '../../..');
 
 const FORMATS = ['text', 'json', 'sarif'];
+/** `1 import`, `2 imports`. */
+const importsWord = (n) => `${n} ${Number(n) === 1 ? 'import' : 'imports'}`;
 const argv = process.argv.slice(2);
 const flags = {};
 let format = 'text';
@@ -120,7 +122,8 @@ try {
     allowUnproven,
   });
 } catch (error) {
-  console.error(`assert: ${error.message}`);
+  // The library's messages already say `assert:`; one prefix is enough.
+  console.error(`assert: ${String(error.message).replace(/^assert: /, '')}`);
   process.exit(2);
 }
 
@@ -240,7 +243,7 @@ for (const result of report.results) {
         + `${violation.baselineState === BASELINE_STATES.UPDATED ? ` (baseline: ${violation.baselineDegree})` : ''}`);
     } else {
       const recorded = violation.baselineImports !== undefined ? `; baseline: ${violation.baselineImports}` : '';
-      const imports = violation.imports ? ` (${violation.imports} imports${recorded})` : '';
+      const imports = violation.imports ? ` (${importsWord(violation.imports)}${recorded})` : '';
       console.log(`         ${state}${violation.from} -> ${violation.to}${imports}`);
     }
     const where = violation.sites?.length ? violation.sites.map(cite) : (violation.evidence ?? []).map(cite);

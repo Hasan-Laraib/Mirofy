@@ -150,6 +150,10 @@ git add architecture-baseline.json   # commit it on the default branch first
   split and still pass, and fails if it gains a member. Which elementary loops
   a search reports depends on edge order, so they are the evidence, not the
   identity. A fan-in or fan-out entry is one component at its `degree`.
+- **Rule ids.** Entries are keyed by rule id. A rule without an `id` gets one
+  derived from what it says (`forbid-dependency:web->db`), so reordering the
+  rule file does not orphan its entries; editing what the rule says does.
+  Give rules explicit ids if you expect to reword them.
 - **What fails.** A violation the baseline does not list, and a listed one
   that grew (more imports, a higher degree, a bigger cycle component): legacy
   debt may stay, not grow.

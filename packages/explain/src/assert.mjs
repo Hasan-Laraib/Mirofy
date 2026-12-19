@@ -275,7 +275,7 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [])
   if (!RULE_KINDS.includes(rule.kind)) {
     throw new TypeError(`assert: unknown rule kind ${JSON.stringify(rule.kind)}; expected one of ${RULE_KINDS.join(', ')}`);
   }
-  const id = rule.id ?? rule.kind;
+  const id = rule.id ?? derivedRuleId(rule);
   /** @type {Array<Record<string, any>>} */
   const violations = [];
   // Every rule reads through its own scope, so a dependency rule is not
@@ -342,12 +342,22 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [])
     const cycles = findCycles(index);
     for (const members of stronglyConnected(index)) {
       const inside = new Set(members);
-      const cycle = cycles.find((c) => c.every((node) => inside.has(node))) ?? [...members, members[0]];
+      // DFS finds a back edge inside every component with a cycle, so this
+      // always finds one; the fallback exists only so a broken invariant
+      // throws below rather than printing a path nobody read.
+      const cycle = cycles.find((c) => c.every((node) => inside.has(node)));
+      if (!cycle) throw new Error(`assert: internal error: no cycle found inside component {${members.join(', ')}}`);
       const edges = cycle.slice(0, -1).map((node, i) => (index.outgoing.get(node) || [])
         .find((relationship) => relationship.to === cycle[i + 1]));
+      // Every edge inside the component, cited, so a baseline that finds the
+      // component GREW can show the new member's own edges first.
+      const internal = members.flatMap((node) => (index.outgoing.get(node) || [])
+        .filter((relationship) => inside.has(relationship.to))
+        .map((relationship) => ({ from: node, to: relationship.to, sites: sitesOf(relationshipRefs(relationship)) })));
       violations.push({
         cycle,
         members,
+        edges: internal,
         evidence: members.flatMap((node) => citations(index, node)),
         sites: sitesOf([...edges.flatMap(relationshipRefs), ...cycle.flatMap((node) => citations(index, node))]),
       });
@@ -401,6 +411,63 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [])
 }
 
 /**
+ * The id a rule is known by when its file gives none, derived from what it
+ * says rather than where it sits: `forbid-dependency:web->kind:database`,
+ * `max-fan-out:kind:external`, `no-cycles` (plus `@<diagramType>` when
+ * scoped). Reordering the file never changes it, so a baseline keyed on it
+ * survives a reorder. A rule file that never wrote ids keeps working: two
+ * id-less rules of one kind are two ids, not a collision.
+ *
+ * @param {Record<string, any>} rule
+ * @returns {string}
+ */
+export function derivedRuleId(rule) {
+  const kind = String(rule?.kind ?? 'rule');
+  const scope = rule?.scope?.diagramType ? `@${rule.scope.diagramType}` : '';
+  const except = Array.isArray(rule?.except) && rule.except.length
+    ? ` except ${[...rule.except].map(String).sort().join(',')}` : '';
+  if (kind === 'forbid-dependency' || kind === 'require-dependency') {
+    return `${kind}:${rule.from ?? '*'}->${rule.to ?? '*'}${except}${scope}`;
+  }
+  if (kind === 'max-fan-in' || kind === 'max-fan-out') return `${kind}:${rule.select ?? '*'}${scope}`;
+  return `${kind}${scope}`;
+}
+
+/**
+ * Every rule's id, in rule order.
+ *
+ * An id the file WROTE must be unique: two rules sharing one would share one
+ * baseline namespace and one SARIF rule, so a baseline for one would silence
+ * the other, and that is refused. An id-less rule gets derivedRuleId(); two
+ * id-less rules that say exactly the same thing (or one that derives an id a
+ * written id already uses) get `#2`, `#3` in file order -- the one place
+ * order can matter, and only for rules that are otherwise identical.
+ *
+ * @param {Array<Record<string, any>>} rules
+ * @returns {string[]}
+ */
+export function ruleIds(rules) {
+  const written = new Set();
+  for (const rule of rules) {
+    if (rule?.id === undefined || rule?.id === null) continue;
+    const id = String(rule.id);
+    if (written.has(id)) {
+      throw new TypeError(`assert: two rules share the id ${JSON.stringify(id)}; give each rule its own "id".`);
+    }
+    written.add(id);
+  }
+  const used = new Set(written);
+  return rules.map((rule) => {
+    if (rule?.id !== undefined && rule?.id !== null) return String(rule.id);
+    const base = derivedRuleId(rule);
+    let id = base;
+    for (let n = 2; used.has(id); n += 1) id = `${base}#${n}`;
+    used.add(id);
+    return id;
+  });
+}
+
+/**
  * Evaluate every rule against a model.
  *
  * @param {object} options
@@ -415,17 +482,8 @@ export function assertRules({ index, incompleteness, rules, acknowledgements = [
   if (!Array.isArray(rules) || rules.length === 0) {
     throw new TypeError('assert: at least one rule is required; a rule file with no rules asserts nothing');
   }
-  // Two rules with one id would share one fingerprint namespace and one SARIF
-  // rule entry, so a baseline for one would silence the other.
-  const ids = new Set();
-  for (const rule of rules) {
-    const id = rule?.id ?? rule?.kind;
-    if (ids.has(id)) {
-      throw new TypeError(`assert: two rules share the id ${JSON.stringify(id)}; give each rule its own "id".`);
-    }
-    ids.add(id);
-  }
-  const results = rules.map((rule) => evaluateRule(rule, index, incompleteness, acknowledgements));
+  const ids = ruleIds(rules);
+  const results = rules.map((rule, i) => evaluateRule({ ...rule, id: ids[i] }, index, incompleteness, acknowledgements));
   const counted = (outcome) => results.filter((r) => r.outcome === outcome).length;
   const failed = counted(OUTCOMES.FAIL);
   const unproven = counted(OUTCOMES.UNPROVEN);

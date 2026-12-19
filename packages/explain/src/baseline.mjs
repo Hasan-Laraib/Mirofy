@@ -327,7 +327,17 @@ export function applyBaseline(report, baseline, { path = null } = {}) {
           || members.every((m) => entryMembers(e).includes(m)));
         if (covering) return known(violation, covering);
         const recorded = [...new Set(overlapping.flatMap(entryMembers))].sort(byText);
-        return grown(violation, { baselineMembers: recorded });
+        // The evidence that matters is why it grew: the edges of the members
+        // the baseline does not list come first.
+        const added = members.filter((m) => !recorded.includes(m));
+        const growth = asArray(violation.edges)
+          .filter((edge) => added.includes(edge.from) || added.includes(edge.to))
+          .flatMap((edge) => asArray(edge.sites));
+        const sites = [];
+        for (const site of [...growth, ...asArray(violation.sites)]) {
+          if (!sites.some((s) => s.path === site.path && s.startLine === site.startLine && s.endLine === site.endLine)) sites.push(site);
+        }
+        return grown({ ...violation, sites }, { baselineMembers: recorded, addedMembers: added });
       }
 
       if (!entry) {

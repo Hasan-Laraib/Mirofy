@@ -53,6 +53,8 @@ const LIMITS = [20, 10, 5, 2, 1, 0];
 const MAX_VALUE = 300;
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
+/** `1 import`, `2 imports`. */
+const importsWord = (n) => `${n} ${Number(n) === 1 ? 'import' : 'imports'}`;
 
 const clip = (value, max = MAX_VALUE) => {
   const flat = String(value ?? '').replace(/[\r\n]+/g, ' ');
@@ -99,7 +101,7 @@ function describeViolation(violation) {
   if (violation.missing) return `${code(violation.from)} reaches nothing matching ${code(violation.to)}`;
   if (violation.component) return `${code(violation.component)}: ${number(violation.degree)} > ${number(violation.limit)}`;
   const imports = Number.isFinite(Number(violation.imports)) && violation.imports
-    ? ` (${number(violation.imports)} imports${violation.baselineImports !== undefined ? `, baseline ${number(violation.baselineImports)}` : ''})` : '';
+    ? ` (${importsWord(number(violation.imports))}${violation.baselineImports !== undefined ? `, baseline ${number(violation.baselineImports)}` : ''})` : '';
   return `${code(violation.from)} → ${code(violation.to)}${imports}`;
 }
 

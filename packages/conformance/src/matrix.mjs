@@ -1586,7 +1586,7 @@ export const IMPORTED_ROWS = [
       '[6.60] assert over MCP takes a baseline and still never covers unproven',
       '[6.60] a cycle is one strongly connected component: a hidden loop is never called fixed, and removing an edge never fails',
       '[6.60] a forbidden dependency records its imports, and more imports along it fail',
-      '[6.60] two rules sharing an id are refused, not merged',
+      '[6.60] written rule ids must be unique; id-less rules get an id from their content and evaluate as before',
     ],
   },
   {
@@ -1641,6 +1641,7 @@ export const IMPORTED_ROWS = [
       '[6.62] the action takes baseline and sarif inputs, reads the baseline from the base, and keeps its old inputs',
       '[6.62] --update-baseline keeps entries it cannot confirm fixed, and says how many',
       '[6.62] the text summary counts known-only rules apart, and a baseline beside the rules is pointed out',
+      '[6.62] mirofy assert evaluates two id-less rules of one kind, with one "assert:" on an error',
     ],
   },
   {

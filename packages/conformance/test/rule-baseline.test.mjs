@@ -18,7 +18,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { indexModel, incompletenessFor } from '../../explain/src/query.mjs';
-import { assertRules } from '../../explain/src/assert.mjs';
+import { assertRules, derivedRuleId, ruleIds } from '../../explain/src/assert.mjs';
 import {
   applyBaseline, buildBaseline, readBaseline, serializeBaseline, fingerprintViolation, fingerprintHash,
   BASELINE_STATES,
@@ -686,6 +686,10 @@ test('[6.60] a cycle is one strongly connected component: a hidden loop is never
   assert.equal(grown.ok, false, 'the tangle gained a member: it grew');
   assert.equal(grown.results[0].violations[0].baselineState, BASELINE_STATES.UPDATED);
   assert.deepEqual(grown.results[0].violations[0].baselineMembers, ['a', 'c']);
+  // Its evidence leads with the new member's own edges: why it grew.
+  assert.deepEqual(grown.results[0].violations[0].addedMembers, ['b']);
+  assert.deepEqual(grown.results[0].violations[0].sites.slice(0, 2).map((site) => site.path), ['a/src/index.js', 'b/src/index.js']);
+  assert.equal(grown.results[0].violations[0].sites[0].startLine, 1, 'a -> b is the first edge');
   assert.deepEqual(grown.baseline.fixed, [], 'a -> c -> a is still there; it is not fixed');
 
   // Accept the grown tangle, then a pull request that only REMOVES b -> c.
@@ -749,9 +753,56 @@ test('[6.61] SARIF URIs are percent-encoded relative references', () => {
   assert.equal(uri, 'web/src/old%20%231/legacy%20100%25.js');
 });
 
-test('[6.60] two rules sharing an id are refused, not merged', () => {
-  assert.throws(() => run(model(), { rules: [{ kind: 'no-cycles' }, { kind: 'no-cycles', scope: { diagramType: 'architecture' } }] }),
-    /two rules share the id "no-cycles"/);
+test('[6.60] written rule ids must be unique; id-less rules get an id from their content and evaluate as before', () => {
+  assert.throws(() => run(model(), { rules: [{ id: 'same', kind: 'no-cycles' }, { id: 'same', kind: 'max-fan-out', select: '*', limit: 9 }] }),
+    /two rules share the id "same"/);
+
+  // The ordinary file the first cut of this refused: two forbid rules, no ids.
+  const idless = [
+    { kind: 'forbid-dependency', from: 'web', to: 'db' },
+    { kind: 'forbid-dependency', from: 'worker', to: 'db' },
+  ];
+  const report = run(model(), { rules: idless });
+  assert.deepEqual(report.results.map((r) => [r.id, r.outcome]), [
+    ['forbid-dependency:web->db', 'fail'],
+    ['forbid-dependency:worker->db', 'pass'],
+  ]);
+  // Derived from content, so reordering the file keeps every id.
+  assert.deepEqual(run(model(), { rules: [...idless].reverse() }).results.map((r) => r.id),
+    ['forbid-dependency:worker->db', 'forbid-dependency:web->db']);
+  assert.equal(derivedRuleId({ kind: 'no-cycles', scope: { diagramType: 'architecture' } }), 'no-cycles@architecture');
+  assert.equal(derivedRuleId({ kind: 'max-fan-out', select: 'kind:external' }), 'max-fan-out:kind:external');
+  // Two id-less rules that say the same thing are told apart, not refused.
+  assert.deepEqual(ruleIds([{ kind: 'no-cycles' }, { kind: 'no-cycles' }]), ['no-cycles', 'no-cycles#2']);
+
+  // SARIF agrees on the ids and points each at its own "kind" line.
+  const text = `${JSON.stringify({ rules: idless }, null, 2)}\n`;
+  const sarif = toSarif(applyBaseline(run(model(), { rules: idless }), { entries: [] }), { rules: idless, rulesText: text });
+  assert.deepEqual(sarifProblems(sarif), []);
+  assert.deepEqual(sarif.runs[0].tool.driver.rules.map((r) => r.id), ['forbid-dependency:web->db', 'forbid-dependency:worker->db']);
+});
+
+test('[6.62] mirofy assert evaluates two id-less rules of one kind, with one "assert:" on an error', () => {
+  const { dir } = scratch(model());
+  try {
+    fs.writeFileSync(path.join(dir, 'architecture-rules.json'), JSON.stringify({ rules: [
+      { kind: 'forbid-dependency', from: 'web', to: 'db' },
+      { kind: 'forbid-dependency', from: 'worker', to: 'db' },
+    ] }));
+    const ran = mirofy(dir);
+    assert.equal(ran.status, 1, ran.stderr);
+    assert.match(ran.stdout, /\[FAIL\] forbid-dependency:web->db/);
+    assert.match(ran.stdout, /\[ok {2}\] forbid-dependency:worker->db/);
+
+    fs.writeFileSync(path.join(dir, 'architecture-rules.json'), JSON.stringify({ rules: [
+      { id: 'x', kind: 'no-cycles' }, { id: 'x', kind: 'no-cycles' },
+    ] }));
+    const refused = mirofy(dir);
+    assert.equal(refused.status, 2);
+    assert.match(refused.stderr, /^assert: two rules share the id "x"/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('[6.62] --update-baseline keeps entries it cannot confirm fixed, and says how many', () => {

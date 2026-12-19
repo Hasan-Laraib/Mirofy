@@ -50,8 +50,14 @@ request cannot list its own violations as known. Rows 6.60–6.62; an example
 workflow uploads the SARIF in `examples/workflows/mirofy-code-scanning.yml`.
 
 `assert` printed evidence objects as `[object Object]`; it now prints
-`path:line`. Two rules that share an id are refused, since they would share one
-baseline namespace and one SARIF rule.
+`path:line`. Two rules that WRITE the same `id` are refused, since they would
+share one baseline namespace and one SARIF rule. A rule with no `id` is not
+affected: it used to be known by its kind, so two id-less rules of one kind
+collided, and it is now known by an id derived from what it says
+(`forbid-dependency:web->db`, `max-fan-out:kind:external`, `no-cycles`), which
+stays the same when the file is reordered. Results, baselines and SARIF all use
+that id. An earlier cut of this branch refused such files outright; that would
+have failed every pull request of a repository that never wrote ids.
 
 ### PNG, JPG and WebP become a long image that cites where it came from
 
