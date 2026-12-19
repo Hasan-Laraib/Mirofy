@@ -147,16 +147,23 @@
          has no link to follow, and seven characters is a lookup, not a
          citation. No verified payload, no caption -- an artifact without
          evidence must not print one that looks like it has some. */
-      function installPrintCaption() {
-        var caption = document.getElementById('print-evidence-caption');
+      /* Shared with the long-image export, which stamps the same two facts
+         into its caption band: a second copy of this naming rule would let
+         paper and image cite one diagram's origin differently. */
+      function citation() {
         var repository = payload ? payload.repository : null;
-        if (!caption || !repository || typeof repository.revision !== 'string' || !repository.revision) return false;
+        if (!repository || typeof repository.revision !== 'string' || !repository.revision) return null;
         var declaredUrl = typeof repository.url === 'string' ? repository.url : '';
         var name = repository.host === 'local'
           ? declaredUrl
           : (repository.slug || declaredUrl.replace(/^https:\/\/[^/]+\//, '').replace(/\/$/, ''));
-        if (!name) return false;
-        caption.textContent = viewerText('viewer.print.evidence', { repository: name, revision: repository.revision });
+        return name ? { name: name, revision: repository.revision } : null;
+      }
+      function installPrintCaption() {
+        var caption = document.getElementById('print-evidence-caption');
+        var cited = citation();
+        if (!caption || !cited) return false;
+        caption.textContent = viewerText('viewer.print.evidence', { repository: cited.name, revision: cited.revision });
         caption.hidden = false;
         return true;
       }
@@ -181,6 +188,7 @@
           var total = totals ? totals[id] : 0;
           return typeof total === 'number' ? total : 0;
         },
+        citation: citation,
         installBeacons: installBeacons,
         installPrintCaption: installPrintCaption
       };

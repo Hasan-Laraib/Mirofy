@@ -101,7 +101,7 @@ test('Copy Share Card fails closed when image clipboard writing is unavailable',
 
 test('ordinary Copy PNG keeps its existing full-diagram raster path', () => {
   const html = render('sequence');
-  assert.match(html, /function runCopy\(\)[\s\S]*?var blobPromise = rasterize\('png'\);/);
+  assert.match(html, /function runCopy\(\)[\s\S]*?var blobPromise = rasterize\('png'\)\.then\(function \(result\) \{ return result\.blob; \}\);/);
   assert.match(html, /runCopy\(\)[\s\S]*?writePngToClipboard\(blobPromise\)/);
   assert.doesNotMatch(svgBlock(html), /copy-share-card|Copy Share Card/);
 });

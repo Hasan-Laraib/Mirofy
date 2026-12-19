@@ -113,6 +113,7 @@ const SUBTITLE_SLOT_RE = /^([ \t]*)<p class="subtitle">\[Subtitle description\]<
 const GUIDED_VIEWS_PLACEHOLDER = '<!-- MIROFY:GUIDED_VIEWS_DATA -->';
 const SOURCE_EVIDENCE_PLACEHOLDER = '    <!-- MIROFY:SOURCE_EVIDENCE_DATA -->';
 const I18N_PLACEHOLDER = '    <!-- MIROFY:I18N_DATA -->';
+const GENERATOR_META_RE = /<meta name="generator" content="[^"]*">/;
 
 function serializeScriptJson(value) {
   return JSON.stringify(value)
@@ -137,6 +138,7 @@ export function applyTemplate(template, {
   visualPreset = 'classic',
   guidedViews = [],
   sourceEvidence = null,
+  diagramType = null,
 }) {
   if (!SVG_SLOT_RE.test(template)) {
     throw new Error('applyTemplate: template missing MIROFY:SVG_SLOT sentinel');
@@ -172,7 +174,13 @@ export function applyTemplate(template, {
   const templateWithI18n = localizedTemplate.includes(I18N_PLACEHOLDER)
     ? localizedTemplate.replace(I18N_PLACEHOLDER, () => i18nData)
     : localizedTemplate.replace(GUIDED_VIEWS_PLACEHOLDER, () => `${i18nData}\n    ${GUIDED_VIEWS_PLACEHOLDER}`);
-  return templateWithI18n
+  // The viewer names exported files after the diagram's type. A custom
+  // template without the generator line simply gets no type in its names,
+  // which is a shorter filename rather than a reason to refuse the render.
+  const typedTemplate = diagramType
+    ? templateWithI18n.replace(GENERATOR_META_RE, (line) => `${line}\n  <meta name="mirofy:diagram-type" content="${esc(diagramType)}">`)
+    : templateWithI18n;
+  return typedTemplate
     // dir is written only for a right-to-left locale, so every ltr artifact
     // keeps the exact <html> line it had before RTL support existed.
     .replace(TEMPLATE_PLACEHOLDERS[0], () => `<html lang="${esc(resolvedLocale)}"${localeDirection(resolvedLocale) === 'rtl' ? ' dir="rtl"' : ''} data-theme="dark" data-preset="${esc(visualPreset)}">`)

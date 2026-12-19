@@ -17,6 +17,25 @@ stops being one.
 
 ## 2026-12-19
 
+### PNG, JPG and WebP become a long image that cites where it came from
+
+The three raster items already saved the whole diagram, but a file that leaves
+the viewer loses everything around it. They now draw a caption band under the
+diagram with the title, the verified `repository @ revision` in full when the
+artifact has one (the print caption's rule, shared rather than copied), and
+attribution. Every format is painted opaque in the current theme.
+
+Browsers blank an oversized canvas without an error, so the old fixed 16 Mpx
+cap either over-shrank long diagrams or, past it, saved nothing useful. The
+scale now shrinks to the 16384px side limit and a 32-megapixel safe budget, a
+render the browser refuses (transparent where the background was painted) is
+retried smaller, and below half size the
+export refuses with a message pointing at SVG or Print / PDF. A browser that
+encodes PNG when WebP was asked gets a `.png` and is told so. Names keep
+Unicode titles and add the diagram type, which the renderer now writes as
+`<meta name="mirofy:diagram-type">`; that line is why every golden render and
+the core manifest are re-baselined. Conformance row 6.30.
+
 ### The Viewer speaks Traditional Chinese, Russian and Thai
 
 Mirofy shipped nine Viewer locales and archify shipped a different set, so the
