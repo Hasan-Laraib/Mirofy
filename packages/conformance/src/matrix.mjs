@@ -1311,9 +1311,13 @@ export const IMPORTED_ROWS = [
     // attribution, so the image still says where it came from.
     //
     // Browsers blank a canvas past their limits without an error. The scale
-    // shrinks only as far as the side and area caps force, a render whose
-    // diagram region comes back one flat colour is retried smaller, and
-    // below half size it refuses with a message rather than saving 5px text.
+    // shrinks to the 16384px side cap and a 32-megapixel safe budget (the
+    // budget is Mirofy's, below desktop Chrome's own limit), a render the
+    // browser refused -- transparent where the background was painted -- is
+    // retried at a genuinely smaller scale, and below half size it refuses
+    // with a message rather than saving 5px text. A sparse, tall diagram is
+    // not mistaken for a refused one: the browser test exports a 300x14000
+    // two-node diagram.
     // A toBlob that encoded PNG when WebP was asked is saved as .png and
     // reported. Observed failing on a planted round-up in the fit (a 16385px
     // side) and on a planted .webp name for PNG bytes. The Chrome half --
@@ -1322,7 +1326,7 @@ export const IMPORTED_ROWS = [
     phase: 'P5',
     proof: 'long-image.test.mjs',
     testTitle: [
-      '[6.30] the long image shrinks only to fit canvas limits, refuses an illegible one, and names, types and cites the file honestly',
+      '[6.30] the long image shrinks only to fit its canvas budget, refuses an illegible one, and names, types and cites the file honestly',
       'the long-image menu items are labelled, keyboard-reachable and translated in every locale (6.30)',
     ],
   },

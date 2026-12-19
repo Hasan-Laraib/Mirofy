@@ -7040,11 +7040,10 @@ html:lang(ar) .attribution { font-family: inherit; }
         setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
       }
 
-      // Conservative upper bound on total canvas pixels. Older Safari on iOS
-      // silently produces a blank canvas above ~16 Mpx; Chrome / Firefox /
-      // desktop Safari are far higher but start failing on memory-constrained
-      // devices. We pick the largest integer scale in {4,3,2,1} whose target
-      // pixel count fits under this cap.
+      // The share card's source raster and the WebM background only: the long
+      // image has its own fit (fitLongImage). Older Safari on iOS silently
+      // produces a blank canvas above ~16 Mpx, so these pick the largest
+      // integer scale in {4,3,2,1} whose pixel count fits under this cap.
       var MAX_CANVAS_PIXELS = 16 * 1024 * 1024;
 
       function pickSafeScale(vbW, vbH) {
@@ -7104,15 +7103,17 @@ html:lang(ar) .attribution { font-family: inherit; }
         return format === 'jpeg' || format === 'jpg' ? 'image/jpeg' : format === 'webp' ? 'image/webp' : 'image/png';
       }
 
-      // Unicode letters survive: the old ASCII-only rule turned every Chinese,
-      // Japanese, Korean or Arabic title into "diagram.png". What goes is
+      // Unicode letters and their combining marks survive: the old ASCII-only
+      // rule turned every Chinese, Japanese, Korean or Arabic title into
+      // "diagram.png", and dropping marks would split Hindi or Thai words at
+      // every vowel sign. What goes is
       // everything a file system or a shell treats specially, and the device
       // names Windows refuses to create whatever their extension.
       function longImageFilename(title, diagramType, format) {
         // Built with the constructor: the u flag postdates the ES5 these
         // sources are linted as, and every browser that runs the viewer has it.
-        var slug = String(title == null ? '' : title).normalize('NFKC').toLowerCase()
-          .replace(new RegExp('[^\\p{L}\\p{N}]+', 'gu'), '-')
+        var slug = String(title == null ? '' : title).normalize('NFC').toLowerCase()
+          .replace(new RegExp('[^\\p{L}\\p{M}\\p{N}]+', 'gu'), '-')
           .replace(/^-+|-+$/g, '')
           .replace(/(^|-)diagram$/, '')
           .replace(/-+$/, '');
@@ -7164,6 +7165,30 @@ html:lang(ar) .attribution { font-family: inherit; }
         }
         return false;
       }
+      // The decisive blank test. The background is painted opaque before the
+      // diagram, so any sampled alpha below 255 means the browser refused the
+      // canvas outright -- what an oversized canvas looks like in Safari.
+      function alphasRefused(alphas) {
+        if (!alphas || !alphas.length) return false;
+        for (var i = 0; i < alphas.length; i++) if (alphas[i] !== 255) return true;
+        return false;
+      }
+      // The next attempt after `budget` budgets have been spent. A budget
+      // whose fit has the same scale as the last attempt is skipped: when the
+      // side limit binds, two area budgets give one identical render, and
+      // repeating a render the browser just refused cannot succeed. Running
+      // out after a refusal is reported as blank; never fitting at all, or
+      // falling under the legible minimum, as too large.
+      function nextLongImageFit(width, height, preferredScale, budget, lastScale) {
+        for (var b = budget; b < LONG_IMAGE_AREA_BUDGETS.length; b++) {
+          var fit = fitLongImage(width, height, preferredScale, LONG_IMAGE_MAX_SIDE,
+            LONG_IMAGE_AREA_BUDGETS[b], LONG_IMAGE_MIN_SCALE);
+          if (!fit.ok) return { fit: null, budget: b + 1, error: 'viewer.export.error.longImageTooLarge' };
+          if (lastScale && fit.scale >= lastScale) continue;
+          return { fit: fit, budget: b + 1, error: null };
+        }
+        return { fit: null, budget: LONG_IMAGE_AREA_BUDGETS.length, error: 'viewer.export.error.longImageBlank' };
+      }
       /* long-image:pure:end */
 
       function diagramTitle() {
@@ -7194,25 +7219,56 @@ html:lang(ar) .attribution { font-family: inherit; }
         return new Promise(function (resolve, reject) {
           var img = new Image();
           img.onload = function () { URL.revokeObjectURL(url); resolve(img); };
-          img.onerror = function () { URL.revokeObjectURL(url); reject(exportError('viewer.export.error.longImageBlank')); };
+          // An SVG too large to decode is a size problem like any other, so
+          // it is retried at the next budget rather than reported at once.
+          img.onerror = function () { URL.revokeObjectURL(url); var error = exportError('viewer.export.error.longImageBlank'); error.mirofyRetry = true; reject(error); };
           img.src = url;
         });
       }
 
-      function diagramRegionVaries(canvas, width, height) {
-        var probe = document.createElement('canvas');
-        probe.width = 64;
-        probe.height = 64;
-        var ctx = probe.getContext('2d');
-        if (!ctx) return true;
+      // Whether the diagram region looks drawn. Primary: alpha at native
+      // resolution, which a refused canvas fails however sparse the diagram.
+      // Secondary, for an SVG that decoded to nothing: colour variation along
+      // native-resolution rows and columns and in a mipmapped thumbnail. A
+      // downsampled probe alone once read a tall, sparse sequence diagram as
+      // flat -- bilinear sampling skipped every lifeline -- so it is never
+      // the only witness.
+      function diagramRegionDrawn(canvas, ctx, width, height) {
         try {
-          ctx.drawImage(canvas, 0, 0, width, height, 0, 0, 64, 64);
-          return pixelsVary(ctx.getImageData(0, 0, 64, 64).data);
+          var points = [[0, 0], [width - 1, 0], [0, height - 1], [width - 1, height - 1],
+            [Math.floor(width / 2), Math.floor(height / 2)]];
+          var alphas = points.map(function (point) {
+            return ctx.getImageData(point[0], point[1], 1, 1).data[3];
+          });
+          if (alphasRefused(alphas)) return false;
+          var lines = 24;
+          for (var i = 1; i <= lines; i++) {
+            var y = Math.min(height - 1, Math.floor(height * i / (lines + 1)));
+            if (pixelsVary(ctx.getImageData(0, y, width, 1).data)) return true;
+            var x = Math.min(width - 1, Math.floor(width * i / (lines + 1)));
+            if (pixelsVary(ctx.getImageData(x, 0, 1, height).data)) return true;
+          }
+          var probe = document.createElement('canvas');
+          probe.width = 256;
+          probe.height = 256;
+          var probeCtx = probe.getContext('2d');
+          if (!probeCtx) return true;
+          probeCtx.imageSmoothingEnabled = true;
+          probeCtx.imageSmoothingQuality = 'high';
+          probeCtx.drawImage(canvas, 0, 0, width, height, 0, 0, 256, 256);
+          return pixelsVary(probeCtx.getImageData(0, 0, 256, 256).data);
         } catch (_) {
           // A canvas we may not read back is one toBlob will refuse too, and
           // that refusal is reported; no verdict is better than a wrong one.
           return true;
         }
+      }
+
+      function releaseCanvas(canvas) {
+        // A failed 128 MB attempt must not sit beside the next one until GC:
+        // iOS caps total canvas memory, not only each canvas.
+        canvas.width = 0;
+        canvas.height = 0;
       }
 
       function drawCaptionBand(ctx, caption, top, width, scale) {
@@ -7238,8 +7294,10 @@ html:lang(ar) .attribution { font-family: inherit; }
         if (caption.evidence) {
           ctx.fillStyle = muted;
           // The full revision, never shortened: seven characters is a
-          // lookup, not a citation, and an image has no link to follow.
-          var evidence = fitCanvasText(ctx, caption.evidence, width - pad * 2, Math.round(11 * scale), Math.max(5, Math.round(7 * scale)), '500');
+          // lookup, not a citation, and an image has no link to follow. So
+          // the line shrinks as far as it must and is never ellipsised; at
+          // the 640px minimum width only a very long local path gets small.
+          var evidence = fitCanvasText(ctx, caption.evidence, width - pad * 2, Math.round(11 * scale), 1, '500');
           ctx.fillText(evidence, pad, top + 43 * scale);
         }
         ctx.restore();
@@ -7261,11 +7319,11 @@ html:lang(ar) .attribution { font-family: inherit; }
           var drawHeight = Math.floor(diagramHeight * fit.scale);
           var drawX = Math.floor((fit.width - drawWidth) / 2);
           ctx.drawImage(img, drawX, 0, drawWidth, drawHeight);
-          if (!diagramRegionVaries(canvas, fit.width, drawHeight)) return null;
+          if (!diagramRegionDrawn(canvas, ctx, fit.width, drawHeight)) { releaseCanvas(canvas); return null; }
           drawCaptionBand(ctx, caption, drawHeight, fit.width, fit.scale);
           return new Promise(function (resolve, reject) {
             canvas.toBlob(function (blob) {
-              if (!blob) { resolve(null); return; }
+              if (!blob) { releaseCanvas(canvas); resolve(null); return; }
               var outcome = longImageOutcome(format, blob.type);
               if (!outcome.ok) { reject(exportError('viewer.export.error.toBlobNull', { label: format })); return; }
               resolve({
@@ -7297,23 +7355,20 @@ html:lang(ar) .attribution { font-family: inherit; }
         var contentWidth = Math.max(vb.width, LONG_IMAGE_MIN_WIDTH);
         var contentHeight = vb.height + caption.height;
         var budget = 0;
+        var lastScale = 0;
 
         function attempt() {
-          if (budget >= LONG_IMAGE_AREA_BUDGETS.length) {
-            return Promise.reject(exportError('viewer.export.error.longImageBlank'));
-          }
-          var fit = fitLongImage(contentWidth, contentHeight, RASTER_SCALE, LONG_IMAGE_MAX_SIDE,
-            LONG_IMAGE_AREA_BUDGETS[budget], LONG_IMAGE_MIN_SCALE);
-          if (!fit.ok) {
-            return Promise.reject(exportError(budget === 0 ? 'viewer.export.error.longImageTooLarge' : 'viewer.export.error.longImageBlank'));
-          }
-          budget += 1;
-          return renderLongImageAt(format, caption, fit, vb.width, vb.height).then(function (result) {
+          var next = nextLongImageFit(contentWidth, contentHeight, RASTER_SCALE, budget, lastScale);
+          if (!next.fit) return Promise.reject(exportError(next.error));
+          budget = next.budget;
+          lastScale = next.fit.scale;
+          return renderLongImageAt(format, caption, next.fit, vb.width, vb.height).then(function (result) {
             return result || attempt();
           }, function (error) {
-            // A context the browser would not create at this size may exist
-            // at the next one down; anything else is not a size problem.
-            if (error && error.mirofyViewerMessage && /contextUnavailable|canvasUnavailable/.test(error.mirofyKey || '')) return attempt();
+            // A context the browser would not create, or an SVG it would not
+            // decode, at this size may work at the next one down; anything
+            // else is not a size problem.
+            if (error && (error.mirofyRetry || /contextUnavailable|canvasUnavailable/.test(error.mirofyKey || ''))) return attempt();
             throw error;
           });
         }
@@ -7333,10 +7388,12 @@ html:lang(ar) .attribution { font-family: inherit; }
         ctx.font = (weight || '600') + ' ' + minSize + 'px ' + family;
         if (ctx.measureText(value).width <= maxWidth) return value;
         var suffix = '\u2026';
-        while (value.length > 1 && ctx.measureText(value + suffix).width > maxWidth) {
-          value = value.slice(0, -1);
+        // By code point, so an emoji title never ends in half a surrogate pair.
+        var chars = value.match(new RegExp('[\\s\\S]', 'gu')) || [];
+        while (chars.length > 1 && ctx.measureText(chars.join('') + suffix).width > maxWidth) {
+          chars.pop();
         }
-        return value + suffix;
+        return chars.join('') + suffix;
       }
 
       function canvas2dOrThrow(canvas, label) {
@@ -7901,11 +7958,19 @@ html:lang(ar) .attribution { font-family: inherit; }
         }
       });
 
+      // A long image can take seconds (font wait, up to three renders of up
+      // to 32 Mpx). A second click meanwhile would run two at once and wipe
+      // the first one's receipt mid-flight, so it is ignored until done.
+      var longImageBusy = false;
+
       function runExport(format) {
         var base = diagramFilename();
+        var longImage = format === 'png' || format === 'jpeg' || format === 'webp';
         close(true);
+        if (longImage && longImageBusy) return Promise.resolve();
         clearExportReceipt();
         if (format === 'webm') toast(viewerText('viewer.export.recording'));
+        if (longImage) longImageBusy = true;
         return (format === 'share-card'
           ? rasterizeShareCard().then(function (blob) {
               recordExportReceipt('share-card', blob, true, { width: SHARE_CARD_WIDTH, height: SHARE_CARD_HEIGHT });
@@ -7953,6 +8018,8 @@ html:lang(ar) .attribution { font-family: inherit; }
             return;
           }
           alert(viewerText('viewer.export.failed', { message: message }));
+        }).then(function () {
+          if (longImage) longImageBusy = false;
         });
       }
 

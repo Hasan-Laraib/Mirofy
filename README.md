@@ -733,7 +733,7 @@ project's own README states. Where archify is ahead, it says so.
 | export: print / PDF | ✅ | ✅ | |
 | export: static SVG | ✅ | ✅ | |
 | export: share cards | ✅ | ✅ | Both have Share, Route and Reach cards. |
-| export: long images (PNG, WebP, JPG) | ✅ | ✅ | Mirofy exports the whole diagram, not the viewport, at up to 4× in the current theme and preset, with a caption band carrying the title, the verified `repository @ revision` and attribution. It shrinks only as far as the browser's canvas limits force, and says so. Proved by conformance row 6.30. |
+| export: long images (PNG, WebP, JPG) | ✅ | ✅ | Mirofy exports the whole diagram, not the viewport, at up to 4× in the current theme and preset, with a caption band carrying the title, the verified `repository @ revision` and attribution. It shrinks to a 32-megapixel safe canvas budget, further only if the browser returns a blank canvas, and says so. Proved by conformance row 6.30. |
 | export: story video | — | ✅ | archify records a guided story at 1080p, 60 fps, as WebM or MP4. |
 | one offline HTML file | ✅ | ✅ | Mirofy's one network request is an optional webfont. |
 | zero runtime dependencies | ✅ | ✅ | Every Mirofy package. archify's README calls its CLI zero-dependency. |
@@ -806,8 +806,9 @@ model — not a worse one, a different one. Ours is the second kind.
 - **Export → PNG, JPG or WebP** — a long image of the whole diagram, not
   the viewport, at up to 4× in the current theme and preset, with a caption
   band carrying the title, the verified repository and full revision, and
-  attribution. It shrinks only as far as the browser's canvas limits force
-  and says so, and refuses with a message rather than saving a blank image
+  attribution. It shrinks to a 32-megapixel safe canvas budget, further only
+  if the browser returns a blank canvas, says so, and refuses with a message
+  rather than saving a blank image
 - **Export → Print / PDF** (or Ctrl/⌘+P) — the diagram, legend and cards on
   a landscape page with every viewer control stripped and the light theme
   forced. The browser's "Save as PDF" keeps it vector; a diagram built with

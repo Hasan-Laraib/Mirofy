@@ -596,7 +596,7 @@ test('printing keeps the repository and full revision as a caption under the dia
 // sanitised name. Same artifact as [2.2], so the caption has a citation to
 // carry. The viewBox is enlarged in place to reach the canvas limits
 // without a fixture of that size, and restored.
-test('Export -> PNG, JPG and WebP save the whole diagram as a non-blank long image of the reported size, shrinking or refusing at canvas limits', { skip }, async () => {
+test('Export -> PNG, JPG and WebP save the whole diagram as a non-blank long image of the reported size, shrinking or refusing at canvas limits, and keep a sparse tall one', { skip }, async () => {
   const result = await evaluate(`(async function () {
     async function inspect(format) {
       var r = await Mirofy.exportMenu.longImage(format);
@@ -626,6 +626,14 @@ test('Export -> PNG, JPG and WebP save the whole diagram as a non-blank long ima
       out.reduced = { width: reduced.width, height: reduced.height, scale: reduced.scale, reduced: reduced.reduced };
       svg.setAttribute('viewBox', '0 0 20000 20000');
       out.tooLarge = await Mirofy.exportMenu.longImage('png').then(function () { return null; }, function (e) { return e.message; });
+      // Sparse and tall: two small nodes at the top of a 14000-unit stage.
+      // Hidden-everything-else so the region is mostly empty background --
+      // a downsampled probe once called a diagram like this blank.
+      svg.setAttribute('viewBox', '0 0 300 14000');
+      var sparse = await Mirofy.exportMenu.longImage('png').then(function (r) {
+        return { width: r.width, height: r.height, scale: r.scale };
+      }, function (e) { return { error: e.message }; });
+      out.sparse = sparse;
     } finally {
       svg.setAttribute('viewBox', original);
     }
@@ -658,6 +666,8 @@ test('Export -> PNG, JPG and WebP save the whole diagram as a non-blank long ima
   assert.equal(result.reduced.reduced, true, 'a 3000x3000 diagram was not reduced');
   assert.ok(result.reduced.width * result.reduced.height <= 33554432, JSON.stringify(result.reduced));
   assert.match(result.tooLarge || '', /too large/i, `a 20000x20000 diagram was not refused: ${result.tooLarge}`);
+  assert.equal(result.sparse.error, undefined, `a sparse, tall diagram was refused: ${result.sparse.error}`);
+  assert.ok(result.sparse.height <= 16384 && result.sparse.scale >= 1, JSON.stringify(result.sparse));
   assert.equal(result.saved, 'beacon-test-architecture.jpg');
   assert.equal(result.receipt.format, 'jpeg');
 });

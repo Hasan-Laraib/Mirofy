@@ -21,12 +21,12 @@ function pure() {
   assert.ok(start >= 0 && end > start, 'the template carries one extractable long-image block');
   const context = {};
   vm.runInNewContext(`${template.slice(start, end)}
-    this.api = { fitLongImage, longImageFilename, longImageOutcome, longImageCaption, pixelsVary,
+    this.api = { fitLongImage, nextLongImageFit, alphasRefused, longImageFilename, longImageOutcome, longImageCaption, pixelsVary,
       LONG_IMAGE_MAX_SIDE, LONG_IMAGE_AREA_BUDGETS, LONG_IMAGE_MIN_SCALE, LONG_IMAGE_MIN_WIDTH };`, context);
   return context.api;
 }
 
-test('[6.30] the long image shrinks only to fit canvas limits, refuses an illegible one, and names, types and cites the file honestly', () => {
+test('[6.30] the long image shrinks only to fit its canvas budget, refuses an illegible one, and names, types and cites the file honestly', () => {
   const api = pure();
   const side = api.LONG_IMAGE_MAX_SIDE;
   const area = api.LONG_IMAGE_AREA_BUDGETS[0];
@@ -59,6 +59,24 @@ test('[6.30] the long image shrinks only to fit canvas limits, refuses an illegi
   assert.ok(api.LONG_IMAGE_AREA_BUDGETS.every((budget, i, all) => i === 0 || budget < all[i - 1]),
     'each retry budget is smaller than the last');
 
+  // Retries: a budget whose scale equals the refused attempt's is skipped,
+  // because it would repeat the same render. A narrow, tall diagram is
+  // side-bound under the first two budgets, so the retry jumps to the third,
+  // and after that refusal it is reported blank.
+  const first = api.nextLongImageFit(300, 16000, 4, 0, 0);
+  assert.equal(first.fit.scale, Math.floor((side / 16000) * 100) / 100);
+  const retry = api.nextLongImageFit(300, 16000, 4, first.budget, first.fit.scale);
+  assert.equal(retry.budget, 3, 'the second budget repeats the first scale and is skipped');
+  assert.ok(retry.fit.scale < first.fit.scale);
+  const again = api.nextLongImageFit(300, 16000, 4, retry.budget, retry.fit.scale);
+  assert.equal(again.fit, null);
+  assert.equal(again.error, 'viewer.export.error.longImageBlank');
+  // An area-bound one does get a smaller retry.
+  const wide = api.nextLongImageFit(3000, 3000, 4, 0, 0);
+  const smaller = api.nextLongImageFit(3000, 3000, 4, wide.budget, wide.fit.scale);
+  assert.ok(smaller.fit && smaller.fit.scale < wide.fit.scale, JSON.stringify(smaller));
+  assert.equal(api.nextLongImageFit(20000, 20056, 4, 0, 0).error, 'viewer.export.error.longImageTooLarge');
+
   // Filenames: title, then type unless the title already says it, then the
   // real extension. Unicode titles survive; reserved characters do not.
   assert.equal(api.longImageFilename('Cache Miss Request', 'sequence', 'png'), 'cache-miss-request-sequence.png');
@@ -66,6 +84,10 @@ test('[6.30] the long image shrinks only to fit canvas limits, refuses an illegi
   assert.equal(api.longImageFilename('Checkout Diagram', 'architecture', 'webp'), 'checkout-architecture.webp');
   assert.equal(api.longImageFilename('a/b\\c:d*e?"f"<g>|h', 'workflow', 'png'), 'a-b-c-d-e-f-g-h-workflow.png');
   assert.equal(api.longImageFilename('支付 平台', 'dataflow', 'png'), '支付-平台-dataflow.png');
+  // Combining marks are part of the word: a vowel sign or virama is not a
+  // separator.
+  assert.equal(api.longImageFilename('हिन्दी आर्किटेक्चर', 'architecture', 'png'), 'हिन्दी-आर्किटेक्चर-architecture.png');
+  assert.equal(api.longImageFilename('ระบบชำระเงิน', 'sequence', 'png'), 'ระบบชำระเงิน-sequence.png');
   assert.equal(api.longImageFilename('', '', 'png'), 'diagram.png');
   assert.equal(api.longImageFilename('CON', '', 'png'), 'con-diagram.png');
   assert.equal(api.longImageFilename('../../etc/passwd', 'tree', 'png'), 'etc-passwd-tree.png');
@@ -91,7 +113,12 @@ test('[6.30] the long image shrinks only to fit canvas limits, refuses an illegi
   assert.ok(uncited.height < cited.height, 'no evidence line, no space reserved for one');
   assert.equal(api.longImageCaption('x', { name: 'acme/widgets', revision: '' }, text).evidence, null);
 
-  // Blank detection: one flat colour, or nothing, is not a diagram.
+  // Blank detection. Primary: any non-opaque sample on a canvas whose
+  // background was painted opaque is a refused canvas.
+  assert.equal(api.alphasRefused([255, 255, 255, 255, 255]), false);
+  assert.equal(api.alphasRefused([255, 0, 255]), true);
+  assert.equal(api.alphasRefused([]), false);
+  // Secondary: one flat colour, or nothing, is not a diagram.
   assert.equal(api.pixelsVary(new Uint8ClampedArray(64 * 4).fill(0)), false);
   const flat = new Uint8ClampedArray(64 * 4);
   for (let i = 0; i < flat.length; i += 4) flat.set([15, 23, 42, 255], i);

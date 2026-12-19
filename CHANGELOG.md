@@ -27,8 +27,9 @@ attribution. Every format is painted opaque in the current theme.
 
 Browsers blank an oversized canvas without an error, so the old fixed 16 Mpx
 cap either over-shrank long diagrams or, past it, saved nothing useful. The
-scale now shrinks only as far as the side and area limits force, a render whose
-diagram comes back one flat colour is retried smaller, and below half size the
+scale now shrinks to the 16384px side limit and a 32-megapixel safe budget, a
+render the browser refuses (transparent where the background was painted) is
+retried smaller, and below half size the
 export refuses with a message pointing at SVG or Print / PDF. A browser that
 encodes PNG when WebP was asked gets a `.png` and is told so. Names keep
 Unicode titles and add the diagram type, which the renderer now writes as
