@@ -501,3 +501,227 @@ export async function withRevisionCheckout(dir, revision, fn, warnings = []) {
     cleanup();
   }
 }
+
+// ---------------------------------------------------------------------------
+// Change sets, for `impact`.
+//
+// Kept here rather than in a second git module so the two commands share one
+// runner -- the same pinned flags, the same unquoted paths, the same rename
+// limit -- and one set of temporary-checkout rules.
+// ---------------------------------------------------------------------------
+
+/** A ref or option `impact` refuses: the caller's input, not a fault in git. */
+export class ChangeSetError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'ChangeSetError';
+  }
+}
+
+/**
+ * The full sha a ref names, or a ChangeSetError naming the ref.
+ *
+ * Asked with --verify and ^{commit}, so a tag resolves to its commit and a
+ * typo is refused instead of read as some other object.
+ *
+ * @param {string} dir
+ * @param {string} ref
+ * @returns {string}
+ */
+export function resolveCommit(dir, ref) {
+  const git = gitRunner(dir);
+  if (!ref || String(ref).startsWith('-')) throw new ChangeSetError(`not a revision: ${JSON.stringify(ref)}`);
+  try {
+    git(['rev-parse', '--git-dir']);
+  } catch {
+    throw new ChangeSetError(`${dir} is not inside a git repository. A change is read from git, so the directory `
+      + 'must be a git repository with at least one commit.');
+  }
+  try {
+    return git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).trim();
+  } catch {
+    throw new ChangeSetError(`${JSON.stringify(ref)} names no commit in this repository`);
+  }
+}
+
+/**
+ * The repository's default branch, as the remote declares it, or null.
+ *
+ * Only origin/HEAD is read. Guessing `main` or `master` from which local
+ * branch happens to exist would pick a base the user never chose, and a
+ * change set against the wrong base is a confident wrong answer.
+ *
+ * @param {string} dir
+ * @returns {string|null} e.g. `refs/remotes/origin/main`
+ */
+export function defaultBranchRef(dir) {
+  const git = gitRunner(dir);
+  try {
+    const ref = git(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD']).trim();
+    return ref || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The best common ancestor of two commits, or null when they share none.
+ *
+ * @param {string} dir
+ * @param {string} a full sha
+ * @param {string} b full sha
+ * @returns {string|null}
+ */
+export function mergeBase(dir, a, b) {
+  const git = gitRunner(dir);
+  try {
+    return git(['merge-base', a, b]).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Parse `git diff --name-status -z` output.
+ *
+ * With -z every field is NUL-terminated: `M NUL path NUL`, and a rename or
+ * copy carries a similarity score and two paths, `R087 NUL old NUL new NUL`.
+ * An unmerged path (`U`) is reported as such rather than read as a
+ * modification: what it will contain is not decided yet.
+ *
+ * @param {string} text
+ * @returns {Array<{status: 'added'|'modified'|'deleted'|'renamed'|'copied'|'type-changed'|'unmerged', path: string, from?: string, similarity?: number, untracked?: boolean}>}
+ */
+export function parseNameStatus(text) {
+  const fields = String(text).split(NUL);
+  const out = [];
+  const NAMES = { A: 'added', M: 'modified', D: 'deleted', R: 'renamed', C: 'copied', T: 'type-changed', U: 'unmerged' };
+  for (let index = 0; index < fields.length; index += 1) {
+    const code = fields[index].trim();
+    if (!code) continue;
+    const letter = code[0];
+    const status = NAMES[letter];
+    if (!status) continue;
+    if (letter === 'R' || letter === 'C') {
+      const from = fields[index + 1];
+      const to = fields[index + 2];
+      index += 2;
+      if (!from || !to) continue;
+      const similarity = Number(code.slice(1));
+      out.push({ status, path: to, from, ...(Number.isFinite(similarity) && code.length > 1 ? { similarity } : {}) });
+    } else {
+      const file = fields[index + 1];
+      index += 1;
+      if (!file) continue;
+      out.push({ status, path: file });
+    }
+  }
+  return out;
+}
+
+/**
+ * What changed, as git reports it, with renames detected.
+ *
+ * Three questions, one parser: two commits (`from`..`to`), the index against
+ * HEAD (`cached`), or the working tree against HEAD (`worktree`, which adds
+ * untracked files that are not ignored -- a new file nobody has staged yet is
+ * still part of the change). Paths are relative to `dir`, and the diff is
+ * limited to it, as `hotspots` reads a subdirectory.
+ *
+ * @param {string} dir
+ * @param {{from?: string, to?: string, cached?: boolean, worktree?: boolean}} what
+ */
+export function diffChanges(dir, { from, to, cached = false, worktree = false }) {
+  const git = gitRunner(dir);
+  const base = ['diff', '--name-status', '-z', '-M', '--relative', '--no-ext-diff', '--no-textconv'];
+  let args;
+  if (cached) args = [...base, '--cached', 'HEAD'];
+  else if (worktree) args = [...base, 'HEAD'];
+  else args = [...base, String(from), String(to)];
+  const changes = parseNameStatus(git([...args, '--', '.']));
+  if (worktree) {
+    const untracked = git(['ls-files', '-z', '--others', '--exclude-standard', '--', '.']).split(NUL).filter(Boolean);
+    const known = new Set(changes.map((change) => change.path));
+    for (const file of untracked) if (!known.has(file)) changes.push({ status: 'added', path: file, untracked: true });
+  }
+  return changes;
+}
+
+/**
+ * The files of one state of the repository, relative to `dir`: a revision's
+ * tree, the index, or the working tree (tracked and untracked, ignored left
+ * out, deleted left out).
+ *
+ * @param {string} dir
+ * @param {{revision?: string, index?: boolean, worktree?: boolean}} state
+ * @returns {string[]}
+ */
+export function filesOfState(dir, { revision, index = false, worktree = false }) {
+  const git = gitRunner(dir);
+  if (revision) return git(['ls-tree', '-r', '-z', '--name-only', revision]).split(NUL).filter(Boolean);
+  if (index) return git(['ls-files', '-z', '--cached', '--', '.']).split(NUL).filter(Boolean);
+  if (worktree) {
+    return git(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '.']).split(NUL).filter(Boolean)
+      .filter((file) => fs.existsSync(path.join(dir, file)));
+  }
+  throw new TypeError('filesOfState: name a revision, the index or the working tree');
+}
+
+/**
+ * Run `fn` against a copy of the INDEX -- what `git commit` would record --
+ * written to a temporary directory and always removed afterwards, on Ctrl-C
+ * too.
+ *
+ * Scanning the working tree for a `--staged` question would read unstaged
+ * edits into an answer about the staged ones. `git checkout-index` writes the
+ * staged content and nothing else; the copy is not a repository, so nothing
+ * in it is treated as ignored, which is right: the index holds only what is
+ * tracked.
+ *
+ * @template T
+ * @param {string} dir
+ * @param {(checkoutDir: string) => Promise<T>} fn receives the same directory inside the copy
+ * @param {string[]} [warnings]
+ * @returns {Promise<T>}
+ */
+export async function withIndexCheckout(dir, fn, warnings = []) {
+  const git = gitRunner(dir, { GIT_LFS_SKIP_SMUDGE: '1' });
+  const prefix = git(['rev-parse', '--show-prefix']).trim();
+  const top = git(['rev-parse', '--show-toplevel']).trim();
+  const scratch = fs.mkdtempSync(path.join(scratchRoot(), `${SCRATCH_PREFIX}${process.pid}-`));
+  const tree = path.join(scratch, 'index');
+  let removed = false;
+  const cleanup = () => {
+    if (removed) return;
+    removed = true;
+    try {
+      fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (error) {
+      warnings.push(`could not remove the temporary copy of the index ${scratch} `
+        + `(${/** @type {any} */ (error).code ?? error}); it is safe to delete`);
+    }
+  };
+  /** @param {NodeJS.Signals} signal */
+  const onSignal = (signal) => {
+    cleanup();
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+    if (process.listenerCount(signal) === 0) process.exit(signal === 'SIGINT' ? 130 : 143);
+  };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
+  try {
+    fs.mkdirSync(tree);
+    // The prefix must end in a separator: checkout-index concatenates it.
+    // Forward slashes, which git accepts on every platform.
+    gitRunner(top, { GIT_LFS_SKIP_SMUDGE: '1' })(['checkout-index', '-a', '-f',
+      `--prefix=${tree.split(path.sep).join('/')}/`]);
+    const inside = prefix ? path.join(tree, prefix) : tree;
+    fs.mkdirSync(inside, { recursive: true });
+    return await fn(inside);
+  } finally {
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+    cleanup();
+  }
+}

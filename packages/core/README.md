@@ -69,6 +69,18 @@ size times fan-in, prints that formula with every answer, and lists pairs that
 change in the same commits — marking as **hidden** the pairs with no recorded
 dependency between them, which no import graph can show.
 
+And one answers the question a review starts with — what does this change reach?
+
+```bash
+npx mirofy-cli impact --base main      # files, components, tests, cycles and rules the change reaches by imports
+```
+
+Every reached file comes with its depth and the chain of imports that leads to
+the change, each link a file, line and commit. Tests are listed as import
+reachability, never as coverage; imports the scan could not resolve are listed
+as *may also be affected, not proven*; there is no risk score. `--format markdown`
+is ready for a pull-request comment.
+
 ## Give it to your agent
 
 The same tool, reached three other ways. All of them run this package — the
@@ -82,7 +94,7 @@ others:
 npx skills add Hasan-Laraib/Mirofy
 ```
 
-**As an MCP server** — twelve tools that answer what depends on what, each answer
+**As an MCP server** — thirteen tools that answer what depends on what, each answer
 carrying a file, a line and a commit rather than a recollection. Listed in the
 official registry as `io.github.Hasan-Laraib/mirofy`:
 

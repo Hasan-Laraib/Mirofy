@@ -242,6 +242,11 @@ try {
     // the scanner, model, layout and explain modules from the staged pipeline.
     // One commit ranks nothing, which is an answer, and exits 0.
     hotspots: { mode: "runs", argv: ["hotspots"], cwd: repo },
+    // A named change set, read at the probe's one commit: the store module the
+    // api imports, so the walk reaches a file and loads the rule file above.
+    // `map` left outputs in the checkout, so this also takes the temporary
+    // clean-checkout path a real dirty repository would.
+    impact: { mode: "runs", argv: ["impact", "--files", "src/store/repo.mjs"], cwd: repo },
     // Explicit output paths: by default tree writes into <repo>/scan/, which
     // drift below reads as its evidence graph.
     tree: { mode: "runs", argv: ["tree", ".", path.join(probe, "t.html"),
