@@ -17,6 +17,35 @@ stops being one.
 
 ## 2026-12-19
 
+### The rule gate adopts a legacy repository, and speaks SARIF
+
+A rule gate that fails on every violation a repository already has is a gate
+nobody turns on; the usual way out was to delete the rule. `mirofy assert
+--update-baseline` now records today's violations in
+`architecture-baseline.json`, and `--baseline` fails only on a new one
+(dependency-cruiser's known-violations idea; archify baselines its Code
+Analysis findings the same way). A fingerprint is rule id, kind and the
+components involved, with no line or path, so an unrelated edit leaves it
+alone. A listed fan-in or fan-out that grows fails like a new violation, so
+legacy debt can stay but not grow. A listed violation that is gone is offered
+for pruning, and called fixed only when the scan had no unacknowledged gap: over
+unread files it may just have moved out of sight. An unproven rule is never
+written to a baseline and never silenced by one. A baseline accepts violations,
+not missing evidence.
+
+`--format sarif` writes SARIF 2.1.0 for code scanning. Each violation is placed
+at the import its evidence cites, with `file:line@revision` in the message and
+the baseline fingerprint as its `partialFingerprints`. Unproven rules are notes
+at their own line in the rule file, and baselined results carry `baselineState`
+and an external suppression. The Action gains `baseline` and `sarif` inputs and
+`baselined`, `fixed` and `sarif-path` outputs, and its existing inputs are
+unchanged. The baseline is read from the base branch, like the rules, so a pull
+request cannot list its own violations as known. Rows 6.60–6.62; an example
+workflow uploads the SARIF in `examples/workflows/mirofy-code-scanning.yml`.
+
+`assert` printed evidence objects as `[object Object]`; it now prints
+`path:line`.
+
 ### PNG, JPG and WebP become a long image that cites where it came from
 
 The three raster items already saved the whole diagram, but a file that leaves

@@ -63,7 +63,10 @@ npx mirofy-cli delta --base main --head HEAD       # architecture-delta.html
 
 `assert` has **three** outcomes, not two. A rule that found no violation over a
 scan with unread files has not been *shown* to hold, so `unproven` is its own
-result and never counts as passing.
+result and never counts as passing. On a repository that already breaks its
+rules, `assert --update-baseline` records today's violations and `assert
+--baseline architecture-baseline.json` fails only on a new one; `--format
+sarif` writes SARIF 2.1.0 for code scanning.
 
 One more reads git history as well as the code, and needs no map first:
 
