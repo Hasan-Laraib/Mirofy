@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { handleLine } from '../src/server.mjs';
 import { commitsForRepo } from '../../explain/src/git-log.mjs';
 import { hotspotsForRepository } from '../../explain/src/hotspots-repo.mjs';
+import { impactForRepository } from '../../explain/src/impact-repo.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -47,6 +48,7 @@ const context = {
   // The same two history readers `mirofy mcp` supplies, bound to this checkout.
   commitsFor: commitsForRepo(repoRoot),
   hotspotsFor: async ({ since, maxCommits }) => (await hotspotsForRepository(repoRoot, { since, maxCommits })).report,
+  impactFor: async (options) => (await impactForRepository(repoRoot, options)).report,
 };
 
 if (!context.graph) {

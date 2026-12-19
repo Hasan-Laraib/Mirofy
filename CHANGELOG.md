@@ -59,6 +59,35 @@ stays the same when the file is reordered. Results, baselines and SARIF all use
 that id. An earlier cut of this branch refused such files outright; that would
 have failed every pull request of a repository that never wrote ids.
 
+### `mirofy impact`: what a change reaches, every link cited, and no risk score
+
+Code-intelligence tools sell a blast radius and usually a risk number beside it.
+`impact` gives the first from the scan and refuses the second: a score nobody
+can recompute is the overstatement this project exists to avoid, and whether a
+change breaks an importer is a fact about running code that a static scan does
+not have.
+
+The change set comes from git (`--base`/`--head` against their merge-base, the
+remote's default branch when origin/HEAD names one and a refusal when it does
+not, `--files`, `--staged`, `--working-tree`), with renames detected and
+deletions recorded. Each state is scanned as itself: a revision as a temporary
+clean checkout unless the checkout already matches it (hotspots' rule and
+helpers, reused), the index as a temporary copy of the index so unstaged edits
+cannot leak into a staged answer, the working tree only when that is the
+question. Every reached file carries its depth and the chain of imports to the
+change, each link `file:line@revision`; a deleted file is walked at the base,
+and an import at the head that still names it is reported. Tests are import
+reachability and say so — a test that imports a module may never run the
+changed line. Rules that select a touched component show their outcome at both
+ends. A computed or aliased import is "may also be affected, not proven",
+never folded in and never dropped; implicit-import languages, unread changed
+files, `--depth` and the `--max-files` cap are named gaps. Text, JSON, Markdown
+for a pull-request comment, and an ordinary architecture page; over MCP as
+`change_impact` (the existing `impact` tool is the component-level query and
+keeps its name). `hotspots` and `impact` now share one dependency classifier,
+so they cannot disagree about which imports are edges. Conformance rows
+6.50–6.53. The core manifest is re-baselined for the new CLI command.
+
 ### PNG, JPG and WebP become a long image that cites where it came from
 
 The three raster items already saved the whole diagram, but a file that leaves

@@ -82,6 +82,7 @@ function usage() {
   ${SELF} assert [--rules architecture-rules.json] [--json | --format text|json|sarif] [--allow-unproven] [--baseline file] [--update-baseline [--reason text]]   check rules; a baseline fails only new violations
   ${SELF} timeline [--limit 5] [--top 15] [--since <git-date>] [--json]
   ${SELF} hotspots [directory] [output.html] [--repo path] [--since 12.months] [--max-commits N] [--top 10] [--format text|json|html] [--json] [--out dir] [--min-revs 2] [--min-coupling-revs 5] [--min-shared 5] [--min-coupling 30] [--max-changeset 30]   churn × complexity × fan-in, and change coupling, from git history
+  ${SELF} impact [directory] [output.html] [--base ref] [--head ref] [--files a,b | --files -] [--staged | --working-tree] [--depth N] [--max-files 5000] [--test-pattern glob] [--rules path] [--no-base-scan] [--top 40] [--format text|json|markdown|html] [--json] [--out dir]   what a change reaches by imports: files, components, tests, cycles and rules, every link cited
   ${SELF} timeline --diagram <out.timeline.json> [--title text] [--events 60]   tags and hotfix/revert/incident commits as a timeline
   ${SELF} drift --base <graph.json> --head <graph.json> [--json] [--markdown]
   ${SELF} delta --base <rev> --head <rev> [--repo path] [--format html|svg|json|markdown] [--out file | --out-dir dir] [--theme light|dark] [--lang en] [--budget 24]   draw what changed between two revisions
@@ -1402,6 +1403,7 @@ async function commandMcp(argv) {
   const { handleLine } = await import(bundledModule('mcp/src/server.mjs'));
   const { commitsForRepo } = await import(bundledModule('explain/src/git-log.mjs'));
   const { hotspotsForRepository } = await import(bundledModule('explain/src/hotspots-repo.mjs'));
+  const { impactForRepository } = await import(bundledModule('explain/src/impact-repo.mjs'));
   const graphPath = path.resolve(flags.graph);
 
   // `assert` and `timeline` need more than the model: rules to check, and a
@@ -1434,6 +1436,7 @@ async function commandMcp(argv) {
     // Read on demand, never at startup: it scans the code and reads the
     // history, and a session that never asks should not pay for either.
     hotspotsFor: async ({ since, maxCommits }) => (await hotspotsForRepository(process.cwd(), { since, maxCommits })).report,
+    impactFor: async (options) => (await impactForRepository(process.cwd(), options)).report,
   };
   if (!context.graph) {
     process.stderr.write('mirofy mcp: no evidence graph beside the model; answers will report '
@@ -3065,6 +3068,122 @@ async function commandHotspots(argv) {
     + `${report.coupling.components.length} coupled pair(s), ${report.gaps.length} gap(s) -> ${output}`);
 }
 
+async function commandImpact(argv) {
+  const positional = [];
+  const flags = { format: 'text', top: '40', testPatterns: [] };
+  const VALUED = new Set(['--repo', '--base', '--head', '--files', '--depth', '--max-files', '--top', '--format', '--out',
+    '--rules', '--test-pattern']);
+  for (let i = 0; i < argv.length; i += 1) {
+    const value = argv[i];
+    if (value === '--json') { flags.format = 'json'; continue; }
+    if (value === '--staged') { flags.staged = true; continue; }
+    if (value === '--working-tree') { flags.workingTree = true; continue; }
+    if (value === '--no-base-scan') { flags.noBaseScan = true; continue; }
+    if (VALUED.has(value)) {
+      const next = argv[i + 1];
+      // `--files -` reads the list from stdin, so a lone dash is a value here.
+      if (next === undefined || (next.startsWith('--') && next !== '-')) fail(`impact: ${value} needs a value.`);
+      if (value === '--test-pattern') flags.testPatterns.push(next);
+      else flags[value.slice(2)] = next;
+      i += 1;
+      continue;
+    }
+    if (value.startsWith('--')) fail(`impact: unknown flag ${value}.${NEWLINE}${NEWLINE}${usage()}`);
+    positional.push(value);
+  }
+  if (!['text', 'json', 'markdown', 'html'].includes(flags.format)) {
+    fail(`impact: --format must be text, json, markdown or html, not ${JSON.stringify(flags.format)}.`);
+  }
+  const whole = (name, minimum) => {
+    if (flags[name] === undefined) return undefined;
+    const number = Number(flags[name]);
+    if (!Number.isInteger(number) || number < minimum) {
+      fail(`impact: --${name} must be a whole number of at least ${minimum}, not ${JSON.stringify(flags[name])}.`);
+    }
+    return number;
+  };
+  const depth = whole('depth', 1) ?? null;
+  const maxFiles = whole('max-files', 1);
+  const top = whole('top', 1);
+  const target = path.resolve(flags.repo ?? positional[0] ?? '.');
+  if (!fs.existsSync(target)) fail(`No such directory: ${target}`);
+
+  // An explicit list: comma-separated, or one path per line (or NUL-separated,
+  // as `git diff --name-only -z` prints) on stdin with `--files -`. Paths are
+  // relative to the directory analysed; an absolute one is made so.
+  let files;
+  if (flags.files !== undefined) {
+    const raw = flags.files === '-' ? fs.readFileSync(0, 'utf8').split(/[\n\r\u0000]+/) : flags.files.split(',');
+    files = raw.map((entry) => entry.trim()).filter(Boolean)
+      .map((entry) => (path.isAbsolute(entry) ? path.relative(target, entry) : entry).split(path.sep).join('/'));
+    if (!files.length) fail('impact: --files named no file.');
+  }
+
+  const { impactForRepository, ChangeSetError } = await import(bundledModule('explain/src/impact-repo.mjs'));
+  const { renderImpactText, renderImpactMarkdown, impactDocument } = await import(bundledModule('explain/src/impact-view.mjs'));
+  const outDir = path.resolve(flags.out ?? path.join(target, 'scan'));
+  const htmlOutput = path.resolve(positional[1] ?? path.join(flags.out ? outDir : target, 'impact.html'));
+  let analysed;
+  try {
+    analysed = await impactForRepository(target, {
+      base: flags.base, head: flags.head, files, staged: Boolean(flags.staged), workingTree: Boolean(flags.workingTree),
+      scanBase: !flags.noBaseScan, depth, maxFiles,
+      testPatterns: flags.testPatterns, rulesPath: flags.rules ? path.resolve(flags.rules) : undefined,
+      ownOutputs: [path.join(outDir, 'impact.json'), path.join(outDir, 'impact.architecture.json'), htmlOutput],
+    });
+  } catch (error) {
+    if (error instanceof ChangeSetError || error instanceof TypeError) fail(`impact: ${error.message}`);
+    const detail = String(error.stderr || error.message || error).split(NEWLINE)[0];
+    fail(`impact: could not read the change at ${target}: ${detail}${NEWLINE}`
+      + 'A change is read from git, so the directory must be a git repository with at least one commit.');
+  }
+  const { report } = analysed;
+  for (const warning of report.warnings ?? []) process.stderr.write(`mirofy impact: warning: ${warning}${NEWLINE}`);
+
+  if (flags.format === 'json') {
+    console.log(JSON.stringify(report, null, 2));
+    return;
+  }
+  if (flags.format === 'text') {
+    console.log(renderImpactText(report, { top }));
+    return;
+  }
+  if (flags.format === 'markdown') {
+    console.log(renderImpactMarkdown(report, { top }));
+    return;
+  }
+  const c = report.components;
+  if (!c.changed.length && !c.impacted.length && !c.componentOnly.length) {
+    fail('impact: the change touches no component, so there is nothing to draw. Use --format text to see why.', 1);
+  }
+  fs.mkdirSync(outDir, { recursive: true });
+  // Citations verify against a pinned public commit; a change that exists
+  // only in the index or the working tree has none, so they are dropped.
+  let repository = null;
+  if (report.head.kind === 'revision') {
+    try {
+      const url = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: target, encoding: 'utf8' });
+      if (url.status === 0 && url.stdout.trim()) {
+        repository = { url: url.stdout.trim().replace(/[.]git$/i, ''), revision: report.head.revision };
+      }
+    } catch {
+      repository = null;
+    }
+  }
+  const document = impactDocument(report, {
+    repository,
+    manifests: analysed.head.manifests,
+    relationships: analysed.head.model.relationships,
+    title: `${path.basename(target)} impact`,
+  });
+  const input = path.join(outDir, 'impact.architecture.json');
+  fs.writeFileSync(path.join(outDir, 'impact.json'), `${JSON.stringify(report, null, 2)}${NEWLINE}`);
+  fs.writeFileSync(input, `${JSON.stringify(document, null, 2)}${NEWLINE}`);
+  await commandRender(['architecture', input, htmlOutput, '--repo-root', target]);
+  console.log(`${NEWLINE}mirofy impact: ${document.components.length} component(s), ${report.summary.reached} file(s) reached, `
+    + `${report.gaps.length} gap(s) -> ${htmlOutput}`);
+}
+
 if (registry === null && command !== 'doctor') {
   fail(`Mirofy is installed incompletely: renderers/shared/diagram-types.mjs, the diagram-type registry, `
     + `is missing, so no diagram type can be recognised. Run "${SELF} doctor" to list what else is missing, `
@@ -3122,6 +3241,9 @@ switch (command) {
     break;
   case 'hotspots':
     await commandHotspots(args);
+    break;
+  case 'impact':
+    await commandImpact(args);
     break;
   case 'drift':
     // Takes two explicit graph paths and reads no scan of its own, so it has
