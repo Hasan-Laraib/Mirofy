@@ -1,7 +1,9 @@
 // `pr-report --base <scan> --head <scan>
 //            [--gate-rules <file>] [--proposed-rules <file>] [--rules <file>] [--rules-name <name>]
 //            [--rules-from base|head] [--fail-on none|rule-violation] [--model <model.json>]
-//            [--artifact-url <url>] [--out <report.md>] [--github-output <file>]`
+//            [--artifact-url <url>] [--out <report.md>] [--github-output <file>]
+//            [--gate-baseline <file>] [--proposed-baseline <file>] [--baseline <file>]
+//            [--baseline-name <name>] [--sarif <report.sarif>] [--repo-url <url>]`
 //
 // The report the GitHub Action posts on a pull request (row 6.27): drift
 // between two scans, plus the architecture rules evaluated against the head.
@@ -19,6 +21,16 @@
 //                     shown as proposed, never counted.
 // `--rules` alone is shorthand for `--gate-rules`, for running this by hand.
 //
+// Baselines (row 6.60) follow the same split. `--gate-baseline` is the base's
+// copy and decides what is new; a head copy that differs is said to have
+// changed and is applied only to the proposed rules. A gating baseline that is
+// named but absent is said out loud and every violation counts as new; one
+// that cannot be read is a rules error, because a gate that cannot tell old
+// violations from new ones must not pass.
+//
+// `--sarif` (row 6.61) also writes the gating result as SARIF 2.1.0 for code
+// scanning, located against the head checkout.
+//
 // Exit code is 0 whenever a report was produced, violations or not. This
 // command reports; whether a violation fails the build is the caller's
 // decision (`fail-on` in action.yml), and putting it here as well would make
@@ -31,7 +43,9 @@ import path from 'node:path';
 import { evidenceDrift } from '../src/drift.mjs';
 import { assertRules } from '../src/assert.mjs';
 import { indexModel, incompletenessFor } from '../src/query.mjs';
-import { prReport } from '../src/pr-report.mjs';
+import { prReport, code } from '../src/pr-report.mjs';
+import { applyBaseline, readBaseline } from '../src/baseline.mjs';
+import { toSarif, revisionOfGraph } from '../src/sarif.mjs';
 
 const flags = {};
 const argv = process.argv.slice(2);
@@ -73,12 +87,12 @@ const modelFile = path.resolve(flags.model ?? path.join(path.dirname(headGraphFi
  * reading, and `rules-error` lets the action fail an opted-in gate on it -- a
  * gate whose rules cannot be read must not pass.
  */
-function evaluate(source) {
+function evaluate(source, baselineSource = null) {
+  let ruleFile;
   try {
     if (!fs.existsSync(modelFile)) throw new Error(`no system model at ${modelFile}; rules are checked against the head model.`);
-    const ruleFile = JSON.parse(source);
-    return {
-      assertResult: assertRules({
+    ruleFile = JSON.parse(source);
+    let assertResult = assertRules({
         index: indexModel(readJson(modelFile)),
         incompleteness: incompletenessFor(headGraph),
         rules: ruleFile.rules ?? ruleFile,
@@ -86,9 +100,17 @@ function evaluate(source) {
         // Shown as unproven either way; whether that is tolerated is not
         // this command's question.
         allowUnproven: true,
-      }),
-      rulesError: null,
-    };
+      });
+    if (baselineSource !== null) {
+      let parsed;
+      try {
+        parsed = readBaseline(JSON.parse(baselineSource));
+      } catch (error) {
+        throw new Error(`the baseline ${baselineName} could not be read: ${String(error?.message ?? error).replace(/^baseline: /, '')}`);
+      }
+      assertResult = applyBaseline(assertResult, parsed, { path: baselineName });
+    }
+    return { assertResult, rulesError: null, rules: ruleFile.rules ?? ruleFile };
   } catch (error) {
     return { assertResult: null, rulesError: String(error?.message ?? error).replace(/^assert: /, '') };
   }
@@ -98,13 +120,31 @@ const gateFile = flags['gate-rules'] || flags.rules || 'architecture-rules.json'
 const rulesName = flags['rules-name'] || flags.rules || 'architecture-rules.json';
 const gateSource = readText(path.resolve(gateFile));
 const hasRules = gateSource !== null;
-const gating = hasRules ? evaluate(gateSource) : { assertResult: null, rulesError: null };
+
+const gateBaselineFile = flags['gate-baseline'] || flags.baseline || null;
+const baselineName = flags['baseline-name'] || flags.baseline || 'architecture-baseline.json';
+const gateBaseline = gateBaselineFile ? readText(path.resolve(gateBaselineFile)) : null;
+const headBaseline = flags['proposed-baseline'] ? readText(path.resolve(flags['proposed-baseline'])) : gateBaseline;
+let baselineNote = null;
+if (gateBaselineFile && hasRules) {
+  if (gateBaseline === null) {
+    baselineNote = headBaseline !== null
+      ? `This PR adds the baseline ${code(baselineName)}; the base has none, so every violation counts as new.`
+      : `No baseline at ${code(baselineName)}; every violation counts as new.`;
+  } else if (headBaseline !== gateBaseline) {
+    baselineNote = headBaseline === null
+      ? `This PR deletes the baseline ${code(baselineName)}; the gate used the base version.`
+      : `This PR changes the baseline ${code(baselineName)}; the gate used the base version.`;
+  }
+}
+
+const gating = hasRules ? evaluate(gateSource, gateBaseline) : { assertResult: null, rulesError: null };
 
 let proposed = null;
 if (flags['proposed-rules']) {
   const headSource = readText(path.resolve(flags['proposed-rules']));
   if (headSource !== gateSource) {
-    proposed = headSource === null ? { deleted: true } : evaluate(headSource);
+    proposed = headSource === null ? { deleted: true } : evaluate(headSource, headBaseline);
   }
 }
 
@@ -118,7 +158,28 @@ const report = prReport({
   failOn: flags['fail-on'] === 'rule-violation' ? 'rule-violation' : 'none',
   proposed,
   artifactUrl: flags['artifact-url'] || null,
+  baselineNote,
 });
+
+// SARIF from the gating result. Locations are read against the head, which is
+// the commit code scanning attaches them to: a rule's line comes from the
+// head's copy of the rule file when it has one.
+let sarifWritten = false;
+if (flags.sarif && gating.assertResult) {
+  const headRulesText = flags['proposed-rules'] ? readText(path.resolve(flags['proposed-rules'])) : null;
+  const sarif = toSarif(gating.assertResult, {
+    rules: gating.rules,
+    rulesUri: rulesName,
+    rulesText: headRulesText ?? gateSource,
+    baselineUri: gateBaselineFile ? baselineName : null,
+    baselineText: headBaseline,
+    revision: revisionOfGraph(headGraph),
+    repositoryUri: flags['repo-url'] || null,
+  });
+  fs.mkdirSync(path.dirname(path.resolve(flags.sarif)), { recursive: true });
+  fs.writeFileSync(path.resolve(flags.sarif), `${JSON.stringify(sarif, null, 2)}\n`);
+  sarifWritten = true;
+}
 
 if (flags.out) {
   fs.mkdirSync(path.dirname(path.resolve(flags.out)), { recursive: true });
@@ -133,6 +194,9 @@ if (flags['github-output']) {
     `unproven=${report.unproven}`,
     `rules-error=${report.rulesError}`,
     `rules-changed=${proposed !== null}`,
+    `baselined=${report.baselined}`,
+    `fixed=${report.fixed}`,
+    ...(sarifWritten ? [`sarif-path=${path.resolve(flags.sarif)}`] : []),
     ...(flags.out ? [`report-path=${path.resolve(flags.out)}`] : []),
   ].join('\n') + '\n');
 }
@@ -142,4 +206,6 @@ if (flags['github-output']) {
 console.error(`pr-report: ${report.violations} rule violation(s), ${report.unproven} unproven, `
   + `drift +${drift.counts.added} -${drift.counts.removed} ~${drift.counts.moved}`
   + `${gating.rulesError ? '; the gating rules could not be evaluated (see the report)' : ''}`
-  + `${proposed ? '; this PR changes the rules file (shown as proposed, not gating)' : ''}`);
+  + `${proposed ? '; this PR changes the rules file (shown as proposed, not gating)' : ''}`
+  + `${report.baselined ? `; ${report.baselined} known violation(s) in the baseline` : ''}`
+  + `${flags.sarif && !sarifWritten ? '; no SARIF written, because the rules could not be evaluated' : ''}`);

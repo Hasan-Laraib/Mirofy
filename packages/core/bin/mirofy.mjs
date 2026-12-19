@@ -79,7 +79,7 @@ function usage() {
   ${SELF} check <output.html>
   ${SELF} mcp [--model scan/model.json] [--graph scan/evidence-graph.json]
   ${SELF} explain <verb> [args] [--json] [--depth N]   callers, dependencies, impact, upstream, path, find, orphans, gaps, summary
-  ${SELF} assert [--rules architecture-rules.json] [--json] [--allow-unproven]
+  ${SELF} assert [--rules architecture-rules.json] [--json | --format text|json|sarif] [--allow-unproven] [--baseline file] [--update-baseline [--reason text]]   check rules; a baseline fails only new violations
   ${SELF} timeline [--limit 5] [--top 15] [--since <git-date>] [--json]
   ${SELF} hotspots [directory] [output.html] [--repo path] [--since 12.months] [--max-commits N] [--top 10] [--format text|json|html] [--json] [--out dir] [--min-revs 2] [--min-coupling-revs 5] [--min-shared 5] [--min-coupling 30] [--max-changeset 30]   churn × complexity × fan-in, and change coupling, from git history
   ${SELF} timeline --diagram <out.timeline.json> [--title text] [--events 60]   tags and hotfix/revert/incident commits as a timeline

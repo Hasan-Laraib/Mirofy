@@ -1450,6 +1450,89 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.60',
+    name: 'known-violation baselines for the rule gate',
+    // A gate that fails on every violation a legacy repository already has is
+    // a gate nobody turns on. `assert --update-baseline` records today's
+    // violations; `--baseline` then fails only on a NEW one and lists the
+    // recorded ones that are gone, for pruning.
+    //
+    // A fingerprint is rule id + kind + the components involved: no line, no
+    // path, no count, so an unrelated edit or a moved import leaves it alone,
+    // and it is readable in a diff. A cycle is rotated to its smallest node so
+    // one loop is one fingerprint. A recorded fan-in or fan-out that GROWS
+    // gates like a new violation: legacy debt may stay, not grow.
+    //
+    // The baseline accepts violations, never missing evidence. An unproven
+    // rule has no violation to accept, so it is never written and never
+    // silenced. A recorded violation that is no longer found over a scan with
+    // unacknowledged gaps is listed as not found, NOT confirmed fixed -- it may
+    // have moved into a file the scan could not read. Entries for a removed
+    // rule, a rule that changed kind, repeats and malformed entries are each a
+    // named warning; an unreadable file is exit 2, never an empty baseline.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'rule-baseline.test.mjs',
+    testTitle: [
+      '[6.60] a baseline round-trips: written, read back, and byte-identical when rewritten',
+      '[6.60] fingerprints survive an unrelated edit and a line shift, and name no line',
+      '[6.60] only a new violation fails; known ones are shown and fixed ones are listed for pruning',
+      '[6.60] a recorded fan-out that grows gates like a new violation',
+      '[6.60] an unproven rule is never baselined and never silenced by one',
+      '[6.60] stale entries, removed rules and malformed files are warned about, never ignored',
+      '[6.60] --update-baseline keeps existing reasons and fills new ones',
+      '[6.60] assert over MCP takes a baseline and still never covers unproven',
+    ],
+  },
+  {
+    id: '6.61',
+    name: 'SARIF 2.1.0 output for code scanning',
+    // `assert --format sarif`. The three outcomes survive the translation: a
+    // violation is an error located at the import its evidence cites (a
+    // manifest without a line stays without one), with `file:line@revision`
+    // in the message and the baseline's fingerprint, hashed, as its
+    // partialFingerprint. An unproven rule is a NOTE at its own line in the
+    // rule file with the unread files as related locations -- never an error,
+    // never omitted. Baselined results carry baselineState and an external
+    // suppression; a fixed one is an `absent` pass at its baseline line.
+    //
+    // Checked by a structural validator written in the test, so no schema
+    // library joins the tree. The validator is itself shown to reject a wrong
+    // version, level, ruleIndex, region and a kind/level mismatch.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'rule-baseline.test.mjs',
+    testTitle: [
+      '[6.61] SARIF carries each violation with its rule, level, cited region and fingerprint',
+      '[6.61] SARIF marks baselined, new, grown and fixed violations as SARIF intends',
+      '[6.61] an unproven rule is a note at its rule line, naming the unread files, never an error',
+      '[6.61] the validator rejects what SARIF consumers reject',
+      '[6.61] the scan revision is read from the graph only when it is one revision',
+      '[6.61] a violation\'s sites are its cited lines first, each file and line once',
+    ],
+  },
+  {
+    id: '6.62',
+    name: 'baselines and SARIF on the CLI and in the GitHub Action',
+    // `mirofy assert` writes and reads the baseline and exits 1 only on a new
+    // violation; SARIF keeps the text format's exit code. The Action takes
+    // `baseline` and `sarif` inputs without changing any existing one, and
+    // reads the baseline from the BASE like the rules, so a pull request
+    // cannot list its own violations as known; a changed baseline is said out
+    // loud. The report step is extracted from action.yml and run under bash,
+    // not only grepped.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'rule-baseline.test.mjs',
+    testTitle: [
+      '[6.62] mirofy assert: a baseline turns a legacy failure into a pass, and a new violation fails',
+      '[6.62] mirofy assert refuses a missing or unreadable baseline and an unknown format with exit 2',
+      '[6.62] --update-baseline over unread files says unproven rules are not covered',
+      '[6.62] pr-report gates on the base baseline, shows a changed one, and writes SARIF',
+      '[6.62] the action takes baseline and sarif inputs, reads the baseline from the base, and keeps its old inputs',
+    ],
+  },
+  {
     id: '2.12',
     name: 'Docker Compose adapter',
     // A compose file is the closest thing most repositories have to a written

@@ -27,6 +27,7 @@
 
 import { explain, VERBS, indexModel, incompletenessFor } from '../../explain/src/query.mjs';
 import { assertRules, OUTCOMES } from '../../explain/src/assert.mjs';
+import { applyBaseline, readBaseline } from '../../explain/src/baseline.mjs';
 import { buildTimeline } from '../../explain/src/timeline.mjs';
 import { renderHotspotsText } from '../../explain/src/hotspots-view.mjs';
 
@@ -153,6 +154,12 @@ export const TOOLS = Object.freeze([
             + 'Each is {id, kind, ...}; kind is one of forbid-dependency, require-dependency, '
             + 'no-cycles, max-fan-in, max-fan-out.',
         },
+        baseline: {
+          type: 'object',
+          description: 'Optional known-violations baseline, the JSON that `mirofy assert --update-baseline` '
+            + 'writes ({schemaVersion: 1, violations: [...]}). With it, each violation is marked new, '
+            + 'unchanged or updated, and only new or updated ones fail. It never covers an unproven rule.',
+        },
       },
     },
   },
@@ -243,7 +250,7 @@ function assertTool(args, context) {
     return unavailable('assert: no architecture rules in this session. Pass `rules` with the call, '
       + 'or start the server in a repository that has an architecture-rules.json.');
   }
-  const report = assertRules({
+  let report = assertRules({
     index: indexModel(context.model),
     incompleteness: incompletenessFor(context.graph),
     rules,
@@ -253,18 +260,32 @@ function assertTool(args, context) {
     // an agent a green light it did not earn.
     allowUnproven: false,
   });
+  if (args.baseline !== undefined) {
+    try {
+      report = applyBaseline(report, readBaseline(args.baseline), { path: null });
+    } catch (error) {
+      return unavailable(`assert: ${error.message}`);
+    }
+  }
 
   const lines = [`${report.passed} passed, ${report.failed} failed, ${report.unproven} unproven `
     + `of ${report.total}.`];
+  if (report.baseline) {
+    const b = report.baseline;
+    lines.push(`Baseline: ${b.new} new, ${b.updated} grown, ${b.unchanged} known, ${b.fixed.length} no longer found. `
+      + `Only new and grown violations fail; this check ${report.ok ? 'passes' : 'fails'}.`);
+    for (const warning of b.warnings) lines.push(`warning: ${warning}`);
+  }
   for (const outcome of report.results) {
     const mark = outcome.outcome === OUTCOMES.PASS ? 'pass'
       : outcome.outcome === OUTCOMES.FAIL ? 'FAIL' : 'UNPROVEN';
     lines.push(`[${mark}] ${outcome.id} — ${outcome.reason}`);
     for (const violation of outcome.violations.slice(0, 5)) {
-      if (violation.cycle) lines.push(`    cycle: ${violation.cycle.join(' -> ')}`);
-      else if (violation.missing) lines.push(`    ${violation.from} reaches nothing matching ${violation.to}`);
-      else if (violation.component) lines.push(`    ${violation.component}: ${violation.degree} > ${violation.limit}`);
-      else lines.push(`    ${violation.from} -> ${violation.to}`);
+      const state = violation.baselineState ? `(${violation.baselineState}) ` : '';
+      if (violation.cycle) lines.push(`    ${state}cycle: ${violation.cycle.join(' -> ')}`);
+      else if (violation.missing) lines.push(`    ${state}${violation.from} reaches nothing matching ${violation.to}`);
+      else if (violation.component) lines.push(`    ${state}${violation.component}: ${violation.degree} > ${violation.limit}`);
+      else lines.push(`    ${state}${violation.from} -> ${violation.to}`);
     }
   }
   if (report.unproven > 0) {

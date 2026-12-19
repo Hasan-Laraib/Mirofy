@@ -28,6 +28,8 @@ export const RULE_KINDS = Object.freeze([
 /** Outcomes. `unproven` is deliberately not a synonym for either of the others. */
 export const OUTCOMES = Object.freeze({ PASS: 'pass', FAIL: 'fail', UNPROVEN: 'unproven' });
 
+import { fingerprintViolation } from './baseline.mjs';
+
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
 /**
@@ -137,6 +139,38 @@ function citations(index, id) {
 }
 
 /**
+ * Where a violation can be SEEN: the file and lines behind it.
+ *
+ * `evidence` cites the components a violation involves -- usually their
+ * manifests. A forbidden dependency is better shown at the import that makes
+ * it, so a relationship's own citations come first. Each site is
+ * `{path, startLine?, endLine?}`; a citation without lines stays a path, never
+ * a guessed line 1.
+ */
+function sitesOf(refs) {
+  const sites = [];
+  for (const ref of asArray(refs)) {
+    if (!ref) continue;
+    const file = typeof ref === 'string' ? ref : (ref.path ?? ref.document ?? null);
+    if (!file) continue;
+    const lines = typeof ref === 'string' ? null
+      : Array.isArray(ref.lines) ? ref.lines : (Number.isInteger(ref.line) ? [ref.line, ref.line] : null);
+    const site = { path: file };
+    if (lines && Number.isInteger(lines[0]) && lines[0] >= 1) {
+      site.startLine = lines[0];
+      site.endLine = Number.isInteger(lines[1]) && lines[1] >= lines[0] ? lines[1] : lines[0];
+    }
+    if (!sites.some((s) => s.path === site.path && s.startLine === site.startLine && s.endLine === site.endLine)) sites.push(site);
+  }
+  return sites;
+}
+
+const relationshipRefs = (relationship) => [
+  ...asArray(relationship?.evidenceRefs),
+  ...asArray(relationship?.sources).filter((s) => s.path || s.document),
+];
+
+/**
  * Gaps a human has examined and judged unable to hide a violation.
  *
  * `unproven` is the right default: a rule that found nothing over a scan with
@@ -188,6 +222,7 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [])
     throw new TypeError(`assert: unknown rule kind ${JSON.stringify(rule.kind)}; expected one of ${RULE_KINDS.join(', ')}`);
   }
   const id = rule.id ?? rule.kind;
+  /** @type {Array<Record<string, any>>} */
   const violations = [];
   // Every rule reads through its own scope, so a dependency rule is not
   // confused by a sequence diagram's replies.
@@ -205,6 +240,7 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [])
         to: relationship.to,
         via: relationship.id ?? null,
         evidence: [...citations(index, relationship.from), ...citations(index, relationship.to)],
+        sites: sitesOf([...relationshipRefs(relationship), ...citations(index, relationship.from)]),
       });
     }
   } else if (rule.kind === 'require-dependency') {
@@ -213,12 +249,21 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [])
     for (const source of from) {
       const reaches = (index.outgoing.get(source) || []).some((r) => to.has(r.to));
       if (!reaches) {
-        violations.push({ from: source, to: rule.to, missing: true, evidence: citations(index, source) });
+        violations.push({
+          from: source, to: rule.to, missing: true, evidence: citations(index, source), sites: sitesOf(citations(index, source)),
+        });
       }
     }
   } else if (rule.kind === 'no-cycles') {
     for (const cycle of findCycles(index)) {
-      violations.push({ cycle, evidence: cycle.flatMap((node) => citations(index, node)) });
+      // The edges that close the loop are where it can be seen.
+      const edges = cycle.slice(0, -1).map((node, i) => (index.outgoing.get(node) || [])
+        .find((relationship) => relationship.to === cycle[i + 1]));
+      violations.push({
+        cycle,
+        evidence: cycle.flatMap((node) => citations(index, node)),
+        sites: sitesOf([...edges.flatMap(relationshipRefs), ...cycle.flatMap((node) => citations(index, node))]),
+      });
     }
   } else if (rule.kind === 'max-fan-in' || rule.kind === 'max-fan-out') {
     const limit = Number(rule.limit);
@@ -227,12 +272,15 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [])
     for (const target of resolveSelector(rule.select ?? '*', index)) {
       const degree = (edges.get(target) || []).length;
       if (degree > limit) {
-        violations.push({ component: target, degree, limit, evidence: citations(index, target) });
+        violations.push({ component: target, degree, limit, evidence: citations(index, target), sites: sitesOf(citations(index, target)) });
       }
     }
   }
 
   if (violations.length > 0) {
+    // A stable identity per violation, for baselines and code scanning. It
+    // names what is violated, never a line, so an unrelated edit leaves it be.
+    for (const violation of violations) violation.fingerprint = fingerprintViolation(id, rule.kind, violation);
     return { id, kind: rule.kind, outcome: OUTCOMES.FAIL, violations, reason: `${violations.length} violation(s)` };
   }
   if (!incompleteness.complete) {
@@ -295,6 +343,10 @@ export function assertRules({ index, incompleteness, rules, acknowledgements = [
     // an unchecked rule into a green check, and green checks are acted on.
     ok: failed === 0 && (allowUnproven || unproven === 0),
     allowUnproven,
+    // Gaps no acknowledgement covers. A baseline reads it: a recorded
+    // violation that is no longer found is confirmed fixed only when this is 0.
+    outstandingGaps: incompleteness.complete ? 0
+      : partitionGaps(incompleteness.gaps, acknowledgements).outstanding.length,
     // Counted in RULES, not gap-instances. Summing the gaps across rules gave
     // 16 for eight gaps and two rules, which is a number nobody can act on.
     acknowledged: results.filter((r) => (r.restsOnAcknowledgements ?? 0) > 0).length,
