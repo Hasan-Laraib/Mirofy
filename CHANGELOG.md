@@ -134,7 +134,7 @@ end of its line closes there, so the apostrophe in JSX text cannot swallow a
 file. Imports are matched over the whole file and cited at the specifier's
 line. On this repository the self-scan goes from 21 gaps to 28 (eight computed
 imports found, one false one in a regex in `packages/judge/src/gaps.mjs` gone), from
-1,691 facts to 1,732 (multi-line imports that were missed), and from 28
+1,714 facts to 1,755 (multi-line imports that were missed), and from 28
 relationships to 29 (`mirofy-cli -> @mirofy/export`, a real import the
 scanner had been blind to). The README and `assets/pipeline.svg` say so. A
 file that ends inside a template literal or block comment is now a gap naming
