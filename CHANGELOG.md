@@ -87,10 +87,12 @@ defines it.
   every file it holds. Counted, it gave every file a revision and its whole size
   as added lines, and the gap's "lower bound" was false.
 - **Every number comes from one revision.** History and sizes are read at the
-  commit. If a file the scan read differs from it, or a committed one is
-  missing, the scan is redone in a temporary clean checkout of that commit, so
-  an edit or an untracked importer cannot move a fan-in. The command's own
-  output and files no adapter reads do not count as differences. The temporary
+  commit. The checkout is scanned in place only when the only differences are
+  the untracked files an earlier `hotspots` run wrote. Any other difference, such as
+  an edit, a deletion, an untracked file or a renamed module in go.mod, means
+  the scan runs in a temporary clean checkout of that commit. An earlier rule
+  that let changes no adapter listed through missed go.mod and Cargo.toml, so a
+  renamed Go module silently dropped every in-module edge. The temporary
   checkout is made without hooks or Git LFS downloads. It is removed on
   success, on error, and on Ctrl-C or SIGTERM. A checkout left by a killed run
   is removed by the next one. On Windows, a file still held open is retried and

@@ -21,38 +21,36 @@ function packageNameOf(specifier) {
 
 /**
  * @param {string} dir the repository, or a directory inside it
- * @param {{since?: string, maxCommits?: number|null, options?: object, ignore?: string[]}} [settings]
- *   ignore: directories inside `dir` (relative or absolute) whose contents never count as a working-tree
- *   change -- the command's own output directory
+ * @param {{since?: string, maxCommits?: number|null, options?: object, ownOutputs?: string[]}} [settings]
+ *   ownOutputs: the exact files this command writes (absolute, or relative to `dir`). An untracked one
+ *   of them is the only difference from the revision that does not force a clean checkout.
  * @returns {Promise<{report: ReturnType<typeof analyseHotspots>, graph: object,
  *   componentDependencies: Array<{from: string, to: string}>, manifests: Map<string, string>}>}
  */
-export async function hotspotsForRepository(dir, { since = '12.months', maxCommits = null, options = {}, ignore = [] } = {}) {
+export async function hotspotsForRepository(dir, { since = '12.months', maxCommits = null, options = {}, ownOutputs = [] } = {}) {
   const history = readChangeHistory(dir, { revision: 'HEAD', since, maxCommits });
   // History and sizes are read at the revision, so the structure is too. The
-  // checkout is scanned as it is; if any file an adapter read differs from the
-  // revision, or a committed one is missing, it is scanned again as a
-  // temporary clean checkout of the revision, so fan-in never describes
-  // uncommitted code. A change no adapter reads -- the command's own output,
-  // an untracked note, a build artefact -- cannot move a number, so it does
-  // not cost a second scan.
+  // checkout is scanned in place only if it matches the revision: every path
+  // that differs must be a file this command itself writes, and not one the
+  // revision tracks. Anything else -- an edit, a deletion, an untracked file,
+  // a changed go.mod or Cargo.toml that no inventory lists -- means a
+  // temporary clean checkout of the revision. Deciding which changes "could
+  // matter" was tried and missed manifests the adapters read without listing
+  // them, so a renamed Go module silently dropped edges; the safe rule names
+  // what cannot matter instead.
   const scan = (root) => scanRepository({ repoRoot: root, revision: history.revision });
   /** @type {string[]} */
   const warnings = [];
-  let { graph, inventories } = await scan(dir);
-  const ignored = ignore.map((entry) => path.relative(dir, path.resolve(dir, entry)).split(path.sep).join('/'))
-    .filter((entry) => entry && !entry.startsWith('..'));
-  const outside = (file) => !ignored.some((entry) => file === entry || file.startsWith(`${entry}/`));
-  const { changed, deleted } = workingTreeChanges(dir);
-  const read = new Set(Object.values(inventories).flat());
   const committed = new Set(history.tree);
-  const differs = changed.filter(outside).some((file) => read.has(file))
-    || deleted.filter(outside).some((file) => committed.has(file));
-  if (differs) {
-    ({ graph, inventories } = await withRevisionCheckout(dir, history.revision, scan, warnings));
-  }
+  const own = new Set(ownOutputs.map((entry) => path.relative(dir, path.resolve(dir, entry)).split(path.sep).join('/'))
+    .filter((entry) => entry && !entry.startsWith('..') && !path.isAbsolute(entry)));
+  const { changed, deleted } = workingTreeChanges(dir);
+  const differs = deleted.length > 0 || changed.some((file) => !own.has(file) || committed.has(file));
+  const { graph, inventories } = differs
+    ? await withRevisionCheckout(dir, history.revision, scan, warnings)
+    : await scan(dir);
   const facts = graph.facts({});
-  const inTree = new Set(history.tree);
+  const inTree = committed;
 
   const analysed = new Set();
   /** @type {Map<string, 'file'|'package'|'implicit'>} */
@@ -127,7 +125,7 @@ export async function hotspotsForRepository(dir, { since = '12.months', maxCommi
     componentOf: (file) => ownerOf(file, packages)?.name ?? null,
     linkageOf: (file) => linkage.get(file) ?? null,
     componentDependencies,
-    scannedAt: differs ? 'a temporary checkout of the revision' : 'the checkout, which matches the revision in every file read',
+    scannedAt: differs ? 'a temporary checkout of the revision' : 'the checkout, which matches the revision',
     options,
   });
   report.warnings = warnings;

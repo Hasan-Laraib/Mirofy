@@ -2745,13 +2745,14 @@ async function commandHotspots(argv) {
   const { hotspotsForRepository } = await import(bundledModule('explain/src/hotspots-repo.mjs'));
   const { renderHotspotsText, hotspotsDocument } = await import(bundledModule('explain/src/hotspots-view.mjs'));
   const { SinceError } = await import(bundledModule('explain/src/git-history.mjs'));
+  const outDir = path.resolve(flags.out ?? path.join(target, 'scan'));
+  const htmlOutput = path.resolve(positional[1] ?? path.join(flags.out ? outDir : target, 'hotspots.html'));
   let analysed;
   try {
-    // The command's own output never counts as a change to the checkout:
-    // writing hotspots.html must not make the next run scan a temporary copy.
-    const ignore = [path.resolve(flags.out ?? path.join(target, 'scan'))];
-    if (positional[1]) ignore.push(path.resolve(positional[1]));
-    analysed = await hotspotsForRepository(target, { since: flags.since, maxCommits, options, ignore });
+    // The exact files an earlier --format html run wrote do not count as a
+    // change to the checkout; anything else that differs from the revision does.
+    const ownOutputs = [path.join(outDir, 'hotspots.json'), path.join(outDir, 'hotspots.architecture.json'), htmlOutput];
+    analysed = await hotspotsForRepository(target, { since: flags.since, maxCommits, options, ownOutputs });
   } catch (error) {
     if (error instanceof SinceError) fail(`hotspots: ${error.message}`);
     const detail = String(error.stderr || error.message || error).split(NEWLINE)[0];
@@ -2774,7 +2775,6 @@ async function commandHotspots(argv) {
     fail('hotspots: no component has enough commits in the window to rank, so there is nothing to draw. '
       + 'Widen --since, or use --format text to see why.', 1);
   }
-  const outDir = path.resolve(flags.out ?? path.join(target, 'scan'));
   fs.mkdirSync(outDir, { recursive: true });
   // The citations verify against a pinned public commit, read from the
   // repository the same way `map` reads it. Without a remote they are
@@ -2798,7 +2798,7 @@ async function commandHotspots(argv) {
   const input = path.join(outDir, 'hotspots.architecture.json');
   fs.writeFileSync(path.join(outDir, 'hotspots.json'), `${JSON.stringify(report, null, 2)}${NEWLINE}`);
   fs.writeFileSync(input, `${JSON.stringify(document, null, 2)}${NEWLINE}`);
-  const output = path.resolve(positional[1] ?? path.join(flags.out ? outDir : target, 'hotspots.html'));
+  const output = htmlOutput;
   await commandRender(['architecture', input, output, '--repo-root', target]);
   console.log(`${NEWLINE}mirofy hotspots: ${document.components.length} component(s), `
     + `${report.coupling.components.length} coupled pair(s), ${report.gaps.length} gap(s) -> ${output}`);

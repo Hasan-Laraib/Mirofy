@@ -484,23 +484,34 @@ test('[6.38] untracked and modified files never move a ranking measured at the r
   assert.equal(fs.existsSync(stale), false);
 });
 
-test('[6.38] the command\'s own output and files no adapter reads do not make the checkout dirty', async () => {
-  // Written by an earlier run, and a note nobody scans: neither can change a
-  // number, so neither costs a second scan of a temporary checkout.
-  const out = path.join(repo, 'report-output');
+test('[6.38] only the files hotspots itself wrote leave the checkout matching the revision', async () => {
+  const out = path.join(repo, 'scan');
   fs.mkdirSync(out, { recursive: true });
-  fs.writeFileSync(path.join(out, 'engine.js'), "import '../src/core/engine.js';\n");
-  fs.writeFileSync(path.join(repo, 'NOTES.txt'), 'todo\n');
+  const own = [path.join(out, 'hotspots.json'), path.join(out, 'hotspots.architecture.json'), path.join(repo, 'hotspots.html')];
+  for (const file of own) fs.writeFileSync(file, '{}\n');
   try {
-    const { report: clean } = await hotspotsForRepository(repo, { since: 'all', options: FIXTURE_OPTIONS, ignore: [out] });
-    assert.equal(clean.scannedAt, 'the checkout, which matches the revision in every file read');
+    const { report: clean } = await hotspotsForRepository(repo, { since: 'all', options: FIXTURE_OPTIONS, ownOutputs: own });
+    assert.equal(clean.scannedAt, 'the checkout, which matches the revision');
     assert.equal(clean.files.find((item) => item.path === 'src/core/engine.js').fanIn, 3);
-    // Without the ignore, a source file the scan reads is untracked: rescan.
-    const { report: dirty } = await hotspotsForRepository(repo, { since: 'all', options: FIXTURE_OPTIONS });
-    assert.equal(dirty.scannedAt, 'a temporary checkout of the revision');
+    // Anything else that differs, even a note no adapter reads, means a clean checkout.
+    fs.writeFileSync(path.join(repo, 'NOTES.txt'), 'todo\n');
+    const { report: note } = await hotspotsForRepository(repo, { since: 'all', options: FIXTURE_OPTIONS, ownOutputs: own });
+    assert.equal(note.scannedAt, 'a temporary checkout of the revision');
   } finally {
     fs.rmSync(out, { recursive: true, force: true });
-    fs.rmSync(path.join(repo, 'NOTES.txt'));
+    fs.rmSync(path.join(repo, 'hotspots.html'), { force: true });
+    fs.rmSync(path.join(repo, 'NOTES.txt'), { force: true });
+  }
+  // A path the revision tracks is never "our output", whatever the caller says:
+  // a repository with its own scan/ directory keeps its edits counted.
+  const engine = path.join(repo, 'src', 'core', 'engine.js');
+  const committed = fs.readFileSync(engine, 'utf8');
+  fs.appendFileSync(engine, '// edited\n');
+  try {
+    const { report: tracked } = await hotspotsForRepository(repo, { since: 'all', options: FIXTURE_OPTIONS, ownOutputs: [engine] });
+    assert.equal(tracked.scannedAt, 'a temporary checkout of the revision');
+  } finally {
+    fs.writeFileSync(engine, committed);
   }
 });
 
@@ -553,6 +564,22 @@ test('[6.36] files of one Go package are same-package, never hidden, and share t
   assert.equal(a.fanInUnit, 'package');
   // A test file is compiled only into its own package's tests: no importer reaches it.
   assert.equal(polyReport.files.find((item) => item.path === 'pkg/store/a_test.go').fanIn, 0);
+});
+
+test('[6.38] an edited manifest no inventory lists still means a clean checkout of the revision', async () => {
+  // go.mod decides which imports are this module's. Renamed in the working
+  // tree, every in-module import would read as external and the package fan-in
+  // would drop to zero -- unless the scan reads the revision instead.
+  const goMod = path.join(poly, 'go.mod');
+  const committed = fs.readFileSync(goMod, 'utf8');
+  fs.writeFileSync(goMod, 'module example.com/renamed\n\ngo 1.22\n');
+  try {
+    const { report: edited } = await hotspotsForRepository(poly, { since: 'all', options: FIXTURE_OPTIONS });
+    assert.equal(edited.scannedAt, 'a temporary checkout of the revision');
+    assert.equal(edited.files.find((item) => item.path === 'pkg/store/a.go').fanIn, 2);
+  } finally {
+    fs.writeFileSync(goMod, committed);
+  }
 });
 
 test('[6.36] a path alias is an unresolved import: its pair is unknown, never hidden', () => {
