@@ -100,7 +100,12 @@ function regexEnd(source, start, failed) {
     if (failed[i] & state) return fail();
     visited.push(i, state);
     if (ch === '\n' || ch === '\r') return fail();
-    if (ch === '\\') { i += 2; continue; }
+    // An escape never reaches past the line: `\\` then a newline is no regex.
+    if (ch === '\\') {
+      const escaped = source[i + 1];
+      if (escaped === '\n' || escaped === '\r') return fail();
+      i += 2; continue;
+    }
     if (inClass) { if (ch === ']') inClass = false; }
     else if (ch === '[') inClass = true;
     else if (ch === '/') {
@@ -231,7 +236,42 @@ export function lexJavaScript(source) {
   return { code: out.join(''), unterminated };
 }
 
-const STATIC_IMPORT_RE = /\b(?:import|export)\b[^;'"`]*?\bfrom\s*(['"])/g;
+// `import ... from '...'` and `export ... from '...'`. Not one regex over the
+// whole file: a lazy span from each keyword to `from` was quadratic on code
+// with no semicolons and few quotes (80k lines of `export const cN = N` took
+// 76 s). Each keyword is taken once, the scan jumps to the first terminator
+// after it -- a semicolon, a quote or a backtick -- and the statement is an
+// import from a module exactly when that terminator is a quote directly after
+// the word `from`. The search resumes past the terminator, so every
+// character is looked at a bounded number of times.
+const IMPORT_KEYWORD_RE = /\b(?:import|export)\b/g;
+const STATEMENT_END_RE = /[;'"`]/g;
+
+/**
+ * Offsets of the opening quote of every `import|export ... from '<specifier>'`.
+ *
+ * @param {string} code stripped code
+ */
+function staticImportQuotes(code) {
+  const quotes = [];
+  IMPORT_KEYWORD_RE.lastIndex = 0;
+  let keyword;
+  while ((keyword = IMPORT_KEYWORD_RE.exec(code)) !== null) {
+    const after = keyword.index + keyword[0].length;
+    STATEMENT_END_RE.lastIndex = after;
+    const end = STATEMENT_END_RE.exec(code);
+    if (!end) break;
+    const q = end.index;
+    if (code[q] === "'" || code[q] === '"') {
+      // `from`, then only whitespace, then the quote; `from` a whole word.
+      let k = q - 1;
+      while (k >= after && /\s/.test(code[k])) k -= 1;
+      if (k - 3 >= after && code.slice(k - 3, k + 1) === 'from' && !WORD_CHAR.test(code[k - 4] ?? '')) quotes.push(q);
+    }
+    IMPORT_KEYWORD_RE.lastIndex = q + 1;
+  }
+  return quotes;
+}
 const BARE_IMPORT_RE = /\bimport\s*(['"])/g; // import './side-effect.js'
 const CALL_IMPORT_RE = /\b(?:require|import)\s*\(\s*(['"]?)/g;
 const CALL_CLOSE_RE = /\s*[),]/y;
@@ -330,14 +370,12 @@ export const importsAdapter = {
       // so the first mention of a dependency is the one cited, as before.
       /** @type {Array<{at: number, run: () => void}>} */
       const found = [];
-      for (const re of [STATIC_IMPORT_RE, BARE_IMPORT_RE]) {
-        re.lastIndex = 0;
-        let match;
-        while ((match = re.exec(code)) !== null) {
-          const quoteIndex = match.index + match[0].length - 1;
-          const specifier = specifierAt(source, code, quoteIndex, match[1]);
-          if (specifier !== null) found.push({ at: quoteIndex, run: () => record(specifier, lineAt(quoteIndex)) });
-        }
+      const quotes = staticImportQuotes(code);
+      BARE_IMPORT_RE.lastIndex = 0;
+      for (let match; (match = BARE_IMPORT_RE.exec(code)) !== null;) quotes.push(match.index + match[0].length - 1);
+      for (const quoteIndex of quotes) {
+        const specifier = specifierAt(source, code, quoteIndex, code[quoteIndex]);
+        if (specifier !== null) found.push({ at: quoteIndex, run: () => record(specifier, lineAt(quoteIndex)) });
       }
 
       CALL_IMPORT_RE.lastIndex = 0;

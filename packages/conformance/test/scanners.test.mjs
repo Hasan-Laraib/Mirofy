@@ -345,6 +345,28 @@ test('[6.71] slashes that never close a regex keep the lexer linear', async () =
   assert.deepEqual(computed, [1]);
 });
 
+test('[6.70] import matching over the whole file stays linear on code without semicolons', async () => {
+  const { importsAdapter } = await import('../../scanner/src/adapters/imports.mjs');
+  const { runAdapter } = await import('../../scanner/src/adapter.mjs');
+  // A lazy span from every `export` to the next `from` rescanned the rest of
+  // a file like these for each keyword: 80k such lines took over a minute.
+  const constants = Array.from({ length: 20_000 }, (_, i) => `export const c${i} = ${i}`);
+  const module = Array.from({ length: 8_000 }, (_, i) => [
+    `export function f${i} (a, b) {`, '  if (a > b) return a - b', `  return b * ${i}`, '}', '',
+  ].join(NEWLINE));
+  for (const [name, lines] of [['constants', constants], ['module', module]]) {
+    const repoRoot = makeRepo({
+      'src/a.js': [...lines, "import { b } from './b.js'"].join(NEWLINE) + NEWLINE,
+      'src/b.js': 'export const b = 1' + NEWLINE,
+    });
+    const started = performance.now();
+    const { facts } = await runAdapter(importsAdapter, { repoRoot, revision: REVISION });
+    const took = performance.now() - started;
+    assert.ok(took < 1000, `${name}: ${Math.round(took)} ms`);
+    assert.deepEqual(facts.filter((fact) => fact.subject === 'src/a.js').map((fact) => fact.object), ['src/b.js']);
+  }
+});
+
 test('[6.71] a regex after export default, and a CRLF line continuation, keep the state', async () => {
   const { computed, gaps } = await scanLines([
     'export default /' + BT + '/;',

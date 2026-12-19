@@ -142,7 +142,10 @@ the line it opened on, instead of its later imports quietly going missing.
 The lexer stays linear on minified files: a slash that might open a regex but
 never closes used to rescan to the end of its line, which for a one-line file
 was quadratic (400 KB of `x=(/[a;` took a minute; 5 MB now takes about a
-second), so a failed scan records where it already failed.
+second), so a failed scan records where it already failed. Matching
+`import|export ... from` over the whole file is linear too: a lazy span from
+each keyword to the next `from` took 76 s on 80k lines of `export const cN =
+N`; each keyword now jumps once to the first `;` or quote after it.
 Conformance rows 6.70 (multi-line imports), 6.71 (the lexer) and 6.72 (the
 unclosed-file gap).
 

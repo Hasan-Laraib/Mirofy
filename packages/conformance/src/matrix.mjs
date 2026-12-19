@@ -1228,6 +1228,7 @@ export const IMPORTED_ROWS = [
     testTitle: [
       '[6.70] imports written over several lines are read, with the specifier line',
       '[6.70] a multi-line export from and import type are read across lines',
+      '[6.70] import matching over the whole file stays linear on code without semicolons',
     ],
   },
   {
