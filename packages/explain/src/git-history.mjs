@@ -367,6 +367,30 @@ export function workingTreeChanges(dir) {
 
 const SCRATCH_PREFIX = 'mirofy-hotspots-';
 
+/**
+ * A directory's canonical path, for comparing two names of one place.
+ *
+ * The temp directory has more than one name on the platforms CI runs:
+ * macOS's /var is a symlink to /private/var, and Windows runners hand out an
+ * 8.3 short name (RUNNER~1) for a profile git reports by its long name.
+ * Compared as strings, git's name and os.tmpdir() never matched, so a
+ * leftover checkout was never recognised as ours. Case is folded where the
+ * file system usually ignores it.
+ *
+ * @param {string} dir
+ * @returns {string}
+ */
+function canonicalDir(dir) {
+  let resolved = path.resolve(dir);
+  try { resolved = fs.realpathSync.native(resolved); } catch { /* gone: compare the name as given */ }
+  return process.platform === 'win32' || process.platform === 'darwin' ? resolved.toLowerCase() : resolved;
+}
+
+/** The temp directory, by its canonical name, so git and Node agree on it. */
+function scratchRoot() {
+  try { return fs.realpathSync.native(os.tmpdir()); } catch { return os.tmpdir(); }
+}
+
 /** Whether a process with this id is running. */
 function alive(pid) {
   try {
@@ -388,13 +412,13 @@ function alive(pid) {
 function pruneStaleCheckouts(git, warnings) {
   let list = '';
   try { list = git(['worktree', 'list', '--porcelain']); } catch { return; }
-  const temp = path.resolve(os.tmpdir());
+  const temp = canonicalDir(os.tmpdir());
   for (const line of list.split(NEWLINE)) {
     if (!line.startsWith('worktree ')) continue;
     const tree = path.resolve(line.slice('worktree '.length));
     const scratch = path.dirname(tree);
     const match = new RegExp(`^${SCRATCH_PREFIX}(\\d+)-`).exec(path.basename(scratch));
-    if (!match || path.dirname(scratch).toLowerCase() !== temp.toLowerCase() || alive(Number(match[1]))) continue;
+    if (!match || canonicalDir(path.dirname(scratch)) !== temp || alive(Number(match[1]))) continue;
     removeCheckout(git, scratch, tree, warnings);
   }
 }
@@ -447,7 +471,9 @@ export async function withRevisionCheckout(dir, revision, fn, warnings = []) {
   const git = gitRunner(dir, { GIT_LFS_SKIP_SMUDGE: '1' });
   const prefix = git(['rev-parse', '--show-prefix']).trim();
   pruneStaleCheckouts(git, warnings);
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), `${SCRATCH_PREFIX}${process.pid}-`));
+  // Made under the temp directory's canonical name, so the path git records
+  // for the worktree is the one cleanup and the next run's pruning compare.
+  const scratch = fs.mkdtempSync(path.join(scratchRoot(), `${SCRATCH_PREFIX}${process.pid}-`));
   const tree = path.join(scratch, 'tree');
   let removed = false;
   const cleanup = () => {

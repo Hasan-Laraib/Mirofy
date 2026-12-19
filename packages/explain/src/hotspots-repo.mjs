@@ -5,6 +5,7 @@
 // same repository the same question get the same ranking -- not two
 // implementations that agree until one of them is edited.
 
+import fs from 'node:fs';
 import path from 'node:path';
 import { ADAPTERS, scanRepository, CONFIG_ADAPTERS } from '../../scanner/src/scan-repository.mjs';
 import { classifyTarget, componentIndex, deriveFromGraph, ownerOf } from '../../model/src/derive.mjs';
@@ -42,7 +43,15 @@ export async function hotspotsForRepository(dir, { since = '12.months', maxCommi
   /** @type {string[]} */
   const warnings = [];
   const committed = new Set(history.tree);
-  const own = new Set(ownOutputs.map((entry) => path.relative(dir, path.resolve(dir, entry)).split(path.sep).join('/'))
+  // Compared by canonical paths: the same file named through a symlink or an
+  // 8.3 short name must still be recognised as ours.
+  const real = (target) => {
+    const full = path.resolve(dir, target);
+    try { return path.join(fs.realpathSync.native(path.dirname(full)), path.basename(full)); } catch { return full; }
+  };
+  let root = path.resolve(dir);
+  try { root = fs.realpathSync.native(root); } catch { /* compared as given */ }
+  const own = new Set(ownOutputs.map((entry) => path.relative(root, real(entry)).split(path.sep).join('/'))
     .filter((entry) => entry && !entry.startsWith('..') && !path.isAbsolute(entry)));
   const { changed, deleted } = workingTreeChanges(dir);
   const differs = deleted.length > 0 || changed.some((file) => !own.has(file) || committed.has(file));
