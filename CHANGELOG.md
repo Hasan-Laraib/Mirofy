@@ -36,12 +36,38 @@ Unicode titles and add the diagram type, which the renderer now writes as
 `<meta name="mirofy:diagram-type">`; that line is why every golden render and
 the core manifest are re-baselined. Conformance row 6.30.
 
+### The Viewer speaks Traditional Chinese, Russian and Thai
+
+Mirofy shipped nine Viewer locales and archify shipped a different set, so the
+comparison was never clean: three languages archify lists, `zh-TW`, `ru` and
+`th`, had no Mirofy equivalent. All three are in now, which makes twelve.
+Every one of the 625 catalog strings is translated, with each placeholder and
+markup token preserved, and the existing completeness, edge-whitespace and
+label-in-name tests cover the new locales without special cases. `zh-TW` uses
+Taiwan wording rather than a conversion of `zh-CN`, so it says terms such as 資料庫 and 語意 where the Simplified text would not. Russian has three plural
+forms and the catalog carries two, so counted strings put the noun first
+(`Узлов: {count}`) and read correctly for any number. Traditional Chinese and
+Thai each get a system-font stack of their own, so `zh-TW` is not drawn with
+Simplified glyph shapes and Thai finds a Thai-capable face; nothing is bundled
+and nothing is fetched. The schema enum, the authoring contract and
+`docs/locales.md` list all twelve, and archify now has no locale Mirofy lacks.
+Like the other later locales, these are machine-drafted and welcome native
+review.
+
 ### Simple Icons moves to 16.41.0, and the brand marks are regenerated
 
 Same procedure as the 16.40.0 bump: `generated-brand-marks.mjs` is regenerated
 through `packages/core/scripts/generate-brand-marks.mjs`, never by hand. Still
 107 marks, and no path data changed, only the pinned version they cite. The core
 manifest is re-baselined for that generated module and `packages/core/package.json`.
+
+### parse5 moves to 8.1.1
+
+parse5 is used only by the test helper that parses rendered HTML, so nothing a
+user installs changes. The pin stays exact (`8.1.1`, not `^8.1.1`): the lockfile
+Dependabot wrote used a range and is corrected to match `packages/core/package.json`,
+and the same correction is made for the Simple Icons pin.
+The core manifest is re-baselined for `packages/core/package.json` only.
 
 ## 2026-12-17
 

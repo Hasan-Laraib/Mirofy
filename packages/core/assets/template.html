@@ -529,6 +529,12 @@
     html:lang(ko) body {
       font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', monospace;
     }
+    html:lang(zh-TW) body {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', 'Noto Sans Mono CJK TC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', monospace;
+    }
+    html:lang(th) body {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', 'Thonburi', 'Leelawadee UI', Tahoma, 'Noto Sans Thai', 'Noto Sans Thai UI', monospace;
+    }
     html:lang(ar) body {
       font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', 'Geeza Pro', 'Segoe UI', Tahoma, 'Noto Sans Arabic', 'Noto Naskh Arabic', monospace;
     }
@@ -882,6 +888,15 @@
     html[data-preset="editorial"]:lang(ko) h1,
     html[data-preset="editorial"]:lang(ko) .card h3 {
       font-family: Georgia, 'Times New Roman', AppleMyungjo, Batang, 'Noto Serif CJK KR', serif;
+    }
+    html[data-preset="editorial"]:lang(zh-TW) h1,
+    html[data-preset="editorial"]:lang(zh-TW) .card h3 {
+      font-family: Georgia, 'Times New Roman', 'Songti TC', 'PMingLiU', 'Noto Serif CJK TC', serif;
+    }
+    html[data-preset="editorial"]:lang(th) h1,
+    html[data-preset="editorial"]:lang(th) .card h3 {
+      font-family: Georgia, 'Times New Roman', 'Thonburi', 'Leelawadee UI', 'Noto Serif Thai', serif;
+      letter-spacing: 0;
     }
     html[data-preset="editorial"]:lang(ar) h1,
     html[data-preset="editorial"]:lang(ar) .card h3 {
@@ -5373,6 +5388,12 @@ html:lang(ar) .attribution { font-family: inherit; }
       }
       html:lang(ko) {
         --mf-font-ui: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', sans-serif;
+      }
+      html:lang(zh-TW) {
+        --mf-font-ui: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', sans-serif;
+      }
+      html:lang(th) {
+        --mf-font-ui: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', 'Thonburi', 'Leelawadee UI', Tahoma, 'Noto Sans Thai', 'Noto Sans Thai UI', sans-serif;
       }
       html:lang(ar) {
         --mf-font-ui: 'IBM Plex Sans', 'Geeza Pro', 'Segoe UI', Tahoma, 'Noto Sans Arabic', 'Noto Naskh Arabic', system-ui, sans-serif;

@@ -48,6 +48,12 @@
       html:lang(ko) {
         --mf-font-ui: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', sans-serif;
       }
+      html:lang(zh-TW) {
+        --mf-font-ui: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', sans-serif;
+      }
+      html:lang(th) {
+        --mf-font-ui: 'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', 'Thonburi', 'Leelawadee UI', Tahoma, 'Noto Sans Thai', 'Noto Sans Thai UI', sans-serif;
+      }
       html:lang(ar) {
         --mf-font-ui: 'IBM Plex Sans', 'Geeza Pro', 'Segoe UI', Tahoma, 'Noto Sans Arabic', 'Noto Naskh Arabic', system-ui, sans-serif;
       }

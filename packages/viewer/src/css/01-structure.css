@@ -21,6 +21,12 @@
     html:lang(ko) body {
       font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans CJK KR', monospace;
     }
+    html:lang(zh-TW) body {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', 'Noto Sans Mono CJK TC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', monospace;
+    }
+    html:lang(th) body {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', 'Thonburi', 'Leelawadee UI', Tahoma, 'Noto Sans Thai', 'Noto Sans Thai UI', monospace;
+    }
     html:lang(ar) body {
       font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', 'Geeza Pro', 'Segoe UI', Tahoma, 'Noto Sans Arabic', 'Noto Naskh Arabic', monospace;
     }
@@ -374,6 +380,15 @@
     html[data-preset="editorial"]:lang(ko) h1,
     html[data-preset="editorial"]:lang(ko) .card h3 {
       font-family: Georgia, 'Times New Roman', AppleMyungjo, Batang, 'Noto Serif CJK KR', serif;
+    }
+    html[data-preset="editorial"]:lang(zh-TW) h1,
+    html[data-preset="editorial"]:lang(zh-TW) .card h3 {
+      font-family: Georgia, 'Times New Roman', 'Songti TC', 'PMingLiU', 'Noto Serif CJK TC', serif;
+    }
+    html[data-preset="editorial"]:lang(th) h1,
+    html[data-preset="editorial"]:lang(th) .card h3 {
+      font-family: Georgia, 'Times New Roman', 'Thonburi', 'Leelawadee UI', 'Noto Serif Thai', serif;
+      letter-spacing: 0;
     }
     html[data-preset="editorial"]:lang(ar) h1,
     html[data-preset="editorial"]:lang(ar) .card h3 {
