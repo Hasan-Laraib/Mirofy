@@ -116,7 +116,21 @@ function normalisedRemoteText(value) {
  * verification happened. When neither side resolves to a known host, fall
  * back to comparing the two remotes as plain, normalised text instead.
  */
+/**
+ * A scheme URL without its userinfo. A CI checkout often keeps
+ * `https://user:token@host/...` as the origin: it is the same repository as
+ * the credential-free URL a diagram declares, and the token must never be
+ * echoed into a diagnostic either.
+ */
+function withoutUserinfo(value) {
+  // The plain `git` user of an ssh remote is not a credential, and is how
+  // ssh://git@host/... is recognised; its password, if any, still goes.
+  return String(value || '').trim().replace(/^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^/@]*)@/,
+    (match, scheme, userinfo) => (userinfo.split(':')[0] === 'git' ? `${scheme}git@` : scheme));
+}
+
 function sameRemote(origin, declaredUrl) {
+  origin = withoutUserinfo(origin);
   const originSlug = remoteSlug(origin);
   const declaredSlug = remoteSlug(declaredUrl);
   if (originSlug || declaredSlug) return originSlug === declaredSlug;
@@ -319,7 +333,7 @@ function prepareRepository(entry, rootPath, declaredIds) {
       supportedFixes: [`pass --repo-root ${gitRoot}`],
     });
   }
-  const origin = gitValue(realRoot, ['remote', 'get-url', 'origin'], 'Evidence repository must have an origin remote.');
+  const origin = withoutUserinfo(gitValue(realRoot, ['remote', 'get-url', 'origin'], 'Evidence repository must have an origin remote.'));
   if (!sameRemote(origin, entry.url)) {
     evidenceFailure('repository-evidence/origin-mismatch', `Evidence repository origin ${JSON.stringify(origin)} does not match ${JSON.stringify(entry.url)}.`, {
       subject: { repoRoot: realRoot },

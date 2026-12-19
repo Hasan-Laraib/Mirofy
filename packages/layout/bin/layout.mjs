@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { viewToDocument } from '../src/document.mjs';
+import { originRemote } from '../../evidence/src/origin.mjs';
 
 // The repository being worked on is the CURRENT DIRECTORY, not wherever this
 // script happens to live. Deriving it from import.meta.url meant that pointing
@@ -47,7 +48,10 @@ function resolveRepository() {
   if (args['repo-url'] && args.revision) return { url: args['repo-url'], revision: args.revision };
   try {
     const git = (...a) => execFileSync('git', a, { cwd: repoRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-    const url = git('remote', 'get-url', 'origin').replace(/\.git$/i, '');
+    // Credential-free: a token in a CI remote must never reach the diagram.
+    const remote = originRemote(repoRoot);
+    if (!remote) return null;
+    const url = remote.replace(/\.git$/i, '');
     const revision = git('rev-parse', 'HEAD');
     if (!/^[a-f0-9]{40}$/i.test(revision)) return null;
     return { url, revision };

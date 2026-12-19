@@ -22,8 +22,19 @@
 
 /** The verbs `explain` understands. */
 export const VERBS = Object.freeze([
-  'callers', 'dependencies', 'impact', 'upstream', 'path', 'find', 'orphans', 'gaps', 'summary',
+  'callers', 'dependencies', 'downstream', 'impact', 'upstream', 'path', 'find', 'orphans', 'gaps', 'summary',
 ]);
+
+/**
+ * Verbs kept for compatibility, and what to ask instead. `impact` walked
+ * outgoing edges -- what a component depends on -- under a name that reads as
+ * "what a change to it affects", which is the opposite direction. It still
+ * answers exactly as before, so no client breaks, and says it is an alias.
+ */
+export const DEPRECATED_VERBS = Object.freeze({
+  impact: 'impact is an alias of downstream: what this component depends on, to a bounded depth. For what a change to it '
+    + 'affects, ask upstream (components) or `mirofy impact` / change_impact (files, from a git change).',
+});
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
@@ -181,11 +192,14 @@ export function explain({ model, graph = null, verb, args = [], depth = 3 }) {
       }));
       return { ...base, subject: describe(index.components.get(id)), count: results.length, results };
     }
+    case 'downstream':
     case 'impact': {
-      // "What changes if I modify this" is the downstream set. It is stated as
-      // reachability, never as risk: this says what is CONNECTED, and whether
-      // a change actually breaks any of it is a judgement the model cannot
-      // make and will not pretend to.
+      // What this component depends on, transitively: its outgoing edges, so
+      // with import edges these are the components IT uses. That is not what a
+      // change to it affects -- that set is upstream, the components that
+      // depend on it. The verb was once named `impact`, and the comment here
+      // claimed the opposite; `impact` stays as an alias that says so.
+      // Stated as reachability, never as risk.
       const id = require1();
       const reached = traverse(index, id, 'downstream', depth);
       return {
@@ -194,7 +208,9 @@ export function explain({ model, graph = null, verb, args = [], depth = 3 }) {
         depth,
         count: reached.length,
         results: reached.map((hop) => ({ ...describe(index.components.get(hop.id)), depth: hop.depth })),
-        claim: 'Reachability in the authored model. Not a claim about runtime behaviour, blast radius or breakage.',
+        claim: 'Reachability in the authored model: what this component depends on. Not a claim about runtime behaviour, '
+          + 'blast radius or breakage.',
+        ...(verb === 'impact' ? { deprecated: DEPRECATED_VERBS.impact } : {}),
       };
     }
     case 'upstream': {

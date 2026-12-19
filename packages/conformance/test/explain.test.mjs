@@ -71,6 +71,13 @@ test('[6.19] impact is reachability, and says so rather than claiming risk', () 
   // no evidence for.
   assert.match(impact.claim, /[Nn]ot a claim about runtime behaviour/);
   assert.doesNotMatch(JSON.stringify(impact), /\brisk\b/i);
+
+  // `downstream` is the honest name for the same walk; `impact` answers
+  // identically, so no caller breaks, and says it is an alias.
+  const downstream = explain({ model: model(), graph: cleanGraph, verb: 'downstream', args: ['web'], depth: 5 });
+  assert.deepEqual(downstream.results, impact.results);
+  assert.equal(downstream.deprecated, undefined);
+  assert.match(impact.deprecated, /alias of downstream/);
 });
 
 test('[6.19] depth bounds the walk', () => {

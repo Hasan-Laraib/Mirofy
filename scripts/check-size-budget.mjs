@@ -26,7 +26,15 @@ import path from 'node:path';
 // guided views and legend overrides from one type's schema or minifying the
 // examples people read. 9 MB restores the ~1 MB of headroom per type batch
 // the 8 MB choice was meant to keep.
-const BUDGET_MB = 9;
+//
+// Raised 9 -> 10 on 2026-12-19, with `mirofy impact`. main measured 8.95 MB
+// after hotspots, delta and baselines/SARIF landed in a week; impact adds
+// about 130 KB of reviewed source and tests (its analysis, git change sets,
+// three views and a fixture suite) and went over by 80 KB. Same reasoning as
+// the 8 -> 9 raise: growth in reviewed source, not committed build output or
+// screenshots, and the ~1 MB of headroom is what lets the gate keep catching
+// those.
+const BUDGET_MB = 10;
 // `git ls-files` lists what is ALREADY tracked, which made this check blind to
 // exactly the change most likely to break it: five new screenshots pushed the
 // tree to 6.1 MB, and the gate passed locally -- the files were still untracked

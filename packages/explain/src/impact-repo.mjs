@@ -1,0 +1,241 @@
+// `impact` against a real repository: choose the change set, scan the code on
+// both sides of it, and hand both to the pure analysis in impact.mjs.
+//
+// Shared by the CLI and the MCP server, so an agent and a person asking about
+// the same change get the same closure.
+//
+// Every side is scanned as the state it names, never as whatever happens to be
+// on disk: a revision is scanned in place only if the checkout matches it, and
+// otherwise as a temporary clean checkout (the rule `hotspots` settled on, and
+// the helpers it uses); the index is scanned as a temporary copy of the index;
+// only `--working-tree` reads the working tree, because that is the question.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { ADAPTERS, scanRepository, CONFIG_ADAPTERS } from '../../scanner/src/scan-repository.mjs';
+import { componentIndex, deriveFromGraph, ownerOf } from '../../model/src/derive.mjs';
+import {
+  ChangeSetError, defaultBranchRef, diffChanges, filesOfState, mergeBase, resolveCommit,
+  withIndexCheckout, withRevisionCheckout, workingTreeChanges,
+} from './git-history.mjs';
+import { LINKAGE } from './hotspots.mjs';
+import { classifyDependencies, declaredDependencies, ownOutputPaths } from './hotspots-repo.mjs';
+import { analyseImpact } from './impact.mjs';
+import { ruleIds } from './assert.mjs';
+
+export { ChangeSetError };
+
+const RULE_FILE = 'architecture-rules.json';
+
+/**
+ * A Go file's package clause, and its line, or null when none can be read.
+ * Comments are blanked first (newlines kept, so lines survive): a clause
+ * mentioned in a doc comment is not the file's package.
+ *
+ * @param {string} text
+ * @returns {{name: string, line: number}|null}
+ */
+export function goPackageClause(text) {
+  const code = String(text).replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, ' ')).replace(/\/\/[^\n]*/g, '');
+  const lines = code.split('\n');
+  for (let index = 0; index < lines.length; index += 1) {
+    const match = /^\s*package\s+([A-Za-z_][A-Za-z0-9_]*)\s*;?\s*$/.exec(lines[index]);
+    if (match) return { name: match[1], line: index + 1 };
+    if (lines[index].trim()) return null;
+  }
+  return null;
+}
+
+/**
+ * Read one scanned state into the shape analyseImpact takes. Runs while the
+ * checkout exists: manifests and the rule file are read from it.
+ */
+function sideFrom({ graph, inventories }, { root, state, files, rulesPath, withRules }) {
+  const facts = graph.facts({});
+  const inTree = new Set(files);
+  const analysed = new Set();
+  /** @type {Map<string, 'file'|'package'|'implicit'>} */
+  const linkage = new Map();
+  for (const adapter of ADAPTERS) {
+    if (CONFIG_ADAPTERS.has(adapter.id)) continue;
+    for (const file of inventories[adapter.id] ?? []) {
+      if (!inTree.has(file)) continue;
+      analysed.add(file);
+      if (LINKAGE[adapter.id] && !linkage.has(file)) linkage.set(file, LINKAGE[adapter.id]);
+    }
+  }
+  const manifestTexts = files.filter((file) => file === 'package.json' || file.endsWith('/package.json'))
+    .map((file) => { try { return fs.readFileSync(path.join(root, file), 'utf8'); } catch { return null; } });
+  const workspaceNames = new Set(facts.filter((fact) => fact.predicate === 'contains-package').map((fact) => String(fact.object)));
+  const { dependencies, unresolved } = classifyDependencies(facts, { inTree, declared: declaredDependencies(manifestTexts), workspaceNames });
+  const { packages } = componentIndex(facts);
+  const derived = deriveFromGraph(graph);
+  // Read now, while the checkout exists: Go files of one package are reached
+  // through their package clause, and the walk runs after cleanup.
+  /** @type {Map<string, {name: string, line: number}|null>} */
+  const clauses = new Map();
+  for (const file of analysed) {
+    if (linkage.get(file) !== 'package') continue;
+    let text = null;
+    try { text = fs.readFileSync(path.join(root, file), 'utf8'); } catch { text = null; }
+    clauses.set(file, text === null ? null : goPackageClause(text));
+  }
+
+  let ruleFile = null;
+  const rulesFull = rulesPath ? path.resolve(root, rulesPath) : path.join(root, RULE_FILE);
+  // Only the head's rules judge the change, so only the head's file is read:
+  // a malformed rule file at the base must not abort an answer that never uses it.
+  if (withRules && fs.existsSync(rulesFull)) {
+    let parsed;
+    try {
+      parsed = JSON.parse(fs.readFileSync(rulesFull, 'utf8'));
+    } catch (error) {
+      throw new ChangeSetError(`could not read the rule file ${rulesPath ?? RULE_FILE}: ${/** @type {any} */ (error).message}`);
+    }
+    ruleFile = { rules: parsed.rules ?? parsed, acknowledgedGaps: parsed.acknowledgedGaps ?? [], path: rulesPath ?? RULE_FILE };
+    // The ids assert, baselines and SARIF use; a file that gives two rules
+    // one id is refused here as it is there.
+    if (!Array.isArray(ruleFile.rules)) throw new ChangeSetError(`the rule file ${ruleFile.path} has no "rules" array`);
+    try { ruleIds(ruleFile.rules); } catch (error) { throw new ChangeSetError(String(/** @type {any} */ (error).message ?? error)); }
+  }
+
+  return {
+    side: {
+      state,
+      files,
+      analysed: [...analysed],
+      dependencies,
+      unresolved,
+      scanGaps: graph.gaps().map((gap) => ({ path: gap.path ?? null, reason: gap.reason, adapter: gap.adapter })),
+      linkageOf: (file) => linkage.get(file) ?? null,
+      componentOf: (file) => ownerOf(file, packages)?.name ?? null,
+      goPackageClause: (file) => clauses.get(file) ?? null,
+      model: { components: derived.components, relationships: derived.relationships },
+      manifests: new Map(packages.map((entry) => [entry.name, entry.manifest])),
+    },
+    ruleFile,
+  };
+}
+
+/**
+ * The impact of a change in a real repository.
+ *
+ * @param {string} dir the repository, or a directory inside it
+ * @param {object} [settings]
+ * @param {string} [settings.base] the ref the change is measured from; its merge-base with the head is used
+ * @param {string} [settings.head] the ref the change ends at (default HEAD)
+ * @param {string[]} [settings.files] an explicit change set, relative to `dir`, read at the head
+ * @param {boolean} [settings.staged] the index against HEAD
+ * @param {boolean} [settings.workingTree] the working tree against HEAD
+ * @param {boolean} [settings.scanBase] also scan the base (default true): needed for deleted files and rule outcomes before
+ * @param {number|null} [settings.depth]
+ * @param {number} [settings.maxFiles]
+ * @param {string[]} [settings.testPatterns]
+ * @param {string} [settings.rulesPath] relative to the scanned state (so a revision's own rule file is read), or absolute
+ * @param {string[]} [settings.ownOutputs] files this command writes; never part of the change and never a reason for a clean checkout
+ */
+export async function impactForRepository(dir, {
+  base, head, files, staged = false, workingTree = false, scanBase = true, depth = null, maxFiles,
+  testPatterns, rulesPath, ownOutputs = [],
+} = {}) {
+  if (staged && workingTree) throw new ChangeSetError('--staged and --working-tree ask different questions; pick one');
+  if (base && (files || staged || workingTree)) {
+    throw new ChangeSetError('--base chooses the change set from history; it cannot be combined with --files, --staged or --working-tree');
+  }
+  if (head && (staged || workingTree)) throw new ChangeSetError('--head names a commit; --staged and --working-tree are measured against HEAD');
+
+  /** @type {string[]} */
+  const warnings = [];
+  const headCommit = resolveCommit(dir, 'HEAD');
+  const own = ownOutputPaths(dir, ownOutputs);
+
+  // The head state, and the change set.
+  /** @type {{kind: 'revision'|'index'|'working-tree', revision: string, label: string}} */
+  let headState;
+  let range;
+  let changes;
+  let baseRevision = null;
+  if (staged || workingTree) {
+    headState = staged
+      ? { kind: 'index', revision: headCommit, label: 'index' }
+      : { kind: 'working-tree', revision: headCommit, label: 'working-tree' };
+    baseRevision = headCommit;
+    range = { mode: files ? 'files' : staged ? 'staged' : 'working-tree', base: 'HEAD', baseSha: headCommit, head: headState.kind };
+    changes = files ? null : diffChanges(dir, { cached: staged, worktree: workingTree });
+  } else {
+    const headSha = resolveCommit(dir, head ?? 'HEAD');
+    headState = { kind: 'revision', revision: headSha, label: headSha };
+    if (files) {
+      range = { mode: 'files', head: head ?? 'HEAD', headSha };
+    } else {
+      let baseRef = base;
+      let defaulted = false;
+      if (!baseRef) {
+        baseRef = defaultBranchRef(dir);
+        defaulted = true;
+        if (!baseRef) {
+          throw new ChangeSetError('no --base given, and the default branch is not known here (origin/HEAD is not set). '
+            + 'Name the base with --base <ref>, or the files with --files.');
+        }
+      }
+      const baseSha = resolveCommit(dir, baseRef);
+      const common = mergeBase(dir, baseSha, headSha);
+      if (!common) throw new ChangeSetError(`${baseRef} and ${head ?? 'HEAD'} share no history, so there is no change between them to measure`);
+      baseRevision = common;
+      range = { mode: 'refs', base: baseRef, baseDefaulted: defaulted, baseSha, mergeBase: common, head: head ?? 'HEAD', headSha };
+      changes = diffChanges(dir, { from: common, to: headSha });
+    }
+  }
+  if (files) {
+    changes = [...new Set(files.map((file) => String(file).split('\\').join('/').replace(/^\.\//, '')).filter(Boolean))]
+      .map((file) => ({ status: 'given', path: file }));
+  }
+  // What this command writes is never part of what it measures.
+  changes = changes.filter((change) => !own.has(change.path));
+
+  // A state scanned in place only when it IS the checkout. Same rule as
+  // hotspots: every path that differs must be a file this command wrote.
+  const scanRevision = async (revision, fn) => {
+    if (revision === headCommit) {
+      const tree = new Set(filesOfState(dir, { revision }));
+      const { changed, deleted } = workingTreeChanges(dir);
+      const differs = deleted.length > 0 || changed.some((file) => !own.has(file) || tree.has(file));
+      if (!differs) return fn(dir, 'the checkout, which matches the revision');
+    }
+    return withRevisionCheckout(dir, revision, (root) => fn(root, 'a temporary checkout of the revision'), warnings);
+  };
+  const read = (state, fileList, withRules = true) => async (root, scannedAt) => {
+    const scanned = await scanRepository({ repoRoot: root, revision: state.revision });
+    return { ...sideFrom(scanned, { root, state, files: fileList, rulesPath, withRules }), scannedAt };
+  };
+
+  let headRead;
+  if (headState.kind === 'index') {
+    headRead = await withIndexCheckout(dir, (root) => read(headState, filesOfState(dir, { index: true }))(root, 'a temporary copy of the index'), warnings);
+  } else if (headState.kind === 'working-tree') {
+    const fileList = filesOfState(dir, { worktree: true }).filter((file) => !own.has(file));
+    headRead = await read(headState, fileList)(dir, 'the working tree');
+  } else {
+    headRead = await scanRevision(headState.revision, read(headState, filesOfState(dir, { revision: headState.revision })));
+  }
+
+  let baseRead = null;
+  if (scanBase && baseRevision && changes.length) {
+    const baseState = { kind: /** @type {'revision'} */ ('revision'), revision: baseRevision, label: baseRevision };
+    baseRead = await scanRevision(baseRevision, read(baseState, filesOfState(dir, { revision: baseRevision }), false));
+  }
+
+  const report = analyseImpact({
+    changes,
+    head: headRead.side,
+    base: baseRead?.side ?? null,
+    // The head's rules: the change is judged by the rules it would merge with.
+    ruleFile: headRead.ruleFile,
+    ...(testPatterns && testPatterns.length ? { testPatterns } : {}),
+    options: { depth, ...(maxFiles ? { maxFiles } : {}) },
+    range,
+  });
+  report.scannedAt = { head: headRead.scannedAt, base: baseRead?.scannedAt ?? null };
+  report.warnings = warnings;
+  return { report, head: headRead.side, base: baseRead?.side ?? null };
+}

@@ -30,6 +30,7 @@ import { assertRules, OUTCOMES } from '../../explain/src/assert.mjs';
 import { applyBaseline, readBaseline } from '../../explain/src/baseline.mjs';
 import { buildTimeline } from '../../explain/src/timeline.mjs';
 import { renderHotspotsText } from '../../explain/src/hotspots-view.mjs';
+import { renderImpactText } from '../../explain/src/impact-view.mjs';
 
 /** The MCP revision this server implements. */
 export const PROTOCOL_VERSION = '2024-11-05';
@@ -74,9 +75,25 @@ export const TOOLS = Object.freeze([
     inputSchema: componentArg,
   },
   {
+    name: 'downstream',
+    description: 'What this component depends on, transitively, to a bounded depth: its outgoing edges. This is '
+      + 'REACHABILITY in the model, not a prediction of breakage. For what a change to it affects, use upstream '
+      + '(components) or change_impact (files, from a git change).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Component id.' },
+        depth: { type: 'number', description: 'Maximum hops to follow. Defaults to 3.' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    // Kept so no client breaks; it answers exactly as downstream does.
     name: 'impact',
-    description: 'What is reachable downstream of this component, to a bounded depth. This is REACHABILITY '
-      + 'in the authored model, not a prediction of breakage: it says what is connected, never what will fail.',
+    description: 'DEPRECATED alias of downstream: what this component depends on, to a bounded depth. REACHABILITY, '
+      + 'not a prediction of breakage, and not what a change to it affects: for that, use upstream (components) or '
+      + 'change_impact (files, from a git change).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -195,6 +212,30 @@ export const TOOLS = Object.freeze([
       },
     },
   },
+  {
+    name: 'change_impact',
+    description: 'What a CHANGE reaches by imports: the files that import a changed file, directly or through '
+      + 'others, with depth and the cited chain (file:line@revision) that leads there; their components; the '
+      + 'tests among them; import cycles through a changed file; and the architecture rules that select a '
+      + 'touched component, with their outcome before and after. Give `files`, or `base` (and optionally '
+      + '`head`) to diff two commits. This is import reachability, not breakage, and tests listed are not '
+      + 'coverage. No risk score. Imports the scan could not resolve are listed as may-also-affect, not '
+      + 'proven.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        files: { type: 'array', items: { type: 'string' }, description: 'Changed files, relative to the '
+          + 'repository root, read at `head`. Omit to use base/head.' },
+        base: { type: 'string', description: 'The ref the change starts from; its merge-base with head is used. '
+          + 'Defaults to the remote default branch when that is known.' },
+        head: { type: 'string', description: 'The ref the change ends at. Defaults to HEAD.' },
+        depth: { type: 'number', description: 'Most import hops to follow. Defaults to no limit.' },
+        maxFiles: { type: 'number', description: 'Most files to reach before stopping. Defaults to 2000 here; '
+          + 'a stop is reported as a gap.' },
+        top: { type: 'number', description: 'How many items each list shows in the text. Defaults to 40.' },
+      },
+    },
+  },
 ]);
 
 const result = (id, value) => ({ jsonrpc: JSONRPC, id, result: value });
@@ -214,6 +255,7 @@ export function toolContent(answer) {
   if (answer.subject) lines.push(`${answer.verb} of ${answer.subject.label} (${answer.subject.id}):`);
   if (typeof answer.count === 'number') lines.push(`${answer.count} result(s).`);
   if (answer.claim) lines.push(answer.claim);
+  if (answer.deprecated) lines.push(`DEPRECATED: ${answer.deprecated}`);
 
   const { incompleteness } = answer;
   if (incompleteness.complete) {
@@ -360,17 +402,54 @@ function hotspotsTool(args, context) {
     }));
 }
 
+/** The file cap `change_impact` applies over MCP when the caller names none. */
+export const MCP_MAX_IMPACT_FILES = 2000;
+
+/**
+ * `change_impact` over the repository the host is standing in, through
+ * `context.impactFor`, which reads git and scans; this module never does.
+ */
+function changeImpactTool(args, context) {
+  if (typeof context.impactFor !== 'function') {
+    return unavailable('change_impact: this session has no access to the repository. Start the server from '
+      + 'inside the repository the model was built from.');
+  }
+  const whole = (value) => (Number.isInteger(Number(value)) && Number(value) > 0 ? Number(value) : null);
+  const files = Array.isArray(args.files) ? args.files.map(String).filter(Boolean) : null;
+  if (Array.isArray(args.files) && !files?.length) {
+    return unavailable('change_impact: `files` is empty. Name at least one changed file, or pass base/head instead.');
+  }
+  const top = whole(args.top) ?? 40;
+  return Promise.resolve(context.impactFor({
+    files: files ?? undefined,
+    base: typeof args.base === 'string' && args.base ? args.base : undefined,
+    head: typeof args.head === 'string' && args.head ? args.head : undefined,
+    depth: whole(args.depth),
+    // Bounded by default: an agent asking about a change to a foundation
+    // file of a large monorepo would otherwise hold the session for the walk.
+    maxFiles: whole(args.maxFiles) ?? MCP_MAX_IMPACT_FILES,
+  })).then((report) => ({
+    content: [
+      { type: 'text', text: renderImpactText(report, { top }) },
+      { type: 'text', text: JSON.stringify(report, null, 2) },
+    ],
+    isError: false,
+  }));
+}
+
 /**
  * Run one tool and return MCP content.
  *
  * The nine query verbs share one shape and one formatter; `assert`,
- * `timeline` and `hotspots` answer different questions and carry their own.
- * `hotspots` returns a promise; everything else answers synchronously.
+ * `timeline`, `hotspots` and `change_impact` answer different questions and
+ * carry their own. `hotspots` and `change_impact` return a promise;
+ * everything else answers synchronously.
  */
 export function callTool(name, args, context) {
   if (name === 'assert') return assertTool(args, context);
   if (name === 'timeline') return timelineTool(args, context);
   if (name === 'hotspots') return hotspotsTool(args, context);
+  if (name === 'change_impact') return changeImpactTool(args, context);
   return toolContent(runTool(name, args, context));
 }
 
@@ -379,6 +458,7 @@ function runTool(name, args, context) {
   const verbArgs = {
     callers: () => [String(args.id ?? '')],
     dependencies: () => [String(args.id ?? '')],
+    downstream: () => [String(args.id ?? '')],
     impact: () => [String(args.id ?? '')],
     upstream: () => [String(args.id ?? '')],
     path: () => [String(args.from ?? ''), String(args.to ?? '')],
@@ -411,7 +491,9 @@ function runTool(name, args, context) {
  * @param {{model: object, graph: object|null, serverInfo?: object,
  *          rules?: Array<object>|null, acknowledgedGaps?: Array<object>,
  *          commitsFor?: (path: string) => Array<object>,
- *          hotspotsFor?: (options: {since: string, maxCommits: number}) => Promise<object>|object}} context
+ *          hotspotsFor?: (options: {since: string, maxCommits: number}) => Promise<object>|object,
+ *          impactFor?: (options: {files?: string[], base?: string, head?: string, depth: number|null,
+ *            maxFiles: number}) => Promise<object>|object}} context
  * @returns {object|null|Promise<object>} the response, null for a notification, or a
  *   promise of the response for a tool that answers asynchronously (`hotspots`)
  */

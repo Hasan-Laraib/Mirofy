@@ -409,10 +409,20 @@ test('[6.38] mirofy hotspots refuses bad input with exit 2 and renders an offlin
   assert.match(refused.stderr, /git repository/);
 
   const out = path.join(tmp, 'html');
-  const page = runCli([repo, path.join(out, 'hot.html'), '--since', 'all', '--format', 'html', '--out', out,
-    '--max-changeset', '6', '--min-shared', '3', '--min-revs', '3', '--min-coupling-revs', '3']);
+  // A token in the remote URL must never reach the page that cites it.
+  git(repo, ['remote', 'add', 'origin', 'https://ci-user:secret-token-123@github.com/example/fixture.git']);
+  let page;
+  try {
+    page = runCli([repo, path.join(out, 'hot.html'), '--since', 'all', '--format', 'html', '--out', out,
+      '--max-changeset', '6', '--min-shared', '3', '--min-revs', '3', '--min-coupling-revs', '3']);
+  } finally {
+    git(repo, ['remote', 'remove', 'origin']);
+  }
   assert.equal(page.status, 0, page.stderr);
   const html = fs.readFileSync(path.join(out, 'hot.html'), 'utf8');
+  assert.doesNotMatch(html, /secret-token-123|ci-user/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(out, 'hotspots.architecture.json'), 'utf8')).meta.repository.url,
+    'https://github.com/example/fixture');
   assert.match(html, /hidden co-change 91%/);
   const document = JSON.parse(fs.readFileSync(path.join(out, 'hotspots.architecture.json'), 'utf8'));
   assert.ok(document.connections.some((connection) => connection.variant === 'dashed'));

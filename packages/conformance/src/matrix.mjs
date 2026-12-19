@@ -1547,6 +1547,88 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.50',
+    name: 'impact: a change set from git, and its reverse import closure with cited chains',
+    // The blast-radius question every review asks, answered from the scan and
+    // nothing else. The change set comes from git with renames detected and
+    // deletions recorded, measured from the merge-base so a busy base branch
+    // does not leak its own commits into the change. Every reached file
+    // carries its depth and the chain of imports that leads to a changed
+    // file, each link a file, line and revision. A deleted file is walked at
+    // the base, because at the head nothing can import it; an import at the
+    // head that still names it is reported by line.
+    //
+    // No risk score. A number nobody can recompute is the overstatement this
+    // project refuses, and whether a change breaks an importer is a fact about
+    // running code that a static scan does not have.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'impact.test.mjs',
+    testTitle: [
+      '[6.50] the change set is read from git with renames and deletions recorded, against the merge-base',
+      '[6.50] the reverse closure has the depth and the cited chain of imports that leads to each file',
+      '[6.50] a deleted file is walked at the base, and an import still naming it is reported',
+    ],
+  },
+  {
+    id: '6.51',
+    name: 'impact: tests reached, cycles through the change, rules that select it',
+    // Tests are files matching the test patterns that reach a changed file by
+    // imports -- stated as reachability, never as coverage, because a test
+    // that imports a module may never run the changed line. Cycles are the
+    // shortest import cycle through each changed file. Rules are those whose
+    // selectors pick a changed or reached component, with the outcome at the
+    // base and at the head, so a change that turns a pass into a fail says so.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'impact.test.mjs',
+    testTitle: [
+      '[6.51] tests are the files matching the test patterns that import a changed file, stated as reachability, not coverage',
+      '[6.51] an import cycle through a changed file is reported with each link cited',
+      '[6.51] rules that select a touched component are listed with their outcome at the base and the head',
+    ],
+  },
+  {
+    id: '6.52',
+    name: 'impact gaps: unresolved imports, implicit languages, caps',
+    // A file whose import the scan could not resolve -- a computed specifier,
+    // a path alias, a workspace package named by its package name -- may reach
+    // a changed file or may not. It is listed as "may also be affected; not
+    // proven", never folded into the closure and never dropped. A language
+    // that can use code with no import line, a changed file no adapter reads,
+    // a depth limit and the node cap are each a named gap: "nothing further"
+    // and "not looked at" are told apart. Go imports a package, so it reaches
+    // every non-test file of it.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'impact.test.mjs',
+    testTitle: [
+      '[6.52] an unresolved or computed import is may-also-affect, never folded into the closure or dropped',
+      '[6.52] --depth and --max-files stop the walk and say so',
+      '[6.52] the pure analysis walks a Go package import to every file of the package, and names implicit languages',
+    ],
+  },
+  {
+    id: '6.53',
+    name: 'impact on the CLI (text, JSON, Markdown, an offline page) and over MCP',
+    // The state scanned is the state named: a revision as a clean checkout of
+    // it unless the checkout already matches, --staged as a copy of the index
+    // (so an unstaged edit beside it changes nothing), --working-tree as the
+    // working tree, untracked files included. With no --base and no
+    // origin/HEAD the base is refused, not guessed. Bad input exits 2. The
+    // page is an ordinary architecture document that passes the render
+    // checks; the MCP tool is bounded by default and answers asynchronously.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'impact.test.mjs',
+    testTitle: [
+      '[6.53] --files, --staged and --working-tree choose the change set and the state that is scanned',
+      '[6.53] mirofy impact prints the closure in text, JSON and Markdown, deterministically, and exits 0',
+      '[6.53] mirofy impact refuses bad input with exit 2 and renders an offline page',
+      '[6.53] change_impact over MCP answers asynchronously, and says so when it has no repository',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

@@ -69,8 +69,9 @@ test('[6.18] a notification draws no response at all', () => {
 // stays a pure function of (message, context) and these tests keep driving it
 // without a filesystem.
 // `hotspots` joined them later: it reads history and scans code, both through
-// a host-supplied function, and answers asynchronously.
-const NON_VERB_TOOLS = new Set(['assert', 'timeline', 'hotspots']);
+// a host-supplied function, and answers asynchronously. `change_impact`
+// likewise: it reads a change set from git and scans both sides of it.
+const NON_VERB_TOOLS = new Set(['assert', 'timeline', 'hotspots', 'change_impact']);
 
 test('[6.18] every advertised tool is either a query verb or a declared extra', () => {
   assert.ok(TOOLS.length >= 8, `only ${TOOLS.length} tools advertised`);
@@ -149,9 +150,15 @@ test('[6.18] timeline over MCP carries the churn caveat into the text an agent r
 test('[6.18] no tool description promises more than the model can support', () => {
   // `impact` is the one that invites overclaiming. "What will break if I change
   // this" is what a reader wants; reachability is what the model knows.
-  const impact = TOOLS.find((tool) => tool.name === 'impact');
-  assert.match(impact.description, /REACHABILITY|reachability/);
-  assert.match(impact.description, /not a prediction of breakage/i);
+  // `downstream` is its honest name now; `impact` stays as a deprecated alias
+  // that says which question it answers and where the other one went.
+  for (const name of ['downstream', 'impact']) {
+    const tool = TOOLS.find((entry) => entry.name === name);
+    assert.match(tool.description, /REACHABILITY|reachability/);
+    assert.match(tool.description, /not a prediction of breakage/i);
+    assert.match(tool.description, /change_impact/);
+  }
+  assert.match(TOOLS.find((tool) => tool.name === 'impact').description, /DEPRECATED alias of downstream/);
   for (const tool of TOOLS) {
     assert.doesNotMatch(tool.description, /\bwill break\b|\bguarantee|\bsafe to\b/i,
       `${tool.name} promises something the model cannot know`);
