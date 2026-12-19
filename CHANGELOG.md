@@ -139,6 +139,10 @@ relationships to 29 (`mirofy-cli -> @mirofy/export`, a real import the
 scanner had been blind to). The README and `assets/pipeline.svg` say so. A
 file that ends inside a template literal or block comment is now a gap naming
 the line it opened on, instead of its later imports quietly going missing.
+The lexer stays linear on minified files: a slash that might open a regex but
+never closes used to rescan to the end of its line, which for a one-line file
+was quadratic (400 KB of `x=(/[a;` took a minute; 5 MB now takes about a
+second), so a failed scan records where it already failed.
 Conformance rows 6.70 (multi-line imports), 6.71 (the lexer) and 6.72 (the
 unclosed-file gap).
 

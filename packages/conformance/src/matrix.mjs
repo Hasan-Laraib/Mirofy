@@ -1243,6 +1243,8 @@ export const IMPORTED_ROWS = [
     testTitle: [
       '[6.71] a regex literal holding quotes or backticks is not a string',
       '[6.71] an import-shaped regex is not an import',
+      '[6.71] slashes that never close a regex keep the lexer linear',
+      '[6.71] a regex after export default, and a CRLF line continuation, keep the state',
       '[6.71] nested templates, strings and braces inside ${...} are read as code',
       '[6.71] division is not mistaken for the start of a regex',
     ],

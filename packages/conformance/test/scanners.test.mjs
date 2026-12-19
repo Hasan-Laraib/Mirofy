@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { performance } from 'node:perf_hooks';
 
 const REVISION = 'b'.repeat(40);
 const NEWLINE = String.fromCharCode(10);
@@ -325,6 +326,33 @@ test('[2.8] static imports after a template, regex or comment are still facts', 
     "const d = require('./d.js');",
   ], { 'src/b.js': 'export const b = 1;\n', 'src/d.js': 'module.exports = 1;\n' });
   assert.deepEqual(edges.map((f) => f.object).sort(), ['src/b.js', 'src/d.js']);
+});
+
+test('[6.71] slashes that never close a regex keep the lexer linear', async () => {
+  const { lexJavaScript } = await import('../../scanner/src/adapters/imports.mjs');
+  // One line, as a minified file is: every slash here may open a regex and
+  // none closes, which made each one rescan to the end of the line.
+  for (const unit of ['x=(/[a;', 'a++/[b;', 'q=(/a;']) {
+    const source = unit.repeat(Math.ceil(1_000_000 / unit.length)) + NEWLINE + "const m = await import(after);" + NEWLINE;
+    const started = performance.now();
+    const { code } = lexJavaScript(source);
+    const took = performance.now() - started;
+    assert.equal(code.length, source.length);
+    assert.ok(took < 1000, `1 MB of ${unit} took ${Math.round(took)} ms`);
+  }
+  // ...and the memo changes no answer: a failed candidate before a real regex.
+  const { computed } = await scanLines(['x = (/[a; y = /' + BT + '/; const m = await import(after);']);
+  assert.deepEqual(computed, [1]);
+});
+
+test('[6.71] a regex after export default, and a CRLF line continuation, keep the state', async () => {
+  const { computed, gaps } = await scanLines([
+    'export default /' + BT + '/;',
+    "const s = 'one" + BS + String.fromCharCode(13),
+    "two'; const m = await import(after);",
+  ]);
+  assert.deepEqual(gaps.filter((g) => !/computed import/.test(g.reason)), []);
+  assert.deepEqual(computed, [3]);
 });
 
 test('[6.71] an import-shaped regex is not an import', async () => {

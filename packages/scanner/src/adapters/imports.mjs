@@ -47,7 +47,7 @@ function* walk(root) {
 //
 //   - a regex literal: /^\| `([^`]+)` \|$/ holds three backticks, and read as
 //     template delimiters they inverted code and text for the next 160 lines
-//     of mirofy.mjs, hiding seven computed imports;
+//     of mirofy.mjs, hiding eight computed imports;
 //   - a template substitution: `a ${ `b` } c` nests, and the expression
 //     inside ${...} is code -- an import() there is an import;
 //   - an escape before a newline (a line continuation) used to eat it, and
@@ -58,28 +58,48 @@ function* walk(root) {
 // or a closing bracket or parenthesis) it divides; anywhere else it opens a
 // regex. A slash that cannot be closed on its own line is not a regex. The
 // known misreads are syntactic corners -- `if (x) /re/` and a regex directly
-// after `++` -- and they cost at most that one line, not the file.
+// after `++`. Usually that costs one line; if the misread span holds a
+// backtick, a template opens there and runs to the next backtick, and when
+// none closes it the file is reported as a Gap ("template literal ... never
+// closes") rather than read wrongly in silence.
 //
 // A quote left open at the end of its line closes there: JavaScript allows no
 // newline in a '...' or "..." string, and the apostrophe in JSX text such as
 // <p>Don't</p> must not swallow everything after it.
 
 const REGEX_AFTER_WORD = new Set(['return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void',
-  'throw', 'case', 'do', 'else', 'yield', 'await', 'extends']);
+  'throw', 'case', 'do', 'else', 'yield', 'await', 'extends', 'default']);
 const WORD_CHAR = /[\p{ID_Continue}$\u200c\u200d]/u;
 
 /**
  * If a regex literal starts at `start` (a slash), return the index just past
  * its flags; otherwise null.
  *
- * @param {string} source @param {number} start
+ * `failed` keeps the lexer linear. A candidate that never closes scans to the
+ * end of its line, and in a minified file that line is the file: a run of
+ * such slashes was quadratic (400 KB of `x=(/[a;` took a minute). The scan's
+ * whole state at a position is just "inside a character class or not", so a
+ * failed scan records, for every position it stood on, which state failed
+ * from there (bit 1 outside a class, bit 2 inside). A later scan that stands
+ * on a recorded position in the same state would repeat the same steps to the
+ * same failure, so it stops. Each (position, state) is recorded once.
+ *
+ * @param {string} source @param {number} start @param {Uint8Array} failed
  */
-function regexEnd(source, start) {
+function regexEnd(source, start, failed) {
   let i = start + 1;
   let inClass = false;
+  const visited = [];
+  const fail = () => {
+    for (let k = 0; k < visited.length; k += 2) failed[visited[k]] |= visited[k + 1];
+    return null;
+  };
   while (i < source.length) {
     const ch = source[i];
-    if (ch === '\n' || ch === '\r') return null;
+    const state = inClass ? 2 : 1;
+    if (failed[i] & state) return fail();
+    visited.push(i, state);
+    if (ch === '\n' || ch === '\r') return fail();
     if (ch === '\\') { i += 2; continue; }
     if (inClass) { if (ch === ']') inClass = false; }
     else if (ch === '[') inClass = true;
@@ -90,7 +110,7 @@ function regexEnd(source, start) {
     }
     i += 1;
   }
-  return null;
+  return fail();
 }
 
 /** @param {string} source */
@@ -111,6 +131,8 @@ export function lexJavaScript(source) {
   const out = [];
   /** @type {{kind: 'block comment' | 'template literal' | 'string', offset: number} | null} */
   let unterminated = null;
+  /** @type {Uint8Array | undefined} Positions a regex scan already failed from (see regexEnd). */
+  let failedRegex;
   /** Where each template literal still open was opened, outermost first. */
   const templates = [];
   const n = source.length;
@@ -161,7 +183,11 @@ export function lexJavaScript(source) {
       let k = i + 1;
       while (k < n) {
         const c = source[k];
-        if (c === '\\') { blank(k, Math.min(k + 2, n)); k += 2; continue; }
+        if (c === '\\') {
+          // \ + CRLF is one line continuation, not an escaped \r then a newline.
+          const width = source[k + 1] === '\r' && source[k + 2] === '\n' ? 3 : 2;
+          blank(k, Math.min(k + width, n)); k += width; continue;
+        }
         if (c === ch) { keep(k, k + 1); k += 1; break; }
         if (c === '\n') break; // unterminated: the line ends it
         blank(k, k + 1); k += 1;
@@ -173,7 +199,7 @@ export function lexJavaScript(source) {
     if (ch === '/') {
       const regexAllowed = previous === 'start' || (previous === 'word' ? REGEX_AFTER_WORD.has(previousWord)
         : previous !== 'value' && previous !== ')' && previous !== ']');
-      const end = regexAllowed ? regexEnd(source, i) : null;
+      const end = regexAllowed ? regexEnd(source, i, failedRegex ??= new Uint8Array(n)) : null;
       if (end !== null) {
         const close = source.lastIndexOf('/', end - 1);
         keep(i, i + 1); blank(i + 1, close); keep(close, end);
@@ -218,8 +244,9 @@ function specifierAt(source, code, quoteIndex, quote) {
   const start = quoteIndex + 1;
   const end = code.indexOf(quote, start);
   if (end === -1) return null;
-  const newline = code.indexOf('\n', start);
-  if (newline !== -1 && newline < end) return null;
+  // Searched only between the quotes: a search to the next newline from every
+  // specifier is quadratic on a minified file, whose one line is the file.
+  for (let k = start; k < end; k += 1) if (code.charCodeAt(k) === 10) return null;
   return source.slice(start, end);
 }
 
