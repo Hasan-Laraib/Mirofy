@@ -36,6 +36,87 @@ Unicode titles and add the diagram type, which the renderer now writes as
 `<meta name="mirofy:diagram-type">`; that line is why every golden render and
 the core manifest are re-baselined. Conformance row 6.30.
 
+### `mirofy hotspots`: where change and complexity meet, and coupling no import shows
+
+The comparison with archify said `partial` for cycles, coupling and hotspots,
+and it was right: Mirofy checked cycles and fan-in limits as rules and had no
+hotspot or coupling view at all. archify ranks hotspots by `loc × (1 + log2(1 +
+fanIn))`, which is a fact about one commit. Big, widely imported files are
+usually foundations. The ones that cost a team are complicated *and* keep
+changing, and only history shows that.
+
+`mirofy hotspots [repo]` reads the history up to the scanned commit and ranks
+files and components by churn × complexity × reach, Tornhill's hotspot with
+fan-in kept as a third factor. It then lists change coupling as code-maat
+defines it.
+
+- **The formula is printed with every answer**, and each factor with each
+  item, so a score can be recomputed by hand. There is no risk label.
+- **Complexity is named for what it is**: non-blank lines weighted by
+  indentation, read at the revision. The report never calls it cyclomatic.
+  The first version used indentation alone, which scored every flat file zero
+  and let the product erase churn. On the test fixture, every file but one
+  scored 0.0000.
+- **The window counts back from the revision's commit date, not from today.**
+  `git log --since=12.months` would give a different answer to the same
+  command next week, and a report nobody can reproduce cannot be cited. Ties
+  break by revisions, lines and then path in code-unit order, never by locale.
+- **Hidden coupling** is the finding archify cannot give: two files that change
+  in the same commits with no recorded dependency either way. It is claimed only
+  where an import names its target (JavaScript and TypeScript, Python, C and
+  C++ files, Go packages) and the scan read both files fully. Files of one Go
+  package share code with no import, so such a pair is `same-package`. Java,
+  Kotlin, C#, Rust, PHP and Ruby can use code with no import line at all, so
+  their pairs are `unknown`. So is any pair with an unresolved import, or one
+  behind a path alias like `@/lib/x` or a workspace package imported by name,
+  because that import could be the missing edge. Before review, every
+  same-package Go pair and every pair behind an alias read as hidden.
+- **Go fan-in counts per package.** An import of a Go package credits every
+  file of it. The scanner cites one file, and the first version gave that file
+  all the fan-in and its siblings none. Each item says which unit it counts in.
+- **What history cannot say is a gap.** That covers a shallow clone, a
+  `--max-commits` cut, merges (left out so a branch's changes are not counted
+  twice), commits over 30 files (kept as revisions, left out of coupling), files
+  marked `linguist-generated` or `linguist-vendored` or whose first lines say
+  they are generated (`@generated`, Go's `Code generated ... DO NOT EDIT.`,
+  "Do not edit by hand"), files with too few commits to rank, and imports the
+  scan could not resolve. Each gap is listed with its paths in `--format json`.
+  Without the header check, Mirofy's own generated validators led its
+  hidden-coupling list.
+- **A shallow clone's boundary commit is left out.** git reports it as adding
+  every file it holds. Counted, it gave every file a revision and its whole size
+  as added lines, and the gap's "lower bound" was false.
+- **Every number comes from one revision.** History and sizes are read at the
+  commit; a checkout with edits or untracked files is scanned as a temporary
+  clean checkout of that commit, removed afterwards, so an untracked importer
+  cannot raise a fan-in. A subdirectory of a repository works, with paths
+  relative to it.
+- **`--since` is the same on every machine.** A date with no offset is UTC, a
+  date that does not exist is refused, and a month step from the 31st clamps to
+  the end of the shorter month. Over MCP the tool reads at most 5,000 commits
+  unless asked for more, so `since: all` on a long history stays bounded.
+  `--min-revs` (ranking) and `--min-coupling-revs` (coupling) are separate.
+- **Renames are followed** with `git log -M` at a fixed rename limit, so a
+  user's `diff.renames` setting cannot change the ranking.
+
+`--format html` draws the ranked components as an ordinary architecture
+document, with coupling as the dashed connection variant. A new overlay in the
+viewer would have needed its own contrast proof in both themes, and row 4.18
+already covers this one. The same analysis is the twelfth MCP tool. It answers
+asynchronously, and without history to read it says so instead of returning an
+empty ranking. The scanner's adapter list moved into
+`packages/scanner/src/scan-repository.mjs`, and the model's choice between packages and
+modules into an exported `componentIndex`. `hotspots` reuses both, so it
+cannot group or read files differently from `map`. Conformance rows 6.35 to
+6.38 prove this against a scripted repository with dated commits, a rename, a
+merge and a sweep, and a second repository with a Go package, a TypeScript
+path alias and a generated file.
+
+The core manifest is re-baselined for `packages/core/bin/mirofy.mjs` (the command and its
+help line, and the MCP host's asynchronous answers) and `packages/core/README.md` (the
+command and the tool count). No golden digest moved: no renderer, schema or
+viewer file changed.
+
 ### The Viewer speaks Traditional Chinese, Russian and Thai
 
 Mirofy shipped nine Viewer locales and archify shipped a different set, so the

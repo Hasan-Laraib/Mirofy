@@ -1331,7 +1331,7 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
-    id: '6.30',
+    id: '6.35',
     name: 'hotspots (churn × complexity × fan-in, from git history)',
     // A ranking read from one commit -- size times fan-in -- names the files
     // that are big and widely imported. Most are foundations, not problems.
@@ -1358,13 +1358,14 @@ export const IMPORTED_ROWS = [
     phase: 'P5',
     proof: 'hotspots.test.mjs',
     testTitle: [
-      '[6.30] churn counts come from the history at the revision, merges excluded and renames followed',
-      '[6.30] the score is churn × complexity × reach, its formula is in the report, and ties break by name',
-      '[6.30] the window is counted back from the revision, not from today',
+      '[6.35] churn counts come from the history at the revision, merges excluded and renames followed',
+      '[6.35] the score is churn × complexity × reach, its formula is in the report, and ties break by name',
+      '[6.35] whitespace complexity is lines weighted by indentation, counted the same way every time',
+      '[6.35] the window is counted back from the revision, not from today',
     ],
   },
   {
-    id: '6.31',
+    id: '6.36',
     name: 'change coupling, with hidden coupling named',
     // Two files that keep changing in the same commits are coupled whatever the
     // import graph says. code-maat's degree -- shared commits over the mean of
@@ -1373,42 +1374,62 @@ export const IMPORTED_ROWS = [
     // look coupled.
     //
     // HIDDEN is the finding no static tool can give: coupled, and the scan
-    // recorded no dependency either way. It is claimed only when the scan read
-    // both files fully. If either has an import the scanner could not resolve,
-    // the missing edge could be that import, so the pair is UNKNOWN rather than
-    // hidden -- the three-outcome rule of `assert` applied to history.
+    // recorded no dependency either way. It is claimed only where an import
+    // names its target (JS/TS, Python, C and C++ files; Go packages) and the
+    // scan read both files fully. Files of one Go, Java, Kotlin or C# package
+    // share code with no import, so such a pair is SAME-PACKAGE; a language that
+    // can use code with no import at all, an import the scanner could not
+    // resolve, or a path alias such as @/lib/x makes the pair UNKNOWN -- the
+    // three-outcome rule of `assert` applied to history. Go's import of a
+    // package is credited to every file of it, not to the one file the scanner
+    // cites. Observed: before this, every same-package Go pair and every pair
+    // behind a tsconfig alias read as hidden.
     origin: 'N',
     phase: 'P5',
     proof: 'hotspots.test.mjs',
     testTitle: [
-      '[6.31] change coupling finds the hidden pair: changed together, no dependency between them',
-      '[6.31] a commit over the changeset limit is left out of coupling but still counts as a revision',
-      '[6.31] coupling with a file the scanner could not fully read is unknown, never hidden',
+      '[6.36] change coupling finds the hidden pair: changed together, no dependency between them',
+      '[6.36] a commit over the changeset limit is left out of coupling but still counts as a revision',
+      '[6.36] coupling with a file the scanner could not fully read is unknown, never hidden',
+      '[6.36] files of one Go package are same-package, never hidden, and share their package fan-in',
+      '[6.36] a path alias is an unresolved import: its pair is unknown, never hidden',
     ],
   },
   {
-    id: '6.32',
+    id: '6.37',
     name: 'hotspots gaps: shallow history, merges, generated files, unranked files',
     // History has limits a ranking must not paper over. A shallow clone makes
     // every count a lower bound; a --max-commits cut leaves part of the window
     // unread; merges are left out so a branch's changes are not counted twice;
     // files marked linguist-generated or linguist-vendored are the repository's
-    // own declaration of what it did not write; a file with too few commits is
-    // UNRANKED, not ranked low. Each is a named gap with its paths, and none is
-    // a silent omission.
+    // own declaration of what it did not write, as is a file whose first lines
+    // say it is generated; a file with too few commits is UNRANKED, not ranked
+    // low. Each is a named gap with its paths, and none is a silent omission.
+    //
+    // A shallow clone's boundary commit is left out: git reports it as adding
+    // every file it holds, so counted it inflated every file's revisions and
+    // lines, and "lower bound" was false. Observed on a --depth 3 clone, where a
+    // test file ranked first on its boundary "add".
     origin: 'N',
     phase: 'P5',
     proof: 'hotspots.test.mjs',
     testTitle: [
-      '[6.32] a shallow clone is a recorded gap, and merges, generated files and non-source are named',
-      '[6.32] a file with too few commits is listed as unranked, not ranked low',
-      '[6.32] --max-commits that cuts the window says so',
+      '[6.37] a shallow clone is a recorded gap, and merges, generated files and non-source are named',
+      '[6.37] a file with too few commits is listed as unranked, not ranked low',
+      '[6.37] --max-commits that cuts the window says so',
+      '[6.37] numstat parsing reads renames and binaries from -z output',
+      '[6.37] a file that says it was generated is excluded, and the gap names the marker',
     ],
   },
   {
-    id: '6.33',
+    id: '6.38',
     name: 'hotspots on the CLI, as an offline page, and over MCP',
-    // One analysis, three readers. The CLI prints the formula with the
+    // One analysis, three readers. Every number is measured at one revision:
+    // a dirty or untracked-file checkout is scanned as a temporary clean
+    // checkout of it, removed afterwards, and a subdirectory of a repository
+    // is read with paths relative to it. Observed: five untracked importers
+    // once raised a file's fan-in from 1 to 6, and a package directory of a
+    // monorepo ranked nothing. The CLI prints the formula with the
     // ranking, refuses a bad flag, format or window with exit 2 rather than
     // guessing, and draws an ordinary architecture document -- coupling as the
     // dashed variant row 4.18 already proves in both themes -- so the page
@@ -1419,9 +1440,11 @@ export const IMPORTED_ROWS = [
     phase: 'P5',
     proof: 'hotspots.test.mjs',
     testTitle: [
-      '[6.33] mirofy hotspots prints the formula, the ranking and the hidden pair, and exits 0',
-      '[6.33] mirofy hotspots refuses bad input with exit 2 and renders an offline page',
-      '[6.33] hotspots over MCP answers asynchronously, and says so when it has no history',
+      '[6.38] mirofy hotspots prints the formula, the ranking and the hidden pair, and exits 0',
+      '[6.38] mirofy hotspots refuses bad input with exit 2 and renders an offline page',
+      '[6.38] hotspots over MCP answers asynchronously, and says so when it has no history',
+      '[6.38] a subdirectory of a repository is ranked with paths relative to it',
+      '[6.38] untracked and modified files never move a ranking measured at the revision',
     ],
   },
   {

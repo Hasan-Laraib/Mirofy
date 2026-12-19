@@ -46,7 +46,7 @@ const context = {
   serverInfo: { name: 'mirofy', version: '0.1.0' },
   // The same two history readers `mirofy mcp` supplies, bound to this checkout.
   commitsFor: commitsForRepo(repoRoot),
-  hotspotsFor: async ({ since }) => (await hotspotsForRepository(repoRoot, { since })).report,
+  hotspotsFor: async ({ since, maxCommits }) => (await hotspotsForRepository(repoRoot, { since, maxCommits })).report,
 };
 
 if (!context.graph) {

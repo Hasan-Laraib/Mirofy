@@ -16,6 +16,8 @@ const fixed = (value) => Number(value).toFixed(4);
 
 const LINK_WORDS = {
   file: 'imports',
+  'same-package': 'same package',
+  package: 'package import',
   component: 'via components',
   unknown: 'unknown',
   none: 'HIDDEN',
@@ -72,7 +74,7 @@ export function renderHotspotsText(report, { top = 10 } = {}) {
   const t = report.thresholds;
   const coupled = report.coupling.files;
   const hidden = coupled.filter((pair) => pair.hidden);
-  lines.push(`Change coupling: ${coupled.length} file pair(s), ${hidden.length} with no recorded dependency (HIDDEN). `
+  lines.push(`Change coupling: ${coupled.length} file pair(s), ${hidden.length} with no direct dependency the scan could have seen (HIDDEN). `
     + `At least ${t.minSharedRevisions} shared commits, ${t.minCouplingRevisions} revisions each, ${t.minCouplingDegree}% degree; `
     + `commits over ${t.maxChangeset} files ignored.`);
   if (coupled.length) {

@@ -1,4 +1,4 @@
-// Rows 6.30-6.33. `hotspots` -- where change and structure meet, from git
+// Rows 6.35-6.38. `hotspots` -- where change and structure meet, from git
 // history, and which files change together without depending on each other.
 //
 // archify ranks a hotspot by size times fan-in, which is a fact about one
@@ -35,9 +35,9 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { coreRoot } from '../src/render.mjs';
 import {
-  analyseHotspots, measureText, resolveRenames, DEFAULTS,
+  analyseHotspots, generatedHeader, measureText, resolveRenames, DEFAULTS,
 } from '../../explain/src/hotspots.mjs';
-import { parseNumstatLog, readChangeHistory, resolveSince } from '../../explain/src/git-history.mjs';
+import { parseNumstatLog, readChangeHistory, resolveSince, SinceError } from '../../explain/src/git-history.mjs';
 import { hotspotsForRepository } from '../../explain/src/hotspots-repo.mjs';
 import { renderHotspotsText } from '../../explain/src/hotspots-view.mjs';
 import { handleMessage, TOOLS } from '../../mcp/src/server.mjs';
@@ -160,7 +160,7 @@ const runCli = (args, cwd = tmp) => spawnSync(process.execPath, [CLI, 'hotspots'
 // 6.30 -- the ranking
 // ---------------------------------------------------------------------------
 
-test('[6.30] churn counts come from the history at the revision, merges excluded and renames followed', () => {
+test('[6.35] churn counts come from the history at the revision, merges excluded and renames followed', () => {
   assert.equal(file('src/core/engine.js').revisions, 8);
   assert.equal(file('src/billing/invoice.js').revisions, 8);
   assert.equal(file('src/reports/summary.js').revisions, 7);
@@ -185,7 +185,7 @@ test('[6.30] churn counts come from the history at the revision, merges excluded
   assert.equal(file('src/util/helpers.js').fanIn, 2);
 });
 
-test('[6.30] the score is churn × complexity × reach, its formula is in the report, and ties break by name', () => {
+test('[6.35] the score is churn × complexity × reach, its formula is in the report, and ties break by name', () => {
   // The most-changed, most-nested, most-imported file leads.
   assert.equal(report.files[0].path, 'src/core/engine.js');
   assert.equal(report.files[0].score, 1);
@@ -219,7 +219,7 @@ test('[6.30] the score is churn × complexity × reach, its formula is in the re
   assert.equal(new Set(tie.files.map((item) => item.score)).size, 1);
 });
 
-test('[6.30] whitespace complexity is lines weighted by indentation, counted the same way every time', () => {
+test('[6.35] whitespace complexity is lines weighted by indentation, counted the same way every time', () => {
   // Four lines at depths 0, 1, 1 and 2: 4 + 4.
   assert.deepEqual(measureText('a\n    b\n\n\tc\n        d\n'), { loc: 4, indentation: 4, complexity: 8 });
   assert.deepEqual(measureText(''), { loc: 0, indentation: 0, complexity: 0 });
@@ -231,11 +231,19 @@ test('[6.30] whitespace complexity is lines weighted by indentation, counted the
   assert.ok(before > file('src/api/server.js').complexity);
 });
 
-test('[6.30] the window is counted back from the revision, not from today', () => {
+test('[6.35] the window is counted back from the revision, not from today', () => {
   assert.deepEqual(resolveSince('3.months', '2026-04-30T10:00:00Z'), { spec: '3.months', cutoff: '2026-01-30T10:00:00.000Z' });
   assert.deepEqual(resolveSince('2.weeks', '2026-01-15T00:00:00Z'), { spec: '2.weeks', cutoff: '2026-01-01T00:00:00.000Z' });
   assert.deepEqual(resolveSince('all', '2026-01-15T00:00:00Z'), { spec: 'all', cutoff: null });
-  assert.throws(() => resolveSince('last tuesday', '2026-01-15T00:00:00Z'), RangeError);
+  assert.throws(() => resolveSince('last tuesday', '2026-01-15T00:00:00Z'), SinceError);
+  // A date-time with no offset is UTC on every machine, never local time.
+  assert.equal(resolveSince('2026-01-01T10:00', 'x').cutoff, '2026-01-01T10:00:00.000Z');
+  assert.equal(resolveSince('2026-01-01T10:00+02:00', 'x').cutoff, '2026-01-01T08:00:00.000Z');
+  // A date that does not exist is refused, not rolled into the next month.
+  assert.throws(() => resolveSince('2026-02-30', 'x'), SinceError);
+  // One month before 31 March clamps to the end of February.
+  assert.equal(resolveSince('1.month', '2026-03-31T00:00:00Z').cutoff, '2026-02-28T00:00:00.000Z');
+  assert.equal(resolveSince('1.year', '2028-02-29T00:00:00Z').cutoff, '2027-02-28T00:00:00.000Z');
   // The revision is the merge on day 19, so three days back is day 16 at noon:
   // C16, the side-branch commit and C18.
   const recent = readChangeHistory(repo, { since: '3.days' });
@@ -248,7 +256,7 @@ test('[6.30] the window is counted back from the revision, not from today', () =
 // 6.31 -- change coupling
 // ---------------------------------------------------------------------------
 
-test('[6.31] change coupling finds the hidden pair: changed together, no dependency between them', () => {
+test('[6.36] change coupling finds the hidden pair: changed together, no dependency between them', () => {
   const hidden = pair('src/billing/invoice.js', 'src/reports/summary.js');
   assert.ok(hidden, 'the planted co-changing pair was not found');
   assert.equal(hidden.shared, 5);
@@ -273,7 +281,7 @@ test('[6.31] change coupling finds the hidden pair: changed together, no depende
   assert.equal(api.staticLink, 'component');
 });
 
-test('[6.31] a commit over the changeset limit is left out of coupling but still counts as a revision', () => {
+test('[6.36] a commit over the changeset limit is left out of coupling but still counts as a revision', () => {
   // C9 touched seven files, including invoice and summary. Counted, the pair
   // would have six shared commits; it has five.
   assert.equal(pair('src/billing/invoice.js', 'src/reports/summary.js').shared, 5);
@@ -285,7 +293,7 @@ test('[6.31] a commit over the changeset limit is left out of coupling but still
   assert.equal(loose.coupling.files.find((item) => item.a === 'src/billing/invoice.js' && item.b === 'src/reports/summary.js').shared, 7);
 });
 
-test('[6.31] coupling with a file the scanner could not fully read is unknown, never hidden', () => {
+test('[6.36] coupling with a file the scanner could not fully read is unknown, never hidden', () => {
   const inputs = analysedInputs();
   const unsure = analyseHotspots({ ...inputs, options: FIXTURE_OPTIONS,
     scanGaps: [{ path: 'src/billing/invoice.js', reason: 'computed import specifier at line 1' }] });
@@ -299,7 +307,7 @@ test('[6.31] coupling with a file the scanner could not fully read is unknown, n
 // 6.32 -- what history cannot say
 // ---------------------------------------------------------------------------
 
-test('[6.32] a shallow clone is a recorded gap, and merges, generated files and non-source are named', () => {
+test('[6.37] a shallow clone is a recorded gap, and merges, generated files and non-source are named', async () => {
   const kinds = new Set(report.gaps.map((item) => item.kind));
   assert.ok(kinds.has('merge-commits-excluded'));
   assert.equal(report.gaps.find((item) => item.kind === 'merge-commits-excluded').count, 1);
@@ -313,20 +321,32 @@ test('[6.32] a shallow clone is a recorded gap, and merges, generated files and 
   git(tmp, ['clone', '-q', '--depth', '3', pathToFileURL(repo).href, shallow]);
   const history = readChangeHistory(shallow, { since: 'all' });
   assert.equal(history.shallow, true);
-  const shallowReport = analyseHotspots({ ...analysedInputs(), history, options: FIXTURE_OPTIONS });
+  // The boundary commit is reported by git as adding every file it holds.
+  // Counted, it gave every file a revision and its whole size as +lines.
+  assert.ok(history.boundaryCommits.length >= 1, 'no boundary commit was found');
+  for (const sha of history.boundaryCommits) {
+    assert.ok(!history.commits.some((entry) => entry.sha === sha), 'a boundary commit was counted');
+  }
+  const { report: shallowReport } = await hotspotsForRepository(shallow, { since: 'all', options: FIXTURE_OPTIONS });
   const gap = shallowReport.gaps.find((item) => item.kind === 'shallow-history');
   assert.ok(gap, 'a shallow clone was not reported');
   assert.match(gap.reason, /lower bound/);
+  assert.deepEqual(gap.commits, history.boundaryCommits);
+  for (const item of shallowReport.files) {
+    assert.ok(!history.boundaryCommits.includes(item.firstCommit), `${item.path} counts the boundary commit`);
+    // Never more than the full clone says.
+    assert.ok(item.revisions <= file(item.path).revisions);
+  }
 });
 
-test('[6.32] a file with too few commits is listed as unranked, not ranked low', () => {
+test('[6.37] a file with too few commits is listed as unranked, not ranked low', () => {
   const strict = analyseHotspots({ ...analysedInputs(), options: { ...FIXTURE_OPTIONS, minRevisions: 4 } });
   const gap = strict.gaps.find((item) => item.kind === 'too-few-revisions');
   assert.deepEqual(gap.paths.sort(), ['src/api/routes.js', 'src/cli/main.js']);
   assert.ok(!strict.files.some((item) => item.path === 'src/api/routes.js'));
 });
 
-test('[6.32] --max-commits that cuts the window says so', () => {
+test('[6.37] --max-commits that cuts the window says so', () => {
   const cut = readChangeHistory(repo, { since: 'all', maxCommits: 4 });
   assert.equal(cut.commits.length, 4);
   assert.equal(cut.truncated, true);
@@ -336,7 +356,7 @@ test('[6.32] --max-commits that cuts the window says so', () => {
   assert.ok(cutReport.gaps.some((item) => item.kind === 'window-truncated'));
 });
 
-test('[6.32] numstat parsing reads renames and binaries from -z output', () => {
+test('[6.37] numstat parsing reads renames and binaries from -z output', () => {
   const R = String.fromCharCode(30);
   const F = String.fromCharCode(31);
   const text = `${R}aaa${F}2026-01-02T00:00:00Z${NUL}\n1\t2\tsrc/a.js${NUL}-\t-\timg.png${NUL}0\t0\t${NUL}old.js${NUL}new.js${NUL}`
@@ -360,24 +380,24 @@ test('[6.32] numstat parsing reads renames and binaries from -z output', () => {
 // 6.33 -- the surfaces: CLI and MCP
 // ---------------------------------------------------------------------------
 
-test('[6.33] mirofy hotspots prints the formula, the ranking and the hidden pair, and exits 0', () => {
-  const text = runCli([repo, '--since', 'all', '--max-changeset', '6', '--min-shared', '3', '--min-revs', '3']);
+test('[6.38] mirofy hotspots prints the formula, the ranking and the hidden pair, and exits 0', () => {
+  const text = runCli([repo, '--since', 'all', '--max-changeset', '6', '--min-shared', '3', '--min-revs', '3', '--min-coupling-revs', '3']);
   assert.equal(text.status, 0, text.stderr);
   assert.match(text.stdout, /score = churn × complexity × reach/);
   assert.match(text.stdout, / 1 {2}1[.]0000 +8 .* src\/core\/engine[.]js/);
   assert.match(text.stdout, /91% .* HIDDEN .* src\/billing\/invoice[.]js <-> src\/reports\/summary[.]js/);
   assert.match(text.stdout, /merge-commits-excluded/);
 
-  const json = runCli(['--repo', repo, '--since', 'all', '--format', 'json', '--max-changeset', '6', '--min-shared', '3', '--min-revs', '3']);
+  const json = runCli(['--repo', repo, '--since', 'all', '--format', 'json', '--max-changeset', '6', '--min-shared', '3', '--min-revs', '3', '--min-coupling-revs', '3']);
   assert.equal(json.status, 0, json.stderr);
   const parsed = JSON.parse(json.stdout);
   assert.equal(parsed.files[0].path, 'src/core/engine.js');
   assert.equal(parsed.revision, git(repo, ['rev-parse', 'HEAD']).trim());
   // Same input, same output: the report is deterministic.
-  assert.equal(runCli(['--repo', repo, '--since', 'all', '--format', 'json', '--max-changeset', '6', '--min-shared', '3', '--min-revs', '3']).stdout, json.stdout);
+  assert.equal(runCli(['--repo', repo, '--since', 'all', '--format', 'json', '--max-changeset', '6', '--min-shared', '3', '--min-revs', '3', '--min-coupling-revs', '3']).stdout, json.stdout);
 });
 
-test('[6.33] mirofy hotspots refuses bad input with exit 2 and renders an offline page', () => {
+test('[6.38] mirofy hotspots refuses bad input with exit 2 and renders an offline page', () => {
   assert.equal(runCli([repo, '--format', 'pdf']).status, 2);
   assert.equal(runCli([repo, '--top', 'ten']).status, 2);
   assert.equal(runCli([repo, '--since', 'last tuesday']).status, 2);
@@ -390,7 +410,7 @@ test('[6.33] mirofy hotspots refuses bad input with exit 2 and renders an offlin
 
   const out = path.join(tmp, 'html');
   const page = runCli([repo, path.join(out, 'hot.html'), '--since', 'all', '--format', 'html', '--out', out,
-    '--max-changeset', '6', '--min-shared', '3', '--min-revs', '3']);
+    '--max-changeset', '6', '--min-shared', '3', '--min-revs', '3', '--min-coupling-revs', '3']);
   assert.equal(page.status, 0, page.stderr);
   const html = fs.readFileSync(path.join(out, 'hot.html'), 'utf8');
   assert.match(html, /hidden co-change 91%/);
@@ -398,7 +418,7 @@ test('[6.33] mirofy hotspots refuses bad input with exit 2 and renders an offlin
   assert.ok(document.connections.some((connection) => connection.variant === 'dashed'));
 });
 
-test('[6.33] hotspots over MCP answers asynchronously, and says so when it has no history', async () => {
+test('[6.38] hotspots over MCP answers asynchronously, and says so when it has no history', async () => {
   assert.ok(TOOLS.some((tool) => tool.name === 'hotspots'));
   const message = { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'hotspots', arguments: { top: 3 } } };
   const missing = handleMessage(message, { model: { components: [] }, graph: null });
@@ -417,6 +437,110 @@ test('[6.33] hotspots over MCP answers asynchronously, and says so when it has n
   assert.equal(failing.result.isError, true);
   assert.match(failing.result.content[0].text, /--since: bad/);
   assert.equal(DEFAULTS.maxChangeset, 30);
+});
+
+test('[6.38] a subdirectory of a repository is ranked with paths relative to it', async () => {
+  const { report: sub } = await hotspotsForRepository(path.join(repo, 'src'), { since: 'all', options: FIXTURE_OPTIONS });
+  const engineFile = sub.files.find((item) => item.path === 'core/engine.js');
+  assert.ok(engineFile, `nothing ranked under src/: ${JSON.stringify(sub.files.map((item) => item.path))}`);
+  assert.equal(engineFile.revisions, 8);
+  assert.equal(engineFile.fanIn, 3);
+  assert.ok(!sub.gaps.some((item) => item.kind === 'unreadable-at-revision'), 'paths at the revision did not resolve');
+  // README.md is outside src/: the README-only commit is not in this window.
+  assert.equal(sub.window.commits, 17);
+  const cli = runCli([path.join(repo, 'src'), '--since', 'all', '--format', 'json']);
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.equal(JSON.parse(cli.stdout).files[0].path, 'core/engine.js');
+});
+
+test('[6.38] untracked and modified files never move a ranking measured at the revision', async () => {
+  // Five untracked importers of the engine, and an edit that would drop one
+  // committed import. Read from the working tree they would change its fan-in.
+  const extra = [];
+  for (let n = 0; n < 5; n += 1) {
+    const name = path.join(repo, 'src', 'api', `untracked${n}.js`);
+    fs.writeFileSync(name, importer('../core/engine.js', n));
+    extra.push(name);
+  }
+  const routes = path.join(repo, 'src', 'api', 'routes.js');
+  const committed = fs.readFileSync(routes, 'utf8');
+  fs.writeFileSync(routes, 'export const nothing = 1;\n');
+  try {
+    const { report: dirty } = await hotspotsForRepository(repo, { since: 'all', options: FIXTURE_OPTIONS });
+    assert.equal(dirty.files.find((item) => item.path === 'src/core/engine.js').fanIn, 3);
+    assert.equal(dirty.scannedAt, 'the revision');
+    assert.deepEqual(dirty.files.map((item) => [item.path, item.score]), report.files.map((item) => [item.path, item.score]));
+  } finally {
+    for (const name of extra) fs.rmSync(name);
+    fs.writeFileSync(routes, committed);
+  }
+  // The temporary checkout is gone, and git has no record of it.
+  assert.equal(git(repo, ['worktree', 'list', '--porcelain']).split('\n').filter((line) => line.startsWith('worktree ')).length, 1);
+});
+
+// A second repository: Go packages, a TypeScript path alias, and a file that
+// says it was generated. None of these is file-to-file, and "hidden" must not
+// be claimed for any of them.
+const poly = path.join(tmp, 'poly');
+fs.mkdirSync(poly);
+git(poly, ['init', '-q']);
+const goFile = (name, version) => `package store\n\nfunc ${name}() int {\n\treturn ${version}\n}\n`;
+commit(poly, 'init', {
+  'go.mod': 'module example.com/poly\n\ngo 1.22\n',
+  'pkg/store/a.go': goFile('A', 1),
+  'pkg/store/b.go': goFile('B', 1),
+  'cmd/app/main.go': 'package main\n\nimport "example.com/poly/pkg/store"\n\nfunc main() { store.A() }\n',
+  'cmd/tool/main.go': 'package main\n\nimport "example.com/poly/pkg/store"\n\nfunc main() { store.B() }\n',
+  'package.json': '{"name":"web","version":"0.0.0"}\n',
+  'web/lib/util.ts': 'export const util = 1;\n',
+  'web/app/page.ts': "import { util } from '@/lib/util';\nexport const page = util;\n",
+  'web/gen/schema.js': '// Code generated by schemagen. DO NOT EDIT.\nexport const schema = 1;\n',
+});
+for (let n = 2; n <= 4; n += 1) {
+  commit(poly, `store ${n}`, { 'pkg/store/a.go': goFile('A', n), 'pkg/store/b.go': goFile('B', n) });
+  commit(poly, `web ${n}`, {
+    'web/lib/util.ts': `export const util = ${n};\n`,
+    'web/app/page.ts': `import { util } from '@/lib/util';\nexport const page = util + ${n};\n`,
+    'web/gen/schema.js': `// Code generated by schemagen. DO NOT EDIT.\nexport const schema = ${n};\n`,
+  });
+}
+const { report: polyReport } = await hotspotsForRepository(poly, { since: 'all', options: FIXTURE_OPTIONS });
+const polyPair = (a, b) => polyReport.coupling.files.find((item) => [item.a, item.b].sort().join() === [a, b].sort().join());
+
+test('[6.36] files of one Go package are same-package, never hidden, and share their package fan-in', () => {
+  const pair = polyPair('pkg/store/a.go', 'pkg/store/b.go');
+  assert.ok(pair, 'the co-changing Go files were not coupled');
+  assert.equal(pair.staticLink, 'same-package');
+  assert.equal(pair.hidden, false);
+  // Two commands import the package. The scanner cites one file of it; each
+  // file of the package is credited, rather than one getting both and the
+  // other none.
+  const a = polyReport.files.find((item) => item.path === 'pkg/store/a.go');
+  const b = polyReport.files.find((item) => item.path === 'pkg/store/b.go');
+  assert.equal(a.fanIn, 2);
+  assert.equal(b.fanIn, 2);
+  assert.equal(a.fanInUnit, 'package');
+});
+
+test('[6.36] a path alias is an unresolved import: its pair is unknown, never hidden', () => {
+  const pair = polyPair('web/app/page.ts', 'web/lib/util.ts');
+  assert.ok(pair, 'the co-changing alias pair was not coupled');
+  assert.equal(pair.staticLink, 'unknown');
+  assert.equal(pair.hidden, false);
+  const gap = polyReport.gaps.find((item) => item.kind === 'unresolved-in-repository-imports');
+  assert.deepEqual(gap.paths, ['web/app/page.ts']);
+  assert.deepEqual(gap.specifiers, ['@/lib/util']);
+  assert.equal(polyReport.coupling.files.filter((item) => item.hidden).length, 0);
+});
+
+test('[6.37] a file that says it was generated is excluded, and the gap names the marker', () => {
+  const gap = polyReport.gaps.find((item) => item.kind === 'generated-or-vendored');
+  assert.deepEqual(gap.paths, ['web/gen/schema.js']);
+  assert.deepEqual(gap.attributes, ['header: Code generated ... DO NOT EDIT.']);
+  assert.ok(!polyReport.files.some((item) => item.path === 'web/gen/schema.js'));
+  assert.equal(generatedHeader('/**\n * Generated by scripts/x.mjs. Do not edit by hand.\n */'), 'Do not edit by hand');
+  assert.equal(generatedHeader('// @generated\n'), '@generated');
+  assert.equal(generatedHeader('a\nb\nc\nd\ne\n// DO NOT EDIT\n'), null, 'a marker past line five counted');
 });
 
 /** The fixture's analysis inputs, for re-running the pure function with one thing changed. */

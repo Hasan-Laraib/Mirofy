@@ -57,6 +57,8 @@ export const FORMULA = Object.freeze({
   whitespaceComplexity: 'the sum, over non-blank lines, of 1 + the line\'s indentation in 4-column steps '
     + '(a tab is 4 columns): lines of code weighted by nesting. An indentation measure in the manner of '
     + 'Tornhill, not cyclomatic complexity.',
+  fanIn: 'distinct files importing the file. In Go an import names a package, so each file of an imported '
+    + 'package counts the importer (fanInUnit: package).',
   coupling: 'degree = shared commits / the mean of the two items\' revisions, as a whole percentage '
     + '(code-maat\'s definition), over commits touching at most maxChangeset files',
 });
@@ -131,6 +133,56 @@ export function resolveRenames(commits, tree) {
   return { commits: resolved, renames, deleted };
 }
 
+/**
+ * The markers a file uses to say it was generated, in the order checked.
+ *
+ * A file's own first lines are its declaration of authorship, as
+ * .gitattributes is the repository's: reading them is not guessing. Without
+ * this, Mirofy's own generated validators led its hidden-coupling list,
+ * regenerated alongside the catalogue they validate on every release.
+ */
+/** @type {ReadonlyArray<[string, RegExp]>} */
+export const GENERATED_MARKERS = Object.freeze([
+  ['@generated', /@generated\b/],
+  ['Code generated ... DO NOT EDIT.', /^\/\/ Code generated .* DO NOT EDIT\.$/m],
+  ['DO NOT EDIT', /\bDO NOT EDIT\b/],
+  ['Do not edit by hand', /\bdo not edit by hand\b/i],
+]);
+
+/**
+ * The generated-file marker in the first five lines of `text`, or null.
+ *
+ * @param {string|null|undefined} text
+ * @returns {string|null}
+ */
+export function generatedHeader(text) {
+  if (typeof text !== 'string') return null;
+  const head = text.split(/\r?\n/, 5).join('\n');
+  for (const [name, pattern] of GENERATED_MARKERS) if (pattern.test(head)) return name;
+  return null;
+}
+
+/**
+ * How an adapter's imports name what they depend on, which decides what the
+ * absence of an import can prove.
+ *
+ * - `file`: an import names a file (relative JS/TS, Python, C and C++
+ *   includes). No import between two such files means neither names the other.
+ * - `package`: an import names a package directory (Go). Files of one package
+ *   use each other with no import at all, and an import of a package is
+ *   recorded against one file of it, so fan-in is counted per package and given
+ *   to each of its files.
+ * - `implicit`: the language can use code with no import line (Java, Kotlin
+ *   and C# in one package or namespace, or fully qualified; Rust crate paths;
+ *   PHP and Ruby autoloading). Absence of an import proves nothing, so a pair
+ *   involving such a file is never called hidden.
+ */
+export const LINKAGE = Object.freeze({
+  imports: 'file', python: 'file', cpp: 'file',
+  go: 'package',
+  java: 'implicit', kotlin: 'implicit', csharp: 'implicit', rust: 'implicit', php: 'implicit', ruby: 'implicit',
+});
+
 const reachOf = (fanIn) => 1 + Math.log2(1 + fanIn);
 const round = (value) => Math.round(value * 10000) / 10000;
 // Code-unit order, never localeCompare: a ranking that depends on the
@@ -144,9 +196,17 @@ const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
  * over the same history always print the same list.
  */
 function rank(items) {
-  const maxRevisions = Math.max(1, ...items.map((item) => item.revisions));
-  const maxComplexity = Math.max(1, ...items.map((item) => item.complexity));
-  const maxReach = reachOf(Math.max(0, ...items.map((item) => item.fanIn)));
+  // A loop, not Math.max(...spread): spreading a hundred thousand files into
+  // one call's arguments overflows the stack.
+  let maxRevisions = 1;
+  let maxComplexity = 1;
+  let maxFanIn = 0;
+  for (const item of items) {
+    if (item.revisions > maxRevisions) maxRevisions = item.revisions;
+    if (item.complexity > maxComplexity) maxComplexity = item.complexity;
+    if (item.fanIn > maxFanIn) maxFanIn = item.fanIn;
+  }
+  const maxReach = reachOf(maxFanIn);
   for (const item of items) {
     const factors = {
       churn: item.revisions / maxRevisions,
@@ -177,7 +237,10 @@ const pairKey = (a, b) => (a < b ? `${a}${String.fromCharCode(0)}${b}` : `${b}${
 function couplingPairs(changesets, shas, options) {
   /** @type {Map<string, number>} */
   const revisions = new Map();
-  /** @type {Map<string, {shared: number, shas: string[]}>} */
+  // Only the newest five, and the oldest, are reported, so only those are
+  // kept: every shared sha of every pair is tens of millions of references
+  // on a long history.
+  /** @type {Map<string, {shared: number, shas: string[], oldest: string}>} */
   const pairs = new Map();
   changesets.forEach((items, index) => {
     const sorted = [...items].sort(byText);
@@ -185,10 +248,11 @@ function couplingPairs(changesets, shas, options) {
     for (let i = 0; i < sorted.length; i += 1) {
       for (let j = i + 1; j < sorted.length; j += 1) {
         const key = pairKey(sorted[i], sorted[j]);
-        if (!pairs.has(key)) pairs.set(key, { shared: 0, shas: [] });
+        if (!pairs.has(key)) pairs.set(key, { shared: 0, shas: [], oldest: '' });
         const pair = pairs.get(key);
         pair.shared += 1;
-        pair.shas.push(shas[index]);
+        if (pair.shas.length < 5) pair.shas.push(shas[index]);
+        pair.oldest = shas[index];
       }
     }
   });
@@ -203,8 +267,8 @@ function couplingPairs(changesets, shas, options) {
     if (degree < options.minCouplingDegree) continue;
     // shas are newest first, as git log gave them.
     out.push({ a, b, shared: pair.shared, revisionsA, revisionsB, degree,
-      range: `${pair.shas[pair.shas.length - 1].slice(0, 12)}..${pair.shas[0].slice(0, 12)}`,
-      commits: pair.shas.slice(0, 5) });
+      range: `${pair.oldest.slice(0, 12)}..${pair.shas[0].slice(0, 12)}`,
+      commits: pair.shas });
   }
   out.sort((x, y) => y.degree - x.degree || y.shared - x.shared || byText(x.a, y.a) || byText(x.b, y.b));
   return out;
@@ -215,20 +279,24 @@ function couplingPairs(changesets, shas, options) {
  *
  * @param {object} input
  * @param {{revision: string, revisionDate: string, shallow: boolean, since: {spec: string, cutoff: string|null},
- *          commits: Array<object>, merges: number, truncated: boolean, tree: string[]}} input.history
+ *          commits: Array<object>, merges: number, truncated: boolean, tree: string[], boundaryCommits?: string[]}} input.history
  * @param {string[]} input.analysed source files a language adapter read
  * @param {Map<string, string>|Record<string, string>} [input.generated] path -> attribute
  * @param {Record<string, string|null>|Map<string, string|null>} input.texts path -> text at the revision
- * @param {Array<{from: string, to: string}>} input.dependencies file-level in-repository static edges
+ * @param {Array<{from: string, to: string}>} input.dependencies in-repository static edges, file to file
  * @param {Array<{path: string|null, reason: string}>} [input.scanGaps]
+ * @param {Array<{path: string, specifier: string}>} [input.unresolved] imports naming something in the
+ *   repository by a name the scan does not resolve to a file (a path alias, a workspace package)
  * @param {(path: string) => string|null} input.componentOf
+ * @param {(path: string) => 'file'|'package'|'implicit'|null} [input.linkageOf] how the file's imports name
+ *   their targets (see LINKAGE); defaults to `file`
  * @param {Array<{from: string, to: string}>} [input.componentDependencies]
- * @param {string[]} [input.modified] tracked files whose working tree differs from the revision
+ * @param {boolean} [input.scannedAtRevision] the scan read a checkout of the revision, not a dirty tree
  * @param {Partial<HotspotSettings>} [input.options]
  */
 export function analyseHotspots({
-  history, analysed, generated = new Map(), texts, dependencies, scanGaps = [], componentOf,
-  componentDependencies = [], modified = [], options = {},
+  history, analysed, generated = new Map(), texts, dependencies, scanGaps = [], unresolved = [], componentOf,
+  linkageOf = () => 'file', componentDependencies = [], scannedAtRevision = true, options = {},
 }) {
   if (!history || !Array.isArray(history.commits)) throw new TypeError('hotspots: a history is required');
   if (typeof componentOf !== 'function') throw new TypeError('hotspots: componentOf(path) is required');
@@ -247,6 +315,8 @@ export function analyseHotspots({
   const scope = new Set();
   for (const file of [...analysedSet].sort(byText)) {
     if (generatedMap.has(file)) { excludedGenerated.push({ path: file, attribute: generatedMap.get(file) }); continue; }
+    const header = generatedHeader(textOf(file));
+    if (header) { excludedGenerated.push({ path: file, attribute: `header: ${header}` }); continue; }
     scope.add(file);
   }
 
@@ -274,18 +344,43 @@ export function analyseHotspots({
     }
   }
 
-  // Structure: fan-in from the scan's file-level edges, counted by distinct importer.
+  // Structure: fan-in from the scan's edges, counted by distinct importer.
+  // For a package-linked language an edge names the package, so it is
+  // re-pointed at every file of the target's directory: each file of an
+  // imported package counts the importer once. Recording it against the one
+  // file the scanner cited gave that file all the fan-in and its siblings none.
+  const SEP = String.fromCharCode(0);
+  const dirOf = (file) => (file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '');
+  const linkage = (file) => linkageOf(file) ?? 'file';
+  /** @type {Map<string, string[]>} */
+  const filesInDir = new Map();
+  for (const file of analysedSet) {
+    const dir = dirOf(file);
+    if (!filesInDir.has(dir)) filesInDir.set(dir, []);
+    filesInDir.get(dir).push(file);
+  }
   /** @type {Map<string, Set<string>>} */
   const importers = new Map();
   const edgeSet = new Set();
+  const dirEdgeSet = new Set();
   for (const edge of asArray(dependencies)) {
     if (!edge?.from || !edge?.to || edge.from === edge.to) continue;
-    if (!importers.has(edge.to)) importers.set(edge.to, new Set());
-    importers.get(edge.to).add(edge.from);
-    edgeSet.add(`${edge.from}${String.fromCharCode(0)}${edge.to}`);
+    dirEdgeSet.add(`${dirOf(edge.from)}${SEP}${dirOf(edge.to)}`);
+    const packageEdge = linkage(edge.to) === 'package';
+    if (!packageEdge) edgeSet.add(`${edge.from}${SEP}${edge.to}`);
+    const targets = packageEdge
+      ? (filesInDir.get(dirOf(edge.to)) ?? [edge.to]).filter((file) => linkage(file) === 'package')
+      : [edge.to];
+    for (const target of targets) {
+      if (target === edge.from) continue;
+      if (!importers.has(target)) importers.set(target, new Set());
+      importers.get(target).add(edge.from);
+    }
   }
-  const linked = (a, b) => edgeSet.has(`${a}${String.fromCharCode(0)}${b}`) || edgeSet.has(`${b}${String.fromCharCode(0)}${a}`);
-  const gapPaths = new Set(asArray(scanGaps).map((gap) => gap?.path).filter(Boolean));
+  const linked = (a, b) => edgeSet.has(`${a}${SEP}${b}`) || edgeSet.has(`${b}${SEP}${a}`);
+  const dirLinked = (a, b) => dirEdgeSet.has(`${dirOf(a)}${SEP}${dirOf(b)}`) || dirEdgeSet.has(`${dirOf(b)}${SEP}${dirOf(a)}`);
+  const unresolvedPaths = new Set(asArray(unresolved).map((entry) => entry?.path).filter(Boolean));
+  const gapPaths = new Set([...asArray(scanGaps).map((gap) => gap?.path).filter(Boolean), ...unresolvedPaths]);
 
   const measured = new Map();
   const unreadable = [];
@@ -314,6 +409,7 @@ export function analyseHotspots({
       loc: size.loc,
       complexity: size.complexity,
       fanIn: importers.get(file)?.size ?? 0,
+      fanInUnit: linkage(file) === 'package' ? 'package' : 'file',
       firstCommit: record.shas[record.shas.length - 1],
       lastCommit: record.shas[0],
       range: `${record.shas[record.shas.length - 1].slice(0, 12)}..${record.shas[0].slice(0, 12)}`,
@@ -360,11 +456,13 @@ export function analyseHotspots({
     || componentEdgeSet.has(`${b}${String.fromCharCode(0)}${a}`);
   const componentComplexity = new Map();
   const componentGaps = new Set();
+  const componentImplicit = new Set();
   for (const file of scope) {
     const owner = componentOf(file);
     if (!owner) continue;
     componentComplexity.set(owner, (componentComplexity.get(owner) ?? 0) + (measured.get(file)?.complexity ?? 0));
     if (gapPaths.has(file)) componentGaps.add(owner);
+    if (linkage(file) === 'implicit') componentImplicit.add(owner);
   }
   const componentItems = [];
   for (const [id, record] of [...perComponent.entries()].sort(([x], [y]) => byText(x, y))) {
@@ -396,29 +494,46 @@ export function analyseHotspots({
     const componentA = componentOf(pair.a);
     const componentB = componentOf(pair.b);
     const crossesComponents = componentA !== componentB;
-    // file: a recorded import between the two. component: none between the
-    // files, but one between their components. unknown: neither, and one of
-    // the two has an import the scanner could not resolve -- which could be
-    // the missing edge, so "hidden" would be a guess. none: the scan read
-    // both files fully and found no dependency either way.
+    // In order, the first that holds:
+    //   file          a recorded import of one file by the other.
+    //   same-package  both in one directory of a package- or namespace-scoped
+    //                 language, where code is shared with no import at all.
+    //   package       an import between their directories (a Go package
+    //                 import, or any import between the two directories).
+    //   component     none of those, but their components are linked.
+    //   unknown       one of the two has an import the scan could not resolve,
+    //                 or is in a language that can use code with no import --
+    //                 the missing edge could be there, so "hidden" would be a guess.
+    //   none          both files are in languages whose imports name files or
+    //                 packages, both were read fully, and no dependency was
+    //                 found either way: HIDDEN coupling.
+    const kindA = linkage(pair.a);
+    const kindB = linkage(pair.b);
+    const scoped = kindA !== 'file' || kindB !== 'file';
     let staticLink = 'none';
     if (linked(pair.a, pair.b)) staticLink = 'file';
+    else if (scoped && kindA !== 'file' && kindB !== 'file' && dirOf(pair.a) === dirOf(pair.b)) staticLink = 'same-package';
+    else if (scoped && dirLinked(pair.a, pair.b)) staticLink = 'package';
     else if (crossesComponents && componentA && componentB && componentLinked(componentA, componentB)) staticLink = 'component';
-    else if (gapPaths.has(pair.a) || gapPaths.has(pair.b)) staticLink = 'unknown';
+    else if (gapPaths.has(pair.a) || gapPaths.has(pair.b) || kindA === 'implicit' || kindB === 'implicit') staticLink = 'unknown';
     return { ...pair, componentA, componentB, crossesComponents, staticLink, hidden: staticLink === 'none' };
   });
   const componentCoupling = couplingPairs(componentChangesets, shas, settings).map((pair) => {
     let staticLink = 'none';
     if (componentLinked(pair.a, pair.b)) staticLink = 'component';
-    else if (componentGaps.has(pair.a) || componentGaps.has(pair.b)) staticLink = 'unknown';
+    else if (componentGaps.has(pair.a) || componentGaps.has(pair.b)
+      || componentImplicit.has(pair.a) || componentImplicit.has(pair.b)) staticLink = 'unknown';
     return { ...pair, staticLink, hidden: staticLink === 'none' };
   });
 
   // What this could not establish, each with its reason.
   if (history.shallow) {
-    gaps.push({ kind: 'shallow-history', reason: 'This is a shallow clone: commits before its boundary are '
-      + 'not in the repository, so every count here is a lower bound. Fetch full history (git fetch --unshallow) '
-      + 'for a complete window.' });
+    const boundary = asArray(history.boundaryCommits);
+    gaps.push({ kind: 'shallow-history', count: boundary.length, commits: boundary,
+      reason: 'This is a shallow clone: commits before its boundary are not in the repository. '
+        + `${boundary.length} boundary commit(s) in the window are left out, because git reports a boundary commit `
+        + 'as adding every file it holds. Every count here is therefore a lower bound. Fetch full history '
+        + '(git fetch --unshallow) for a complete window.' });
   }
   if (history.truncated) {
     gaps.push({ kind: 'window-truncated', reason: `The window was cut at --max-commits ${commits.length}; `
@@ -441,8 +556,9 @@ export function analyseHotspots({
   }
   if (excludedGenerated.length) {
     gaps.push({ kind: 'generated-or-vendored', count: excludedGenerated.length, paths: excludedGenerated.map((entry) => entry.path),
-      reason: `${excludedGenerated.length} file(s) are marked linguist-generated or linguist-vendored in .gitattributes `
-        + 'and are not ranked.' });
+      attributes: excludedGenerated.map((entry) => entry.attribute),
+      reason: `${excludedGenerated.length} file(s) are marked linguist-generated or linguist-vendored in .gitattributes, `
+        + 'or say in their first lines that they are generated, and are not ranked.' });
   }
   if (unreadable.length) {
     gaps.push({ kind: 'unreadable-at-revision', count: unreadable.length, paths: unreadable,
@@ -456,16 +572,24 @@ export function analyseHotspots({
           + 'configuration), so they have no fan-in and are not ranked.' });
     }
   }
+  if (unresolvedPaths.size) {
+    const specifiers = [...new Set(asArray(unresolved).map((entry) => entry.specifier))].sort(byText);
+    gaps.push({ kind: 'unresolved-in-repository-imports', count: unresolvedPaths.size, paths: [...unresolvedPaths].sort(byText),
+      specifiers, reason: `${unresolvedPaths.size} file(s) import code in this repository by a name the scan does not `
+        + `resolve to a file (${specifiers.slice(0, 3).join(', ')}${specifiers.length > 3 ? ', ...' : ''}): a path alias or a `
+        + 'workspace package. Their targets get no fan-in from them, and coupling involving them is "unknown".' });
+  }
   if (gapPaths.size) {
     gaps.push({ kind: 'fan-in-lower-bound', count: gapPaths.size, paths: [...gapPaths].sort(byText),
-      reason: `${gapPaths.size} file(s) have imports the scanner could not resolve. Any of them could import a ranked `
+      reason: `${gapPaths.size} file(s) have imports the scan could not resolve. Any of them could import a ranked `
         + 'file, so fan-in is a lower bound, and coupling involving them is "unknown" rather than hidden.' });
   }
-  const dirty = asArray(modified).filter((file) => scope.has(file)).sort(byText);
-  if (dirty.length) {
-    gaps.push({ kind: 'working-tree-differs', count: dirty.length, paths: dirty,
-      reason: `${dirty.length} ranked file(s) differ in the working tree from the revision. Fan-in was read from `
-        + 'the working tree; history and size from the revision.' });
+  const implicitFiles = [...scope].filter((file) => linkage(file) === 'implicit');
+  if (implicitFiles.length) {
+    gaps.push({ kind: 'implicit-dependencies', count: implicitFiles.length,
+      reason: `${implicitFiles.length} source file(s) are in languages that can use code with no import (Java, Kotlin, `
+        + 'C#, Rust, PHP, Ruby). Their fan-in counts recorded imports only, and coupling involving them is never '
+        + 'called hidden.' });
   }
 
   const oldest = commits.length ? commits[commits.length - 1] : null;
@@ -474,6 +598,7 @@ export function analyseHotspots({
     schemaVersion: 1,
     measures: 'hotspots (churn × complexity × reach) and change coupling, from git history',
     revision: history.revision,
+    scannedAt: scannedAtRevision ? 'the revision' : 'the working tree',
     window: {
       since: history.since.spec,
       cutoff: history.since.cutoff,
@@ -498,7 +623,8 @@ export function analyseHotspots({
     coupling: { files: fileCoupling, components: componentCoupling },
     gaps,
     claim: 'A hotspot is where change and complexity meet; it is a place to look first, not a defect. Coupling '
-      + 'says two items changed in the same commits, not why. "Hidden" means the scan recorded no dependency '
-      + 'between them; "unknown" means it could not rule one out.',
+      + 'says two items changed in the same commits, not why. "Hidden" means the scan read both files in a language '
+      + 'whose imports name their targets and found no direct dependency either way (an indirect one, through a third '
+      + 'file, is not ruled out); "unknown" means it could not rule a direct one out.',
   };
 }

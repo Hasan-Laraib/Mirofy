@@ -81,7 +81,7 @@ function usage() {
   ${SELF} explain <verb> [args] [--json] [--depth N]   callers, dependencies, impact, upstream, path, find, orphans, gaps, summary
   ${SELF} assert [--rules architecture-rules.json] [--json] [--allow-unproven]
   ${SELF} timeline [--limit 5] [--top 15] [--since <git-date>] [--json]
-  ${SELF} hotspots [directory] [output.html] [--since 12.months] [--max-commits N] [--top 10] [--format text|json|html] [--out dir]   churn × complexity × fan-in, and change coupling, from git history
+  ${SELF} hotspots [directory] [output.html] [--repo path] [--since 12.months] [--max-commits N] [--top 10] [--format text|json|html] [--json] [--out dir] [--min-revs 2] [--min-coupling-revs 5] [--min-shared 5] [--min-coupling 30] [--max-changeset 30]   churn × complexity × fan-in, and change coupling, from git history
   ${SELF} timeline --diagram <out.timeline.json> [--title text] [--events 60]   tags and hotfix/revert/incident commits as a timeline
   ${SELF} drift --base <graph.json> --head <graph.json> [--json] [--markdown]
   ${SELF} visual-check <output.html> [--json]
@@ -1431,7 +1431,7 @@ async function commandMcp(argv) {
     commitsFor: commitsForRepo(process.cwd()),
     // Read on demand, never at startup: it scans the code and reads the
     // history, and a session that never asks should not pay for either.
-    hotspotsFor: async ({ since }) => (await hotspotsForRepository(process.cwd(), { since })).report,
+    hotspotsFor: async ({ since, maxCommits }) => (await hotspotsForRepository(process.cwd(), { since, maxCommits })).report,
   };
   if (!context.graph) {
     process.stderr.write('mirofy mcp: no evidence graph beside the model; answers will report '
@@ -2701,7 +2701,7 @@ async function commandHotspots(argv) {
   const positional = [];
   const flags = { since: '12.months', top: '10', format: 'text' };
   const VALUED = new Set(['--repo', '--since', '--max-commits', '--top', '--format', '--out',
-    '--min-revs', '--min-shared', '--min-coupling', '--max-changeset']);
+    '--min-revs', '--min-coupling-revs', '--min-shared', '--min-coupling', '--max-changeset']);
   for (let i = 0; i < argv.length; i += 1) {
     const value = argv[i];
     if (value === '--json') { flags.format = 'json'; continue; }
@@ -2731,8 +2731,10 @@ async function commandHotspots(argv) {
   const top = whole('top', 1);
   const maxCommits = whole('max-commits', 1) ?? null;
   const options = {
+    // Two thresholds, two flags: --min-revs once set both, so asking to rank
+    // files with three commits quietly lowered the coupling floor from 5 to 3.
     minRevisions: whole('min-revs', 1),
-    minCouplingRevisions: whole('min-revs', 1),
+    minCouplingRevisions: whole('min-coupling-revs', 1),
     minSharedRevisions: whole('min-shared', 1),
     minCouplingDegree: whole('min-coupling', 0),
     maxChangeset: whole('max-changeset', 2),
@@ -2742,11 +2744,12 @@ async function commandHotspots(argv) {
 
   const { hotspotsForRepository } = await import(bundledModule('explain/src/hotspots-repo.mjs'));
   const { renderHotspotsText, hotspotsDocument } = await import(bundledModule('explain/src/hotspots-view.mjs'));
+  const { SinceError } = await import(bundledModule('explain/src/git-history.mjs'));
   let analysed;
   try {
     analysed = await hotspotsForRepository(target, { since: flags.since, maxCommits, options });
   } catch (error) {
-    if (error instanceof RangeError) fail(`hotspots: ${error.message}`);
+    if (error instanceof SinceError) fail(`hotspots: ${error.message}`);
     const detail = String(error.stderr || error.message || error).split(NEWLINE)[0];
     fail(`hotspots: could not read git history at ${target}: ${detail}${NEWLINE}`
       + 'Hotspots are measured from commits, so the directory must be a git repository with at least one commit.');

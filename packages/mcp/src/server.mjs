@@ -183,6 +183,8 @@ export const TOOLS = Object.freeze([
         since: { type: 'string', description: 'Window, counted back from the scanned revision: all, '
           + '<n>.days, <n>.weeks, <n>.months, <n>.years or an ISO date. Defaults to 12.months.' },
         top: { type: 'number', description: 'How many items to list in the text. Defaults to 10.' },
+        maxCommits: { type: 'number', description: 'Most recent commits to read. Defaults to 5000, so '
+          + 'since: all on a long history stays bounded; a cut window is reported as a gap.' },
       },
     },
   },
@@ -314,13 +316,20 @@ function timelineTool(args, context) {
  * the code, both of which the host supplies through `context.hotspotsFor`,
  * so this module still never touches a repository itself.
  */
+/** The commit cap `hotspots` applies over MCP when the caller names none. */
+export const MCP_MAX_COMMITS = 5000;
+
 function hotspotsTool(args, context) {
   if (typeof context.hotspotsFor !== 'function') {
     return unavailable('hotspots: this session has no access to git history. Start the server from '
       + 'inside the repository the model was built from.');
   }
   const top = Number.isInteger(Number(args.top)) && Number(args.top) > 0 ? Number(args.top) : 10;
-  return Promise.resolve(context.hotspotsFor({ since: typeof args.since === 'string' ? args.since : '12.months' }))
+  // Capped by default: an agent asking for `since: all` on a decade of history
+  // would otherwise hold the session for as long as git takes to print it.
+  const maxCommits = Number.isInteger(Number(args.maxCommits)) && Number(args.maxCommits) > 0
+    ? Number(args.maxCommits) : MCP_MAX_COMMITS;
+  return Promise.resolve(context.hotspotsFor({ since: typeof args.since === 'string' ? args.since : '12.months', maxCommits }))
     .then((report) => ({
       content: [
         { type: 'text', text: renderHotspotsText(report, { top }) },
@@ -381,7 +390,7 @@ function runTool(name, args, context) {
  * @param {{model: object, graph: object|null, serverInfo?: object,
  *          rules?: Array<object>|null, acknowledgedGaps?: Array<object>,
  *          commitsFor?: (path: string) => Array<object>,
- *          hotspotsFor?: (options: {since: string}) => Promise<object>|object}} context
+ *          hotspotsFor?: (options: {since: string, maxCommits: number}) => Promise<object>|object}} context
  * @returns {object|null|Promise<object>} the response, null for a notification, or a
  *   promise of the response for a tool that answers asynchronously (`hotspots`)
  */
