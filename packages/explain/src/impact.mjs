@@ -30,7 +30,7 @@
 // and the git reading is tested separately. Ordering is by depth, then path in
 // code-unit order, never the machine's locale.
 
-import { evaluateRule, resolveSelector, OUTCOMES } from './assert.mjs';
+import { evaluateRule, resolveSelector, ruleIds, OUTCOMES } from './assert.mjs';
 import { indexModel, incompletenessFor } from './query.mjs';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -368,8 +368,11 @@ function rulesTouched({ ruleFile, sides, changedComponents, impactedComponents }
   const rules = asArray(ruleFile.rules);
   const touched = [];
   const untouched = [];
-  for (const rule of rules) {
-    const id = rule?.id ?? rule?.kind ?? '(unnamed)';
+  // Named as assert, baselines and SARIF name them: the written id, else one
+  // derived from what the rule says, so the same rule is one id everywhere.
+  const ids = ruleIds(rules);
+  for (const [position, rule] of rules.entries()) {
+    const id = ids[position];
     const outcomeAt = (side) => {
       if (!side?.model) return null;
       try {

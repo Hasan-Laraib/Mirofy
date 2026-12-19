@@ -87,10 +87,15 @@ for a pull-request comment, and an ordinary architecture page; over MCP as
 so they cannot disagree about which imports are edges. Go files of one package
 reach each other, internal tests included, cited at their package clause; one
 whose clause cannot be read is a gap. Test files are found by path globs, listed
-in the report and replaced by `--test-pattern`. The Markdown quotes every
+in the report and replaced by `--test-pattern`. `--rules` is resolved relative to the scanned
+repository, so a revision is judged by its own rule file, and only the head's
+file is read. Rules are named by the same ids as `assert`, baselines and SARIF:
+the written id, else the one derived from what the rule says. The Markdown quotes every
 specifier as code and escapes HTML and `@` elsewhere, so a scoped package name
 cannot mention a team and a crafted specifier cannot close a fold. Conformance
 rows 6.50–6.53. The core manifest is re-baselined for the new CLI command.
+The tracked-tree size budget moves from 9 to 10 MB: main measured 8.95 MB,
+and impact's ~130 KB of source and tests went over by 80 KB.
 
 ### `explain downstream`, and `explain impact` says what it is
 

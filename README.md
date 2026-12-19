@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-111%20rows%20proved-3b82f6?style=flat-square" alt="111 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-115%20rows%20proved-3b82f6?style=flat-square" alt="115 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -421,7 +421,7 @@ node packages/core/bin/mirofy.mjs render architecture scan/diagram.json out.html
 ```
 
 Against **this repository** it records **1,710 facts** across **278 files**,
-with **21 gaps** it could not read; derives **19 components and 28
+with **27 gaps** it could not read; derives **19 components and 30
 relationships** — every one citing the file and line it came from — and draws
 **twelve**, recording what it left out and why.
 
@@ -987,8 +987,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **133 rows**. **111 are proved without a browser**;
-21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 132.
+The conformance matrix has **137 rows**. **115 are proved without a browser**;
+21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 136.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit

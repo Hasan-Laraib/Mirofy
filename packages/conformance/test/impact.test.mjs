@@ -75,7 +75,8 @@ function commit(repo, message, date) {
 const RULES = {
   rules: [
     { id: 'cli-not-core', kind: 'forbid-dependency', from: 'src/cli', to: 'src/core' },
-    { id: 'misc-fan-out', kind: 'max-fan-out', select: 'src/misc', limit: 3 },
+    // No id: it is named by the id assert and SARIF derive from what it says.
+    { kind: 'max-fan-out', select: 'src/misc', limit: 3 },
   ],
   acknowledgedGaps: [{ path: 'src/dyn/loader.js', reasonContains: 'computed import specifier',
     because: 'The loader picks a plugin by name at run time; reviewed, it never reaches src/cli or src/core.' }],
@@ -199,7 +200,7 @@ test('[6.51] rules that select a touched component are listed with their outcome
   assert.equal(rule.base.outcome, 'pass');
   assert.equal(rule.head.outcome, 'fail');
   assert.equal(rule.outcomeChanged, true);
-  assert.deepEqual(report.rules.untouched, ['misc-fan-out']);
+  assert.deepEqual(report.rules.untouched, ['max-fan-out:src/misc']);
 });
 
 // ---------------------------------------------------------------------------

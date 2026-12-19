@@ -21,6 +21,7 @@ import {
 import { LINKAGE } from './hotspots.mjs';
 import { classifyDependencies, declaredDependencies, ownOutputPaths } from './hotspots-repo.mjs';
 import { analyseImpact } from './impact.mjs';
+import { ruleIds } from './assert.mjs';
 
 export { ChangeSetError };
 
@@ -92,6 +93,10 @@ function sideFrom({ graph, inventories }, { root, state, files, rulesPath, withR
       throw new ChangeSetError(`could not read the rule file ${rulesPath ?? RULE_FILE}: ${/** @type {any} */ (error).message}`);
     }
     ruleFile = { rules: parsed.rules ?? parsed, acknowledgedGaps: parsed.acknowledgedGaps ?? [], path: rulesPath ?? RULE_FILE };
+    // The ids assert, baselines and SARIF use; a file that gives two rules
+    // one id is refused here as it is there.
+    if (!Array.isArray(ruleFile.rules)) throw new ChangeSetError(`the rule file ${ruleFile.path} has no "rules" array`);
+    try { ruleIds(ruleFile.rules); } catch (error) { throw new ChangeSetError(String(/** @type {any} */ (error).message ?? error)); }
   }
 
   return {
