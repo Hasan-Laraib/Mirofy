@@ -201,6 +201,31 @@ test('[6.82] body and report are coupled: report imports what body changes, so b
   assert.match(report.notes.body, /src\/report\.js:1/);
 });
 
+test('[6.82] rename and body are coupled: body edits a file rename moves, and rename imports it at its new path', async () => {
+  const input = await lanesInput(['rename', 'body']);
+  const report = analyseLanes(input);
+  const pair = onlyPair(report);
+  const merge = input.merges[0].sha;
+  assert.ok(merge, 'git merges the edit into the renamed file');
+  assert.equal(pair.verdict, 'coupled');
+  assert.deepEqual(pair.overlap, ['src/lib/math.js']);
+  // body's change to src/lib/math.js is src/lib/arith.js in the merge; rename's src/app.js imports it there.
+  assert.deepEqual(pair.coupling, [{
+    from: 'rename', to: 'body', importer: 'src/app.js', imported: 'src/lib/arith.js',
+    chain: [{ from: 'src/app.js', to: 'src/lib/arith.js', line: 1, cite: `src/app.js:1@${merge}` }],
+    cite: `src/app.js:1@${merge}`,
+  }]);
+  assert.deepEqual(report.order, ['body', 'rename']);
+});
+
+test('[6.82] a gap the coupling walk meets in the merge makes the pair unproven unless the merge\'s rule file acknowledges it', async () => {
+  const input = await lanesInput(['report', 'docs']);
+  input.merges = input.merges.map((merge) => ({ ...merge, ruleFile: withoutAcknowledgements(merge.ruleFile) }));
+  const pair = onlyPair(analyseLanes(input));
+  assert.equal(pair.verdict, 'unproven');
+  assert.ok(pair.unproven.some((entry) => entry.path === 'test/run.js' && /computed import specifier/.test(entry.reason)), JSON.stringify(pair.unproven));
+});
+
 test('[6.82] cyc-a and cyc-b break together: a cycle between src/lib and src/fmt exists only in the merge', async () => {
   const input = await lanesInput(['cyc-a', 'cyc-b']);
   const report = analyseLanes(input);

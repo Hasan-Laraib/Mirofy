@@ -21,7 +21,7 @@
 // lanes-repo.mjs. Every array is sorted, so the same input gives the same
 // report byte for byte.
 
-import { analyseImpact, ruleOutcomes } from './impact.mjs';
+import { analyseImpact, ruleOutcomes, unresolvedImportOf } from './impact.mjs';
 import { partitionGaps } from './assert.mjs';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -37,7 +37,6 @@ export const NOTE_MAX_WORDS = 130;
 
 const NOT_MERGED = 'the two sides do not merge cleanly, so the merged state was not scanned';
 const NOT_SCANNED = 'the merge was built but not scanned';
-const UNRESOLVED = /^import of "([^"]+)" at line (\d+) resolves to no file$/;
 
 /**
  * Impact gap kinds that are not, by themselves, "unproven" for a lane:
@@ -70,6 +69,28 @@ function changedPaths(changes) {
   return [...paths].sort(byText);
 }
 
+/** An impact report's gaps that count against "independent", one per path, before acknowledgement. */
+function countedGaps(impact) {
+  const candidates = [];
+  for (const gap of impact.gaps) {
+    if (NOT_COUNTED.has(gap.kind)) continue;
+    const paths = asArray(gap.paths);
+    if (paths.length) for (const file of paths) candidates.push({ path: file, reason: gap.reason });
+    else candidates.push({ path: null, reason: gap.reason });
+  }
+  for (const entry of impact.mayAlsoAffect) candidates.push({ path: entry.path, reason: entry.reason });
+  return candidates;
+}
+
+/** Split candidate gaps by a rule file's acknowledgements. */
+function acknowledge(candidates, ruleFile) {
+  const { acknowledged, outstanding } = partitionGaps(candidates, asArray(ruleFile?.acknowledgedGaps));
+  return {
+    outstanding: outstanding.map((gap) => ({ path: gap.path, reason: gap.reason })),
+    acknowledged: acknowledged.map(({ gap, by }) => ({ path: gap.path, reason: gap.reason, because: String(by.because) })),
+  };
+}
+
 /** The gaps a lane brings to every pair it is in, split by its rule file into outstanding and acknowledged. */
 function laneEvidence(lane, base) {
   const present = [];
@@ -93,20 +114,11 @@ function laneEvidence(lane, base) {
   check(gone, base.side);
 
   const impact = analyseImpact({ changes: asArray(lane.changes), head: lane.side, base: base.side });
-  for (const gap of impact.gaps) {
-    if (NOT_COUNTED.has(gap.kind)) continue;
-    const paths = asArray(gap.paths);
-    if (paths.length) for (const file of paths) candidates.push({ path: file, reason: gap.reason });
-    else candidates.push({ path: null, reason: gap.reason });
-  }
-  for (const entry of impact.mayAlsoAffect) candidates.push({ path: entry.path, reason: entry.reason });
-
-  const { acknowledged, outstanding } = partitionGaps(candidates, asArray(lane.ruleFile?.acknowledgedGaps));
+  candidates.push(...countedGaps(impact));
   return {
     changed: changedPaths(lane.changes),
     notRead: [...new Set(notRead)].sort(byText),
-    outstanding: outstanding.map((gap) => ({ path: gap.path, reason: gap.reason })),
-    acknowledged: acknowledged.map(({ gap, by }) => ({ path: gap.path, reason: gap.reason, because: String(by.because) })),
+    ...acknowledge(candidates, lane.ruleFile),
     cycles: impact.cycles,
     rules: ruleOutcomes(lane.side, lane.ruleFile ?? null),
   };
@@ -123,8 +135,8 @@ function uniqueGaps(entries) {
 function unresolvedOf(side) {
   const found = new Map();
   for (const gap of asArray(side?.scanGaps)) {
-    const match = UNRESOLVED.exec(String(gap.reason ?? ''));
-    if (match && gap.path) found.set([gap.path, match[1]].join(NUL), { path: gap.path, line: Number(match[2]), specifier: match[1] });
+    const parsed = unresolvedImportOf(gap.reason);
+    if (parsed && gap.path) found.set([gap.path, parsed.specifier].join(NUL), { path: gap.path, line: parsed.line, specifier: parsed.specifier });
   }
   return found;
 }
@@ -164,15 +176,29 @@ function onlyTogether({ a, b, merge, evidence, baseRuleFile }) {
 }
 
 /**
+ * The producer's changes as they stand where the consumer's renames apply: a
+ * file the producer edits and the consumer moves from P to Q carries the edit
+ * at Q, in the merge and on the consumer's side alike.
+ */
+function throughRenames(changes, renamer) {
+  const moved = new Map();
+  for (const change of asArray(renamer.changes)) if (change.status === 'renamed' && change.from) moved.set(change.from, change.path);
+  return asArray(changes).map((change) => (change.status !== 'deleted' && moved.has(change.path)
+    ? { status: 'modified', path: moved.get(change.path) } : change));
+}
+
+/**
  * Files of `consumer` that import what `producer` changes, walked at `head`.
- * The consumer is the lane whose file starts the chain.
+ * The consumer is the lane whose file starts the chain. The walk's own gaps
+ * come back too: at the merge they count against the pair.
  */
 function couplingInto({ producer, consumer, head, base, consumerChanged }) {
   const wanted = new Set(consumerChanged);
-  return analyseImpact({ changes: asArray(producer.changes), head, base })
-    .files.filter((file) => wanted.has(file.path))
+  const impact = analyseImpact({ changes: throughRenames(producer.changes, consumer), head, base });
+  const links = impact.files.filter((file) => wanted.has(file.path))
     .map((file) => ({ from: consumer.name, to: producer.name, importer: file.path, imported: file.reaches,
       chain: file.chain, cite: file.chain[0]?.cite ?? null }));
+  return { links, gaps: countedGaps(impact) };
 }
 
 /** Producers before consumers; ties by fewer changed files, then name; a cycle broken at the smaller lane. */
@@ -258,6 +284,8 @@ export function analyseLanes({ base, lanes, merges = [], history = { commits: 0,
 
   const pairs = [];
   const allLinks = [];
+  /** @type {Array<{path: string|null, reason: string, because: string, lanes: string[]}>} */
+  const mergeAcknowledged = [];
   for (let i = 0; i < lanes.length; i += 1) {
     for (let j = i + 1; j < lanes.length; j += 1) {
       const a = lanes[i];
@@ -274,10 +302,16 @@ export function analyseLanes({ base, lanes, merges = [], history = { commits: 0,
       else if (merge) together = onlyTogether({ a, b, merge, evidence, baseRuleFile: base.ruleFile });
 
       const mergedSide = merge?.clean ? merge.side : null;
-      const coupling = [
-        ...couplingInto({ producer: a, consumer: b, head: mergedSide ?? b.side, base: base.side, consumerChanged: eb.changed }),
-        ...couplingInto({ producer: b, consumer: a, head: mergedSide ?? a.side, base: base.side, consumerChanged: ea.changed }),
-      ].sort((x, y) => names.indexOf(x.from) - names.indexOf(y.from) || byText(x.importer, y.importer) || byText(x.imported, y.imported));
+      const intoB = couplingInto({ producer: a, consumer: b, head: mergedSide ?? b.side, base: base.side, consumerChanged: eb.changed });
+      const intoA = couplingInto({ producer: b, consumer: a, head: mergedSide ?? a.side, base: base.side, consumerChanged: ea.changed });
+      if (mergedSide) {
+        // At a side's own state the other lane's files are not there, so only
+        // the walk in the merge says anything about gaps on the way.
+        const walked = acknowledge([...intoB.gaps, ...intoA.gaps], merge.ruleFile ?? base.ruleFile);
+        unproven.push(...walked.outstanding);
+        for (const entry of walked.acknowledged) mergeAcknowledged.push({ ...entry, lanes: [a.name, b.name] });
+      }
+      const coupling = [...intoB.links, ...intoA.links].sort((x, y) => names.indexOf(x.from) - names.indexOf(y.from) || byText(x.importer, y.importer) || byText(x.imported, y.imported));
       allLinks.push(...coupling);
 
       const breaks = together && (together.unresolved.length || together.cycles.length || together.rules.length);
@@ -324,14 +358,17 @@ export function analyseLanes({ base, lanes, merges = [], history = { commits: 0,
 
   // Acknowledged gaps are never dropped: listed once, with the reason given and the lanes they came from.
   const acknowledged = new Map();
-  for (const name of names) {
-    for (const entry of evidence.get(name).acknowledged) {
-      const key = [entry.path ?? '', entry.reason, entry.because].join(NUL);
-      if (!acknowledged.has(key)) acknowledged.set(key, { kind: 'acknowledged', ...entry, lanes: [] });
-      const held = acknowledged.get(key);
-      if (!held.lanes.includes(name)) held.lanes.push(name);
-    }
+  const sources = [
+    ...names.flatMap((name) => evidence.get(name).acknowledged.map((entry) => ({ ...entry, lanes: [name] }))),
+    ...mergeAcknowledged,
+  ];
+  for (const { lanes: from, ...entry } of sources) {
+    const key = [entry.path ?? '', entry.reason, entry.because].join(NUL);
+    if (!acknowledged.has(key)) acknowledged.set(key, { kind: 'acknowledged', ...entry, lanes: [] });
+    const held = acknowledged.get(key);
+    for (const name of from) if (!held.lanes.includes(name)) held.lanes.push(name);
   }
+  for (const held of acknowledged.values()) held.lanes.sort((x, y) => names.indexOf(x) - names.indexOf(y));
   const gaps = [
     ...[...acknowledged.values()].sort((x, y) => byText(x.path ?? '', y.path ?? '') || byText(x.reason, y.reason)),
     ...broken,

@@ -341,6 +341,19 @@ const lineOfReason = (reason) => {
 };
 
 /**
+ * The specifier and line of a scan gap that says an import resolves to no
+ * file, or null for any other gap. Read here and by lanes, so both mean the
+ * same gap.
+ *
+ * @param {unknown} reason
+ * @returns {{specifier: string, line: number}|null}
+ */
+export function unresolvedImportOf(reason) {
+  const match = /^import of "([^"]+)" at line (\d+) resolves to no file$/.exec(String(reason ?? ''));
+  return match ? { specifier: match[1], line: Number(match[2]) } : null;
+}
+
+/**
  * Resolve a relative specifier against its importer the way the JS adapter
  * would, as text, to decide whether an import that resolves to no file at the
  * head named a file the change deleted.
@@ -579,11 +592,11 @@ export function analyseImpact({ changes, head, base = null, ruleFile = null, tes
   const dangling = [];
   if (deletedPaths.length) {
     for (const gap of asArray(head.scanGaps)) {
-      const match = /^import of "([^"]+)" at line (\d+) resolves to no file$/.exec(String(gap.reason ?? ''));
-      if (!match || !gap.path) continue;
-      const target = namesDeleted(gap.path, match[1], deletedPaths);
-      if (target) dangling.push({ path: gap.path, line: Number(match[2]), specifier: match[1], named: target,
-        cite: `${gap.path}:${match[2]}@${head.state.label}` });
+      const found = unresolvedImportOf(gap.reason);
+      if (!found || !gap.path) continue;
+      const target = namesDeleted(gap.path, found.specifier, deletedPaths);
+      if (target) dangling.push({ path: gap.path, line: found.line, specifier: found.specifier, named: target,
+        cite: `${gap.path}:${found.line}@${head.state.label}` });
     }
     dangling.sort((a, b) => byText(a.path, b.path) || a.line - b.line);
   }
