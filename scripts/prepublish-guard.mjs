@@ -284,7 +284,7 @@ try {
     // owns a file that imports one the store owns. No merge exists to check.
     // The refs run is on the two-branch repository built above: right imports
     // what left changes, so the pair must be printed as coupled.
-    lanes: { mode: "runs", argv: ["lanes", "left", "right", "--base", "main"], cwd: lanesRepo,
+    lanes: { mode: "runs", argv: ["lanes", "left", "right", "--base", "main", "--test-pattern", "src/**/*.test.js"], cwd: lanesRepo,
       expect: /left \+ right: coupled/, alsoCwd: repo, also: [
         ["lanes", "--base", "HEAD", "--scope", "api=src/api/**", "--scope", "store=src/store/**"],
       ] },

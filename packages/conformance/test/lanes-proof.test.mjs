@@ -266,3 +266,32 @@ test('[6.82] the views name hubs as merge-last or single-owner files and mark pa
   assert.match(renderLanesText(hubs.report), /merge last or give to a single owner/);
   assert.match(renderLanesMarkdown(hubs.report), /merge last or give to a single owner/);
 });
+
+test('[6.87] --test-pattern names which files count as tests, so {tests} expands to them instead of skipping', async () => {
+  const command = 'node -e "process.exit(process.argv.slice(1).join() === \'src/report.js\' ? 0 : 3)" {tests}';
+  const none = await lanesForRepository(dir, { refs: ['docs', 'report'], base: 'main', prove: { command } });
+  assert.equal(pairOf(none.report, 'docs', 'report').proof.b.outcome, 'skipped', 'by default src/report.js is not a test');
+  assert.equal(none.report.testPatterns, undefined, 'no flag, no new top-level field');
+  const given = await lanesForRepository(dir, { refs: ['docs', 'report'], base: 'main', testPatterns: ['src/report.js'], prove: { command } });
+  const pair = pairOf(given.report, 'docs', 'report');
+  assert.equal(pair.proof.a.outcome, 'skipped', 'docs reaches no file the pattern names');
+  assert.equal(pair.proof.b.outcome, 'pass');
+  assert.equal(pair.proof.b.ran, true);
+  assert.equal(pair.proof.merge.outcome, 'pass');
+  assert.deepEqual(given.report.testPatterns, ['src/report.js']);
+  assert.deepEqual(given.report.proof.testPatterns, ['src/report.js']);
+  assert.ok(none.report.proof.testPatterns.includes('**/*.test.*'), 'the default patterns used are reported');
+  assert.equal(worktrees(), 1);
+});
+
+test('[6.87] mirofy lanes --test-pattern is repeatable, listed in usage, and refuses a missing value with exit 2', () => {
+  const run = (...args) => spawnSync(process.execPath, [CLI, 'lanes', '--repo', dir, 'docs', 'report', '--base', 'main', ...args], { encoding: 'utf8' });
+  const bad = run('--test-pattern');
+  assert.equal(bad.status, 2, bad.stdout + bad.stderr);
+  assert.match(bad.stderr, /--test-pattern needs a value/);
+  const ok = run('--test-pattern', 'src/report.js', '--test-pattern', 'docs/**', '--json');
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.deepEqual(JSON.parse(ok.stdout).testPatterns, ['src/report.js', 'docs/**']);
+  const help = spawnSync(process.execPath, [CLI, '--help'], { encoding: 'utf8' });
+  assert.match(help.stdout + help.stderr, /lanes [^\n]*--test-pattern/);
+});

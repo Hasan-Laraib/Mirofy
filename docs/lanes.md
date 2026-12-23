@@ -12,6 +12,7 @@ path and no score.
 ```
 mirofy lanes [ref...] [--repo path] [--base ref] [--scope name=glob,glob]...
              [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]]
+             [--test-pattern glob]...
              [--format text|json|markdown] [--json] [--ci]
 ```
 
@@ -183,6 +184,17 @@ command with `{tests}` inside quotes (`"{tests}"`, or `'{tests}'` on POSIX) is
 refused with exit 2 before anything runs, because quotes around it would undo
 the quoting of each path and let a hostile file name run commands. `{tests}` in
 `--setup` is not expanded; it is passed through literally.
+
+A test is a file whose path matches one of impact's default patterns:
+`**/*.test.*`, `**/*.spec.*`, `**/__tests__/**`, `**/test/**`, `**/tests/**`,
+`**/spec/**`, `**/test_*.py`, `**/*_test.py`, `**/*_test.go`, `**/*Test.java`,
+`**/*Tests.java`, `**/*Test.kt`, `**/*Test.cs`, `**/*Tests.cs`, `**/*_spec.*`,
+`**/*_test.ts`, `**/*_test.js`, `**/*_test.rb`, `**/*Test.php`. A repository whose tests
+are named otherwise would have every `{tests}` side skipped, so
+`--test-pattern glob` (repeatable, the same flag as `mirofy impact`) replaces that
+list with your own. The patterns in use are in the JSON report: `testPatterns`
+when you pass the flag, and `proof.testPatterns` (defaults included) with
+`--prove`, so a short test list can be traced to them.
 
 If a side reaches no test files, that side is reported `skipped`. The command
 is never run with an empty list. In the fixture above, no test imports the

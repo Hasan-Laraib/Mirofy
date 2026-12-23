@@ -82,7 +82,7 @@ function usage() {
   ${SELF} assert [--rules architecture-rules.json] [--json | --format text|json|sarif] [--allow-unproven] [--baseline file] [--update-baseline [--reason text]]   check rules; a baseline fails only new violations
   ${SELF} timeline [--limit 5] [--top 15] [--since <git-date>] [--json]
   ${SELF} hotspots [directory] [output.html] [--repo path] [--since 12.months] [--max-commits N] [--top 10] [--format text|json|html] [--json] [--out dir] [--min-revs 2] [--min-coupling-revs 5] [--min-shared 5] [--min-coupling 30] [--max-changeset 30]   churn × complexity × fan-in, and change coupling, from git history
-  ${SELF} lanes [ref...] [--repo path] [--base ref] [--scope name=glob,glob]... [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]] [--format text|json|markdown] [--json] [--ci]   which parallel branches (or planned scopes) collide, break together or must merge in order, every finding cited; --prove runs your command on each side and on the merge in temporary checkouts ({tests} expands to the tests each side reaches; --share links a directory such as node_modules into each; --timeout default 600); --ci exits 1 on a conflict or a pair that breaks together
+  ${SELF} lanes [ref...] [--repo path] [--base ref] [--scope name=glob,glob]... [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]] [--test-pattern glob]... [--format text|json|markdown] [--json] [--ci]   which parallel branches (or planned scopes) collide, break together or must merge in order, every finding cited; --prove runs your command on each side and on the merge in temporary checkouts ({tests} expands to the tests each side reaches, by impact's test patterns unless --test-pattern names others; --share links a directory such as node_modules into each; --timeout default 600); --ci exits 1 on a conflict or a pair that breaks together
   ${SELF} impact [directory] [output.html] [--repo path] [--base ref] [--head ref] [--files a,b | --files -] [--staged | --working-tree] [--depth N] [--max-files 5000] [--test-pattern glob] [--rules path] [--no-base-scan] [--top 40] [--format text|json|markdown|html] [--json] [--out dir]   what a change reaches by imports: files, components, tests, cycles and rules, every link cited
   ${SELF} timeline --diagram <out.timeline.json> [--title text] [--events 60]   tags and hotfix/revert/incident commits as a timeline
   ${SELF} drift --base <graph.json> --head <graph.json> [--json] [--markdown]
@@ -3253,8 +3253,9 @@ async function commandLanes(argv) {
   const refs = [];
   const scopes = [];
   const flags = { format: 'text' };
-  const VALUED = new Set(['--repo', '--base', '--scope', '--format', '--prove', '--setup', '--share', '--timeout']);
+  const VALUED = new Set(['--repo', '--base', '--scope', '--format', '--prove', '--setup', '--share', '--timeout', '--test-pattern']);
   const share = [];
+  const testPatterns = [];
   for (let i = 0; i < argv.length; i += 1) {
     const value = argv[i];
     if (value === '--json') { flags.format = 'json'; continue; }
@@ -3268,6 +3269,7 @@ async function commandLanes(argv) {
         if (!globs.length) fail(`lanes: --scope wants name=glob[,glob], not ${JSON.stringify(next)}.`);
         scopes.push({ name: next.slice(0, at), globs });
       } else if (value === '--share') share.push(next);
+      else if (value === '--test-pattern') testPatterns.push(next);
       else flags[value.slice(2)] = next;
       i += 1;
       continue;
@@ -3296,7 +3298,7 @@ async function commandLanes(argv) {
   const { renderLanesText, renderLanesMarkdown } = await import(bundledModule('explain/src/lanes-view.mjs'));
   let analysed;
   try {
-    analysed = await lanesForRepository(target, { refs, scopes, base: flags.base, prove });
+    analysed = await lanesForRepository(target, { refs, scopes, base: flags.base, prove, testPatterns });
   } catch (error) {
     if (error instanceof ChangeSetError || error instanceof TypeError) fail(`lanes: ${error.message}`);
     const detail = String(error.stderr || error.message || error).split(NEWLINE)[0];

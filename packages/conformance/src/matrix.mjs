@@ -1775,6 +1775,17 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.87',
+    name: 'lanes --test-pattern names which files count as tests, so {tests} expands to them',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'lanes-proof.test.mjs',
+    testTitle: [
+      '[6.87] --test-pattern names which files count as tests, so {tests} expands to them instead of skipping',
+      '[6.87] mirofy lanes --test-pattern is repeatable, listed in usage, and refuses a missing value with exit 2',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

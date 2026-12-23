@@ -10,7 +10,7 @@ import {
   ChangeSetError, defaultBranchRef, diffChanges, mergeBase, mergeCommit, mergeTrees, readChangeHistory, resolveCommit,
 } from './git-history.mjs';
 import { readRevisionSide } from './impact-repo.mjs';
-import { analyseImpact, globToRegExp } from './impact.mjs';
+import { DEFAULT_TEST_PATTERNS, analyseImpact, globToRegExp } from './impact.mjs';
 import { analyseLanes, MAX_LANES } from './lanes.mjs';
 import { assertTestsUnquoted, checkedTimeoutSeconds, resolveShares, runProof, usesTests } from './proof.mjs';
 
@@ -60,7 +60,7 @@ function baseRefOf(dir, base) {
   return found;
 }
 
-async function refsMode(dir, { refs, base, prove }, warnings) {
+async function refsMode(dir, { refs, base, prove, testPatterns }, warnings) {
   if (refs.length < 2 || refs.length > MAX_LANES) {
     throw new ChangeSetError(`lanes compares between 2 and ${MAX_LANES} refs; got ${refs.length}`);
   }
@@ -112,19 +112,21 @@ async function refsMode(dir, { refs, base, prove }, warnings) {
     notes[lane.name] = `${message}, so it cannot collide with anything.`;
   }
   const pairs = report.pairs.map((pair) => ({ ...pair, merged: pair.together !== null }));
-  const proof = prove ? await proveAll(dir, { prove, pairs, lanes, merges, baseSide: baseScan.side }, warnings) : null;
-  return { ...report, mode: 'refs', baseRef, mergeChecks: MERGE_CHECKS.refs, notes, pairs, ...(proof ? { proof } : {}) };
+  const proof = prove ? await proveAll(dir, { prove, pairs, lanes, merges, baseSide: baseScan.side, testPatterns }, warnings) : null;
+  return { ...report, mode: 'refs', baseRef, mergeChecks: MERGE_CHECKS.refs, notes, pairs,
+    ...(testPatterns.length ? { testPatterns } : {}), ...(proof ? { proof } : {}) };
 }
 
 /** Test files a state reaches from the given changes (import reachability, never coverage). */
-const testsReached = (changes, head, base) => analyseImpact({ changes, head, base }).tests.map((entry) => entry.path);
+const testsReached = (changes, head, base, testPatterns) => analyseImpact({ changes, head, base, ...(testPatterns.length ? { testPatterns } : {}) })
+  .tests.map((entry) => entry.path);
 
 /**
  * Run the user's command on each lane and on each clean merge, once per
  * (sha, tests) however many pairs share it; fills `pair.proof`, and turns a
  * pair whose sides pass and whose merge fails into breaks-together.
  */
-async function proveAll(dir, { prove, pairs, lanes, merges, baseSide }, warnings) {
+async function proveAll(dir, { prove, pairs, lanes, merges, baseSide, testPatterns }, warnings) {
   const options = { command: prove.command, setup: prove.setup ?? null, share: prove.share ?? [],
     timeoutSeconds: checkedTimeoutSeconds(prove.timeoutSeconds) };
   const wantsTests = usesTests(options.command);
@@ -146,7 +148,7 @@ async function proveAll(dir, { prove, pairs, lanes, merges, baseSide }, warnings
     if (!record.states.includes(label)) record.states.push(label);
     return result;
   };
-  const laneTests = new Map(lanes.map((lane) => [lane.name, testsReached(lane.changes, lane.side, baseSide)]));
+  const laneTests = new Map(lanes.map((lane) => [lane.name, testsReached(lane.changes, lane.side, baseSide, testPatterns)]));
 
   for (const pair of pairs) {
     const a = laneOf.get(pair.a);
@@ -166,10 +168,11 @@ async function proveAll(dir, { prove, pairs, lanes, merges, baseSide }, warnings
       if (brokenByMerge) pair.verdict = 'breaks-together';
     }
   }
-  return { command: options.command, setup: options.setup, share: options.share, timeoutSeconds: options.timeoutSeconds, runs };
+  return { command: options.command, setup: options.setup, share: options.share, timeoutSeconds: options.timeoutSeconds,
+    testPatterns: testPatterns.length ? testPatterns : [...DEFAULT_TEST_PATTERNS], runs };
 }
 
-async function scopesMode(dir, { scopes, base }, warnings) {
+async function scopesMode(dir, { scopes, base, testPatterns }, warnings) {
   if (scopes.length < 2 || scopes.length > MAX_LANES) {
     throw new ChangeSetError(`lanes compares between 2 and ${MAX_LANES} scopes; got ${scopes.length}`);
   }
@@ -200,18 +203,20 @@ async function scopesMode(dir, { scopes, base }, warnings) {
     if (!pair.overlap.length) return owned;
     return { ...owned, verdict: 'conflict', conflicts: pair.overlap, reason: 'both scopes own this file' };
   });
-  return { ...report, mode: 'scopes', baseRef, mergeChecks: MERGE_CHECKS.scopes, pairs };
+  return { ...report, mode: 'scopes', baseRef, mergeChecks: MERGE_CHECKS.scopes, pairs, ...(testPatterns.length ? { testPatterns } : {}) };
 }
 
 /**
  * Which parallel changes collide.
  *
  * @param {string} dir
- * @param {{refs?: string[], base?: string, scopes?: Array<{name: string, globs: string[]}>, prove?: object|null}} settings
+ * @param {{refs?: string[], base?: string, scopes?: Array<{name: string, globs: string[]}>, prove?: object|null, testPatterns?: string[]}} settings
+ *   `testPatterns` are globs for the files that count as tests (default: impact's); they are reported when given.
  *   `prove` is {command, setup?, share?, timeoutSeconds?}: run that command on each lane and each clean merge.
  * @returns {Promise<{report: object, warnings: string[]}>}
  */
-export async function lanesForRepository(dir, { refs = [], base, scopes = [], prove = null } = {}) {
+export async function lanesForRepository(dir, { refs = [], base, scopes = [], prove = null, testPatterns: givenPatterns = [] } = {}) {
+  const testPatterns = givenPatterns.map(String);
   /** @type {string[]} */
   const warnings = [];
   if (refs.length && scopes.length) throw new ChangeSetError('name refs or planned scopes, not both');
@@ -224,7 +229,7 @@ export async function lanesForRepository(dir, { refs = [], base, scopes = [], pr
     if (usesTests(prove.command)) assertTestsUnquoted(prove.command);
   }
   const report = refs.length
-    ? await refsMode(dir, { refs, base, prove }, warnings)
-    : await scopesMode(dir, { scopes, base }, warnings);
+    ? await refsMode(dir, { refs, base, prove, testPatterns }, warnings)
+    : await scopesMode(dir, { scopes, base, testPatterns }, warnings);
   return { report, warnings };
 }

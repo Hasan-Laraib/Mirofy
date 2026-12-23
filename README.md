@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-125%20rows%20proved-3b82f6?style=flat-square" alt="125 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-126%20rows%20proved-3b82f6?style=flat-square" alt="126 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -709,6 +709,17 @@ no script and no external reference, `--format json` the delta model, and
 `--out-dir` all of them. Only the architecture diagram derived from a
 repository has a delta; the other nine types do not.
 
+### It tells you which parallel branches collide
+
+```bash
+mirofy lanes feature-a feature-b --base main   # merge each pair in memory and scan the result
+mirofy lanes a b --prove "npm test"            # then run your own command on each side and on the merge
+```
+
+Reports, per pair, whether the branches conflict, break only together, are
+coupled by an import, or are independent, with every finding cited to a file,
+line and commit, plus a merge order. See [docs/lanes.md](docs/lanes.md).
+
 ### It tells you what a change reaches
 
 ```bash
@@ -987,8 +998,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **147 rows**. **125 are proved without a browser**;
-21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 146.
+The conformance matrix has **148 rows**. **126 are proved without a browser**;
+21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 147.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit
