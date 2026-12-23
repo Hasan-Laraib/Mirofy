@@ -129,6 +129,29 @@ async function lanesInput(names, { acknowledge = true } = {}) {
 }
 const onlyPair = (report) => { assert.equal(report.pairs.length, 1); return report.pairs[0]; };
 
+/** A hand-built scanned side, for cases the fixture does not have. */
+const handSide = (label, files, dependencies, scanGaps = []) => /** @type {import('../../explain/src/impact.mjs').ImpactSide} */ ({
+  state: { kind: /** @type {const} */ ('revision'), revision: label, label }, files, analysed: files, dependencies, scanGaps, unresolved: [],
+  componentOf: () => 'src', model: null,
+});
+/** Hand-built lanes over one shared graph, every pair merged cleanly. */
+function handLanes(lanes, files, dependencies) {
+  const merges = [];
+  for (let i = 0; i < lanes.length; i += 1) {
+    for (let j = i + 1; j < lanes.length; j += 1) {
+      const [a, b] = [lanes[i][0], lanes[j][0]];
+      merges.push({ a, b, clean: true, conflicts: [], sha: a + b, side: handSide(a + b, files, dependencies), ruleFile: null });
+    }
+  }
+  return analyseLanes({
+    base: { sha: 'base', side: handSide('base', files, []), ruleFile: null },
+    lanes: lanes.map(([name, changed]) => ({ name, ref: name, sha: name, ruleFile: null, side: handSide(name, files, dependencies),
+      changes: changed.map((file) => ({ status: 'modified', path: file })) })),
+    merges,
+  });
+}
+const edge = (from, to) => ({ from, to, line: 1 });
+
 test('[6.82] lanes limits and defaults are fixed numbers', () => {
   assert.equal(HUB_SHARE, 0.2);
   assert.equal(MAX_LANES, 8);
@@ -159,7 +182,8 @@ test('[6.82] rename and conflict: a text conflict in src/app.js', async () => {
 });
 
 test('[6.82] report and docs are independent: nothing shared, nothing unread', async () => {
-  const report = analyseLanes(await lanesInput(['report', 'docs']));
+  const input = await lanesInput(['report', 'docs']);
+  const report = analyseLanes(input);
   const pair = onlyPair(report);
   assert.equal(pair.verdict, 'independent');
   assert.deepEqual(pair.overlap, []);
@@ -169,17 +193,25 @@ test('[6.82] report and docs are independent: nothing shared, nothing unread', a
   assert.deepEqual(pair.notRead, ['README.md']);
   // The computed import in test/run.js is acknowledged by the rule file: listed, with its reason.
   const acknowledged = report.gaps.filter((gap) => gap.kind === 'acknowledged');
-  assert.deepEqual(acknowledged.map((gap) => gap.path), ['test/run.js']);
+  assert.deepEqual([...new Set(acknowledged.map((gap) => gap.path))], ['test/run.js']);
   assert.match(acknowledged[0].reason, /computed import specifier/);
   assert.match(acknowledged[0].because, /not part of the import graph/);
+  // One entry per state it was met in, each cited there: each lane alone, and the merge.
+  const merge = input.merges[0].sha;
+  assert.deepEqual(acknowledged.map((gap) => gap.cite).sort(),
+    [`test/run.js:13@${refs.docs}`, `test/run.js:13@${refs.report}`, `test/run.js:13@${merge}`].sort());
   assert.match(report.claim, /notRead/);
   assert.match(report.claim, /acknowledg/);
 });
 
 test('[6.82] report and docs are unproven when the computed import is not acknowledged', async () => {
-  const report = analyseLanes(await lanesInput(['report', 'docs'], { acknowledge: false }));
+  const input = await lanesInput(['report', 'docs'], { acknowledge: false });
+  const report = analyseLanes(input);
   const pair = onlyPair(report);
   assert.equal(pair.verdict, 'unproven');
+  // Each gap keeps the state it was met in.
+  assert.deepEqual(pair.unproven.filter((entry) => entry.path === 'test/run.js').map((entry) => entry.cite).sort(),
+    [`test/run.js:13@${refs.docs}`, `test/run.js:13@${refs.report}`, `test/run.js:13@${input.merges[0].sha}`].sort());
   assert.ok(pair.unproven.some((entry) => entry.path === 'test/run.js' && /computed import specifier/.test(entry.reason)), JSON.stringify(pair.unproven));
   assert.deepEqual(report.gaps.filter((gap) => gap.kind === 'acknowledged'), []);
 });
@@ -238,7 +270,11 @@ test('[6.82] cyc-a and cyc-b break together: a cycle between src/lib and src/fmt
   // Each imports the other's change: a cycle in the order, broken at the
   // smaller lane (a tie, so by name), and noted.
   assert.deepEqual(report.order, ['cyc-a', 'cyc-b']);
-  assert.ok(report.gaps.some((gap) => gap.kind === 'order-cycle' && gap.lanes.join() === 'cyc-a,cyc-b'));
+  const cycle = report.gaps.filter((gap) => gap.kind === 'order-cycle');
+  assert.deepEqual(cycle.map((gap) => gap.lanes), [['cyc-a', 'cyc-b']]);
+  assert.match(cycle[0].reason, /each import what the other changes/);
+  assert.match(cycle[0].reason, /by name/);
+  assert.doesNotMatch(cycle[0].reason, /fewest/);
 });
 
 test('[6.82] hub-a and hub-b are independent, and CHANGELOG.md is a hub', async () => {
@@ -282,11 +318,7 @@ test('[6.82] the analysis is deterministic: the same input gives the same report
 test('[6.82] a heads-up note stays within NOTE_MAX_WORDS and says how many more', () => {
   // Hand-built sides: lane `many` adds 60 files, each importing the file lane `lib` changes.
   const importers = Array.from({ length: 60 }, (_, i) => `src/use${String(i).padStart(2, '0')}.js`);
-  /** @returns {import('../../explain/src/impact.mjs').ImpactSide} */
-  const side = (label, files, dependencies) => ({
-    state: { kind: /** @type {const} */ ('revision'), revision: label, label }, files, analysed: files, dependencies, scanGaps: [], unresolved: [],
-    componentOf: () => 'src', model: null,
-  });
+  const side = (label, files, dependencies) => handSide(label, files, dependencies);
   const baseSide = side('base', ['src/lib.js'], []);
   const allFiles = ['src/lib.js', ...importers];
   const edges = importers.map((file) => ({ from: file, to: 'src/lib.js', line: 1 }));
@@ -306,4 +338,46 @@ test('[6.82] a heads-up note stays within NOTE_MAX_WORDS and says how many more'
     assert.match(report.notes[name], /and \d+ more\.$/);
   }
   assert.deepEqual(report.order, ['lib', 'many']);
+});
+
+test('[6.82] a cycle in the merge order is broken inside the cycle, never at a lane that only consumes it', () => {
+  // a and b import each other's changes (two files each); z, one file and
+  // the smallest lane, imports a's change, and through it b's. z waits on
+  // both, so it goes last, and the cycle is broken inside {a, b}.
+  const files = ['src/a.js', 'src/a2.js', 'src/b.js', 'src/b2.js', 'src/z.js'];
+  const report = handLanes([['a', ['src/a.js', 'src/a2.js']], ['b', ['src/b.js', 'src/b2.js']], ['z', ['src/z.js']]],
+    files, [edge('src/a.js', 'src/b.js'), edge('src/b.js', 'src/a.js'), edge('src/z.js', 'src/a.js')]);
+  assert.deepEqual(report.order, ['a', 'b', 'z']);
+  const cycle = report.gaps.filter((gap) => gap.kind === 'order-cycle');
+  assert.deepEqual(cycle.map((gap) => gap.lanes), [['a', 'b']]);
+  assert.match(cycle[0].reason, /a and b each import what the other changes/);
+  assert.match(cycle[0].reason, /by name/);
+  assert.doesNotMatch(cycle[0].reason, /\bz\b/);
+
+  // A ring of three with no pair inside it: w imports x's change, x imports
+  // y's, y imports w's, each through a different file, so no chain runs on.
+  const ring = handLanes([['x', ['src/fx.js', 'src/hx.js']], ['y', ['src/fy.js', 'src/gy.js']], ['w', ['src/fw.js', 'src/gw.js']]],
+    ['src/fw.js', 'src/fx.js', 'src/fy.js', 'src/gw.js', 'src/gy.js', 'src/hx.js'],
+    [edge('src/fx.js', 'src/fy.js'), edge('src/gy.js', 'src/fw.js'), edge('src/gw.js', 'src/hx.js')]);
+  assert.deepEqual(ring.order, ['w', 'y', 'x']);
+  const rung = ring.gaps.filter((gap) => gap.kind === 'order-cycle');
+  assert.deepEqual(rung.map((gap) => gap.lanes), [['x', 'y', 'w']]);
+  assert.match(rung[0].reason, /w → x → y → w/);
+  assert.match(rung[0].reason, /by name/);
+});
+
+test('[6.82] a scan gap on a changed file is unproven with its citation at the lane that holds it', () => {
+  const reason = 'computed import specifier at line 4; the target cannot be known statically';
+  const files = ['src/p.js', 'src/q.js'];
+  const report = analyseLanes({
+    base: { sha: 'base', side: handSide('base', files, []), ruleFile: null },
+    lanes: [
+      { name: 'p', ref: 'p', sha: 'p', changes: [{ status: 'modified', path: 'src/p.js' }], ruleFile: null,
+        side: handSide('p', files, [], [{ path: 'src/p.js', reason }]) },
+      { name: 'q', ref: 'q', sha: 'q', changes: [{ status: 'modified', path: 'src/q.js' }], ruleFile: null, side: handSide('q', files, []) },
+    ],
+  });
+  const pair = onlyPair(report);
+  assert.equal(pair.verdict, 'unproven');
+  assert.deepEqual(pair.unproven, [{ path: 'src/p.js', reason, cite: 'src/p.js:4@p' }]);
 });

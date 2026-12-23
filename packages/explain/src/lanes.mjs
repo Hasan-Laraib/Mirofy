@@ -21,7 +21,7 @@
 // lanes-repo.mjs. Every array is sorted, so the same input gives the same
 // report byte for byte.
 
-import { analyseImpact, ruleOutcomes, unresolvedImportOf } from './impact.mjs';
+import { analyseImpact, lineOfReason, ruleOutcomes, unresolvedImportOf } from './impact.mjs';
 import { partitionGaps } from './assert.mjs';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -58,6 +58,8 @@ export const CLAIM = 'Import evidence, read from the scan of each lane, of the b
   + 'no call graph is read, and whether the code still runs is not established here.';
 
 const wordsOf = (text) => text.split(/\s+/).filter(Boolean).length;
+/** `a`, `a and b`, `a, b and c`. */
+const listed = (items) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
 
 /** Every path a lane's changes name: new paths, and the old path of a rename. */
 function changedPaths(changes) {
@@ -69,16 +71,23 @@ function changedPaths(changes) {
   return [...paths].sort(byText);
 }
 
-/** An impact report's gaps that count against "independent", one per path, before acknowledgement. */
+/** `path:line@label`, with `?` for a line the gap does not name; null for a gap with no path. */
+const citeAt = (file, line, label) => (file ? `${file}:${line ?? '?'}@${label}` : null);
+
+/**
+ * An impact report's gaps that count against "independent", one per path,
+ * before acknowledgement, each cited at the state the walk ran in.
+ */
 function countedGaps(impact) {
+  const label = impact.head.label;
   const candidates = [];
   for (const gap of impact.gaps) {
     if (NOT_COUNTED.has(gap.kind)) continue;
     const paths = asArray(gap.paths);
-    if (paths.length) for (const file of paths) candidates.push({ path: file, reason: gap.reason });
-    else candidates.push({ path: null, reason: gap.reason });
+    if (paths.length) for (const file of paths) candidates.push({ path: file, reason: gap.reason, cite: citeAt(file, null, label) });
+    else candidates.push({ path: null, reason: gap.reason, cite: null });
   }
-  for (const entry of impact.mayAlsoAffect) candidates.push({ path: entry.path, reason: entry.reason });
+  for (const entry of impact.mayAlsoAffect) candidates.push({ path: entry.path, reason: entry.reason, cite: entry.cite });
   return candidates;
 }
 
@@ -86,8 +95,8 @@ function countedGaps(impact) {
 function acknowledge(candidates, ruleFile) {
   const { acknowledged, outstanding } = partitionGaps(candidates, asArray(ruleFile?.acknowledgedGaps));
   return {
-    outstanding: outstanding.map((gap) => ({ path: gap.path, reason: gap.reason })),
-    acknowledged: acknowledged.map(({ gap, by }) => ({ path: gap.path, reason: gap.reason, because: String(by.because) })),
+    outstanding: outstanding.map((gap) => ({ path: gap.path, reason: gap.reason, cite: gap.cite })),
+    acknowledged: acknowledged.map(({ gap, by }) => ({ path: gap.path, reason: gap.reason, cite: gap.cite, because: String(by.because) })),
   };
 }
 
@@ -106,7 +115,10 @@ function laneEvidence(lane, base) {
     const gaps = asArray(side?.scanGaps);
     for (const file of paths) {
       const own = gaps.filter((gap) => gap.path === file);
-      for (const gap of own) candidates.push({ path: file, reason: String(gap.reason ?? '') });
+      for (const gap of own) {
+        const reason = String(gap.reason ?? '');
+        candidates.push({ path: file, reason, cite: citeAt(file, lineOfReason(reason), side.state.label) });
+      }
       if (!own.length && !analysed.has(file)) notRead.push(file);
     }
   };
@@ -124,11 +136,12 @@ function laneEvidence(lane, base) {
   };
 }
 
-/** Entries unique by path and reason, sorted the same way. */
+/** Entries unique by path, reason and citation, sorted the same way: the same gap met in two states is two entries. */
+const gapKey = (entry) => [entry.path ?? '', entry.reason, entry.cite ?? ''].join(NUL);
 function uniqueGaps(entries) {
   const held = new Map();
-  for (const entry of entries) held.set([entry.path ?? '', entry.reason].join(NUL), entry);
-  return [...held.values()].sort((a, b) => byText(a.path ?? '', b.path ?? '') || byText(a.reason, b.reason));
+  for (const entry of entries) held.set(gapKey(entry), entry);
+  return [...held.values()].sort((a, b) => byText(gapKey(a), gapKey(b)));
 }
 
 /** `import of "x" at line n resolves to no file` gaps of a side, keyed by path and specifier. */
@@ -201,28 +214,76 @@ function couplingInto({ producer, consumer, head, base, consumerChanged }) {
   return { links, gaps: countedGaps(impact) };
 }
 
-/** Producers before consumers; ties by fewer changed files, then name; a cycle broken at the smaller lane. */
+/**
+ * Producers before consumers; ties by fewer changed files, then name. When
+ * every remaining lane waits on another, the lanes that wait on each other
+ * form a strongly connected group; a group no lane outside it feeds is broken
+ * at its smallest lane, and the group is noted. A lane that only consumes a
+ * cycle is never the one placed to break it.
+ */
 function mergeOrder(lanes, evidence, links) {
   const size = (name) => evidence.get(name).changed.length;
   const rank = (x, y) => size(x) - size(y) || byText(x, y);
+  const position = new Map(lanes.map((lane, index) => [lane.name, index]));
+  const inLaneOrder = (x, y) => position.get(x) - position.get(y);
+  /** consumer -> the lanes whose changes it imports */
   const producersOf = new Map(lanes.map((lane) => [lane.name, new Set()]));
   for (const link of links) if (link.from !== link.to) producersOf.get(link.from).add(link.to);
   const placed = [];
   const remaining = new Set(lanes.map((lane) => lane.name));
   const broken = [];
-  const position = new Map(lanes.map((lane, index) => [lane.name, index]));
+  const waitsOn = (name) => [...producersOf.get(name)].filter((other) => remaining.has(other)).sort(byText);
+  const reachable = (from) => {
+    const seen = new Set([from]);
+    const queue = [from];
+    while (queue.length) for (const next of waitsOn(queue.shift())) if (!seen.has(next)) { seen.add(next); queue.push(next); }
+    return seen;
+  };
   while (remaining.size) {
-    const ready = [...remaining].filter((name) => [...producersOf.get(name)].every((producer) => !remaining.has(producer))).sort(rank);
-    let next = ready[0];
-    if (!next) {
-      next = [...remaining].sort(rank)[0];
-      for (const producer of [...producersOf.get(next)].filter((name) => remaining.has(name)).sort(rank)) {
-        const pair = [next, producer].sort((x, y) => position.get(x) - position.get(y));
-        broken.push({ kind: 'order-cycle', path: null, lanes: pair,
-          reason: `${next} and ${producer} each import what the other changes, so neither can go first; ${next} is placed first `
-            + 'because it changes fewer files (then by name). Merge one, rebase the other, re-run.' });
+    const ready = [...remaining].filter((name) => !waitsOn(name).length).sort(rank);
+    if (ready.length) {
+      placed.push(ready[0]);
+      remaining.delete(ready[0]);
+      continue;
+    }
+    // Strongly connected groups over the remaining lanes; a source group
+    // waits on nothing outside itself. One exists, and has two lanes or more,
+    // because no lane is ready.
+    const reach = new Map([...remaining].map((name) => [name, reachable(name)]));
+    const groupOf = (name) => [...remaining].filter((other) => reach.get(name).has(other) && reach.get(other).has(name));
+    const sources = [...remaining].map(groupOf)
+      .filter((group) => group.every((name) => waitsOn(name).every((other) => group.includes(other))))
+      .map((group) => group.sort(rank));
+    sources.sort((x, y) => rank(x[0], y[0]));
+    const group = sources[0];
+    const next = group[0];
+    // The shortest ring through the lane placed first, in import direction.
+    const previous = new Map([[next, null]]);
+    const queue = [next];
+    let ring = [];
+    while (queue.length && !ring.length) {
+      const at = queue.shift();
+      for (const other of waitsOn(at).filter((name) => group.includes(name))) {
+        if (other === next) {
+          for (let step = at; step !== null; step = previous.get(step)) ring.unshift(step);
+          ring.push(next);
+          break;
+        }
+        if (!previous.has(other)) { previous.set(other, at); queue.push(other); }
       }
     }
+    const pairRing = ring.length === 3;
+    const told = pairRing ? `${ring[0]} and ${ring[1]} each import what the other changes`
+      : `${ring.join(' → ')} is a ring of lanes, each importing what the next one changes`;
+    const relation = group.length === 2 ? `${told}, so neither can go first`
+      : ring.length - 1 === group.length ? `${told}, so none of them can go first`
+        : `${listed([...group].sort(inLaneOrder))} wait on one another (${told}), so none of them can go first`;
+    const tied = group.filter((name) => size(name) === size(next));
+    const why = tied.length > 1
+      ? `${next} is placed first by name, since ${listed(tied)} each change ${size(next)} file(s)`
+      : `${next} is placed first because it changes the fewest files (${size(next)})`;
+    broken.push({ kind: 'order-cycle', path: null, lanes: [...group].sort(inLaneOrder),
+      reason: `${relation}; ${why}. Merge one, rebase the others, re-run.` });
     placed.push(next);
     remaining.delete(next);
   }
@@ -297,8 +358,8 @@ export function analyseLanes({ base, lanes, merges = [], history = { commits: 0,
       const overlap = ea.changed.filter((file) => inB.has(file));
       const unproven = [...ea.outstanding, ...eb.outstanding];
       let together = null;
-      if (merge && !merge.clean) unproven.push({ path: null, reason: NOT_MERGED });
-      else if (merge && !merge.side) unproven.push({ path: null, reason: NOT_SCANNED });
+      if (merge && !merge.clean) unproven.push({ path: null, reason: NOT_MERGED, cite: null });
+      else if (merge && !merge.side) unproven.push({ path: null, reason: NOT_SCANNED, cite: null });
       else if (merge) together = onlyTogether({ a, b, merge, evidence, baseRuleFile: base.ruleFile });
 
       const mergedSide = merge?.clean ? merge.side : null;
@@ -363,14 +424,14 @@ export function analyseLanes({ base, lanes, merges = [], history = { commits: 0,
     ...mergeAcknowledged,
   ];
   for (const { lanes: from, ...entry } of sources) {
-    const key = [entry.path ?? '', entry.reason, entry.because].join(NUL);
+    const key = [gapKey(entry), entry.because].join(NUL);
     if (!acknowledged.has(key)) acknowledged.set(key, { kind: 'acknowledged', ...entry, lanes: [] });
     const held = acknowledged.get(key);
     for (const name of from) if (!held.lanes.includes(name)) held.lanes.push(name);
   }
   for (const held of acknowledged.values()) held.lanes.sort((x, y) => names.indexOf(x) - names.indexOf(y));
   const gaps = [
-    ...[...acknowledged.values()].sort((x, y) => byText(x.path ?? '', y.path ?? '') || byText(x.reason, y.reason)),
+    ...[...acknowledged.values()].sort((x, y) => byText(gapKey(x), gapKey(y))),
     ...broken,
   ];
 

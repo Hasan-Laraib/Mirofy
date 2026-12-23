@@ -335,7 +335,7 @@ function componentEdges(model) {
 }
 
 /** The line a scan gap names in its reason, when it names one. */
-const lineOfReason = (reason) => {
+export const lineOfReason = (reason) => {
   const match = /\bat line (\d+)\b/.exec(String(reason ?? ''));
   return match ? Number(match[1]) : null;
 };
