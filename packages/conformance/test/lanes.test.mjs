@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { makeLanesFixture } from './helpers/lanes-fixture.mjs';
+import { mergeTrees, mergeCommit } from '../../explain/src/git-history.mjs';
 import { readRevisionSide } from '../../explain/src/impact-repo.mjs';
 import { ruleOutcomes } from '../../explain/src/impact.mjs';
 
@@ -40,12 +41,31 @@ test('[6.80] ruleOutcomes judges each side by the rule file it is given', async 
   assert.equal(ruleOutcomes(a.side, null).size, 0);
 
   // Merge the two in memory: a dangling commit, no ref, no branch touched.
-  const env = { ...process.env, GIT_AUTHOR_NAME: 'F', GIT_AUTHOR_EMAIL: 'f@example.invalid', GIT_COMMITTER_NAME: 'F', GIT_COMMITTER_EMAIL: 'f@example.invalid' };
-  const git = (...args) => execFileSync('git', args, { cwd: dir, env, encoding: 'utf8' }).trim();
-  const tree = git('merge-tree', '--write-tree', refs['cyc-a'], refs['cyc-b']);
-  const merged = git('commit-tree', tree, '-p', refs['cyc-a'], '-p', refs['cyc-b'], '-m', 'merge');
+  const { tree } = mergeTrees(dir, refs['cyc-a'], refs['cyc-b']);
+  const merged = mergeCommit(dir, tree, refs['cyc-a'], refs['cyc-b']);
   const m = await readRevisionSide(dir, merged);
   const outcome = ruleOutcomes(m.side, m.ruleFile).get('no-cycles');
   assert.equal(outcome.outcome, 'fail');
   assert.equal(outcome.violations, 1);
+});
+
+const snapshot = () => ['status --porcelain', 'for-each-ref'].map((c) => execFileSync('git', c.split(' '), { cwd: dir, encoding: 'utf8' })).join('\n--\n');
+
+test('[6.81] mergeTrees reports a clean merge and a text conflict without changing any ref or file', () => {
+  const before = snapshot();
+  const clean = mergeTrees(dir, refs.rename, refs.report);
+  assert.equal(clean.clean, true);
+  assert.deepEqual(clean.conflicts, []);
+  assert.match(clean.tree, /^[0-9a-f]{40,64}$/);
+  const bad = mergeTrees(dir, refs.rename, refs.conflict);
+  assert.equal(bad.clean, false);
+  assert.deepEqual(bad.conflicts, ['src/app.js']);
+  assert.equal(snapshot(), before);
+});
+
+test('[6.81] mergeCommit gives the same sha for the same merge every time', () => {
+  const { tree } = mergeTrees(dir, refs.rename, refs.report);
+  const first = mergeCommit(dir, tree, refs.rename, refs.report);
+  assert.match(first, /^[0-9a-f]{40,64}$/);
+  assert.equal(mergeCommit(dir, tree, refs.rename, refs.report), first);
 });

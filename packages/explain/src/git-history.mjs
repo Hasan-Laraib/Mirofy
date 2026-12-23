@@ -12,7 +12,7 @@
 // could not cite what it measured.
 
 import { Buffer } from 'node:buffer';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -578,6 +578,60 @@ export function mergeBase(dir, a, b) {
     return git(['merge-base', a, b]).trim() || null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Merge two commits in memory: `git merge-tree --write-tree`, which writes
+ * tree objects but changes no ref, index or file.
+ *
+ * Exit 1 means conflicts, a normal answer here; the conflicted paths come back
+ * sorted and deduplicated (git lists a path once per stage).
+ *
+ * @param {string} dir
+ * @param {string} a full sha
+ * @param {string} b full sha
+ * @returns {{tree: string, clean: boolean, conflicts: string[]}}
+ */
+export function mergeTrees(dir, a, b) {
+  const need = 'mirofy lanes needs git 2.38 or later (git merge-tree --write-tree)';
+  const result = spawnSync('git', [...GIT_FLAGS, 'merge-tree', '--write-tree', '--name-only', '--no-messages', a, b], {
+    cwd: dir, encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024,
+  });
+  if (result.error) throw new ChangeSetError(`${need}: git could not run (${result.error.message})`);
+  if (result.status !== 0 && result.status !== 1) {
+    throw new ChangeSetError(`${need}. git merge-tree failed with exit ${result.status}: ${String(result.stderr).trim()}`);
+  }
+  const lines = String(result.stdout).split('\n').map((l) => l.replace(/\r$/, ''));
+  const tree = lines[0].trim();
+  if (!/^[0-9a-f]{40,64}$/.test(tree)) {
+    throw new ChangeSetError(`${need}. git merge-tree answered no tree: ${String(result.stderr).trim() || JSON.stringify(lines[0])}`);
+  }
+  if (result.status === 0) return { tree, clean: true, conflicts: [] };
+  const conflicts = [...new Set(lines.slice(1).filter((l) => l !== ''))].sort();
+  return { tree, clean: false, conflicts };
+}
+
+/**
+ * A commit with two parents over a merged tree, written as a dangling object:
+ * no ref names it. Author, committer and both dates are fixed, so the same
+ * inputs always give the same sha.
+ *
+ * @param {string} dir
+ * @param {string} tree
+ * @param {string} a full sha
+ * @param {string} b full sha
+ * @returns {string} the new commit's sha
+ */
+export function mergeCommit(dir, tree, a, b) {
+  const git = gitRunner(dir, {
+    GIT_AUTHOR_NAME: 'Mirofy Lanes', GIT_AUTHOR_EMAIL: 'lanes@mirofy.invalid', GIT_AUTHOR_DATE: '1970-01-01T00:00:00Z',
+    GIT_COMMITTER_NAME: 'Mirofy Lanes', GIT_COMMITTER_EMAIL: 'lanes@mirofy.invalid', GIT_COMMITTER_DATE: '1970-01-01T00:00:00Z',
+  });
+  try {
+    return git(['commit-tree', tree, '-p', a, '-p', b, '-m', `mirofy lanes: merge of ${a.slice(0, 12)} and ${b.slice(0, 12)}`]).trim();
+  } catch (error) {
+    throw new ChangeSetError(`could not write the merge commit: ${String(error.stderr || error.message).trim()}`);
   }
 }
 
