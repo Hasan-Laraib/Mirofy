@@ -51,10 +51,16 @@ does not make a pair `unproven`. It is still listed, with the reason.
 - **Hubs.** A file changed by both sides of a pair that was also touched in at
   least 20% of the last 200 commits. Hubs are the files that collide again
   and again, so they are named separately from the pair verdict.
-- **Merge order.** A branch whose changes are imported by another goes first.
-  Ties go to the branch with fewer changed files. A pair that conflicts or
-  breaks together cannot be ordered: merge one, rebase the other, run Lanes
-  again. If the order forms a cycle, it is broken inside the cycle and said so.
+- **Merge order.** Built only from import links between lanes. A branch whose
+  changes are imported by another goes first. Ties go to the branch with fewer
+  changed files, then by name. The verdict does not change the order: a pair
+  that conflicts or breaks together is ordered like any other. (In the example
+  below, `rename + report` breaks together and the order is still
+  `body -> report -> rename`.) The exception is a ring: lanes that each import
+  what the next one changes cannot be ordered. Mirofy then places the smallest
+  lane in the ring first (by name if they are tied) and adds an `order-cycle`
+  gap. The gap names the ring and ends with "Merge one, rebase the others,
+  re-run."
 - **Notes.** One short note per lane, at most 130 words, naming the other
   lanes' files this lane imports or that import this lane, with lines. It is
   filled from a fixed template, so the same input gives the same note.
