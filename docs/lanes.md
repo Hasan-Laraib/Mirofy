@@ -1,0 +1,212 @@
+# mirofy lanes
+
+Two branches can each pass review and still break when both are merged. Git
+reports the edits that touch the same lines. It does not report an import that
+stops resolving, or a file one branch changes that the other imports.
+
+`mirofy lanes` merges each pair of branches in memory, scans the merged state,
+and tells you which pairs collide, which break together, and in what order to
+merge them. Every finding is cited as `path:line@sha`. There is no model in the
+path and no score.
+
+```
+mirofy lanes [ref...] [--repo path] [--base ref] [--scope name=glob,glob]...
+             [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]]
+             [--format text|json|markdown] [--json] [--ci]
+```
+
+- `ref...` are two or more branches or commits. `--base` is the ref they are
+  compared against. If you leave it out, Mirofy uses the repository's default
+  branch (`origin/HEAD`) and says so if it cannot find one.
+- `--scope name=glob,glob` compares planned work before any branch exists. No
+  merge exists then, so only hubs, overlapping files and coupling at the base
+  are reported.
+- `--ci` exits 1 when any pair is a `conflict` or `breaks-together`. A bad ref,
+  two refs with no common history, or a bad flag exits 2 and names the problem.
+  A lane identical to the base is warned about; it is not reported as
+  independent.
+
+Nothing in your repository changes. The merge is a dangling commit with no ref
+pointing at it. Your branches, index and working tree are not touched, and
+`git worktree list` is the same after a run as before it.
+
+## What each verdict means
+
+A pair gets exactly one verdict. When several apply, the first in this list
+wins: `conflict`, `breaks-together`, `coupled`, `unproven`, `independent`.
+
+| Verdict | Meaning | Evidence |
+| --- | --- | --- |
+| `conflict` | Git cannot merge the two text changes. | The conflicted paths. Structural merge checks are `unproven`, because no merged state exists. Coupling between the two sides is still reported. |
+| `breaks-together` | The merge is clean, and something fails only in it. | An import that resolves on each side but not in the merge, a cycle only the merge has, or a rule that fails only in the merge. Each is cited in the merge commit. With `--prove`, it is also a test run: both sides pass and the merge fails. |
+| `coupled` | No break was found, but one side changes a file the other side's code imports. | The import chain, cited at its line. Coupled pairs are the ones to merge in order. |
+| `unproven` | Something relevant could not be read. | The unread files or scan gaps. Mirofy does not guess that they are fine. |
+| `independent` | Nothing above, and nothing relevant is unread. | If a changed file is one no code adapter reads (a README, a data file), it is listed as not read, so you can see what was not checked. |
+
+A gap that the repository's rule file acknowledges, with the path and a reason,
+does not make a pair `unproven`. It is still listed, with the reason.
+
+### Hubs, order and notes
+
+- **Hubs.** A file changed by both sides of a pair that was also touched in at
+  least 20% of the last 200 commits. Hubs are the files that collide again
+  and again, so they are named separately from the pair verdict.
+- **Merge order.** A branch whose changes are imported by another goes first.
+  Ties go to the branch with fewer changed files. A pair that conflicts or
+  breaks together cannot be ordered: merge one, rebase the other, run Lanes
+  again. If the order forms a cycle, it is broken inside the cycle and said so.
+- **Notes.** One short note per lane, at most 130 words, naming the other
+  lanes' files this lane imports or that import this lane, with lines. It is
+  filled from a fixed template, so the same input gives the same note.
+
+## A worked example
+
+The repository used here is the one the test suite builds
+(`packages/conformance/test/helpers/lanes-fixture.mjs`). It has `main` and one
+branch per scenario:
+
+- `rename` moves `src/lib/math.js` to `src/lib/arith.js` and updates `src/app.js`.
+- `report` adds `src/report.js`, which imports `src/lib/math.js`.
+- `body` changes the body of `src/lib/math.js`.
+
+Each branch is correct alone. Together, `report` imports a file `rename` moved.
+
+```
+$ mirofy lanes rename report body --base main --ci
+lanes over refs, against main (570b198dae80)
+  3 lane(s), 3 pair(s): 2 coupled, 1 breaks together
+  Each pair was merged in memory, as git would merge it, and the merged state was scanned; nothing was written to any branch, the index or the working tree.
+
+Lanes:
+  body  1 file(s)  @7a97a68aa33a
+  rename  3 file(s)  @d2d518e1abbe
+  report  1 file(s)  @fac9bd16eb6c
+
+Pairs:
+  body + rename: coupled
+    src/app.js:1 (rename) imports src/lib/arith.js, which body changes (src/app.js:1@db64e84c1ee9)
+  body + report: coupled
+    src/report.js:1 (report) imports src/lib/math.js, which body changes (src/report.js:1@784bf595ff89)
+  rename + report: breaks together
+    only together: import of "./lib/math.js" in src/report.js:1 resolves to no file (src/report.js:1@3d296f701265)
+
+Merge order: body -> report -> rename
+
+Notes:
+  body: In rename, src/app.js:1 imports src/lib/arith.js, which this lane changes. In report, src/report.js:1 imports src/lib/math.js, which this lane changes.
+  rename: src/app.js:1 imports src/lib/arith.js, which body changes.
+  report: src/report.js:1 imports src/lib/math.js, which body changes.
+```
+
+The real output also lists a `Gaps:` section and a closing paragraph on how the
+evidence was read. Both are left out here. The exit code was 1 because of the
+`breaks-together` pair.
+
+How to read it:
+
+- `rename + report` is the pair git would merge without complaint. Mirofy built
+  that merge (`@3d296f701265`), scanned it, and found the import in
+  `src/report.js` line 1 resolves to nothing.
+- `body + rename` and `body + report` are `coupled`. `body` changes a file the
+  others import, so `body` goes first in the merge order.
+- Adding the `conflict` branch (which edits `src/app.js`, like `rename` does)
+  makes `conflict + rename` a `conflict`, with the line "unproven: the two sides
+  do not merge cleanly, so the merged state was not scanned". Its coupling to
+  the other lanes is still reported.
+
+Two branches that edit different lines of a busy file are not a collision, but
+they are a hub:
+
+```
+$ mirofy lanes hub-a hub-b --base main
+...
+Hubs (changed by several lanes, often changed in recent history):
+  CHANGELOG.md  6 commit(s), 60% of recent history  [hub-a, hub-b]
+```
+
+## Proof mode
+
+A static finding says the merge looks broken. `--prove` runs a command so you
+can see it. It runs your command in a temporary checkout of each side and of
+the merge, then reports pass, fail, timeout or skipped for each:
+
+```
+$ mirofy lanes rename report --base main --prove "node test/run.js"
+...
+Pairs:
+  rename + report: breaks together
+    only together: import of "./lib/math.js" in src/report.js:1 resolves to no file (src/report.js:1@3d296f701265)
+    proven by running the command: each side passes alone and the merge fails
+    proof  A: pass  B: pass  merge: fail
+
+Proof: node test/run.js  timeout 600s
+  ran `node test/run.js` in the temporary checkout of d2d518e1abbe for lane rename: pass (exit 0)
+  ran `node test/run.js` in the temporary checkout of fac9bd16eb6c for lane report: pass (exit 0)
+  ran `node test/run.js` in the temporary checkout of 3d296f701265 for merge of rename + report: fail (exit 1)
+```
+
+The JSON report also carries the exit code and the last 40 lines of each run's
+output.
+
+Flags:
+
+- `--prove "cmd"` is the command to run.
+- `--setup "cmd"` runs first in each checkout, for example `npm ci`. If setup
+  fails, the command is not run for that state.
+- `--share dir` links a directory from your checkout into each temporary one,
+  for example `--share node_modules`. It can be repeated.
+- `--timeout seconds` stops a run after that long. The default is 600.
+
+### `{tests}`
+
+`{tests}` in `--prove` becomes the test files each side reaches through
+imports, found from the files that side changed. Each path is quoted as one
+word, so leave `{tests}` unquoted: write `node test/run.js {tests}`, not
+`node test/run.js "{tests}"`. Quoting it yourself joins every path into one
+argument.
+
+If a side reaches no test files, that side is reported `skipped`. The command
+is never run with an empty list. In the fixture above, no test imports the
+changed files, so `--prove "node test/run.js {tests}"` reports all three as
+`skipped`. That is why the example runs the whole suite instead.
+
+On Windows, a test path containing `"`, `%`, `!` or a control character is
+refused: cmd.exe cannot quote it safely. That side is reported `skipped` with
+the reason, and the command is not run for it.
+
+### Safety rules
+
+The short version: Mirofy runs only what you typed, and only away from your
+checkout. [SECURITY.md](../SECURITY.md) has the full account, including why
+supply-chain scanners flag the shell access. This is what to rely on:
+
+- Only the commands you pass as `--prove` and `--setup` run. Mirofy never
+  guesses `npm test`.
+- They run in temporary checkouts, never in your working tree. The checkouts
+  are removed afterwards, including when a run fails or times out.
+- `--share` directories are linked into each checkout and unlinked before the
+  checkout is removed. Removal never deletes through a link. If a link cannot
+  be removed, the checkout is left where it is and a warning says so, rather
+  than risk deleting your shared directory.
+- The repository being tested may be untrusted. The `{tests}` paths come from
+  it, which is why they are quoted or refused as described above. Your own
+  command is not sandboxed: it runs with your shell and environment, so run
+  Proof only on code you would be willing to run.
+
+## Limits
+
+- **Imports, not calls.** Coupling is import reachability. Mirofy does not read
+  a call graph, and it does not decide whether the code still behaves the same.
+  A pair that shares a function's behaviour but no import is not flagged. That
+  is what `--prove` is for.
+- **A text conflict means no merge.** Structural checks on the merge are
+  `unproven` for that pair. Coupling between the two sides is still reported.
+- **`independent` is narrow.** It means nothing was found and nothing relevant
+  was left unread. It does not mean the changes are unrelated.
+- **Files no adapter reads.** READMEs, data and configuration hold no imports.
+  They are listed as not read. A program that reads them at run time is not
+  seen.
+- **No replay results yet.** The plan is to rebuild concurrent pull-request
+  pairs from real project history and count how often Lanes flags a pair that
+  went on to need rework. That has not been run. No accuracy claim is made here,
+  and none should be read into this page until it is.
