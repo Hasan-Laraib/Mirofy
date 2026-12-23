@@ -82,6 +82,7 @@ export function makeLanesFixture(tmpDir) {
   write({
     'src/lib/math.js': 'export const add = (a, b) => a + b;\n',
     'src/lib/util.js': 'export const id = (x) => x;\n',
+    'src/fmt/pad.js': "export const pad = (s) => ' ' + s;\n",
     'src/app.js': "import { add } from './lib/math.js';\nexport const total = add(1, 2);\n",
     'test/run.js': RUNNER,
     'package.json': '{"type":"module"}\n',
@@ -119,8 +120,10 @@ export function makeLanesFixture(tmpDir) {
   branch('conflict', () => write({ 'src/app.js': "import { add as plus } from './lib/math.js';\nexport const total = plus(1, 2);\n" }));
   branch('docs', () => write({ 'README.md': '# Lanes fixture\n\nDocumented elsewhere.\n' }));
   branch('body', () => write({ 'src/lib/math.js': 'export const add = (a, b) => b + a;\n' }));
-  branch('cyc-a', () => write({ 'src/lib/math.js': "import { id } from './util.js';\nexport const add = (a, b) => id(a) + b;\n" }));
-  branch('cyc-b', () => write({ 'src/lib/util.js': "import { add } from './math.js';\nexport const id = (x) => (add ? x : x);\n" }));
+  // The cycle spans two directories: imports roll up to directory components,
+  // so a cycle inside one directory would not be a cycle between components.
+  branch('cyc-a', () => write({ 'src/lib/util.js': "import { pad } from '../fmt/pad.js';\nexport const id = (x) => (pad ? x : x);\n" }));
+  branch('cyc-b', () => write({ 'src/fmt/pad.js': "import { id } from '../lib/util.js';\nexport const pad = (s) => id(' ' + s);\n" }));
   branch('hub-a', () => {
     const lines = [...baseChangelog];
     lines[1] = '- entry 2 (hub-a)';
