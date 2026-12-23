@@ -432,7 +432,7 @@ function pruneStaleCheckouts(git, warnings) {
  */
 function unlinkLinks(dir, stuck) {
   let entries;
-  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { stuck.push(dir); return; }
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
     let isLink = entry.isSymbolicLink();
@@ -445,6 +445,20 @@ function unlinkLinks(dir, stuck) {
       }
     } else if (entry.isDirectory()) unlinkLinks(full, stuck);
   }
+}
+
+const interruptHooks = new Set();
+
+/**
+ * Register something to run, synchronously and before any checkout is removed,
+ * when Ctrl-C or SIGTERM reaches a checkout in progress (the proof runner stops
+ * its command there). Returns the function that withdraws it.
+ *
+ * @param {() => void} hook
+ */
+export function onInterrupt(hook) {
+  interruptHooks.add(hook);
+  return () => { interruptHooks.delete(hook); };
 }
 
 /**
@@ -516,6 +530,7 @@ export async function withRevisionCheckout(dir, revision, fn, warnings = []) {
   };
   /** @param {NodeJS.Signals} signal */
   const onSignal = (signal) => {
+    for (const hook of [...interruptHooks]) { try { hook(); } catch { /* keep stopping the rest */ } }
     cleanup();
     process.off('SIGINT', onSignal);
     process.off('SIGTERM', onSignal);

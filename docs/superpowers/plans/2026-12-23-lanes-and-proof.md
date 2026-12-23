@@ -1,7 +1,5 @@
 # Lanes and Proof Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** `mirofy lanes` reports, for two or more git refs or planned scopes, which changes collide (text conflicts, breaks that exist only in the merge, import coupling, unproven pairs, hub files), a merge order and a heads-up note per side; `--prove` runs a user-given command on each side and on the merge.
 
 **Architecture:** Each side (merge base, every ref, every clean pairwise merge) is scanned once as a commit through the existing temporary-checkout helper and read into the same "side" shape `impact` uses. A pure function compares sides; coupling reuses `analyseImpact` on in-memory sides. The pairwise merge is a dangling commit built from `git merge-tree --write-tree` and `git commit-tree`, never referenced by a ref. Proof runs commands in temporary checkouts only.

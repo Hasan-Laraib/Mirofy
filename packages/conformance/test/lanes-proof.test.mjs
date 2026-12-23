@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { makeLanesFixture } from './helpers/lanes-fixture.mjs';
 import { lanesForRepository } from '../../explain/src/lanes-repo.mjs';
 import { ChangeSetError } from '../../explain/src/git-history.mjs';
-import { expandTests, quoteForShell, unquotable } from '../../explain/src/proof.mjs';
+import { assertTestsUnquoted, expandTests, quoteForShell, runProof, unquotable } from '../../explain/src/proof.mjs';
 import { renderLanesText, renderLanesMarkdown } from '../../explain/src/lanes-view.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-proof-'));
@@ -142,7 +142,7 @@ const withShare = (fn) => async () => {
 
 test('[6.86] an interrupt in the middle of a run leaves the shared directory intact', withShare(async () => {
   const marker = path.join(tmp, 'sigint.marker').replaceAll('\\', '/');
-  const command = `node -e "require('fs').writeFileSync('${marker}', 'x'); setTimeout(() => {}, 60000)"`;
+  const command = `node -e "require('fs').writeFileSync('${marker}', String(process.pid)); setTimeout(() => {}, 60000)"`;
   const script = scratchScript(`
 const run = runProof(${JSON.stringify(dir)}, ${JSON.stringify(refs.docs)}, { command: ${JSON.stringify(command)}, share: ['vendor-share'] }, { tests: null });
 run.catch(() => {});
@@ -153,6 +153,9 @@ await new Promise((r) => setTimeout(r, 5000));
   const result = spawnSync(process.execPath, [script], { encoding: 'utf8', timeout: 60000 });
   assert.equal(result.status, 130, result.stdout + result.stderr);
   assert.equal(worktrees(), 1);
+  const pid = Number(fs.readFileSync(marker, 'utf8'));
+  assert.throws(() => process.kill(pid, 0), (error) => /** @type {any} */ (error).code === 'ESRCH', 'the test command was stopped with the run');
+  assert.deepEqual(fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith(`mirofy-${result.pid}-`)), [], 'no temporary checkout directory is left');
 }));
 
 test('[6.86] a stale checkout that still holds a link is pruned without touching the linked directory', withShare(async () => {
@@ -170,3 +173,96 @@ await withRevisionCheckout(${JSON.stringify(dir)}, ${JSON.stringify(refs.docs)},
   assert.deepEqual(warnings, []);
   assert.equal(worktrees(), 1);
 }));
+
+test('[6.85] a {tests} the user wrapped in quotes is refused, because quoting it would undo the path quoting', () => {
+  /** @type {Array<[string, NodeJS.Platform]>} */
+  const refused = [
+    ['echo "{tests}"', 'linux'], ["echo '{tests}'", 'linux'], ['echo "a {tests} b"', 'linux'], ["echo \"it's\" '{tests}'", 'linux'],
+    ['echo "{tests}"', 'win32'], ['echo "x" "{tests}"', 'win32'],
+  ];
+  /** @type {Array<[string, NodeJS.Platform]>} */
+  const allowed = [
+    ['node x {tests}', 'linux'], ['echo "a" {tests}', 'linux'], ["echo 'a' {tests} \"b\"", 'linux'], ['echo "it\'s" {tests}', 'linux'],
+    ['echo "a" {tests}', 'win32'], ["echo 'a' {tests}", 'win32'], ['node x', 'linux'], ['echo \\"{tests}', 'linux'],
+  ];
+  for (const [command, platform] of refused) {
+    assert.throws(() => assertTestsUnquoted(command, platform), (error) => error instanceof ChangeSetError && /quote/.test(/** @type {Error} */ (error).message), `${platform}: ${command}`);
+  }
+  for (const [command, platform] of allowed) assert.doesNotThrow(() => assertTestsUnquoted(command, platform), `${platform}: ${command}`);
+});
+
+test('[6.85] mirofy lanes --prove refuses a quoted {tests} with exit 2 before any checkout', () => {
+  const before = worktrees();
+  const result = spawnSync(process.execPath, [CLI, 'lanes', '--repo', dir, 'docs', 'report', '--base', 'main', '--prove', 'echo "{tests}"'], { encoding: 'utf8' });
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.match(result.stderr, /\{tests\}/);
+  assert.match(result.stderr, /quote/);
+  assert.equal(worktrees(), before);
+});
+
+test('[6.86] a link failure or failed setup says the command did not run, with the setup that failed', async () => {
+  const setup = `node -e "console.error('SETUPMSG'); process.exit(3)"`;
+  const command = `node -e "process.exit(0)"`;
+  const { report } = await lanesForRepository(dir, { refs: ['docs', 'report'], base: 'main', prove: { command, setup } });
+  const side = pairOf(report, 'docs', 'report').proof.a;
+  assert.equal(side.outcome, 'setup-failed');
+  assert.equal(side.ran, false);
+  assert.deepEqual({ ...side.setup, command: undefined }, { command: undefined, ran: true, exitCode: 3 });
+  assert.equal(side.setup.command, setup);
+  const text = renderLanesText(report);
+  assert.match(text, /setup `node -e [^\n]*` failed \(exit 3\) in the [^\n]*; `node -e "process\.exit\(0\)"` not run/);
+  assert.doesNotMatch(text, /ran `node -e "process\.exit\(0\)"`/);
+  assert.match(text, /SETUPMSG/);
+  const markdown = renderLanesMarkdown(report);
+  assert.match(markdown, /<details>[^]*SETUPMSG[^]*<\/details>/);
+  assert.match(markdown, /not run/);
+});
+
+test('[6.86] text and Markdown show the tail of a failing run, and only of a failing run', async () => {
+  const failing = `node -e "console.error('BOOM-LINE'); process.exit(1)"`;
+  const { report } = await lanesForRepository(dir, { refs: ['docs', 'report'], base: 'main', prove: { command: failing } });
+  assert.equal(pairOf(report, 'docs', 'report').proof.a.outcome, 'fail');
+  assert.match(renderLanesText(report), /BOOM-LINE/);
+  assert.match(renderLanesMarkdown(report), /<details>[^]*BOOM-LINE[^]*```[^]*<\/details>/);
+  const passing = await lanesForRepository(dir, { refs: ['docs', 'report'], base: 'main', prove: { command: `node -e "console.log('PASS-' + 'OUT')"` } });
+  assert.doesNotMatch(renderLanesText(passing.report), /PASS-OUT/);
+  assert.doesNotMatch(renderLanesMarkdown(passing.report), /PASS-OUT/);
+});
+
+test('[6.86] the tail is the last 40 lines however much the command prints', async () => {
+  const command = `node -e "for (let i = 0; i < 200000; i++) console.log('line ' + i)"`;
+  const result = await runProof(dir, refs.docs, { command }, { tests: null });
+  assert.equal(result.outcome, 'pass');
+  assert.equal(result.tail.length, 40);
+  assert.equal(result.tail.at(-1), 'line 199999');
+  assert.equal(result.tail[0], 'line 199960');
+});
+
+test('[6.86] runProof refuses a timeout that is not a positive number', async () => {
+  for (const timeoutSeconds of /** @type {any[]} */ ([0, -1, Number.NaN, Number.POSITIVE_INFINITY, 'soon'])) {
+    await assert.rejects(runProof(dir, refs.docs, { command: 'node -v', timeoutSeconds }, { tests: null }), ChangeSetError, String(timeoutSeconds));
+  }
+});
+
+test('[6.85] runProof skips a state whose test path cmd.exe cannot quote, and runs it where it can', async () => {
+  const result = await runProof(dir, refs.docs, { command: 'node -e "process.exit(0)" {tests}' }, { tests: ['test/a%b.test.js'] });
+  if (process.platform === 'win32') {
+    assert.equal(result.outcome, 'skipped');
+    assert.equal(result.ran, false);
+    assert.match(result.tail[0], /cannot be passed to the shell safely/);
+  } else {
+    assert.equal(result.outcome, 'pass');
+    assert.equal(result.ran, true);
+  }
+});
+
+test('[6.82] the views name hubs as merge-last or single-owner files and mark pairs that need a rebase', async () => {
+  const { report } = await lanesForRepository(dir, { refs: ['rename', 'report'], base: 'main' });
+  assert.equal(pairOf(report, 'rename', 'report').verdict, 'breaks-together');
+  const text = renderLanesText(report);
+  assert.match(text, /Merge order: [^\n]*\n[^\n]*rename \+ report[^\n]*merge one, rebase the other, re-run/);
+  assert.match(renderLanesMarkdown(report), /\*\*Merge order:\*\*[^\n]*\n\n[^\n]*`rename` \+ `report`[^\n]*merge one, rebase the other, re-run/);
+  const hubs = await lanesForRepository(dir, { refs: ['hub-a', 'hub-b'], base: 'main' });
+  assert.match(renderLanesText(hubs.report), /merge last or give to a single owner/);
+  assert.match(renderLanesMarkdown(hubs.report), /merge last or give to a single owner/);
+});

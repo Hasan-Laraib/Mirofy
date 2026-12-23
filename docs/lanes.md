@@ -23,12 +23,12 @@ mirofy lanes [ref...] [--repo path] [--base ref] [--scope name=glob,glob]...
   are reported.
 - `--ci` exits 1 when any pair is a `conflict` or `breaks-together`. A bad ref,
   two refs with no common history, or a bad flag exits 2 and names the problem.
-  A lane identical to the base is warned about; it is not reported as
-  independent.
+  A lane identical to the base is warned about: the warning replaces its note,
+  and its pairs keep the verdict `independent`.
 
 Nothing in your repository changes. The merge is a dangling commit with no ref
 pointing at it. Your branches, index and working tree are not touched, and
-`git worktree list` is the same after a run as before it.
+`git worktree list` is the same after the run as before it.
 
 ## What each verdict means
 
@@ -50,16 +50,19 @@ does not make a pair `unproven`. It is still listed, with the reason.
 
 - **Hubs.** A file changed by both sides of a pair that was also touched in at
   least 20% of the last 200 commits. Hubs are the files that collide again
-  and again, so they are named separately from the pair verdict.
+  and again, so they are named separately from the pair verdict, as files to
+  merge last or give to a single owner.
 - **Merge order.** Built only from import links between lanes. A branch whose
   changes are imported by another goes first. Ties go to the branch with fewer
   changed files, then by name. The verdict does not change the order: a pair
   that conflicts or breaks together is ordered like any other. (In the example
   below, `rename + report` breaks together and the order is still
-  `body -> report -> rename`.) The exception is a ring: lanes that each import
-  what the next one changes cannot be ordered. Mirofy then places the smallest
-  lane in the ring first (by name if they are tied) and adds an `order-cycle`
-  gap. The gap names the ring and ends with "Merge one, rebase the others,
+  `body -> report -> rename`.) A pair that conflicts or breaks together is also marked under the
+  order as "merge one, rebase the other, re-run". The exception is a ring:
+  lanes that each import what the next one changes cannot be ordered. Mirofy
+  then places first the lane with the fewest changed files (then by name) in the
+  whole strongly connected group of lanes that wait on one another, and adds an
+  `order-cycle` gap. The gap names the ring and ends with "Merge one, rebase the others,
   re-run."
 - **Notes.** One short note per lane, at most 130 words, naming the other
   lanes' files this lane imports or that import this lane, with lines. It is
@@ -151,8 +154,16 @@ Proof: node test/run.js  timeout 600s
   ran `node test/run.js` in the temporary checkout of 3d296f701265 for merge of rename + report: fail (exit 1)
 ```
 
-The JSON report also carries the exit code and the last 40 lines of each run's
-output.
+The JSON report carries the exit code and the last 40 lines of each run's
+output. Text and Markdown print those lines for a run that fails, times out or
+whose setup fails (collapsed in Markdown). A run that did not happen, because
+setup failed or a `--share` link could not be made, is reported with `ran:
+false` and a `setup` record (`command`, `ran`, `exitCode`).
+
+A proof checkout is a plain `git worktree` of one commit: no Git LFS content
+(pointer files only), no submodules and no untracked files. `durationMs` in the
+JSON varies from run to run; it is the only non-deterministic field, and it
+appears only with `--prove`.
 
 Flags:
 
@@ -167,9 +178,11 @@ Flags:
 
 `{tests}` in `--prove` becomes the test files each side reaches through
 imports, found from the files that side changed. Each path is quoted as one
-word, so leave `{tests}` unquoted: write `node test/run.js {tests}`, not
-`node test/run.js "{tests}"`. Quoting it yourself joins every path into one
-argument.
+word, so `{tests}` must stand unquoted: write `node test/run.js {tests}`. A
+command with `{tests}` inside quotes (`"{tests}"`, or `'{tests}'` on POSIX) is
+refused with exit 2 before anything runs, because quotes around it would undo
+the quoting of each path and let a hostile file name run commands. `{tests}` in
+`--setup` is not expanded; it is passed through literally.
 
 If a side reaches no test files, that side is reported `skipped`. The command
 is never run with an empty list. In the fixture above, no test imports the

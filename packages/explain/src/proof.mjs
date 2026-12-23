@@ -12,15 +12,17 @@
 // checkout is, and only ever as links, so removing the checkout can never
 // reach the shared contents.
 
-import { Buffer } from 'node:buffer';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { ChangeSetError, withRevisionCheckout } from './git-history.mjs';
+import { StringDecoder } from 'node:string_decoder';
+import { ChangeSetError, onInterrupt, withRevisionCheckout } from './git-history.mjs';
 
 export const DEFAULT_TIMEOUT_SECONDS = 600;
 const TAIL_LINES = 40;
 const TESTS_TOKEN = '{tests}';
+// More than the last 40 lines can ever need; older output is dropped while it is collected.
+const KEEP_CHARS = 64 * 1024;
 
 /** @typedef {{command: string, setup?: string|null, share?: string[], timeoutSeconds?: number}} ProveOptions */
 
@@ -50,6 +52,47 @@ export function quoteForShell(value, platform = process.platform) {
 }
 
 export const usesTests = (command) => String(command).includes(TESTS_TOKEN);
+
+/**
+ * Refuse a command that puts `{tests}` inside quotes. Each path is quoted as
+ * one word when it is substituted; inside the user's own quotes that quoting
+ * is undone (a path with `$(...)` runs under POSIX double quotes, and a `&`
+ * ends the command under cmd.exe's), so the token must stand unquoted.
+ */
+export function assertTestsUnquoted(command, platform = process.platform) {
+  const text = String(command);
+  let state = null;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.startsWith(TESTS_TOKEN, i)) {
+      if (state) {
+        throw new ChangeSetError(`--prove: {tests} sits inside ${state === '"' ? 'double' : 'single'} quotes. Each test path is already quoted as one word, `
+          + 'and quotes around it would undo that, so write it unquoted: node test/run.js {tests}');
+      }
+      i += TESTS_TOKEN.length - 1;
+      continue;
+    }
+    const ch = text[i];
+    if (platform === 'win32') {
+      if (ch === '"') state = state ? null : '"';
+    } else if (state === "'") {
+      if (ch === "'") state = null;
+    } else if (ch === '\\') {
+      i += 1;
+    } else if (state === '"') {
+      if (ch === '"') state = null;
+    } else if (ch === '"' || ch === "'") {
+      state = ch;
+    }
+  }
+}
+
+/** The timeout in seconds, or a ChangeSetError for anything but a positive finite number. */
+export function checkedTimeoutSeconds(value) {
+  if (value === undefined || value === null) return DEFAULT_TIMEOUT_SECONDS;
+  const seconds = typeof value === 'number' ? value : Number.NaN;
+  if (!Number.isFinite(seconds) || seconds <= 0) throw new ChangeSetError(`--timeout wants a positive number of seconds, not ${JSON.stringify(value)}`);
+  return seconds;
+}
 
 /** `{tests}` replaced by the quoted paths, space separated. */
 export function expandTests(command, tests, platform = process.platform) {
@@ -90,7 +133,9 @@ function killTree(child) {
 function runShell(command, cwd, timeoutMs) {
   return new Promise((resolve) => {
     const started = Date.now();
-    const chunks = [];
+    const decoder = new StringDecoder('utf8');
+    let kept = '';
+    let unhook = () => {};
     let timedOut = false;
     let settled = false;
     let child;
@@ -98,7 +143,8 @@ function runShell(command, cwd, timeoutMs) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      const lines = (Buffer.concat(chunks).toString('utf8') + extra).split(/\r?\n/);
+      unhook();
+      const lines = (kept + decoder.end() + extra).split(/\r?\n/);
       while (lines.length && lines[lines.length - 1] === '') lines.pop();
       resolve({ exitCode, timedOut, durationMs: Date.now() - started, tail: lines.slice(-TAIL_LINES) });
     };
@@ -110,8 +156,14 @@ function runShell(command, cwd, timeoutMs) {
       resolve({ exitCode: null, timedOut: false, durationMs: 0, tail: [String(error.message)] });
       return;
     }
-    child.stdout.on('data', (data) => chunks.push(data));
-    child.stderr.on('data', (data) => chunks.push(data));
+    const collect = (data) => {
+      kept += decoder.write(data);
+      if (kept.length > 2 * KEEP_CHARS) kept = kept.slice(-KEEP_CHARS);
+    };
+    child.stdout.on('data', collect);
+    child.stderr.on('data', collect);
+    // Ctrl-C reaches this process, not the detached child; the checkout cleanup asks for it first.
+    unhook = onInterrupt(() => killTree(child));
     child.on('error', (error) => finish(null, `\n${error.message}`));
     child.on('close', (code) => finish(code));
     timer = setTimeout(() => {
@@ -157,8 +209,9 @@ function unlinkAll(made, warnings) {
  * @param {string[]} [warnings]
  */
 export async function runProof(dir, revision, options, { tests }, warnings = []) {
-  const timeoutMs = Math.max(1, Number(options.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS)) * 1000;
+  const timeoutMs = checkedTimeoutSeconds(options.timeoutSeconds) * 1000;
   const wantsTests = usesTests(options.command);
+  if (wantsTests) assertTestsUnquoted(options.command);
   const shares = resolveShares(dir, options.share ?? []);
   if (wantsTests && !(tests ?? []).length) {
     return { outcome: 'skipped', exitCode: null, durationMs: 0, command: options.command, ran: false,
@@ -170,24 +223,27 @@ export async function runProof(dir, revision, options, { tests }, warnings = [])
       tail: [`not run: the test path ${JSON.stringify(refused[0])} cannot be passed to the shell safely (${refused[1]}), so this state is unproven`] };
   }
   const command = wantsTests ? expandTests(options.command, tests ?? []) : String(options.command);
+  const setupText = options.setup ? String(options.setup) : null;
+  const setupRecord = (ran, exitCode) => (setupText ? { setup: { command: setupText, ran, exitCode } } : {});
   return withRevisionCheckout(dir, revision, async (root) => {
     const made = [];
     try {
       try {
         linkShares(root, shares, made);
       } catch (error) {
-        return { outcome: 'setup-failed', exitCode: null, durationMs: 0, command, ran: true, tail: [String(error.message)] };
+        return { outcome: 'setup-failed', exitCode: null, durationMs: 0, command, ran: false, ...setupRecord(false, null), tail: [String(error.message)] };
       }
       if (options.setup) {
         const setup = await runShell(options.setup, root, timeoutMs);
         if (setup.timedOut || setup.exitCode !== 0) {
-          return { outcome: 'setup-failed', exitCode: setup.exitCode, durationMs: setup.durationMs, command, ran: true,
+          return { outcome: 'setup-failed', exitCode: null, durationMs: setup.durationMs, command, ran: false,
+            ...setupRecord(true, setup.exitCode),
             tail: setup.timedOut ? [...setup.tail, `setup stopped after ${timeoutMs / 1000}s`].slice(-TAIL_LINES) : setup.tail };
         }
       }
       const run = await runShell(command, root, timeoutMs);
       const outcome = run.timedOut ? 'timeout' : run.exitCode === 0 ? 'pass' : 'fail';
-      return { outcome, exitCode: run.exitCode, durationMs: run.durationMs, command, ran: true, tail: run.tail };
+      return { outcome, exitCode: run.exitCode, durationMs: run.durationMs, command, ran: true, ...setupRecord(true, 0), tail: run.tail };
     } finally {
       unlinkAll(made, warnings);
     }

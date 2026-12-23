@@ -15,15 +15,34 @@ const VERDICT_LABEL = {
 const outcomeOf = (side) => (side ? side.outcome : 'not run (no clean merge)');
 const matrixOf = (proof) => ({ A: outcomeOf(proof.a), B: outcomeOf(proof.b), merge: outcomeOf(proof.merge) });
 
+const SHOWS_TAIL = new Set(['fail', 'timeout', 'setup-failed']);
+const REBASE = 'merge one, rebase the other, re-run';
+const HUB_ADVICE = 'merge last or give to a single owner';
+const needsRebase = (report) => report.pairs.filter((pair) => pair.verdict === 'conflict' || pair.verdict === 'breaks-together');
+
+/** One line per run: what ran, or what did not and why. */
+function runLine(run) {
+  const states = run.states.join(', ');
+  if (run.ran) {
+    return `  ran \`${run.command}\` in the ${run.checkout} for ${states}: ${run.outcome}${run.exitCode === null ? '' : ` (exit ${run.exitCode})`}`;
+  }
+  if (run.outcome === 'setup-failed' && run.setup?.ran) {
+    const how = run.setup.exitCode === null ? 'did not finish' : `failed (exit ${run.setup.exitCode})`;
+    return `  setup \`${run.setup.command}\` ${how} in the ${run.checkout} for ${states}; \`${run.command}\` not run`;
+  }
+  return `  did not run for ${states}: ${run.tail[0] ?? run.outcome}`;
+}
+
+/** Runs whose output the reader needs: the last lines of a failure. */
+const failedRuns = (report) => report.proof.runs.filter((run) => SHOWS_TAIL.has(run.outcome) && run.tail.length);
+
 /** The commands actually run, where, and what each said. */
 function proofLines(report) {
   const { proof } = report;
   const lines = [`Proof: ${proof.command}${proof.setup ? `  (setup: ${proof.setup})` : ''}  timeout ${proof.timeoutSeconds}s`];
   if (proof.share.length) lines.push(`  shared into each checkout: ${proof.share.join(', ')}`);
   for (const run of proof.runs) {
-    lines.push(run.ran
-      ? `  ran \`${run.command}\` in the ${run.checkout} for ${run.states.join(', ')}: ${run.outcome}${run.exitCode === null ? '' : ` (exit ${run.exitCode})`}`
-      : `  did not run for ${run.states.join(', ')}: ${run.tail[0] ?? run.outcome}`);
+    lines.push(runLine(run));
   }
   return lines;
 }
@@ -89,14 +108,19 @@ export function renderLanesText(report) {
   lines.push('');
   if (report.proof) {
     lines.push(...proofLines(report));
+    for (const run of failedRuns(report)) {
+      lines.push(`  last ${run.tail.length} line(s) of output for ${run.states.join(', ')}:`);
+      for (const line of run.tail) lines.push(`    | ${line}`);
+    }
     lines.push('');
   }
   if (report.hubs.length) {
-    lines.push('Hubs (changed by several lanes, often changed in recent history):');
+    lines.push(`Hubs (changed by several lanes, often changed in recent history; ${HUB_ADVICE}):`);
     for (const hub of report.hubs) lines.push(`  ${hub.path}  ${hub.commits} commit(s), ${Math.round(hub.share * 100)}% of recent history  [${hub.lanes.join(', ')}]`);
     lines.push('');
   }
   lines.push(`Merge order: ${report.order.join(' -> ')}`);
+  for (const pair of needsRebase(report)) lines.push(`  ${pair.a} + ${pair.b} (${VERDICT_LABEL[pair.verdict]}): ${REBASE}`);
   lines.push('');
   lines.push('Notes:');
   for (const lane of report.lanes) lines.push(`  ${lane.name}: ${report.notes[lane.name]}`);
@@ -142,15 +166,29 @@ export function renderLanesMarkdown(report) {
     lines.push('');
     for (const line of proofLines(report).slice(1)) lines.push(`- ${line.trim()}`);
     lines.push('');
+    for (const run of failedRuns(report)) {
+      const fence = '`'.repeat(Math.max(3, ...run.tail.map((line) => (line.match(/`+/g) ?? []).reduce((n, ticks) => Math.max(n, ticks.length + 1), 0))));
+      lines.push('<details>');
+      lines.push(`<summary>last ${run.tail.length} line(s) of output — ${escapeCell(run.states.join(', '))}: ${run.outcome}</summary>`);
+      lines.push('');
+      lines.push(fence);
+      lines.push(...run.tail);
+      lines.push(fence);
+      lines.push('');
+      lines.push('</details>');
+      lines.push('');
+    }
   }
   if (report.hubs.length) {
-    lines.push('**Hubs**');
+    lines.push(`**Hubs** — ${HUB_ADVICE}`);
     lines.push('');
     for (const hub of report.hubs) lines.push(`- \`${hub.path}\` — ${hub.commits} commit(s), ${Math.round(hub.share * 100)}% of recent history; changed by ${hub.lanes.join(', ')}`);
     lines.push('');
   }
   lines.push(`**Merge order:** ${report.order.map((name) => `\`${name}\``).join(' → ')}`);
   lines.push('');
+  for (const pair of needsRebase(report)) lines.push(`- \`${pair.a}\` + \`${pair.b}\` (${VERDICT_LABEL[pair.verdict]}): ${REBASE}`);
+  if (needsRebase(report).length) lines.push('');
   for (const lane of report.lanes) {
     lines.push('<details>');
     lines.push(`<summary>${escapeCell(lane.name)} — ${lane.changed.length} file(s)</summary>`);

@@ -12,7 +12,7 @@ import {
 import { readRevisionSide } from './impact-repo.mjs';
 import { analyseImpact, globToRegExp } from './impact.mjs';
 import { analyseLanes, MAX_LANES } from './lanes.mjs';
-import { DEFAULT_TIMEOUT_SECONDS, resolveShares, runProof, usesTests } from './proof.mjs';
+import { assertTestsUnquoted, checkedTimeoutSeconds, resolveShares, runProof, usesTests } from './proof.mjs';
 
 const HISTORY_COMMITS = 200;
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -126,7 +126,7 @@ const testsReached = (changes, head, base) => analyseImpact({ changes, head, bas
  */
 async function proveAll(dir, { prove, pairs, lanes, merges, baseSide }, warnings) {
   const options = { command: prove.command, setup: prove.setup ?? null, share: prove.share ?? [],
-    timeoutSeconds: prove.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS };
+    timeoutSeconds: checkedTimeoutSeconds(prove.timeoutSeconds) };
   const wantsTests = usesTests(options.command);
   const laneOf = new Map(lanes.map((lane) => [lane.name, lane]));
   const mergeOf = new Map(merges.map((merge) => [[merge.a, merge.b].join(NUL), merge]));
@@ -137,7 +137,7 @@ async function proveAll(dir, { prove, pairs, lanes, merges, baseSide }, warnings
     if (!cache.has(key)) {
       const result = await runProof(dir, sha, options, { tests: wantsTests ? tests : null }, warnings);
       const record = { sha, states: [], outcome: result.outcome, ran: result.ran, command: result.command,
-        exitCode: result.exitCode, durationMs: result.durationMs, tail: result.tail,
+        ...(result.setup ? { setup: result.setup } : {}), exitCode: result.exitCode, durationMs: result.durationMs, tail: result.tail,
         checkout: `temporary checkout of ${sha.slice(0, 12)}` };
       runs.push(record);
       cache.set(key, { result, record });
@@ -220,6 +220,8 @@ export async function lanesForRepository(dir, { refs = [], base, scopes = [], pr
     if (scopes.length) throw new ChangeSetError('--prove runs a command on real branches; planned scopes have no state to run it on');
     if (!String(prove.command ?? '').trim()) throw new ChangeSetError('--prove needs a command to run');
     resolveShares(dir, prove.share ?? []);
+    checkedTimeoutSeconds(prove.timeoutSeconds);
+    if (usesTests(prove.command)) assertTestsUnquoted(prove.command);
   }
   const report = refs.length
     ? await refsMode(dir, { refs, base, prove }, warnings)
