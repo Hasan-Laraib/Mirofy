@@ -458,3 +458,87 @@ test('[6.83] planned scopes report overlap and coupling at the base, and say no 
   await assert.rejects(lanesForRepository(dir, { scopes: [{ name: 'x', globs: ['src/**'] }], base: 'main' }), ChangeSetError);
   await assert.rejects(lanesForRepository(dir, { scopes: [{ name: 'x', globs: ['nothing/**'] }, { name: 'y', globs: ['src/**'] }], base: 'main' }), (e) => e instanceof ChangeSetError && /matches no file/.test(e.message));
 });
+
+// ---- carried fixes ------------------------------------------------------------
+test('[6.83] a lane that is the base itself is warned about, not silently independent', async () => {
+  const { report, warnings } = await lanesForRepository(dir, { refs: ['main', 'report'], base: 'main' });
+  assert.deepEqual(warnings, ['lane main has no changes relative to main']);
+  assert.match(report.notes.main, /has no changes relative to main/);
+  assert.deepEqual(report.lanes.find((lane) => lane.name === 'main').changed, []);
+});
+
+test('[6.83] no refs and no scopes says to name them, and scope globs take backslashes', async () => {
+  await assert.rejects(lanesForRepository(dir, { base: 'main' }), (e) => e instanceof ChangeSetError && /name the refs/.test(e.message) && !/between 2 and/.test(e.message));
+  const { report } = await lanesForRepository(dir, { scopes: [{ name: 'lib', globs: ['src\\lib\\**'] }, { name: 'app', globs: ['src\\app.js'] }], base: 'main' });
+  assert.deepEqual(report.lanes.find((l) => l.name === 'lib').changed, ['src/lib/math.js', 'src/lib/util.js']);
+});
+
+// ---- [6.84] mirofy lanes on the command line ------------------------------------
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const CLI = fileURLToPath(new URL('../../core/bin/mirofy.mjs', import.meta.url));
+const runLanes = (args) => spawnSync(process.execPath, [CLI, 'lanes', '--repo', dir, ...args], { encoding: 'utf8' });
+
+test('[6.84] mirofy lanes prints the pairs in text, JSON and Markdown, deterministically, and exits 0', () => {
+  const args = ['report', 'docs', 'rename', '--base', 'main'];
+  const text = runLanes(args);
+  assert.equal(text.status, 0, text.stderr);
+  assert.match(text.stdout, /3 lane\(s\), 3 pair\(s\)/);
+  assert.match(text.stdout, /rename \+ report: breaks together/);
+  assert.match(text.stdout, /Merge order:/);
+  assert.deepEqual(runLanes(args).stdout, text.stdout);
+
+  const json = runLanes([...args, '--json']);
+  assert.equal(json.status, 0, json.stderr);
+  const parsed = JSON.parse(json.stdout);
+  assert.equal(parsed.mode, 'refs');
+  assert.equal(parsed.pairs.find((p) => p.a === 'rename' && p.b === 'report').verdict, 'breaks-together');
+  assert.equal(runLanes([...args, '--format', 'json']).stdout, json.stdout);
+
+  const md = runLanes([...args, '--format', 'markdown']);
+  assert.equal(md.status, 0, md.stderr);
+  assert.match(md.stdout, /\| Pair \| Verdict \| Findings \|/);
+  assert.equal((md.stdout.match(/<details>/g) ?? []).length, 3);
+  assert.equal(runLanes([...args, '--format', 'markdown']).stdout, md.stdout);
+
+  const scoped = runLanes(['--base', 'main', '--scope', 'lib=src/lib/**', '--scope', 'app=src/app.js']);
+  assert.equal(scoped.status, 0, scoped.stderr);
+  assert.match(scoped.stdout, /over planned scopes/);
+  assert.match(scoped.stdout, /app \+ lib: coupled/);
+});
+
+test('[6.84] mirofy lanes --ci exits 1 when a pair conflicts or breaks together', () => {
+  assert.equal(runLanes(['rename', 'report', '--base', 'main', '--ci']).status, 1);
+  assert.equal(runLanes(['rename', 'conflict', '--base', 'main', '--ci']).status, 1);
+  assert.equal(runLanes(['report', 'docs', '--base', 'main', '--ci']).status, 0);
+  assert.equal(runLanes(['rename', 'conflict', '--base', 'main']).status, 0);
+});
+
+test('[6.84] mirofy lanes refuses bad input with exit 2 and leaves nothing behind', () => {
+  const orphan = 'orphan-lane';
+  gitOut('checkout', '-q', '--orphan', orphan);
+  gitOut('-c', 'user.name=F', '-c', 'user.email=f@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'unrelated');
+  gitOut('checkout', '-q', 'main');
+  const before = snapshot();
+  /** @type {Array<[string[], RegExp]>} */
+  const cases = [
+    [['rename', 'nope', '--base', 'main'], /nope/],
+    [['rename', orphan, '--base', 'main'], new RegExp(orphan)],
+    [['rename', '--base', 'main'], /between 2 and 8/],
+    [['--base', 'main'], /name the refs/],
+    [['rename', 'report', '--base', 'main', '--scope', 'a=src/**'], /not both/],
+    [['rename', 'report', '--base', 'main', '--bogus'], /unknown flag --bogus/],
+    [['rename', 'report', '--base', 'main', '--format', 'html'], /--format/],
+    [['rename', 'report'], /--base/],
+    [['--base', 'main', '--scope', 'broken'], /--scope wants name=glob/],
+  ];
+  for (const [args, pattern] of cases) {
+    const result = runLanes(args);
+    assert.equal(result.status, 2, `${args.join(' ')}: ${result.stdout}${result.stderr}`);
+    assert.match(result.stderr, pattern);
+  }
+  assert.equal(snapshot(), before);
+  assert.equal(gitOut('worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).length, 1);
+  gitOut('branch', '-q', '-D', orphan);
+});

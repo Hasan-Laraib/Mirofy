@@ -100,7 +100,16 @@ async function refsMode(dir, { refs, base }, warnings) {
     base: { sha: common, side: baseScan.side, ruleFile: baseScan.ruleFile },
     lanes, merges, history: touchHistory(dir, common),
   });
-  return { ...report, mode: 'refs', baseRef, mergeChecks: MERGE_CHECKS.refs,
+  // A lane that is the base itself changes nothing, so every pair it is in reads "independent" for want of
+  // anything to compare. Say so, in the warnings and in that lane's note.
+  const notes = { ...report.notes };
+  for (const lane of lanes) {
+    if (lane.changes.length) continue;
+    const message = `lane ${lane.name} has no changes relative to ${baseRef}`;
+    warnings.push(message);
+    notes[lane.name] = `${message}, so it cannot collide with anything.`;
+  }
+  return { ...report, mode: 'refs', baseRef, mergeChecks: MERGE_CHECKS.refs, notes,
     pairs: report.pairs.map((pair) => ({ ...pair, merged: pair.together !== null })) };
 }
 
@@ -117,7 +126,7 @@ async function scopesMode(dir, { scopes, base }, warnings) {
   const files = [...baseScan.side.files].sort(byText);
 
   const lanes = scopes.map((scope) => {
-    const globs = (Array.isArray(scope.globs) ? scope.globs : []).map(String);
+    const globs = (Array.isArray(scope.globs) ? scope.globs : []).map((glob) => String(glob).replaceAll('\\', '/'));
     if (!globs.length) throw new ChangeSetError(`scope ${JSON.stringify(String(scope.name))} has no globs`);
     const patterns = globs.map(globToRegExp);
     const owned = files.filter((file) => patterns.some((pattern) => pattern.test(file)));
@@ -150,6 +159,7 @@ export async function lanesForRepository(dir, { refs = [], base, scopes = [] } =
   /** @type {string[]} */
   const warnings = [];
   if (refs.length && scopes.length) throw new ChangeSetError('name refs or planned scopes, not both');
+  if (!refs.length && !scopes.length) throw new ChangeSetError('name the refs to compare, or planned scopes with --scope name=glob');
   const report = refs.length
     ? await refsMode(dir, { refs, base }, warnings)
     : await scopesMode(dir, { scopes, base }, warnings);

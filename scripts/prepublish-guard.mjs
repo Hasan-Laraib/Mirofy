@@ -253,6 +253,10 @@ try {
     // `map` left outputs in the checkout, so this also takes the temporary
     // clean-checkout path a real dirty repository would.
     impact: { mode: "runs", argv: ["impact", "--files", "src/store/repo.mjs"], cwd: repo },
+    // The probe has one commit, so two planned scopes read at HEAD: the api
+    // owns a file that imports one the store owns. No merge exists to check.
+    lanes: { mode: "runs", argv: ["lanes", "--base", "HEAD", "--scope", "api=src/api/**",
+      "--scope", "store=src/store/**"], cwd: repo },
     // Explicit output paths: by default tree writes into <repo>/scan/, which
     // drift below reads as its evidence graph.
     tree: { mode: "runs", argv: ["tree", ".", path.join(probe, "t.html"),

@@ -15,6 +15,14 @@ stops being one.
 
 ---
 
+## 2026-12-23
+
+### `mirofy lanes`: which parallel branches collide, and in what order to merge them
+
+Two branches can each pass review and still break together. `mirofy lanes <ref> <ref>...` merges each pair in memory (a dangling commit, no ref, no checkout of yours touched), scans the merge, and reports `conflict`, `breaks-together`, `coupled`, `unproven` or `independent` per pair, every finding cited as `path:line@sha`, plus a merge order and the hubs several lanes edit. `--scope name=glob` compares planned work before any branch exists; `--ci` exits 1 on a conflict or a pair that breaks together. A lane identical to the base is warned about instead of reading as independent. Conformance rows 6.80-6.84.
+
+---
+
 ## 2026-12-19
 
 ### Released as 0.11.0: hotspots, change impact, PR deltas and a gate legacy code can adopt
