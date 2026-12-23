@@ -424,6 +424,30 @@ function pruneStaleCheckouts(git, warnings) {
 }
 
 /**
+ * Remove every symbolic link and junction under `dir`, as links, without
+ * following any. Links that refuse removal are listed in `stuck`.
+ *
+ * @param {string} dir
+ * @param {string[]} stuck
+ */
+function unlinkLinks(dir, stuck) {
+  let entries;
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    let isLink = entry.isSymbolicLink();
+    if (!isLink) {
+      try { isLink = fs.lstatSync(full).isSymbolicLink(); } catch { continue; }
+    }
+    if (isLink) {
+      try { fs.unlinkSync(full); } catch {
+        try { fs.rmdirSync(full); } catch { stuck.push(full); }
+      }
+    } else if (entry.isDirectory()) unlinkLinks(full, stuck);
+  }
+}
+
+/**
  * Remove a temporary checkout. Never throws: on Windows a virus scanner or an
  * indexer can hold a file open for a moment after the scan, and a report that
  * was computed must not become a failure because a temp directory lingered.
@@ -435,7 +459,16 @@ function pruneStaleCheckouts(git, warnings) {
  * @param {string[]} warnings
  */
 function removeCheckout(git, scratch, tree, warnings) {
-  try { git(['worktree', 'remove', '--force', tree]); } catch { /* the directory is removed below either way */ }
+  // A link inside the checkout (a --share junction or symlink) points at
+  // someone else's files. Removal must never reach them, so every link is
+  // taken out as a link first, and if one cannot be, nothing is removed.
+  const stuck = [];
+  unlinkLinks(scratch, stuck);
+  if (stuck.length) {
+    warnings.push(`left the temporary checkout ${scratch} in place: the link ${stuck[0]} could not be removed, and removing `
+      + 'the checkout would delete what it points at; delete that link by hand first');
+    return;
+  }
   try {
     fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   } catch (error) {

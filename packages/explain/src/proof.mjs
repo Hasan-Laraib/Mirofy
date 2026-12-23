@@ -24,10 +24,28 @@ const TESTS_TOKEN = '{tests}';
 
 /** @typedef {{command: string, setup?: string|null, share?: string[], timeoutSeconds?: number}} ProveOptions */
 
-/** One path as a single shell word for the platform's shell. */
+const CONTROL = /[\u0000-\u001f\u007f]/;
+
+/**
+ * Why a path cannot be passed to the platform shell safely, or null. cmd.exe
+ * has no escape for a double quote inside quotes, and expands %NAME% (and, with
+ * delayed expansion, !NAME!) even inside them, so on Windows such a path is
+ * refused rather than escaped. POSIX single quoting has no such gap, so nothing is refused there.
+ */
+export function unquotable(value, platform = process.platform) {
+  const text = String(value);
+  if (platform !== 'win32') return null;
+  if (CONTROL.test(text)) return 'it contains a control character';
+  if (/["%!]/.test(text)) return 'it contains a quote, % or ! that cmd.exe cannot be told to take literally';
+  return null;
+}
+
+/** One path as a single shell word for the platform's shell; throws for a path `unquotable` refuses. */
 export function quoteForShell(value, platform = process.platform) {
   const text = String(value);
-  if (platform === 'win32') return `"${text.replaceAll('"', '\\"')}"`;
+  const why = unquotable(text, platform);
+  if (why) throw new TypeError(`cannot quote ${JSON.stringify(text)}: ${why}`);
+  if (platform === 'win32') return `"${text}"`;
   return `'${text.replaceAll("'", "'\\''")}'`;
 }
 
@@ -141,12 +159,17 @@ function unlinkAll(made, warnings) {
 export async function runProof(dir, revision, options, { tests }, warnings = []) {
   const timeoutMs = Math.max(1, Number(options.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS)) * 1000;
   const wantsTests = usesTests(options.command);
-  const command = wantsTests ? expandTests(options.command, tests ?? []) : String(options.command);
   const shares = resolveShares(dir, options.share ?? []);
   if (wantsTests && !(tests ?? []).length) {
     return { outcome: 'skipped', exitCode: null, durationMs: 0, command: options.command, ran: false,
       tail: ['this state reaches no test files, so the command was not run'] };
   }
+  const refused = (tests ?? []).map((file) => [file, unquotable(file)]).find(([, why]) => why);
+  if (wantsTests && refused) {
+    return { outcome: 'skipped', exitCode: null, durationMs: 0, command: options.command, ran: false,
+      tail: [`not run: the test path ${JSON.stringify(refused[0])} cannot be passed to the shell safely (${refused[1]}), so this state is unproven`] };
+  }
+  const command = wantsTests ? expandTests(options.command, tests ?? []) : String(options.command);
   return withRevisionCheckout(dir, revision, async (root) => {
     const made = [];
     try {

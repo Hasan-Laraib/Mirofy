@@ -66,10 +66,14 @@ It spawns three things, and only these three:
   Chrome for `visual-check`.
 - **Your own command, only when you ask.** `mirofy lanes --prove "<cmd>"` (and
   `--setup "<cmd>"`) runs the command you typed, through your platform shell,
-  inside a temporary checkout of each branch and of their merge. That string is
-  yours: Mirofy adds nothing to it but the quoted test paths `{tests}` stands for, runs
-  nothing without those flags, and never runs it in your own working tree.
-  `{tests}` in it is replaced by test paths quoted for that shell.
+  inside a temporary checkout of each branch and of their merge, never in your
+  own working tree, and never without those flags. Both strings are yours,
+  with one addition: `{tests}` in `--prove` is replaced by test file paths
+  read from the repository being analysed, which may be untrusted. Each path
+  is quoted as one word (single quotes on POSIX). On Windows, cmd.exe has no
+  way to quote a double quote and expands `%NAME%` even inside quotes, so a
+  path containing `"`, `%`, `!` or a control character is refused: that
+  state is reported as skipped (unproven) and the command is not run for it.
 
 What it does not do, which is the part the alert cannot distinguish:
 
@@ -77,12 +81,15 @@ What it does not do, which is the part the alert cannot distinguish:
   above (`packages/explain/src/proof.mjs`), and it runs your command, not ours.
   Every other call is
   `execFileSync`/`spawnSync` with an argument array, so nothing is
-  shell-interpolated and no metacharacter in a path or branch name is executed.
+  shell-interpolated and, outside `--prove`, no metacharacter in a path or branch name is executed.
 - **No command built from a string.** No `exec()` with a template literal, and
-  no command assembled from anything but what you typed after `--prove`.
+  no command assembled from repository content, apart from the quoted `{tests}`
+  paths described above.
 
-`npm run check:shell` holds both of those to be true, so they are checked
-claims rather than assurances.
+`npm run check:shell` holds both of those to be true, with one stated
+exemption: it allows `shell: true` in `packages/explain/src/proof.mjs` and
+nowhere else. Within that file the `--prove` rules above are held by tests, not
+by that check.
 
 ## Supported versions
 

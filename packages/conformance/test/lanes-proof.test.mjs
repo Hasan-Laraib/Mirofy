@@ -10,12 +10,12 @@ import { fileURLToPath } from 'node:url';
 import { makeLanesFixture } from './helpers/lanes-fixture.mjs';
 import { lanesForRepository } from '../../explain/src/lanes-repo.mjs';
 import { ChangeSetError } from '../../explain/src/git-history.mjs';
-import { expandTests, quoteForShell } from '../../explain/src/proof.mjs';
+import { expandTests, quoteForShell, unquotable } from '../../explain/src/proof.mjs';
 import { renderLanesText, renderLanesMarkdown } from '../../explain/src/lanes-view.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-proof-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
-const { dir } = makeLanesFixture(tmp);
+const { dir, refs } = makeLanesFixture(tmp);
 const CLI = fileURLToPath(new URL('../../core/bin/mirofy.mjs', import.meta.url));
 const pairOf = (report, a, b) => report.pairs.find((p) => p.a === a && p.b === b);
 const worktrees = () => execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: dir, encoding: 'utf8' })
@@ -53,7 +53,14 @@ test('[6.85] proof skips a side that reaches no tests instead of running the com
 });
 
 test('[6.85] {tests} expands to the given paths, each quoted for the platform shell', () => {
-  assert.equal(expandTests('run {tests} --x', ['a/b.test.js', 'my dir/c.test.js'], 'win32'), 'run "a/b.test.js" "my dir/c.test.js" --x');
+  assert.equal(expandTests('run {tests} --x', ['a/b.test.js', 'my dir/c.test.js', 'a&b|c^d.test.js'], 'win32'), 'run "a/b.test.js" "my dir/c.test.js" "a&b|c^d.test.js" --x');
+  // cmd.exe has no escape for a quote inside quotes and expands %NAME% even within them: refuse, never escape.
+  for (const bad of ['test/a"&echo INJECTED&"b.test.js', 'test/%PATHEXT%.test.js', 'test/a!b.test.js', 'test/a\nb.test.js']) {
+    assert.throws(() => quoteForShell(bad, 'win32'), TypeError, bad);
+    assert.notEqual(unquotable(bad, 'win32'), null, bad);
+  }
+  assert.equal(unquotable('test/a"b%c.test.js', 'linux'), null);
+  assert.equal(expandTests('run {tests}', ['a"b.test.js'], 'linux'), "run 'a\"b.test.js'");
   assert.equal(expandTests('run {tests}', ["it's/d.test.js", 'e.test.js'], 'linux'), "run 'it'\\''s/d.test.js' 'e.test.js'");
   assert.equal(expandTests('run', ['x'], 'linux'), 'run');
   assert.equal(quoteForShell('a b', 'win32'), '"a b"');
@@ -110,3 +117,56 @@ test('[6.86] mirofy lanes refuses --prove flags it cannot honour with exit 2', (
   assert.equal(ok.status, 0, ok.stderr);
   assert.equal(JSON.parse(ok.stdout).pairs[0].proof.a.outcome, 'pass');
 });
+
+// A junction or symlink inside a checkout must never be followed by removal: the
+// run is interrupted mid-command, or killed outright and pruned by the next run.
+const scratchScript = (body) => {
+  const file = path.join(tmp, `child-${Math.random().toString(36).slice(2)}.mjs`);
+  const url = (rel) => new URL(rel, import.meta.url).href;
+  fs.writeFileSync(file, `import fs from 'node:fs';
+import path from 'node:path';
+import { runProof } from ${JSON.stringify(url('../../explain/src/proof.mjs'))};
+import { withRevisionCheckout } from ${JSON.stringify(url('../../explain/src/git-history.mjs'))};
+${body}`);
+  return file;
+};
+const withShare = (fn) => async () => {
+  const share = path.join(dir, 'vendor-share');
+  fs.mkdirSync(share, { recursive: true });
+  fs.writeFileSync(path.join(share, 'keep.txt'), 'precious bytes\n');
+  try { await fn(); } finally {
+    assert.equal(fs.readFileSync(path.join(share, 'keep.txt'), 'utf8'), 'precious bytes\n');
+    fs.rmSync(share, { recursive: true, force: true });
+  }
+};
+
+test('[6.86] an interrupt in the middle of a run leaves the shared directory intact', withShare(async () => {
+  const marker = path.join(tmp, 'sigint.marker').replaceAll('\\', '/');
+  const command = `node -e "require('fs').writeFileSync('${marker}', 'x'); setTimeout(() => {}, 60000)"`;
+  const script = scratchScript(`
+const run = runProof(${JSON.stringify(dir)}, ${JSON.stringify(refs.docs)}, { command: ${JSON.stringify(command)}, share: ['vendor-share'] }, { tests: null });
+run.catch(() => {});
+while (!fs.existsSync(${JSON.stringify(marker)})) await new Promise((r) => setTimeout(r, 50));
+process.emit('SIGINT', 'SIGINT');
+await new Promise((r) => setTimeout(r, 5000));
+`);
+  const result = spawnSync(process.execPath, [script], { encoding: 'utf8', timeout: 60000 });
+  assert.equal(result.status, 130, result.stdout + result.stderr);
+  assert.equal(worktrees(), 1);
+}));
+
+test('[6.86] a stale checkout that still holds a link is pruned without touching the linked directory', withShare(async () => {
+  const script = scratchScript(`
+await withRevisionCheckout(${JSON.stringify(dir)}, ${JSON.stringify(refs.docs)}, async (root) => {
+  const link = path.join(root, 'vendor-share');
+  fs.symlinkSync(${JSON.stringify(path.join(dir, 'vendor-share'))}, link, process.platform === 'win32' ? 'junction' : 'dir');
+  process.kill(process.pid, 'SIGKILL');
+  await new Promise((r) => setTimeout(r, 5000));
+});
+`);
+  spawnSync(process.execPath, [script], { encoding: 'utf8', timeout: 60000 });
+  assert.equal(worktrees(), 2, 'the killed run left its registered checkout behind');
+  const { warnings } = await lanesForRepository(dir, { refs: ['docs', 'report'], base: 'main', prove: { command: 'node -v' } });
+  assert.deepEqual(warnings, []);
+  assert.equal(worktrees(), 1);
+}));

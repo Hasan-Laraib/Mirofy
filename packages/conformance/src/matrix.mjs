@@ -1770,6 +1770,8 @@ export const IMPORTED_ROWS = [
       '[6.86] a shared directory survives the run with its contents intact',
       '[6.86] a command that runs past --timeout is stopped and reported as timeout',
       '[6.86] mirofy lanes refuses --prove flags it cannot honour with exit 2',
+      '[6.86] an interrupt in the middle of a run leaves the shared directory intact',
+      '[6.86] a stale checkout that still holds a link is pruned without touching the linked directory',
     ],
   },
   {
