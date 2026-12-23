@@ -23,6 +23,13 @@ const files = execFileSync('git', ['ls-files', 'packages/**/*.mjs'], { cwd: repo
   .filter(Boolean)
   .filter((file) => !file.includes('/test/') && !file.includes('/conformance/'));
 
+// The one place a shell is used on purpose: `lanes --prove` runs the command the
+// user typed after --prove / --setup, which is a shell string by nature. It runs
+// only when those flags are given, only in a temporary checkout, and the string
+// is the user's own, never assembled from a branch name or a path. SECURITY.md
+// says so. Pinned to this exact file: a `shell: true` anywhere else still fails.
+const USER_COMMAND_RUNNER = 'packages/explain/src/proof.mjs';
+
 const offenders = { shell: [], stringCommand: [] };
 for (const file of files) {
   const source = fs.readFileSync(path.join(repoRoot, file), 'utf8');
@@ -31,7 +38,7 @@ for (const file of files) {
     const at = `${file}:${index + 1}`;
     // `shell: true` hands the arguments to cmd.exe or /bin/sh, which is where
     // a metacharacter in a branch name or a path becomes an executed command.
-    if (line.includes('shell: true') || line.includes('shell:true')) offenders.shell.push(at);
+    if ((line.includes('shell: true') || line.includes('shell:true')) && file !== USER_COMMAND_RUNNER) offenders.shell.push(at);
   });
 
   // The signal is the IMPORT, not the call site. `exec` and `execSync` take a

@@ -1,0 +1,235 @@
+// `lanes` against a real repository: resolve the refs, find their common base,
+// scan the base, each lane and each clean pairwise merge once, and hand the
+// scanned sides to the pure analysis (lanes.mjs). Also the planned-scope mode,
+// where lanes are globs read at the base and no merge exists to check.
+//
+// Nothing here touches the user's branches, index or working tree: every scan
+// is a temporary checkout and the merges are dangling commits.
+
+import {
+  ChangeSetError, defaultBranchRef, diffChanges, mergeBase, mergeCommit, mergeTrees, readChangeHistory, resolveCommit,
+} from './git-history.mjs';
+import { readRevisionSide } from './impact-repo.mjs';
+import { DEFAULT_TEST_PATTERNS, analyseImpact, globToRegExp } from './impact.mjs';
+import { analyseLanes, MAX_LANES } from './lanes.mjs';
+import { assertTestsUnquoted, checkedTimeoutSeconds, resolveShares, runProof, usesTests } from './proof.mjs';
+
+const HISTORY_COMMITS = 200;
+const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const NUL = String.fromCharCode(0);
+
+const MERGE_CHECKS = {
+  refs: 'Each pair was merged in memory, as git would merge it, and the merged state was scanned; nothing was written to '
+    + 'any branch, the index or the working tree.',
+  scopes: 'Merge checks do not run for planned scopes: there is no merge to build, so an "independent" pair here means '
+    + 'only that the scopes share no file and neither imports what the other owns at the base. Whether the finished '
+    + 'changes will merge, or break together, is not established.',
+};
+
+/** Touch counts over the base's recent history: commits read, and commits touching each path (once per commit). */
+function touchHistory(dir, revision) {
+  const log = readChangeHistory(dir, { revision, maxCommits: HISTORY_COMMITS });
+  const touches = new Map();
+  for (const commit of log.commits) {
+    const paths = new Set();
+    for (const file of commit.files) {
+      paths.add(file.path);
+      if (file.from) paths.add(file.from);
+    }
+    for (const file of paths) touches.set(file, (touches.get(file) ?? 0) + 1);
+  }
+  return { commits: log.commits.length, touches };
+}
+
+/** One scan per distinct sha, whoever asks. */
+function scanner(dir, warnings) {
+  const held = new Map();
+  return (sha) => {
+    if (!held.has(sha)) held.set(sha, readRevisionSide(dir, sha, { warnings }));
+    return held.get(sha);
+  };
+}
+
+function baseRefOf(dir, base) {
+  if (base) return base;
+  const found = defaultBranchRef(dir);
+  if (!found) {
+    throw new ChangeSetError('no --base given, and the default branch is not known here (origin/HEAD is not set). '
+      + 'Name the base with --base <ref>.');
+  }
+  return found;
+}
+
+async function refsMode(dir, { refs, base, prove, testPatterns }, warnings) {
+  if (refs.length < 2 || refs.length > MAX_LANES) {
+    throw new ChangeSetError(`lanes compares between 2 and ${MAX_LANES} refs; got ${refs.length}`);
+  }
+  const baseRef = baseRefOf(dir, base);
+  const shas = refs.map((ref) => resolveCommit(dir, ref));
+  const baseSha = resolveCommit(dir, baseRef);
+  const seen = new Map();
+  refs.forEach((ref, index) => {
+    if (seen.has(shas[index])) throw new ChangeSetError(`${JSON.stringify(seen.get(shas[index]))} and ${JSON.stringify(ref)} name the same commit, so there is nothing to compare`);
+    seen.set(shas[index], ref);
+  });
+  let common = baseSha;
+  refs.forEach((ref, index) => {
+    common = mergeBase(dir, common, shas[index]);
+    if (!common) throw new ChangeSetError(`${JSON.stringify(ref)} shares no history with ${JSON.stringify(baseRef)} and the other refs, so there is no common base to compare from`);
+  });
+
+  const scan = scanner(dir, warnings);
+  const baseScan = await scan(common);
+  const lanes = [];
+  for (const [index, ref] of refs.entries()) {
+    const scanned = await scan(shas[index]);
+    lanes.push({ name: ref, ref, sha: shas[index], changes: diffChanges(dir, { from: common, to: shas[index] }),
+      side: scanned.side, ruleFile: scanned.ruleFile });
+  }
+  lanes.sort((x, y) => byText(x.name, y.name));
+
+  const merges = [];
+  for (let i = 0; i < lanes.length; i += 1) {
+    for (let j = i + 1; j < lanes.length; j += 1) {
+      const { tree, clean, conflicts } = mergeTrees(dir, lanes[i].sha, lanes[j].sha);
+      if (!clean) { merges.push({ a: lanes[i].name, b: lanes[j].name, clean, conflicts, sha: null, side: null }); continue; }
+      const sha = mergeCommit(dir, tree, lanes[i].sha, lanes[j].sha);
+      const scanned = await scan(sha);
+      merges.push({ a: lanes[i].name, b: lanes[j].name, clean, conflicts, sha, side: scanned.side, ruleFile: scanned.ruleFile });
+    }
+  }
+  const report = analyseLanes({
+    base: { sha: common, side: baseScan.side, ruleFile: baseScan.ruleFile },
+    lanes, merges, history: touchHistory(dir, common),
+  });
+  // A lane that is the base itself changes nothing, so every pair it is in reads "independent" for want of
+  // anything to compare. Say so, in the warnings and in that lane's note.
+  const notes = { ...report.notes };
+  for (const lane of lanes) {
+    if (lane.changes.length) continue;
+    const message = `lane ${lane.name} has no changes relative to ${baseRef}`;
+    warnings.push(message);
+    notes[lane.name] = `${message}, so it cannot collide with anything.`;
+  }
+  const pairs = report.pairs.map((pair) => ({ ...pair, merged: pair.together !== null }));
+  const proof = prove ? await proveAll(dir, { prove, pairs, lanes, merges, baseSide: baseScan.side, testPatterns }, warnings) : null;
+  return { ...report, mode: 'refs', baseRef, mergeChecks: MERGE_CHECKS.refs, notes, pairs,
+    ...(testPatterns.length ? { testPatterns } : {}), ...(proof ? { proof } : {}) };
+}
+
+/** Test files a state reaches from the given changes (import reachability, never coverage). */
+const testsReached = (changes, head, base, testPatterns) => analyseImpact({ changes, head, base, ...(testPatterns.length ? { testPatterns } : {}) })
+  .tests.map((entry) => entry.path);
+
+/**
+ * Run the user's command on each lane and on each clean merge, once per
+ * (sha, tests) however many pairs share it; fills `pair.proof`, and turns a
+ * pair whose sides pass and whose merge fails into breaks-together.
+ */
+async function proveAll(dir, { prove, pairs, lanes, merges, baseSide, testPatterns }, warnings) {
+  const options = { command: prove.command, setup: prove.setup ?? null, share: prove.share ?? [],
+    timeoutSeconds: checkedTimeoutSeconds(prove.timeoutSeconds) };
+  const wantsTests = usesTests(options.command);
+  const laneOf = new Map(lanes.map((lane) => [lane.name, lane]));
+  const mergeOf = new Map(merges.map((merge) => [[merge.a, merge.b].join(NUL), merge]));
+  const cache = new Map();
+  const runs = [];
+  const run = async (sha, tests, label) => {
+    const key = [sha, wantsTests ? tests.join(NUL) : ''].join(NUL);
+    if (!cache.has(key)) {
+      const result = await runProof(dir, sha, options, { tests: wantsTests ? tests : null }, warnings);
+      const record = { sha, states: [], outcome: result.outcome, ran: result.ran, command: result.command,
+        ...(result.setup ? { setup: result.setup } : {}), exitCode: result.exitCode, durationMs: result.durationMs, tail: result.tail,
+        checkout: `temporary checkout of ${sha.slice(0, 12)}` };
+      runs.push(record);
+      cache.set(key, { result, record });
+    }
+    const { result, record } = cache.get(key);
+    if (!record.states.includes(label)) record.states.push(label);
+    return result;
+  };
+  const laneTests = new Map(lanes.map((lane) => [lane.name, testsReached(lane.changes, lane.side, baseSide, testPatterns)]));
+
+  for (const pair of pairs) {
+    const a = laneOf.get(pair.a);
+    const b = laneOf.get(pair.b);
+    const merge = mergeOf.get([pair.a, pair.b].join(NUL));
+    const ta = laneTests.get(pair.a);
+    const tb = laneTests.get(pair.b);
+    const proof = {
+      a: await run(a.sha, ta, `lane ${a.name}`),
+      b: await run(b.sha, tb, `lane ${b.name}`),
+      merge: merge?.clean ? await run(merge.sha, [...new Set([...ta, ...tb])].sort(byText), `merge of ${a.name} + ${b.name}`) : null,
+    };
+    pair.proof = proof;
+    if (pair.together) {
+      const brokenByMerge = proof.a.outcome === 'pass' && proof.b.outcome === 'pass' && proof.merge?.outcome === 'fail';
+      pair.together = { ...pair.together, proof: brokenByMerge };
+      if (brokenByMerge) pair.verdict = 'breaks-together';
+    }
+  }
+  return { command: options.command, setup: options.setup, share: options.share, timeoutSeconds: options.timeoutSeconds,
+    testPatterns: testPatterns.length ? testPatterns : [...DEFAULT_TEST_PATTERNS], runs };
+}
+
+async function scopesMode(dir, { scopes, base, testPatterns }, warnings) {
+  if (scopes.length < 2 || scopes.length > MAX_LANES) {
+    throw new ChangeSetError(`lanes compares between 2 and ${MAX_LANES} scopes; got ${scopes.length}`);
+  }
+  const names = scopes.map((scope) => String(scope.name));
+  if (new Set(names).size !== names.length) throw new ChangeSetError('every scope needs its own name');
+  const baseRef = base || defaultBranchRef(dir) || 'HEAD';
+  if (!base && baseRef === 'HEAD') warnings.push('no --base given and no default branch known (origin/HEAD is not set); scopes are read at HEAD');
+  const baseSha = resolveCommit(dir, baseRef);
+  const baseScan = await scanner(dir, warnings)(baseSha);
+  const files = [...baseScan.side.files].sort(byText);
+
+  const lanes = scopes.map((scope) => {
+    const globs = (Array.isArray(scope.globs) ? scope.globs : []).map((glob) => String(glob).replaceAll('\\', '/'));
+    if (!globs.length) throw new ChangeSetError(`scope ${JSON.stringify(String(scope.name))} has no globs`);
+    const patterns = globs.map(globToRegExp);
+    const owned = files.filter((file) => patterns.some((pattern) => pattern.test(file)));
+    if (!owned.length) throw new ChangeSetError(`scope ${JSON.stringify(String(scope.name))} matches no file at ${baseRef} (globs: ${globs.join(', ')})`);
+    return { name: String(scope.name), sha: baseSha, changes: owned.map((file) => ({ status: 'given', path: file })),
+      side: baseScan.side, ruleFile: baseScan.ruleFile };
+  }).sort((x, y) => byText(x.name, y.name));
+
+  const report = analyseLanes({
+    base: { sha: baseSha, side: baseScan.side, ruleFile: baseScan.ruleFile },
+    lanes, merges: [], history: touchHistory(dir, baseSha),
+  });
+  const pairs = report.pairs.map((pair) => {
+    const owned = { ...pair, merged: false };
+    if (!pair.overlap.length) return owned;
+    return { ...owned, verdict: 'conflict', conflicts: pair.overlap, reason: 'both scopes own this file' };
+  });
+  return { ...report, mode: 'scopes', baseRef, mergeChecks: MERGE_CHECKS.scopes, pairs, ...(testPatterns.length ? { testPatterns } : {}) };
+}
+
+/**
+ * Which parallel changes collide.
+ *
+ * @param {string} dir
+ * @param {{refs?: string[], base?: string, scopes?: Array<{name: string, globs: string[]}>, prove?: object|null, testPatterns?: string[]}} settings
+ *   `testPatterns` are globs for the files that count as tests (default: impact's); they are reported when given.
+ *   `prove` is {command, setup?, share?, timeoutSeconds?}: run that command on each lane and each clean merge.
+ * @returns {Promise<{report: object, warnings: string[]}>}
+ */
+export async function lanesForRepository(dir, { refs = [], base, scopes = [], prove = null, testPatterns: givenPatterns = [] } = {}) {
+  const testPatterns = givenPatterns.map(String);
+  /** @type {string[]} */
+  const warnings = [];
+  if (refs.length && scopes.length) throw new ChangeSetError('name refs or planned scopes, not both');
+  if (!refs.length && !scopes.length) throw new ChangeSetError('name the refs to compare, or planned scopes with --scope name=glob');
+  if (prove) {
+    if (scopes.length) throw new ChangeSetError('--prove runs a command on real branches; planned scopes have no state to run it on');
+    if (!String(prove.command ?? '').trim()) throw new ChangeSetError('--prove needs a command to run');
+    resolveShares(dir, prove.share ?? []);
+    checkedTimeoutSeconds(prove.timeoutSeconds);
+    if (usesTests(prove.command)) assertTestsUnquoted(prove.command);
+  }
+  const report = refs.length
+    ? await refsMode(dir, { refs, base, prove, testPatterns }, warnings)
+    : await scopesMode(dir, { scopes, base, testPatterns }, warnings);
+  return { report, warnings };
+}

@@ -12,7 +12,7 @@
 // could not cite what it measured.
 
 import { Buffer } from 'node:buffer';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -424,6 +424,44 @@ function pruneStaleCheckouts(git, warnings) {
 }
 
 /**
+ * Remove every symbolic link and junction under `dir`, as links, without
+ * following any. Links that refuse removal are listed in `stuck`.
+ *
+ * @param {string} dir
+ * @param {string[]} stuck
+ */
+function unlinkLinks(dir, stuck) {
+  let entries;
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { stuck.push(dir); return; }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    let isLink = entry.isSymbolicLink();
+    if (!isLink) {
+      try { isLink = fs.lstatSync(full).isSymbolicLink(); } catch { continue; }
+    }
+    if (isLink) {
+      try { fs.unlinkSync(full); } catch {
+        try { fs.rmdirSync(full); } catch { stuck.push(full); }
+      }
+    } else if (entry.isDirectory()) unlinkLinks(full, stuck);
+  }
+}
+
+const interruptHooks = new Set();
+
+/**
+ * Register something to run, synchronously and before any checkout is removed,
+ * when Ctrl-C or SIGTERM reaches a checkout in progress (the proof runner stops
+ * its command there). Returns the function that withdraws it.
+ *
+ * @param {() => void} hook
+ */
+export function onInterrupt(hook) {
+  interruptHooks.add(hook);
+  return () => { interruptHooks.delete(hook); };
+}
+
+/**
  * Remove a temporary checkout. Never throws: on Windows a virus scanner or an
  * indexer can hold a file open for a moment after the scan, and a report that
  * was computed must not become a failure because a temp directory lingered.
@@ -435,7 +473,16 @@ function pruneStaleCheckouts(git, warnings) {
  * @param {string[]} warnings
  */
 function removeCheckout(git, scratch, tree, warnings) {
-  try { git(['worktree', 'remove', '--force', tree]); } catch { /* the directory is removed below either way */ }
+  // A link inside the checkout (a --share junction or symlink) points at
+  // someone else's files. Removal must never reach them, so every link is
+  // taken out as a link first, and if one cannot be, nothing is removed.
+  const stuck = [];
+  unlinkLinks(scratch, stuck);
+  if (stuck.length) {
+    warnings.push(`left the temporary checkout ${scratch} in place: ${stuck[0]} could not be checked or removed (a link or an unreadable directory), and removing `
+      + 'the checkout could delete what a link in it points at; check it and delete the link by hand first');
+    return;
+  }
   try {
     fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   } catch (error) {
@@ -483,6 +530,7 @@ export async function withRevisionCheckout(dir, revision, fn, warnings = []) {
   };
   /** @param {NodeJS.Signals} signal */
   const onSignal = (signal) => {
+    for (const hook of [...interruptHooks]) { try { hook(); } catch { /* keep stopping the rest */ } }
     cleanup();
     process.off('SIGINT', onSignal);
     process.off('SIGTERM', onSignal);
@@ -578,6 +626,60 @@ export function mergeBase(dir, a, b) {
     return git(['merge-base', a, b]).trim() || null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Merge two commits in memory: `git merge-tree --write-tree`, which writes
+ * tree objects but changes no ref, index or file.
+ *
+ * Exit 1 means conflicts, a normal answer here; the conflicted paths come back
+ * sorted and deduplicated (git lists a path once per stage).
+ *
+ * @param {string} dir
+ * @param {string} a full sha
+ * @param {string} b full sha
+ * @returns {{tree: string, clean: boolean, conflicts: string[]}}
+ */
+export function mergeTrees(dir, a, b) {
+  const need = 'mirofy lanes needs git 2.38 or later (git merge-tree --write-tree)';
+  const result = spawnSync('git', [...GIT_FLAGS, 'merge-tree', '--write-tree', '--name-only', '--no-messages', a, b], {
+    cwd: dir, encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024,
+  });
+  if (result.error) throw new ChangeSetError(`${need}: git could not run (${result.error.message})`);
+  if (result.status !== 0 && result.status !== 1) {
+    throw new ChangeSetError(`${need}. git merge-tree failed with exit ${result.status}: ${String(result.stderr).trim()}`);
+  }
+  const lines = String(result.stdout).split('\n').map((l) => l.replace(/\r$/, ''));
+  const tree = lines[0].trim();
+  if (!/^[0-9a-f]{40,64}$/.test(tree)) {
+    throw new ChangeSetError(`${need}. git merge-tree answered no tree: ${String(result.stderr).trim() || JSON.stringify(lines[0])}`);
+  }
+  if (result.status === 0) return { tree, clean: true, conflicts: [] };
+  const conflicts = [...new Set(lines.slice(1).filter((l) => l !== ''))].sort();
+  return { tree, clean: false, conflicts };
+}
+
+/**
+ * A commit with two parents over a merged tree, written as a dangling object:
+ * no ref names it. Author, committer and both dates are fixed, so the same
+ * inputs always give the same sha.
+ *
+ * @param {string} dir
+ * @param {string} tree
+ * @param {string} a full sha
+ * @param {string} b full sha
+ * @returns {string} the new commit's sha
+ */
+export function mergeCommit(dir, tree, a, b) {
+  const git = gitRunner(dir, {
+    GIT_AUTHOR_NAME: 'Mirofy Lanes', GIT_AUTHOR_EMAIL: 'lanes@mirofy.invalid', GIT_AUTHOR_DATE: '1970-01-01T00:00:00Z',
+    GIT_COMMITTER_NAME: 'Mirofy Lanes', GIT_COMMITTER_EMAIL: 'lanes@mirofy.invalid', GIT_COMMITTER_DATE: '1970-01-01T00:00:00Z',
+  });
+  try {
+    return git(['-c', 'i18n.commitEncoding=UTF-8', 'commit-tree', tree, '-p', a, '-p', b, '-m', `mirofy lanes: merge of ${a.slice(0, 12)} and ${b.slice(0, 12)}`]).trim();
+  } catch (error) {
+    throw new ChangeSetError(`could not write the merge commit: ${String(error.stderr || error.message).trim()}`);
   }
 }
 

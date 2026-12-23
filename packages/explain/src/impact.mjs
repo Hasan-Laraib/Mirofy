@@ -335,10 +335,23 @@ function componentEdges(model) {
 }
 
 /** The line a scan gap names in its reason, when it names one. */
-const lineOfReason = (reason) => {
+export const lineOfReason = (reason) => {
   const match = /\bat line (\d+)\b/.exec(String(reason ?? ''));
   return match ? Number(match[1]) : null;
 };
+
+/**
+ * The specifier and line of a scan gap that says an import resolves to no
+ * file, or null for any other gap. Read here and by lanes, so both mean the
+ * same gap.
+ *
+ * @param {unknown} reason
+ * @returns {{specifier: string, line: number}|null}
+ */
+export function unresolvedImportOf(reason) {
+  const match = /^import of "([^"]+)" at line (\d+) resolves to no file$/.exec(String(reason ?? ''));
+  return match ? { specifier: match[1], line: Number(match[2]) } : null;
+}
 
 /**
  * Resolve a relative specifier against its importer the way the JS adapter
@@ -362,6 +375,40 @@ function namesDeleted(importer, specifier, deleted) {
   return null;
 }
 
+/**
+ * One rule's outcome on one side, or null when the side has no model.
+ * An error evaluating it is an outcome (`not-evaluable`), never a throw.
+ */
+function outcomeOfRule(rule, side, ruleFile) {
+  if (!side?.model) return null;
+  try {
+    const index = indexModel(side.model);
+    const result = evaluateRule(rule, index, incompletenessFor({ gaps: asArray(side.scanGaps) }), asArray(ruleFile.acknowledgedGaps));
+    return { outcome: result.outcome, reason: result.reason, violations: result.violations.length };
+  } catch (error) {
+    return { outcome: 'not-evaluable', reason: String(/** @type {any} */ (error).message ?? error), violations: 0 };
+  }
+}
+
+/**
+ * Every rule's outcome on one side, keyed by the ids `ruleIds` gives.
+ *
+ * @param {ImpactSide} side
+ * @param {{rules?: object[], acknowledgedGaps?: object[]}|null} ruleFile
+ * @returns {Map<string, {outcome: string, reason: string|null, violations: number}>}
+ */
+export function ruleOutcomes(side, ruleFile) {
+  const outcomes = new Map();
+  if (!ruleFile) return outcomes;
+  const rules = asArray(ruleFile.rules);
+  const ids = ruleIds(rules);
+  for (const [position, rule] of rules.entries()) {
+    const outcome = outcomeOfRule(rule, side, ruleFile);
+    if (outcome) outcomes.set(ids[position], outcome);
+  }
+  return outcomes;
+}
+
 /** Which rules select a touched component, and their outcome on each side. */
 function rulesTouched({ ruleFile, sides, changedComponents, impactedComponents }) {
   if (!ruleFile) return null;
@@ -373,16 +420,7 @@ function rulesTouched({ ruleFile, sides, changedComponents, impactedComponents }
   const ids = ruleIds(rules);
   for (const [position, rule] of rules.entries()) {
     const id = ids[position];
-    const outcomeAt = (side) => {
-      if (!side?.model) return null;
-      try {
-        const index = indexModel(side.model);
-        const result = evaluateRule(rule, index, incompletenessFor({ gaps: asArray(side.scanGaps) }), asArray(ruleFile.acknowledgedGaps));
-        return { outcome: result.outcome, reason: result.reason, violations: result.violations.length };
-      } catch (error) {
-        return { outcome: 'not-evaluable', reason: String(/** @type {any} */ (error).message ?? error), violations: 0 };
-      }
-    };
+    const outcomeAt = (side) => outcomeOfRule(rule, side, ruleFile);
     // Selected components, read at the head (or the base, for a component the
     // change removed). A selector that matches nothing is reported, not
     // treated as "selects nothing the change touched".
@@ -554,11 +592,11 @@ export function analyseImpact({ changes, head, base = null, ruleFile = null, tes
   const dangling = [];
   if (deletedPaths.length) {
     for (const gap of asArray(head.scanGaps)) {
-      const match = /^import of "([^"]+)" at line (\d+) resolves to no file$/.exec(String(gap.reason ?? ''));
-      if (!match || !gap.path) continue;
-      const target = namesDeleted(gap.path, match[1], deletedPaths);
-      if (target) dangling.push({ path: gap.path, line: Number(match[2]), specifier: match[1], named: target,
-        cite: `${gap.path}:${match[2]}@${head.state.label}` });
+      const found = unresolvedImportOf(gap.reason);
+      if (!found || !gap.path) continue;
+      const target = namesDeleted(gap.path, found.specifier, deletedPaths);
+      if (target) dangling.push({ path: gap.path, line: found.line, specifier: found.specifier, named: target,
+        cite: `${gap.path}:${found.line}@${head.state.label}` });
     }
     dangling.sort((a, b) => byText(a.path, b.path) || a.line - b.line);
   }

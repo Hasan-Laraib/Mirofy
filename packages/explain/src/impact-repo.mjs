@@ -117,6 +117,29 @@ function sideFrom({ graph, inventories }, { root, state, files, rulesPath, withR
   };
 }
 
+/** Scan a checkout and read it into an impact side: the one scan path every caller shares. */
+async function scanSide(root, state, files, { rulesPath, withRules }) {
+  const scanned = await scanRepository({ repoRoot: root, revision: state.revision });
+  return sideFrom(scanned, { root, state, files, rulesPath, withRules });
+}
+
+/**
+ * Read one revision into an impact side: a scan of a clean temporary checkout
+ * of it, whatever the working tree holds, with the revision's own rule file.
+ *
+ * @param {string} dir the repository, or a directory inside it
+ * @param {string} revision any ref or sha
+ * @param {{rulesPath?: string, warnings?: string[]}} [settings]
+ */
+export async function readRevisionSide(dir, revision, { rulesPath, warnings = [] } = {}) {
+  const sha = resolveCommit(dir, revision);
+  const state = { kind: /** @type {'revision'} */ ('revision'), revision: sha, label: sha };
+  const files = filesOfState(dir, { revision: sha });
+  return withRevisionCheckout(dir, sha, async (root) => {
+    return { ...await scanSide(root, state, files, { rulesPath, withRules: true }), scannedAt: 'a temporary checkout of the revision' };
+  }, warnings);
+}
+
 /**
  * The impact of a change in a real repository.
  *
@@ -205,8 +228,7 @@ export async function impactForRepository(dir, {
     return withRevisionCheckout(dir, revision, (root) => fn(root, 'a temporary checkout of the revision'), warnings);
   };
   const read = (state, fileList, withRules = true) => async (root, scannedAt) => {
-    const scanned = await scanRepository({ repoRoot: root, revision: state.revision });
-    return { ...sideFrom(scanned, { root, state, files: fileList, rulesPath, withRules }), scannedAt };
+    return { ...await scanSide(root, state, fileList, { rulesPath, withRules }), scannedAt };
   };
 
   let headRead;
