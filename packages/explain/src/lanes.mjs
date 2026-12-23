@@ -1,0 +1,351 @@
+// `lanes` -- which parallel changes collide, and in what order to merge them
+// (rows 6.80-6.86).
+//
+// Two branches can each pass review and still break together: one renames a
+// file the other starts importing; each adds half of an import cycle. A
+// same-file check sees neither. This reads every pair of lanes at three
+// states -- each side alone and the merge git would make of them -- and says,
+// with a citation for every claim:
+//
+//   * conflict         git cannot merge the text;
+//   * breaks-together  something holds on each side and fails only in the
+//                      merge: an import that resolves to no file, an import
+//                      cycle, an architecture rule;
+//   * coupled          one lane's files import what the other changes, so the
+//                      producer merges first;
+//   * unproven         something either side changed could not be read, so
+//                      "independent" would be a guess;
+//   * independent      none of the above.
+//
+// A pure function of already-scanned sides; reading git and scanning live in
+// lanes-repo.mjs. Every array is sorted, so the same input gives the same
+// report byte for byte.
+
+import { analyseImpact, ruleOutcomes } from './impact.mjs';
+import { partitionGaps } from './assert.mjs';
+
+const asArray = (value) => (Array.isArray(value) ? value : []);
+const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const NUL = String.fromCharCode(0);
+
+/** A path changed by two lanes and touched by at least this share of recent commits is a hub. */
+export const HUB_SHARE = 0.2;
+/** Pairs grow with the square of the lanes; eight is 28 merges to build and scan. */
+export const MAX_LANES = 8;
+/** A heads-up note is read in a pull-request comment; longer than this, it is skipped. */
+export const NOTE_MAX_WORDS = 130;
+
+const NOT_MERGED = 'the two sides do not merge cleanly, so the merged state was not scanned';
+const NOT_SCANNED = 'the merge was built but not scanned';
+const UNRESOLVED = /^import of "([^"]+)" at line (\d+) resolves to no file$/;
+
+/**
+ * Impact gap kinds that are not, by themselves, "unproven" for a lane:
+ * `not-analysed` files hold no imports and are listed as notRead;
+ * `may-also-affect` is taken entry by entry, so each can be acknowledged;
+ * `changed-file-gaps` restates the scan gaps on changed files, read directly.
+ * Every other kind, including any added later, counts.
+ */
+const NOT_COUNTED = new Set(['not-analysed', 'may-also-affect', 'changed-file-gaps']);
+
+export const CLAIM = 'Import evidence, read from the scan of each lane, of the base and of the merge git builds for each '
+  + 'pair. A pair is independent when git merges its text, no import, import cycle or architecture rule fails only in '
+  + 'the merge, neither lane\'s files import what the other changes, and no scan gap sits on a changed file or on the '
+  + 'imports that could reach one. Changed '
+  + 'files no code adapter reads (documentation, data, configuration) are listed as notRead: they hold no imports, so '
+  + 'they neither couple nor break a pair by import, but a program that reads them at run time is not seen. A scan '
+  + 'gap that the lane\'s rule file acknowledges, naming the path, quoting the reason and giving its own, does not '
+  + 'make a pair unproven; it is listed under gaps with that reason. Coupling is import reachability, not behaviour: '
+  + 'no call graph is read, and whether the code still runs is not established here.';
+
+const wordsOf = (text) => text.split(/\s+/).filter(Boolean).length;
+
+/** Every path a lane's changes name: new paths, and the old path of a rename. */
+function changedPaths(changes) {
+  const paths = new Set();
+  for (const change of asArray(changes)) {
+    paths.add(change.path);
+    if (change.status === 'renamed' && change.from) paths.add(change.from);
+  }
+  return [...paths].sort(byText);
+}
+
+/** The gaps a lane brings to every pair it is in, split by its rule file into outstanding and acknowledged. */
+function laneEvidence(lane, base) {
+  const present = [];
+  const gone = [];
+  for (const change of asArray(lane.changes)) {
+    if (change.status === 'deleted') gone.push(change.path); else present.push(change.path);
+    if (change.status === 'renamed' && change.from) gone.push(change.from);
+  }
+  const candidates = [];
+  const notRead = [];
+  const check = (paths, side) => {
+    const analysed = new Set(side?.analysed ?? []);
+    const gaps = asArray(side?.scanGaps);
+    for (const file of paths) {
+      const own = gaps.filter((gap) => gap.path === file);
+      for (const gap of own) candidates.push({ path: file, reason: String(gap.reason ?? '') });
+      if (!own.length && !analysed.has(file)) notRead.push(file);
+    }
+  };
+  check(present, lane.side);
+  check(gone, base.side);
+
+  const impact = analyseImpact({ changes: asArray(lane.changes), head: lane.side, base: base.side });
+  for (const gap of impact.gaps) {
+    if (NOT_COUNTED.has(gap.kind)) continue;
+    const paths = asArray(gap.paths);
+    if (paths.length) for (const file of paths) candidates.push({ path: file, reason: gap.reason });
+    else candidates.push({ path: null, reason: gap.reason });
+  }
+  for (const entry of impact.mayAlsoAffect) candidates.push({ path: entry.path, reason: entry.reason });
+
+  const { acknowledged, outstanding } = partitionGaps(candidates, asArray(lane.ruleFile?.acknowledgedGaps));
+  return {
+    changed: changedPaths(lane.changes),
+    notRead: [...new Set(notRead)].sort(byText),
+    outstanding: outstanding.map((gap) => ({ path: gap.path, reason: gap.reason })),
+    acknowledged: acknowledged.map(({ gap, by }) => ({ path: gap.path, reason: gap.reason, because: String(by.because) })),
+    cycles: impact.cycles,
+    rules: ruleOutcomes(lane.side, lane.ruleFile ?? null),
+  };
+}
+
+/** Entries unique by path and reason, sorted the same way. */
+function uniqueGaps(entries) {
+  const held = new Map();
+  for (const entry of entries) held.set([entry.path ?? '', entry.reason].join(NUL), entry);
+  return [...held.values()].sort((a, b) => byText(a.path ?? '', b.path ?? '') || byText(a.reason, b.reason));
+}
+
+/** `import of "x" at line n resolves to no file` gaps of a side, keyed by path and specifier. */
+function unresolvedOf(side) {
+  const found = new Map();
+  for (const gap of asArray(side?.scanGaps)) {
+    const match = UNRESOLVED.exec(String(gap.reason ?? ''));
+    if (match && gap.path) found.set([gap.path, match[1]].join(NUL), { path: gap.path, line: Number(match[2]), specifier: match[1] });
+  }
+  return found;
+}
+
+const cycleKey = (cycle) => cycle.chain.map((edge) => edge.from).sort(byText).join(NUL);
+
+/** What fails only in the merge of A and B. */
+function onlyTogether({ a, b, merge, evidence, baseRuleFile }) {
+  const label = merge.side.state.label;
+  const atA = unresolvedOf(a.side);
+  const atB = unresolvedOf(b.side);
+  const unresolved = [...unresolvedOf(merge.side)].filter(([key]) => !atA.has(key) && !atB.has(key))
+    .map(([, entry]) => ({ ...entry, cite: `${entry.path}:${entry.line}@${label}` }))
+    .sort((x, y) => byText(x.path, y.path) || x.line - y.line || byText(x.specifier, y.specifier));
+
+  const union = new Map();
+  for (const change of [...asArray(a.changes), ...asArray(b.changes)]) if (!union.has(change.path)) union.set(change.path, change);
+  const alone = new Set([...evidence.get(a.name).cycles, ...evidence.get(b.name).cycles].map(cycleKey));
+  const seen = new Set();
+  const cycles = [];
+  for (const cycle of analyseImpact({ changes: [...union.values()], head: merge.side }).cycles) {
+    const key = cycleKey(cycle);
+    if (alone.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    cycles.push({ files: key.split(NUL), chain: cycle.chain, cite: cycle.chain[0]?.cite ?? null });
+  }
+  cycles.sort((x, y) => byText(x.files.join(NUL), y.files.join(NUL)));
+
+  const atMerge = ruleOutcomes(merge.side, merge.ruleFile ?? baseRuleFile ?? null);
+  const ruleA = evidence.get(a.name).rules;
+  const ruleB = evidence.get(b.name).rules;
+  const rules = [...atMerge.entries()]
+    .filter(([id, outcome]) => outcome.outcome === 'fail' && ruleA.get(id)?.outcome === 'pass' && ruleB.get(id)?.outcome === 'pass')
+    .map(([id, outcome]) => ({ id, outcomes: { a: ruleA.get(id).outcome, b: ruleB.get(id).outcome, merge: outcome.outcome } }))
+    .sort((x, y) => byText(x.id, y.id));
+  return { unresolved, cycles, rules };
+}
+
+/**
+ * Files of `consumer` that import what `producer` changes, walked at `head`.
+ * The consumer is the lane whose file starts the chain.
+ */
+function couplingInto({ producer, consumer, head, base, consumerChanged }) {
+  const wanted = new Set(consumerChanged);
+  return analyseImpact({ changes: asArray(producer.changes), head, base })
+    .files.filter((file) => wanted.has(file.path))
+    .map((file) => ({ from: consumer.name, to: producer.name, importer: file.path, imported: file.reaches,
+      chain: file.chain, cite: file.chain[0]?.cite ?? null }));
+}
+
+/** Producers before consumers; ties by fewer changed files, then name; a cycle broken at the smaller lane. */
+function mergeOrder(lanes, evidence, links) {
+  const size = (name) => evidence.get(name).changed.length;
+  const rank = (x, y) => size(x) - size(y) || byText(x, y);
+  const producersOf = new Map(lanes.map((lane) => [lane.name, new Set()]));
+  for (const link of links) if (link.from !== link.to) producersOf.get(link.from).add(link.to);
+  const placed = [];
+  const remaining = new Set(lanes.map((lane) => lane.name));
+  const broken = [];
+  const position = new Map(lanes.map((lane, index) => [lane.name, index]));
+  while (remaining.size) {
+    const ready = [...remaining].filter((name) => [...producersOf.get(name)].every((producer) => !remaining.has(producer))).sort(rank);
+    let next = ready[0];
+    if (!next) {
+      next = [...remaining].sort(rank)[0];
+      for (const producer of [...producersOf.get(next)].filter((name) => remaining.has(name)).sort(rank)) {
+        const pair = [next, producer].sort((x, y) => position.get(x) - position.get(y));
+        broken.push({ kind: 'order-cycle', path: null, lanes: pair,
+          reason: `${next} and ${producer} each import what the other changes, so neither can go first; ${next} is placed first `
+            + 'because it changes fewer files (then by name). Merge one, rebase the other, re-run.' });
+      }
+    }
+    placed.push(next);
+    remaining.delete(next);
+  }
+  return { order: placed, broken };
+}
+
+/** A heads-up for one lane: the other lanes' changed files it imports or is imported by, cited. */
+function noteFor(name, links) {
+  const lineOf = (link) => link.chain[0]?.line ?? '?';
+  const through = (link) => (link.chain.length > 1 ? ` through ${link.chain.length} imports` : '');
+  const sentences = [
+    ...links.filter((link) => link.from === name)
+      .map((link) => `${link.importer}:${lineOf(link)} imports ${link.imported}${through(link)}, which ${link.to} changes.`),
+    ...links.filter((link) => link.to === name)
+      .map((link) => `In ${link.from}, ${link.importer}:${lineOf(link)} imports ${link.imported}${through(link)}, which this lane changes.`),
+  ];
+  if (!sentences.length) return 'No other lane imports what this lane changes, and this lane imports nothing the others change.';
+  if (wordsOf(sentences.join(' ')) <= NOTE_MAX_WORDS) return sentences.join(' ');
+  const kept = [];
+  // Three words are kept back for "and N more."
+  for (const sentence of sentences) {
+    if (wordsOf([...kept, sentence].join(' ')) > NOTE_MAX_WORDS - 3) break;
+    kept.push(sentence);
+  }
+  return [...kept, `and ${sentences.length - kept.length} more.`].join(' ');
+}
+
+/**
+ * @typedef {import('./impact.mjs').ImpactSide} ImpactSide
+ * @typedef {{status: string, path: string, from?: string}} Change
+ * @typedef {{name: string, ref?: string, sha: string, changes: Change[], side: ImpactSide, ruleFile?: object|null}} LaneInput
+ * @typedef {{a: string, b: string, clean: boolean, conflicts: string[], sha: string|null, side: ImpactSide|null,
+ *   ruleFile?: object|null}} MergeInput
+ */
+
+/**
+ * Compare every pair of lanes.
+ *
+ * `merges` holds at most one entry per pair, in either order of names. A pair
+ * with no entry (planned scopes) has no merge checks and no merge-shaped gap.
+ * A merge's own rule file is used when given, else the base's.
+ *
+ * @param {object} input
+ * @param {{sha: string, side: ImpactSide, ruleFile?: object|null}} input.base
+ * @param {LaneInput[]} input.lanes
+ * @param {MergeInput[]} [input.merges]
+ * @param {{commits: number, touches: Map<string, number>}} [input.history]
+ * @param {{hubShare?: number}} [input.options]
+ */
+export function analyseLanes({ base, lanes, merges = [], history = { commits: 0, touches: new Map() }, options = {} }) {
+  const names = asArray(lanes).map((lane) => lane.name);
+  if (names.length < 2 || names.length > MAX_LANES) throw new TypeError(`lanes: between 2 and ${MAX_LANES} lanes are compared; got ${names.length}`);
+  if (new Set(names).size !== names.length) throw new TypeError('lanes: every lane needs its own name');
+  const hubShare = options.hubShare === undefined || options.hubShare === null ? HUB_SHARE : Number(options.hubShare);
+
+  const evidence = new Map(lanes.map((lane) => [lane.name, laneEvidence(lane, base)]));
+  const mergeOf = new Map();
+  for (const merge of asArray(merges)) mergeOf.set([merge.a, merge.b].sort(byText).join(NUL), merge);
+
+  const pairs = [];
+  const allLinks = [];
+  for (let i = 0; i < lanes.length; i += 1) {
+    for (let j = i + 1; j < lanes.length; j += 1) {
+      const a = lanes[i];
+      const b = lanes[j];
+      const ea = evidence.get(a.name);
+      const eb = evidence.get(b.name);
+      const merge = mergeOf.get([a.name, b.name].sort(byText).join(NUL)) ?? null;
+      const inB = new Set(eb.changed);
+      const overlap = ea.changed.filter((file) => inB.has(file));
+      const unproven = [...ea.outstanding, ...eb.outstanding];
+      let together = null;
+      if (merge && !merge.clean) unproven.push({ path: null, reason: NOT_MERGED });
+      else if (merge && !merge.side) unproven.push({ path: null, reason: NOT_SCANNED });
+      else if (merge) together = onlyTogether({ a, b, merge, evidence, baseRuleFile: base.ruleFile });
+
+      const mergedSide = merge?.clean ? merge.side : null;
+      const coupling = [
+        ...couplingInto({ producer: a, consumer: b, head: mergedSide ?? b.side, base: base.side, consumerChanged: eb.changed }),
+        ...couplingInto({ producer: b, consumer: a, head: mergedSide ?? a.side, base: base.side, consumerChanged: ea.changed }),
+      ].sort((x, y) => names.indexOf(x.from) - names.indexOf(y.from) || byText(x.importer, y.importer) || byText(x.imported, y.imported));
+      allLinks.push(...coupling);
+
+      const breaks = together && (together.unresolved.length || together.cycles.length || together.rules.length);
+      const gaps = uniqueGaps(unproven);
+      const verdict = merge && !merge.clean ? 'conflict'
+        : breaks ? 'breaks-together'
+          : coupling.length ? 'coupled'
+            : gaps.length ? 'unproven' : 'independent';
+      pairs.push({
+        a: a.name,
+        b: b.name,
+        verdict,
+        overlap,
+        conflicts: merge && !merge.clean ? [...asArray(merge.conflicts)].sort(byText) : [],
+        together,
+        coupling,
+        unproven: gaps,
+        notRead: [...new Set([...ea.notRead, ...eb.notRead])].sort(byText),
+        proof: null,
+      });
+    }
+  }
+
+  // Hubs: changed by two or more lanes, and touched often in recent history.
+  const touchedBy = new Map();
+  for (const name of names) {
+    for (const file of evidence.get(name).changed) {
+      if (!touchedBy.has(file)) touchedBy.set(file, []);
+      touchedBy.get(file).push(name);
+    }
+  }
+  const hubs = [];
+  for (const [file, owners] of [...touchedBy.entries()].sort(([x], [y]) => byText(x, y))) {
+    if (owners.length < 2 || !history.commits) continue;
+    const commits = history.touches.get(file) ?? 0;
+    const share = Math.round((commits / history.commits) * 10000) / 10000;
+    if (share >= hubShare) hubs.push({ path: file, share, commits, lanes: owners });
+  }
+
+  const { order, broken } = mergeOrder(lanes, evidence, allLinks);
+
+  const notes = {};
+  for (const name of names) notes[name] = noteFor(name, allLinks.filter((link) => link.from === name || link.to === name));
+
+  // Acknowledged gaps are never dropped: listed once, with the reason given and the lanes they came from.
+  const acknowledged = new Map();
+  for (const name of names) {
+    for (const entry of evidence.get(name).acknowledged) {
+      const key = [entry.path ?? '', entry.reason, entry.because].join(NUL);
+      if (!acknowledged.has(key)) acknowledged.set(key, { kind: 'acknowledged', ...entry, lanes: [] });
+      const held = acknowledged.get(key);
+      if (!held.lanes.includes(name)) held.lanes.push(name);
+    }
+  }
+  const gaps = [
+    ...[...acknowledged.values()].sort((x, y) => byText(x.path ?? '', y.path ?? '') || byText(x.reason, y.reason)),
+    ...broken,
+  ];
+
+  return {
+    schemaVersion: 1,
+    base: { sha: base.sha },
+    lanes: lanes.map((lane) => ({ name: lane.name, sha: lane.sha, changed: evidence.get(lane.name).changed })),
+    hubs,
+    pairs,
+    order,
+    notes,
+    gaps,
+    claim: CLAIM,
+  };
+}
