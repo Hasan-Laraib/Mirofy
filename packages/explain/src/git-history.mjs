@@ -629,7 +629,7 @@ export function mergeCommit(dir, tree, a, b) {
     GIT_COMMITTER_NAME: 'Mirofy Lanes', GIT_COMMITTER_EMAIL: 'lanes@mirofy.invalid', GIT_COMMITTER_DATE: '1970-01-01T00:00:00Z',
   });
   try {
-    return git(['commit-tree', tree, '-p', a, '-p', b, '-m', `mirofy lanes: merge of ${a.slice(0, 12)} and ${b.slice(0, 12)}`]).trim();
+    return git(['-c', 'i18n.commitEncoding=UTF-8', 'commit-tree', tree, '-p', a, '-p', b, '-m', `mirofy lanes: merge of ${a.slice(0, 12)} and ${b.slice(0, 12)}`]).trim();
   } catch (error) {
     throw new ChangeSetError(`could not write the merge commit: ${String(error.stderr || error.message).trim()}`);
   }

@@ -69,3 +69,16 @@ test('[6.81] mergeCommit gives the same sha for the same merge every time', () =
   assert.match(first, /^[0-9a-f]{40,64}$/);
   assert.equal(mergeCommit(dir, tree, refs.rename, refs.report), first);
 });
+
+test('[6.81] mergeCommit gives the same sha whatever i18n.commitEncoding the user has set', () => {
+  const { tree } = mergeTrees(dir, refs.rename, refs.report);
+  const plain = mergeCommit(dir, tree, refs.rename, refs.report);
+  const keys = ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'];
+  const saved = keys.map((k) => process.env[k]);
+  Object.assign(process.env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'i18n.commitEncoding', GIT_CONFIG_VALUE_0: 'ISO-8859-1' });
+  try {
+    assert.equal(mergeCommit(dir, tree, refs.rename, refs.report), plain);
+  } finally {
+    keys.forEach((k, i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; });
+  }
+});
