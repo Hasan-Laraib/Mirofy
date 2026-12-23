@@ -362,6 +362,40 @@ function namesDeleted(importer, specifier, deleted) {
   return null;
 }
 
+/**
+ * One rule's outcome on one side, or null when the side has no model.
+ * An error evaluating it is an outcome (`not-evaluable`), never a throw.
+ */
+function outcomeOfRule(rule, side, ruleFile) {
+  if (!side?.model) return null;
+  try {
+    const index = indexModel(side.model);
+    const result = evaluateRule(rule, index, incompletenessFor({ gaps: asArray(side.scanGaps) }), asArray(ruleFile.acknowledgedGaps));
+    return { outcome: result.outcome, reason: result.reason, violations: result.violations.length };
+  } catch (error) {
+    return { outcome: 'not-evaluable', reason: String(/** @type {any} */ (error).message ?? error), violations: 0 };
+  }
+}
+
+/**
+ * Every rule's outcome on one side, keyed by the ids `ruleIds` gives.
+ *
+ * @param {ImpactSide} side
+ * @param {{rules?: object[], acknowledgedGaps?: object[]}|null} ruleFile
+ * @returns {Map<string, {outcome: string, reason: string|null, violations: number}>}
+ */
+export function ruleOutcomes(side, ruleFile) {
+  const outcomes = new Map();
+  if (!ruleFile) return outcomes;
+  const rules = asArray(ruleFile.rules);
+  const ids = ruleIds(rules);
+  for (const [position, rule] of rules.entries()) {
+    const outcome = outcomeOfRule(rule, side, ruleFile);
+    if (outcome) outcomes.set(ids[position], outcome);
+  }
+  return outcomes;
+}
+
 /** Which rules select a touched component, and their outcome on each side. */
 function rulesTouched({ ruleFile, sides, changedComponents, impactedComponents }) {
   if (!ruleFile) return null;
@@ -373,16 +407,7 @@ function rulesTouched({ ruleFile, sides, changedComponents, impactedComponents }
   const ids = ruleIds(rules);
   for (const [position, rule] of rules.entries()) {
     const id = ids[position];
-    const outcomeAt = (side) => {
-      if (!side?.model) return null;
-      try {
-        const index = indexModel(side.model);
-        const result = evaluateRule(rule, index, incompletenessFor({ gaps: asArray(side.scanGaps) }), asArray(ruleFile.acknowledgedGaps));
-        return { outcome: result.outcome, reason: result.reason, violations: result.violations.length };
-      } catch (error) {
-        return { outcome: 'not-evaluable', reason: String(/** @type {any} */ (error).message ?? error), violations: 0 };
-      }
-    };
+    const outcomeAt = (side) => outcomeOfRule(rule, side, ruleFile);
     // Selected components, read at the head (or the base, for a component the
     // change removed). A selector that matches nothing is reported, not
     // treated as "selects nothing the change touched".
