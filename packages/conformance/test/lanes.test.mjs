@@ -381,3 +381,80 @@ test('[6.82] a scan gap on a changed file is unproven with its citation at the l
   assert.equal(pair.verdict, 'unproven');
   assert.deepEqual(pair.unproven, [{ path: 'src/p.js', reason, cite: 'src/p.js:4@p' }]);
 });
+
+// ---- [6.83] lanes over a repository, and over planned scopes ---------------
+import { lanesForRepository } from '../../explain/src/lanes-repo.mjs';
+import { ChangeSetError } from '../../explain/src/git-history.mjs';
+
+const gitOut = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' });
+
+test('[6.83] lanesForRepository compares refs against their merge base and leaves no worktree or ref behind', async () => {
+  const names = ['rename', 'report', 'conflict', 'docs', 'body'];
+  const worktrees = gitOut('worktree', 'list', '--porcelain');
+  const { report, warnings } = await lanesForRepository(dir, { refs: names, base: 'main' });
+  assert.deepEqual(warnings, []);
+  assert.equal(report.mode, 'refs');
+  assert.equal(report.base.sha, refs.main);
+  assert.deepEqual(report.lanes.map((lane) => lane.name), [...names].sort());
+  assert.equal(report.pairs.length, 10);
+  const pair = (x, y) => report.pairs.find((p) => (p.a === x && p.b === y) || (p.a === y && p.b === x));
+  assert.equal(pair('rename', 'report').verdict, 'breaks-together');
+  assert.equal(pair('rename', 'conflict').verdict, 'conflict');
+  assert.equal(pair('report', 'docs').verdict, 'independent');
+  assert.equal(pair('body', 'report').verdict, 'coupled');
+  assert.ok(report.pairs.every((p) => p.merged === (p.verdict !== 'conflict')));
+  assert.equal(pair('rename', 'conflict').merged, false);
+  assert.equal(pair('report', 'docs').merged, true);
+
+  const second = await lanesForRepository(dir, { refs: ['hub-b', 'cyc-b', 'hub-a', 'cyc-a'], base: 'main' });
+  const spair = (x, y) => second.report.pairs.find((p) => p.a === x && p.b === y);
+  assert.equal(spair('cyc-a', 'cyc-b').verdict, 'breaks-together');
+  assert.equal(spair('hub-a', 'hub-b').verdict, 'independent');
+  assert.deepEqual(second.report.hubs.map((hub) => hub.path), ['CHANGELOG.md']);
+  assert.equal(second.report.hubs[0].commits, 6);
+
+  // The same report whatever order the refs are given in.
+  const reversed = await lanesForRepository(dir, { refs: [...names].reverse(), base: 'main' });
+  assert.deepEqual(reversed.report, report);
+
+  // No trace: one worktree, nothing under refs/mirofy.
+  assert.equal(gitOut('worktree', 'list', '--porcelain'), worktrees);
+  assert.equal(gitOut('worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).length, 1);
+  assert.equal(gitOut('for-each-ref', 'refs/mirofy'), '');
+});
+
+test('[6.83] lanesForRepository refuses a missing base, too few or duplicate refs, and unrelated histories', async () => {
+  await assert.rejects(lanesForRepository(dir, { refs: ['rename', 'report'] }), (e) => e instanceof ChangeSetError && /--base/.test(e.message) && /origin\/HEAD/.test(e.message));
+  await assert.rejects(lanesForRepository(dir, { refs: ['rename'], base: 'main' }), ChangeSetError);
+  await assert.rejects(lanesForRepository(dir, { refs: Array.from({ length: MAX_LANES + 1 }, (_, i) => `r${i}`), base: 'main' }), (e) => e instanceof ChangeSetError && /8/.test(e.message));
+  await assert.rejects(lanesForRepository(dir, { refs: ['rename', refs.rename], base: 'main' }), (e) => e instanceof ChangeSetError && /same commit/.test(e.message));
+  await assert.rejects(lanesForRepository(dir, { refs: ['rename', 'no-such-ref'], base: 'main' }), (e) => e instanceof ChangeSetError && /no-such-ref/.test(e.message));
+  assert.equal(gitOut('worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).length, 1);
+});
+
+test('[6.83] planned scopes report overlap and coupling at the base, and say no merge was checked', async () => {
+  const scopes = [{ name: 'lib', globs: ['src/lib/**'] }, { name: 'app', globs: ['src/app.js'] }];
+  const { report } = await lanesForRepository(dir, { scopes, base: 'main' });
+  assert.equal(report.mode, 'scopes');
+  assert.match(report.mergeChecks, /do not run for planned scopes/);
+  const pair = onlyPair(report);
+  assert.equal(pair.verdict, 'coupled');
+  assert.equal(pair.merged, false);
+  assert.equal(pair.together, null);
+  assert.equal(pair.coupling[0].importer, 'src/app.js');
+  assert.deepEqual(report.order, ['lib', 'app']);
+  assert.deepEqual(report.lanes.find((l) => l.name === 'lib').changed, ['src/lib/math.js', 'src/lib/util.js']);
+
+  const overlapping = await lanesForRepository(dir, { scopes: [{ name: 'a', globs: ['src/**'] }, { name: 'b', globs: ['src/app.js'] }], base: 'main' });
+  const clash = onlyPair(overlapping.report);
+  assert.equal(clash.verdict, 'conflict');
+  assert.deepEqual(clash.overlap, ['src/app.js']);
+  assert.match(clash.reason, /both scopes own this file/);
+
+  const apart = await lanesForRepository(dir, { scopes: [{ name: 'fmt', globs: ['src/fmt/**'] }, { name: 'docs', globs: ['CHANGELOG.md'] }], base: 'main' });
+  assert.equal(onlyPair(apart.report).verdict, 'independent');
+  assert.equal(onlyPair(apart.report).merged, false);
+
+  await assert.rejects(lanesForRepository(dir, { scopes: [{ name: 'x', globs: ['src/**'] }], base: 'main' }), ChangeSetError);
+  await assert.rejects(lanesForRepository(dir, { scopes: [{ name: 'x', globs: ['nothing/**'] }, { name: 'y', globs: ['src/**'] }], base: 'main' }), (e) => e instanceof ChangeSetError && /matches no file/.test(e.message));
+});
