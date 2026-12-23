@@ -70,9 +70,10 @@ It spawns three things, and only these three:
   own working tree, and never without those flags. Both strings are yours,
   with one addition: `{tests}` in `--prove` is replaced by test file paths
   read from the repository being analysed, which may be untrusted. Each path
-  is quoted as one word (single quotes on POSIX), so a command that puts
-  `{tests}` inside quotes of its own is refused (exit 2) before anything runs:
-  quotes around it would undo the quoting. On Windows, cmd.exe has no
+  is quoted as one word (single quotes on POSIX), and that guarantee covers `{tests}` written as a plain word. A command
+  with quoting around it, a backslash before it, or a command substitution
+  (`$(`, `$'`, a backtick) or cmd escape (`^`) before it is refused (exit 2)
+  before anything runs, because that syntax can undo the quoting. On Windows, cmd.exe has no
   way to quote a double quote and expands `%NAME%` even inside quotes, so a
   path containing `"`, `%`, `!` or a control character is refused: that
   state is reported as skipped (unproven) and the command is not run for it.

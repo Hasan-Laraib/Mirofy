@@ -179,11 +179,15 @@ test('[6.85] a {tests} the user wrapped in quotes is refused, because quoting it
   const refused = [
     ['echo "{tests}"', 'linux'], ["echo '{tests}'", 'linux'], ['echo "a {tests} b"', 'linux'], ["echo \"it's\" '{tests}'", 'linux'],
     ['echo "{tests}"', 'win32'], ['echo "x" "{tests}"', 'win32'],
+    // Escapes and substitutions before the token desync a flat quote scan, so they are refused outright.
+    ['echo "\\{tests}"', 'linux'], ['echo \\{tests}', 'linux'], ['echo "$(echo " {tests} ")"', 'linux'],
+    ["echo $'\\' {tests}'", 'linux'], ['echo `echo` {tests}', 'linux'], ['echo ^" "{tests}', 'win32'],
   ];
   /** @type {Array<[string, NodeJS.Platform]>} */
   const allowed = [
     ['node x {tests}', 'linux'], ['echo "a" {tests}', 'linux'], ["echo 'a' {tests} \"b\"", 'linux'], ['echo "it\'s" {tests}', 'linux'],
-    ['echo "a" {tests}', 'win32'], ["echo 'a' {tests}", 'win32'], ['node x', 'linux'], ['echo \\"{tests}', 'linux'],
+    ['echo "a" {tests}', 'win32'], ["echo 'a' {tests}", 'win32'], ['node x', 'linux'], ['echo "a"{tests}', 'linux'],
+    ['node test\\run.js {tests}', 'win32'],
   ];
   for (const [command, platform] of refused) {
     assert.throws(() => assertTestsUnquoted(command, platform), (error) => error instanceof ChangeSetError && /quote/.test(/** @type {Error} */ (error).message), `${platform}: ${command}`);

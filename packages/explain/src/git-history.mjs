@@ -479,8 +479,8 @@ function removeCheckout(git, scratch, tree, warnings) {
   const stuck = [];
   unlinkLinks(scratch, stuck);
   if (stuck.length) {
-    warnings.push(`left the temporary checkout ${scratch} in place: the link ${stuck[0]} could not be removed, and removing `
-      + 'the checkout would delete what it points at; delete that link by hand first');
+    warnings.push(`left the temporary checkout ${scratch} in place: ${stuck[0]} could not be checked or removed (a link or an unreadable directory), and removing `
+      + 'the checkout could delete what a link in it points at; check it and delete the link by hand first');
     return;
   }
   try {

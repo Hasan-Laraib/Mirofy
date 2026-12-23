@@ -64,6 +64,13 @@ export function assertTestsUnquoted(command, platform = process.platform) {
   let state = null;
   for (let i = 0; i < text.length; i += 1) {
     if (text.startsWith(TESTS_TOKEN, i)) {
+      const before = text.slice(0, i);
+      const escape = platform === 'win32' ? (/\^/.test(before) ? 'a cmd escape (^)' : null)
+        : /\\/.test(before) ? 'a backslash' : /\$\(|\$'|\$"|`/.test(before) ? 'a command substitution or $-quote' : null;
+      if (escape) {
+        throw new ChangeSetError(`--prove: {tests} must be a plain unquoted word and no shell substitution may precede it, but the command has ${escape} before it. `
+          + 'That syntax can change how the quoting of each test path is read, so the command is refused; write it as: node test/run.js {tests}');
+      }
       if (state) {
         throw new ChangeSetError(`--prove: {tests} sits inside ${state === '"' ? 'double' : 'single'} quotes. Each test path is already quoted as one word, `
           + 'and quotes around it would undo that, so write it unquoted: node test/run.js {tests}');
@@ -76,8 +83,6 @@ export function assertTestsUnquoted(command, platform = process.platform) {
       if (ch === '"') state = state ? null : '"';
     } else if (state === "'") {
       if (ch === "'") state = null;
-    } else if (ch === '\\') {
-      i += 1;
     } else if (state === '"') {
       if (ch === '"') state = null;
     } else if (ch === '"' || ch === "'") {
