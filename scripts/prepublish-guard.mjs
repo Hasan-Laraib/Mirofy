@@ -194,6 +194,33 @@ try {
   const run = (argv, cwd) => spawnSync(process.execPath, [cli, ...argv],
     { cwd: cwd || probe, encoding: "utf8" });
 
+  // A second throwaway repository for `lanes`, with two branches off one base,
+  // built with fixed authors and dates. It lives under the probe, so it is
+  // removed with it and nothing is left in anyone's tree. `lanes` reads the
+  // branches by merging them in memory, so this walks the merge and scan path
+  // of the installed package, which a one-commit repository cannot reach.
+  const lanesRepo = path.join(probe, "lanes-subject");
+  fs.mkdirSync(path.join(lanesRepo, "src"), { recursive: true });
+  const laneGit = (args, date) => execFileSync("git", ["-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", ...args], {
+    cwd: lanesRepo, stdio: "ignore",
+    env: { ...process.env, GIT_AUTHOR_NAME: "probe", GIT_AUTHOR_EMAIL: "probe@local", GIT_COMMITTER_NAME: "probe",
+      GIT_COMMITTER_EMAIL: "probe@local", GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+  });
+  const laneCommit = (files, message, date) => {
+    for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(lanesRepo, file), text);
+    laneGit(["add", "-A"], date);
+    laneGit(["commit", "-qm", message], date);
+  };
+  laneGit(["init", "-q", "-b", "main"], "2026-01-01T12:00:00Z");
+  laneCommit({ "package.json": '{"type":"module"}' + NEWLINE, "src/lib.mjs": "export const one = () => 1;" + NEWLINE },
+    "base", "2026-01-01T12:00:00Z");
+  laneGit(["checkout", "-q", "-b", "left", "main"], "2026-01-02T12:00:00Z");
+  laneCommit({ "src/lib.mjs": "export const one = () => 2;" + NEWLINE }, "left", "2026-01-02T12:00:00Z");
+  laneGit(["checkout", "-q", "-b", "right", "main"], "2026-01-03T12:00:00Z");
+  laneCommit({ "src/use.mjs": "import { one } from './lib.mjs';" + NEWLINE + "export const two = () => one() + 1;" + NEWLINE },
+    "right", "2026-01-03T12:00:00Z");
+  laneGit(["checkout", "-q", "main"], "2026-01-03T12:00:00Z");
+
   const helpText = run(["--help"]).stdout || "";
   const advertised = new Set();
   for (const line of helpText.split(NEWLINE)) {
@@ -255,8 +282,12 @@ try {
     impact: { mode: "runs", argv: ["impact", "--files", "src/store/repo.mjs"], cwd: repo },
     // The probe has one commit, so two planned scopes read at HEAD: the api
     // owns a file that imports one the store owns. No merge exists to check.
-    lanes: { mode: "runs", argv: ["lanes", "--base", "HEAD", "--scope", "api=src/api/**",
-      "--scope", "store=src/store/**"], cwd: repo },
+    // The refs run is on the two-branch repository built above: right imports
+    // what left changes, so the pair must be printed as coupled.
+    lanes: { mode: "runs", argv: ["lanes", "left", "right", "--base", "main"], cwd: lanesRepo,
+      expect: /left \+ right: coupled/, alsoCwd: repo, also: [
+        ["lanes", "--base", "HEAD", "--scope", "api=src/api/**", "--scope", "store=src/store/**"],
+      ] },
     // Explicit output paths: by default tree writes into <repo>/scan/, which
     // drift below reads as its evidence graph.
     tree: { mode: "runs", argv: ["tree", ".", path.join(probe, "t.html"),
@@ -315,12 +346,16 @@ try {
   const walked = [];
   for (const [name, spec] of Object.entries(WALK)) {
     for (const argv of [spec.argv, ...(spec.also ?? [])]) {
-      const result = run(argv, spec.cwd);
+      const result = run(argv, argv === spec.argv ? spec.cwd : (spec.alsoCwd ?? spec.cwd));
       const output = String(result.stdout ?? "") + String(result.stderr ?? "");
       // The packaging failure, in every spelling Node gives it.
       if (/Cannot find module|ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND/.test(output)) {
         refuse(`mirofy ${name}: cannot resolve a module from the installed package. `
           + `Something it needs is missing from the files list in packages/core/package.json.`
+          + NEWLINE + output.slice(0, 800));
+      }
+      if (spec.expect && argv === spec.argv && !spec.expect.test(output)) {
+        refuse(`mirofy ${argv.join(" ")}: ran, but its output did not contain ${spec.expect}.`
           + NEWLINE + output.slice(0, 800));
       }
       if (spec.mode === "runs" && result.status !== 0) {
