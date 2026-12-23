@@ -82,7 +82,7 @@ function usage() {
   ${SELF} assert [--rules architecture-rules.json] [--json | --format text|json|sarif] [--allow-unproven] [--baseline file] [--update-baseline [--reason text]]   check rules; a baseline fails only new violations
   ${SELF} timeline [--limit 5] [--top 15] [--since <git-date>] [--json]
   ${SELF} hotspots [directory] [output.html] [--repo path] [--since 12.months] [--max-commits N] [--top 10] [--format text|json|html] [--json] [--out dir] [--min-revs 2] [--min-coupling-revs 5] [--min-shared 5] [--min-coupling 30] [--max-changeset 30]   churn × complexity × fan-in, and change coupling, from git history
-  ${SELF} lanes [ref...] [--repo path] [--base ref] [--scope name=glob,glob]... [--format text|json|markdown] [--json] [--ci]   which parallel branches (or planned scopes) collide, break together or must merge in order, every finding cited; --ci exits 1 on a conflict or a pair that breaks together
+  ${SELF} lanes [ref...] [--repo path] [--base ref] [--scope name=glob,glob]... [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]] [--format text|json|markdown] [--json] [--ci]   which parallel branches (or planned scopes) collide, break together or must merge in order, every finding cited; --prove runs your command on each side and on the merge in temporary checkouts ({tests} expands to the tests each side reaches; --share links a directory such as node_modules into each; --timeout default 600); --ci exits 1 on a conflict or a pair that breaks together
   ${SELF} impact [directory] [output.html] [--repo path] [--base ref] [--head ref] [--files a,b | --files -] [--staged | --working-tree] [--depth N] [--max-files 5000] [--test-pattern glob] [--rules path] [--no-base-scan] [--top 40] [--format text|json|markdown|html] [--json] [--out dir]   what a change reaches by imports: files, components, tests, cycles and rules, every link cited
   ${SELF} timeline --diagram <out.timeline.json> [--title text] [--events 60]   tags and hotfix/revert/incident commits as a timeline
   ${SELF} drift --base <graph.json> --head <graph.json> [--json] [--markdown]
@@ -3253,7 +3253,8 @@ async function commandLanes(argv) {
   const refs = [];
   const scopes = [];
   const flags = { format: 'text' };
-  const VALUED = new Set(['--repo', '--base', '--scope', '--format']);
+  const VALUED = new Set(['--repo', '--base', '--scope', '--format', '--prove', '--setup', '--share', '--timeout']);
+  const share = [];
   for (let i = 0; i < argv.length; i += 1) {
     const value = argv[i];
     if (value === '--json') { flags.format = 'json'; continue; }
@@ -3266,7 +3267,8 @@ async function commandLanes(argv) {
         const globs = at < 1 ? [] : next.slice(at + 1).split(',').map((glob) => glob.trim()).filter(Boolean);
         if (!globs.length) fail(`lanes: --scope wants name=glob[,glob], not ${JSON.stringify(next)}.`);
         scopes.push({ name: next.slice(0, at), globs });
-      } else flags[value.slice(2)] = next;
+      } else if (value === '--share') share.push(next);
+      else flags[value.slice(2)] = next;
       i += 1;
       continue;
     }
@@ -3276,6 +3278,16 @@ async function commandLanes(argv) {
   if (!['text', 'json', 'markdown'].includes(flags.format)) {
     fail(`lanes: --format must be text, json or markdown, not ${JSON.stringify(flags.format)}.`);
   }
+  if (flags.prove === undefined) {
+    for (const name of ['setup', 'timeout']) if (flags[name] !== undefined) fail(`lanes: --${name} only applies with --prove.`);
+    if (share.length) fail('lanes: --share only applies with --prove.');
+  } else if (!flags.prove.trim()) fail('lanes: --prove needs a command to run.');
+  let timeoutSeconds;
+  if (flags.timeout !== undefined) {
+    timeoutSeconds = /^[0-9]+$/.test(flags.timeout) ? Number(flags.timeout) : 0;
+    if (!(timeoutSeconds > 0)) fail(`lanes: --timeout wants a positive whole number of seconds, not ${JSON.stringify(flags.timeout)}.`);
+  }
+  const prove = flags.prove === undefined ? null : { command: flags.prove, setup: flags.setup ?? null, share, timeoutSeconds };
   const target = path.resolve(flags.repo ?? '.');
   if (!fs.existsSync(target)) fail(`No such directory: ${target}`);
 
@@ -3284,7 +3296,7 @@ async function commandLanes(argv) {
   const { renderLanesText, renderLanesMarkdown } = await import(bundledModule('explain/src/lanes-view.mjs'));
   let analysed;
   try {
-    analysed = await lanesForRepository(target, { refs, scopes, base: flags.base });
+    analysed = await lanesForRepository(target, { refs, scopes, base: flags.base, prove });
   } catch (error) {
     if (error instanceof ChangeSetError || error instanceof TypeError) fail(`lanes: ${error.message}`);
     const detail = String(error.stderr || error.message || error).split(NEWLINE)[0];

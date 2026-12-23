@@ -10,11 +10,13 @@ import {
   ChangeSetError, defaultBranchRef, diffChanges, mergeBase, mergeCommit, mergeTrees, readChangeHistory, resolveCommit,
 } from './git-history.mjs';
 import { readRevisionSide } from './impact-repo.mjs';
-import { globToRegExp } from './impact.mjs';
+import { analyseImpact, globToRegExp } from './impact.mjs';
 import { analyseLanes, MAX_LANES } from './lanes.mjs';
+import { DEFAULT_TIMEOUT_SECONDS, resolveShares, runProof, usesTests } from './proof.mjs';
 
 const HISTORY_COMMITS = 200;
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const NUL = String.fromCharCode(0);
 
 const MERGE_CHECKS = {
   refs: 'Each pair was merged in memory, as git would merge it, and the merged state was scanned; nothing was written to '
@@ -58,7 +60,7 @@ function baseRefOf(dir, base) {
   return found;
 }
 
-async function refsMode(dir, { refs, base }, warnings) {
+async function refsMode(dir, { refs, base, prove }, warnings) {
   if (refs.length < 2 || refs.length > MAX_LANES) {
     throw new ChangeSetError(`lanes compares between 2 and ${MAX_LANES} refs; got ${refs.length}`);
   }
@@ -109,8 +111,62 @@ async function refsMode(dir, { refs, base }, warnings) {
     warnings.push(message);
     notes[lane.name] = `${message}, so it cannot collide with anything.`;
   }
-  return { ...report, mode: 'refs', baseRef, mergeChecks: MERGE_CHECKS.refs, notes,
-    pairs: report.pairs.map((pair) => ({ ...pair, merged: pair.together !== null })) };
+  const pairs = report.pairs.map((pair) => ({ ...pair, merged: pair.together !== null }));
+  const proof = prove ? await proveAll(dir, { prove, pairs, lanes, merges, baseSide: baseScan.side }, warnings) : null;
+  return { ...report, mode: 'refs', baseRef, mergeChecks: MERGE_CHECKS.refs, notes, pairs, ...(proof ? { proof } : {}) };
+}
+
+/** Test files a state reaches from the given changes (import reachability, never coverage). */
+const testsReached = (changes, head, base) => analyseImpact({ changes, head, base }).tests.map((entry) => entry.path);
+
+/**
+ * Run the user's command on each lane and on each clean merge, once per
+ * (sha, tests) however many pairs share it; fills `pair.proof`, and turns a
+ * pair whose sides pass and whose merge fails into breaks-together.
+ */
+async function proveAll(dir, { prove, pairs, lanes, merges, baseSide }, warnings) {
+  const options = { command: prove.command, setup: prove.setup ?? null, share: prove.share ?? [],
+    timeoutSeconds: prove.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS };
+  const wantsTests = usesTests(options.command);
+  const laneOf = new Map(lanes.map((lane) => [lane.name, lane]));
+  const mergeOf = new Map(merges.map((merge) => [[merge.a, merge.b].join(NUL), merge]));
+  const cache = new Map();
+  const runs = [];
+  const run = async (sha, tests, label) => {
+    const key = [sha, wantsTests ? tests.join(NUL) : ''].join(NUL);
+    if (!cache.has(key)) {
+      const result = await runProof(dir, sha, options, { tests: wantsTests ? tests : null }, warnings);
+      const record = { sha, states: [], outcome: result.outcome, ran: result.ran, command: result.command,
+        exitCode: result.exitCode, durationMs: result.durationMs, tail: result.tail,
+        checkout: `temporary checkout of ${sha.slice(0, 12)}` };
+      runs.push(record);
+      cache.set(key, { result, record });
+    }
+    const { result, record } = cache.get(key);
+    if (!record.states.includes(label)) record.states.push(label);
+    return result;
+  };
+  const laneTests = new Map(lanes.map((lane) => [lane.name, testsReached(lane.changes, lane.side, baseSide)]));
+
+  for (const pair of pairs) {
+    const a = laneOf.get(pair.a);
+    const b = laneOf.get(pair.b);
+    const merge = mergeOf.get([pair.a, pair.b].join(NUL));
+    const ta = laneTests.get(pair.a);
+    const tb = laneTests.get(pair.b);
+    const proof = {
+      a: await run(a.sha, ta, `lane ${a.name}`),
+      b: await run(b.sha, tb, `lane ${b.name}`),
+      merge: merge?.clean ? await run(merge.sha, [...new Set([...ta, ...tb])].sort(byText), `merge of ${a.name} + ${b.name}`) : null,
+    };
+    pair.proof = proof;
+    if (pair.together) {
+      const brokenByMerge = proof.a.outcome === 'pass' && proof.b.outcome === 'pass' && proof.merge?.outcome === 'fail';
+      pair.together = { ...pair.together, proof: brokenByMerge };
+      if (brokenByMerge) pair.verdict = 'breaks-together';
+    }
+  }
+  return { command: options.command, setup: options.setup, share: options.share, timeoutSeconds: options.timeoutSeconds, runs };
 }
 
 async function scopesMode(dir, { scopes, base }, warnings) {
@@ -152,16 +208,21 @@ async function scopesMode(dir, { scopes, base }, warnings) {
  *
  * @param {string} dir
  * @param {{refs?: string[], base?: string, scopes?: Array<{name: string, globs: string[]}>, prove?: object|null}} settings
- *   `prove` is accepted and not yet used.
+ *   `prove` is {command, setup?, share?, timeoutSeconds?}: run that command on each lane and each clean merge.
  * @returns {Promise<{report: object, warnings: string[]}>}
  */
-export async function lanesForRepository(dir, { refs = [], base, scopes = [] } = {}) {
+export async function lanesForRepository(dir, { refs = [], base, scopes = [], prove = null } = {}) {
   /** @type {string[]} */
   const warnings = [];
   if (refs.length && scopes.length) throw new ChangeSetError('name refs or planned scopes, not both');
   if (!refs.length && !scopes.length) throw new ChangeSetError('name the refs to compare, or planned scopes with --scope name=glob');
+  if (prove) {
+    if (scopes.length) throw new ChangeSetError('--prove runs a command on real branches; planned scopes have no state to run it on');
+    if (!String(prove.command ?? '').trim()) throw new ChangeSetError('--prove needs a command to run');
+    resolveShares(dir, prove.share ?? []);
+  }
   const report = refs.length
-    ? await refsMode(dir, { refs, base }, warnings)
+    ? await refsMode(dir, { refs, base, prove }, warnings)
     : await scopesMode(dir, { scopes, base }, warnings);
   return { report, warnings };
 }

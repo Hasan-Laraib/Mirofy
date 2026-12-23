@@ -1749,6 +1749,30 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.85',
+    name: 'lanes --prove runs the command on each side and on the merge, and skips a side that reaches no tests',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'lanes-proof.test.mjs',
+    testTitle: [
+      '[6.85] proof shows rename and report break together: each passes alone, the merge fails',
+      '[6.85] proof skips a side that reaches no tests instead of running the command with no arguments',
+      '[6.85] {tests} expands to the given paths, each quoted for the platform shell',
+    ],
+  },
+  {
+    id: '6.86',
+    name: 'lanes --prove leaves shared directories intact, stops a command at --timeout, and refuses bad flags',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'lanes-proof.test.mjs',
+    testTitle: [
+      '[6.86] a shared directory survives the run with its contents intact',
+      '[6.86] a command that runs past --timeout is stopped and reported as timeout',
+      '[6.86] mirofy lanes refuses --prove flags it cannot honour with exit 2',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

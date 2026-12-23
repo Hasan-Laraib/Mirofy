@@ -55,7 +55,7 @@ Supply-chain scanners flag this package for **shell access**, and the flag is
 correct. It is worth explaining rather than explaining away, because a project
 that asks you to check its claims should be able to account for its own alerts.
 
-It spawns two things, and only these two:
+It spawns three things, and only these three:
 
 - **`git`**, four times: `rev-parse HEAD` for the commit an artifact cites,
   `check-ignore --stdin` so the walk respects your `.gitignore`, and `-C
@@ -64,14 +64,22 @@ It spawns two things, and only these two:
   commit it came from, and nothing can answer that but git.
 - **Node itself** (`process.execPath`), for the pipeline steps and, on request,
   Chrome for `visual-check`.
+- **Your own command, only when you ask.** `mirofy lanes --prove "<cmd>"` (and
+  `--setup "<cmd>"`) runs the command you typed, through your platform shell,
+  inside a temporary checkout of each branch and of their merge. That string is
+  yours: Mirofy adds nothing to it but the quoted test paths `{tests}` stands for, runs
+  nothing without those flags, and never runs it in your own working tree.
+  `{tests}` in it is replaced by test paths quoted for that shell.
 
 What it does not do, which is the part the alert cannot distinguish:
 
-- **No shell.** There is no `shell: true` anywhere. Every call is
+- **No shell of its own.** The only `shell: true` is the `--prove` runner
+  above (`packages/explain/src/proof.mjs`), and it runs your command, not ours.
+  Every other call is
   `execFileSync`/`spawnSync` with an argument array, so nothing is
   shell-interpolated and no metacharacter in a path or branch name is executed.
 - **No command built from a string.** No `exec()` with a template literal, and
-  no command assembled from user input.
+  no command assembled from anything but what you typed after `--prove`.
 
 `npm run check:shell` holds both of those to be true, so they are checked
 claims rather than assurances.

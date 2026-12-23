@@ -12,6 +12,22 @@ const VERDICT_LABEL = {
   'breaks-together': 'breaks together', conflict: 'conflict',
 };
 
+const outcomeOf = (side) => (side ? side.outcome : 'not run (no clean merge)');
+const matrixOf = (proof) => ({ A: outcomeOf(proof.a), B: outcomeOf(proof.b), merge: outcomeOf(proof.merge) });
+
+/** The commands actually run, where, and what each said. */
+function proofLines(report) {
+  const { proof } = report;
+  const lines = [`Proof: ${proof.command}${proof.setup ? `  (setup: ${proof.setup})` : ''}  timeout ${proof.timeoutSeconds}s`];
+  if (proof.share.length) lines.push(`  shared into each checkout: ${proof.share.join(', ')}`);
+  for (const run of proof.runs) {
+    lines.push(run.ran
+      ? `  ran \`${run.command}\` in the ${run.checkout} for ${run.states.join(', ')}: ${run.outcome}${run.exitCode === null ? '' : ` (exit ${run.exitCode})`}`
+      : `  did not run for ${run.states.join(', ')}: ${run.tail[0] ?? run.outcome}`);
+  }
+  return lines;
+}
+
 /** One line per finding of a pair, each with its citation. */
 function pairFindings(pair) {
   const lines = [];
@@ -31,6 +47,7 @@ function pairFindings(pair) {
       lines.push(`only together: rule ${rule.id} passes on each side and fails in the merge`);
     }
   }
+  if (pair.proof && pair.together?.proof) lines.push('proven by running the command: each side passes alone and the merge fails');
   for (const link of pair.coupling) {
     lines.push(`${link.importer}:${link.chain[0]?.line ?? '?'} (${link.from}) imports ${link.imported}, which ${link.to} changes (${citeOf(link.cite)})`);
   }
@@ -50,7 +67,6 @@ function headline(report) {
 
 /**
  * @param {object} report from lanesForRepository
- * @param {{warnings?: string[]}} [options]
  */
 export function renderLanesText(report) {
   const lines = [];
@@ -65,8 +81,16 @@ export function renderLanesText(report) {
   for (const pair of report.pairs) {
     lines.push(`  ${pair.a} + ${pair.b}: ${VERDICT_LABEL[pair.verdict] ?? pair.verdict}`);
     for (const finding of pairFindings(pair)) lines.push(`    ${finding}`);
+    if (pair.proof) {
+      const m = matrixOf(pair.proof);
+      lines.push(`    proof  A: ${m.A}  B: ${m.B}  merge: ${m.merge}`);
+    }
   }
   lines.push('');
+  if (report.proof) {
+    lines.push(...proofLines(report));
+    lines.push('');
+  }
   if (report.hubs.length) {
     lines.push('Hubs (changed by several lanes, often changed in recent history):');
     for (const hub of report.hubs) lines.push(`  ${hub.path}  ${hub.commits} commit(s), ${Math.round(hub.share * 100)}% of recent history  [${hub.lanes.join(', ')}]`);
@@ -106,6 +130,19 @@ export function renderLanesMarkdown(report) {
     lines.push(`| ${escapeCell(pair.a)} + ${escapeCell(pair.b)} | ${VERDICT_LABEL[pair.verdict] ?? pair.verdict} | ${findings.map(escapeCell).join('<br>') || '—'} |`);
   }
   lines.push('');
+  if (report.proof) {
+    lines.push(`**Proof** — \`${report.proof.command}\`${report.proof.setup ? ` after \`${report.proof.setup}\`` : ''}, timeout ${report.proof.timeoutSeconds}s`);
+    lines.push('');
+    lines.push('| Pair | A | B | merge |');
+    lines.push('| --- | --- | --- | --- |');
+    for (const pair of report.pairs) {
+      const m = matrixOf(pair.proof);
+      lines.push(`| ${escapeCell(pair.a)} + ${escapeCell(pair.b)} | ${m.A} | ${m.B} | ${m.merge} |`);
+    }
+    lines.push('');
+    for (const line of proofLines(report).slice(1)) lines.push(`- ${line.trim()}`);
+    lines.push('');
+  }
   if (report.hubs.length) {
     lines.push('**Hubs**');
     lines.push('');
