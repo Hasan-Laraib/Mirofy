@@ -38,6 +38,7 @@ Create `packages/conformance/test/helpers/lanes-fixture.mjs` exporting `makeLane
 Base (`main`), after 10 commits so history exists (at least 4 of the 10 touch `CHANGELOG.md`):
 - `src/lib/math.js`: `export const add = (a, b) => a + b;`
 - `src/lib/util.js`: `export const id = (x) => x;`
+- `src/fmt/pad.js`: `export const pad = (s) => ` + '`' + " ${s}" + '`' + `;` (a separate component, so a cycle between `src/lib` and `src/fmt` is a component cycle)
 - `src/app.js`: line 1 `import { add } from './lib/math.js';`, line 2 `export const total = add(1, 2);`
 - `test/run.js`: imports every `.js` file under `src/` given as arguments (or all of them when none are given) with dynamic `import()`, exits 1 on the first failure, 0 otherwise.
 - `package.json` `{"type":"module"}`; `CHANGELOG.md` with 20 lines; `architecture-rules.json`: `{"rules":[{"kind":"no-cycles","scope":"*"}]}` (use the exact rule shape `assert.mjs` accepts).
@@ -48,8 +49,8 @@ Branches, each one commit on `main`:
 - `conflict`: changes `src/app.js` line 1 to import `./lib/math.js` with a different import list (`import { add as plus } ...`) so it conflicts with `rename`.
 - `docs`: edits `README.md` only.
 - `body`: changes the body of `add` in `src/lib/math.js`.
-- `cyc-a`: `src/lib/math.js` gains line 1 `import { id } from './util.js';`.
-- `cyc-b`: `src/lib/util.js` gains line 1 `import { add } from './math.js';`.
+- `cyc-a`: `src/lib/util.js` gains line 1 `import { pad } from '../fmt/pad.js';`.
+- `cyc-b`: `src/fmt/pad.js` gains line 1 `import { id } from '../lib/util.js';`.
 - `hub-a` / `hub-b`: each edits a different line of `CHANGELOG.md` (line 2 and line 19), nothing else.
 
 Expected pair verdicts (the tests assert these):
@@ -59,7 +60,7 @@ Expected pair verdicts (the tests assert these):
 | rename, conflict | conflict | text conflict in `src/app.js` |
 | report, docs | independent | nothing shared, nothing unread |
 | body, report | coupled | `src/report.js:1` imports `src/lib/math.js`, which `body` changes; merge order `body` before `report` |
-| cyc-a, cyc-b | breaks-together | cycle `src/lib/math.js` and `src/lib/util.js` exists only in the merge; rule `no-cycles` passes on each side and fails on the merge |
+| cyc-a, cyc-b | breaks-together | cycle `src/fmt/pad.js` and `src/lib/util.js` (components `src/fmt` and `src/lib`) exists only in the merge; rule `no-cycles` passes on each side and fails on the merge |
 | hub-a, hub-b | independent, with `CHANGELOG.md` listed as a hub file | touched by at least 20% of base history |
 
 ---
@@ -121,7 +122,7 @@ Rules the tests pin:
 - Order: producers before consumers; among unordered lanes, fewer changed files first, then name. A cycle in the order is broken at the lane with fewer changed files, and the pair is noted.
 - Note per lane: plain sentences naming the other lanes' changed files this lane imports or is imported by, with `path:line`, at most `NOTE_MAX_WORDS` words, truncated with "and N more".
 
-- [ ] **Step 1: Write the failing tests**, one per fixture row in the table above, titled `'[6.82] <pair>: <verdict>'` (e.g. `'[6.82] rename and report break together: an import resolves to no file only in the merge'`), asserting verdict, the cited `src/report.js:1@<merge sha>`, the cycle file set `['src/lib/math.js','src/lib/util.js']`, rule outcomes `{a:'pass', b:'pass', merge:'fail'}`, coupling chain, hub `CHANGELOG.md`, order `['body','report']` for that pair set, and `'[6.82] a pair that conflicts is still checked for coupling and its merge checks are unproven'` (Review Focus 4). Build inputs with Task 1 and Task 2 helpers inside the test.
+- [ ] **Step 1: Write the failing tests**, one per fixture row in the table above, titled `'[6.82] <pair>: <verdict>'` (e.g. `'[6.82] rename and report break together: an import resolves to no file only in the merge'`), asserting verdict, the cited `src/report.js:1@<merge sha>`, the cycle file set `['src/fmt/pad.js','src/lib/util.js']`, rule outcomes `{a:'pass', b:'pass', merge:'fail'}`, coupling chain, hub `CHANGELOG.md`, order `['body','report']` for that pair set, and `'[6.82] a pair that conflicts is still checked for coupling and its merge checks are unproven'` (Review Focus 4). Build inputs with Task 1 and Task 2 helpers inside the test.
 - [ ] **Step 2: Run** and see them fail.
 - [ ] **Step 3: Implement `analyseLanes`.**
 - [ ] **Step 4: Run** `node --test packages/conformance/test/lanes.test.mjs`; expected PASS.
