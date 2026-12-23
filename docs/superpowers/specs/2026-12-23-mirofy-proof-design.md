@@ -1,7 +1,7 @@
 # Mirofy Proof: evidence for parallel and agent-written change
 
 Status: approved to build (the owner asked to proceed without further questions, 2026-12-23).
-Scope: local branch `feat/proof` only. Nothing is pushed, no pull request is opened and nothing is published until the owner asks.
+Scope: built on branch `feat/proof`; steps 1 and 2 (Lanes and Proof mode) were pushed and opened as a pull request at the owner's request on 2026-12-23. Nothing is published to npm until the owner asks.
 
 ## Intent
 
