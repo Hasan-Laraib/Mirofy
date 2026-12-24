@@ -3,11 +3,13 @@
 // pull-request history.
 //
 //   node scripts/replay.mjs [--repos file] [--months 6] [--max-pairs 40]
-//                           [--out benchmarks/replay/results] [--docs docs/replay.md] [--help]
+//                           [--out benchmarks/replay/results] [--docs docs/replay.md]
+//                           [--render-only results.json] [--help]
 //
 // Needs `gh`, logged in, to read pull-request metadata. The repositories are
 // cloned from GitHub into scratch directories that are removed afterwards.
-// Exits 2 when `gh` is missing or not logged in.
+// Exits 2 when `gh` is missing or not logged in. With --render-only, the report is
+// rebuilt from a saved results.json: no network, no gh, no clone.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -19,16 +21,19 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const USAGE = `usage: node scripts/replay.mjs [--repos file] [--months 6] [--max-pairs 40]
                            [--out benchmarks/replay/results] [--docs docs/replay.md]
+                           [--render-only results.json]
 
 Replays merged pull requests of the listed repositories and reports what
 mirofy lanes flags beyond a same-file check. Needs gh, logged in.
+--render-only re-renders report.html and the Markdown from a saved results
+file, with no network and no gh.
 `;
 
 /** @param {string[]} argv */
 function parseArgs(argv) {
   const opts = {
     repos: path.join(root, 'benchmarks/replay/repos.json'), months: 6, maxPairs: 40,
-    out: path.join(root, 'benchmarks/replay/results'), docs: path.join(root, 'docs/replay.md'),
+    out: path.join(root, 'benchmarks/replay/results'), docs: path.join(root, 'docs/replay.md'), renderOnly: '',
   };
   if (argv.includes('--help') || argv.includes('-h')) {
     process.stdout.write(USAGE);
@@ -43,6 +48,7 @@ function parseArgs(argv) {
     else if (flag === '--max-pairs') opts.maxPairs = Number(value);
     else if (flag === '--out') opts.out = path.resolve(value);
     else if (flag === '--docs') opts.docs = path.resolve(value);
+    else if (flag === '--render-only') opts.renderOnly = path.resolve(value);
     else throw new Error(`unknown option ${flag}`);
   }
   if (!Number.isInteger(opts.months) || opts.months < 1) throw new Error('--months must be a whole number of at least 1');
@@ -78,6 +84,24 @@ async function main() {
       process.stderr.write(`running a project's tests in replay is not enabled; remove the test field from ${entry.slug}\n`);
       process.exit(2);
     }
+  }
+  if (opts.renderOnly) {
+    const saved = JSON.parse(fs.readFileSync(opts.renderOnly, 'utf8'));
+    const savedRepos = Array.isArray(saved.repositories) ? saved.repositories : [];
+    for (const entry of savedRepos) {
+      if (entry && Object.hasOwn(entry, 'test')) {
+        process.stderr.write(`running a project's tests in replay is not enabled; remove the test field from ${entry.slug}\n`);
+        process.exit(2);
+      }
+    }
+    const summary = summarise(savedRepos);
+    const meta = { ranAt: String(saved.ranAt), months: Number(saved.months) };
+    fs.mkdirSync(opts.out, { recursive: true });
+    fs.writeFileSync(path.join(opts.out, 'report.html'), renderHtml(summary, savedRepos, meta));
+    fs.mkdirSync(path.dirname(opts.docs), { recursive: true });
+    fs.writeFileSync(opts.docs, renderMarkdown(summary, savedRepos, meta));
+    process.stderr.write(`wrote ${path.join(opts.out, 'report.html')} and ${opts.docs} from ${opts.renderOnly}\n`);
+    return;
   }
   requireGh();
   const ranAt = new Date();

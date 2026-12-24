@@ -1,6 +1,7 @@
 // Summary and reports for Replay. Pure: no I/O, no clock. Counts and cited
 // items only; a rate appears only as "N of M". Every list is sorted.
 import { isLanesFlag } from './replay-pairs.mjs';
+import { codeSpan } from '../../explain/src/lanes-view.mjs';
 
 const MAX_REVIEW = 30;
 
@@ -8,9 +9,9 @@ const MAX_REVIEW = 30;
 const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 const COUNT_KEYS = [
-  'pairs', 'attempted', 'skipped', 'errors', 'sameFileFlags', 'lanesFlags', 'lanesOnlyFlags', 'unproven', 'reworked',
+  'pairs', 'otherBase', 'attempted', 'skipped', 'errors', 'sameFileFlags', 'lanesFlags', 'lanesOnlyFlags', 'unproven', 'reworked',
   'reworkedCaughtBySameFile', 'reworkedCaughtByLanes', 'reworkedCaughtOnlyByLanes',
-  'flaggedBySameFileAndReworked', 'flaggedByLanesAndReworked',
+  'flaggedBySameFileAndReworked', 'flaggedByLanesAndReworked', 'reworkedSameFileLanesUnproven',
 ];
 
 const zero = () => Object.fromEntries(COUNT_KEYS.map((k) => [k, 0]));
@@ -19,6 +20,7 @@ const zero = () => Object.fromEntries(COUNT_KEYS.map((k) => [k, 0]));
 function countRepository(repo) {
   const c = zero();
   c.pairs = repo.pairs.length;
+  c.otherBase = repo.otherBase ?? 0;
   c.attempted = repo.attempted ?? repo.pairs.length + repo.skipped.length + repo.errors.length;
   c.skipped = repo.skipped.length;
   c.errors = repo.errors.length;
@@ -34,6 +36,7 @@ function countRepository(repo) {
     if (same) { c.reworkedCaughtBySameFile += 1; c.flaggedBySameFileAndReworked += 1; }
     if (lanes) { c.reworkedCaughtByLanes += 1; c.flaggedByLanesAndReworked += 1; }
     if (lanes && !same) c.reworkedCaughtOnlyByLanes += 1;
+    if (same && p.lanes.verdict === 'unproven') c.reworkedSameFileLanesUnproven += 1;
   }
   return c;
 }
@@ -78,16 +81,50 @@ export function reviewSheet(results) {
 }
 
 /** @param {unknown} s */
-const cell = (s) => String(s).replace(/[\r\n]+/g, ' ').replace(/</g, '&lt;').replace(/\|/g, '\\|');
+const cell = (s) => String(s).replace(/[\r\n]+/g, ' ').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+  .replace(/\[/g, '\\[').replace(/\]/g, '\\]').replace(/`/g, '\\`').replace(/\|/g, '\\|');
+/** A value as a code span (fence longer than any backtick run inside it), safe inside a table cell. @param {unknown} s */
+const code = (s) => codeSpan(s).replace(/\|/g, '\\|');
+/** @param {string[]} items */
+const codes = (items) => items.map(code).join(', ');
 /** @param {unknown} s */
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+
+/** Reworked pairs, one per pair, by repository then pair key. @param {any[]} results */
+export function reworkedPairs(results) {
+  const rows = [];
+  for (const repo of results) {
+    if (repo.error !== undefined) continue;
+    for (const pair of repo.pairs) if (pair.rework.reworked) rows.push({ slug: repo.slug, pair });
+  }
+  return rows.sort((a, b) => compareText(a.slug, b.slug) || compareText(a.pair.key, b.pair.key));
+}
+
+/** Skip reasons per repository with a count each (pull-request numbers folded to N). @param {any[]} results */
+function skipReasons(results) {
+  const out = [];
+  for (const repo of results) {
+    if (repo.error !== undefined || !repo.skipped.length) continue;
+    const counts = new Map();
+    for (const s of repo.skipped) {
+      const reason = String(s.reason).replace(/\d+/g, 'N');
+      counts.set(reason, (counts.get(reason) ?? 0) + 1);
+    }
+    out.push({ slug: repo.slug, reasons: [...counts.entries()].sort((x, y) => y[1] - x[1] || compareText(x[0], y[0])) });
+  }
+  return out.sort((a, b) => compareText(a.slug, b.slug));
+}
+
+const SAMPLE_NOTE = 'Pairs that could be replayed are not a random sample, because a project that rebases pull requests contributes only the pairs that were not rebased.';
+
 const COLUMNS = [
-  ['attempted', 'Pairs attempted'], ['pairs', 'Pairs replayed'], ['skipped', 'Skipped'], ['errors', 'Errors'],
+  ['otherBase', 'Not on the default branch'], ['attempted', 'Pairs attempted'], ['pairs', 'Pairs replayed'], ['skipped', 'Skipped'], ['errors', 'Errors'],
   ['sameFileFlags', 'Same-file flags'], ['lanesFlags', 'Lanes flags'], ['lanesOnlyFlags', 'Lanes flags with no same-file flag'],
   ['unproven', 'Unproven'], ['reworked', 'Reworked'],
   ['reworkedCaughtBySameFile', 'Reworked, same-file flagged'], ['reworkedCaughtByLanes', 'Reworked, Lanes flagged'],
   ['reworkedCaughtOnlyByLanes', 'Reworked, only Lanes flagged'],
+  ['reworkedSameFileLanesUnproven', 'Reworked, same-file flagged, Lanes unproven'],
 ];
 
 /** @param {any} summary */
@@ -96,8 +133,8 @@ function whatThisShows(summary) {
   const ok = summary.repositories.length - summary.repositoriesFailed;
   const lines = [
     `Across ${t.pairs} replayed pairs in ${ok} repositories, a same-file check flagged ${t.sameFileFlags} and Lanes flagged ${t.lanesFlags}.`,
-    `Lanes flagged ${t.lanesOnlyFlags} pairs that a same-file check missed; ${t.reworkedCaughtOnlyByLanes} of those ${t.lanesOnlyFlags} were reworked.`,
-    `${t.reworked} pairs were reworked. The same-file check flagged ${t.reworkedCaughtBySameFile} of those ${t.reworked}; Lanes flagged ${t.reworkedCaughtByLanes} of those ${t.reworked}.`,
+    `Lanes flagged ${t.lanesOnlyFlags} pairs that a same-file check missed; ${t.reworkedCaughtOnlyByLanes} of those ${t.lanesOnlyFlags} were reworked. ${t.lanesOnlyFlags - t.reworkedCaughtOnlyByLanes} of those ${t.lanesOnlyFlags} were not reworked.`,
+    `${t.reworked} pairs were reworked. The same-file check flagged ${t.reworkedCaughtBySameFile} of those ${t.reworked}; Lanes flagged ${t.reworkedCaughtByLanes} of those ${t.reworked}. ${t.reworkedSameFileLanesUnproven} reworked pairs were flagged by the same-file check while Lanes left them unproven.`,
     `${t.unproven} pairs were unproven and are not counted as flags. ${t.attempted} pairs were attempted; ${t.skipped} were skipped and ${t.errors} ended in an error.`,
   ];
   if (summary.repositoriesFailed) lines.push(`${summary.repositoriesFailed} of ${summary.repositories.length} repositories could not be replayed.`);
@@ -113,7 +150,9 @@ const DEFINITIONS = [
   '- **Lanes flag:** the Lanes verdict is `conflict`, `breaks-together` or `coupled`. `unproven` is counted separately and is never a flag.',
   '- **Rework (ground truth A):** A1 holds when the later pull request has a non-merge commit authored after the earlier one merged that touches a file the earlier one changed. A2 holds when the default branch has a non-merge commit within 7 days after the later one merged that touches a file changed by each pull request (the squash commits of the two pull requests themselves are excluded). A pair is reworked when A1 or A2 holds.',
   '- **Ground truth B:** the tests run on the merged state. Replay does not run it: it is always reported as not run.',
-  '- **Known limit:** A1 is built from shared files, so it favours the same-file check, never Lanes.',
+  '- **Known limit:** A1 is built from shared files. A shared file makes a pair at least `coupled`, so A1 credits both detectors whenever Lanes is not `unproven`; only A2 can separate them.',
+  '- **Known limit:** A2 dates default-branch commits by commit date, over all commits reachable from the default branch, so "within 7 days" is approximate for commits that arrived through a merge commit.',
+  '- **Known limit:** only pull requests whose base is the default branch are paired; the others are counted per repository and not replayed.',
   '- **Known limit:** when a pull request merged the default branch into itself, its changes are counted from that merge-in onward.',
   '- **Known limit:** For a pull request merged by rebase, only its last rebased commit is excluded from the follow-up check, so its other commits can count as follow-up rework.',
 ].join('\n');
@@ -140,13 +179,33 @@ export function renderMarkdown(summary, results, { ranAt, months }) {
   out.push(`Repositories that failed: ${summary.repositoriesFailed}. Ground truth B (tests): ${summary.proof}.`, '');
   out.push('## Definitions', '', DEFINITIONS, '');
   out.push('## What this shows', '', whatThisShows(summary), '');
+  out.push('## Reworked pairs', '');
+  const reworked = reworkedPairs(results);
+  out.push(`${reworked.length} pairs were reworked, each listed with its evidence.`, '');
+  if (reworked.length) {
+    out.push('| Repository | Earlier pull request | Later pull request | Same file | Lanes verdict | A1 commits | A2 commits |');
+    out.push('| --- | --- | --- | --- | --- | --- | --- |');
+    for (const { slug, pair } of reworked) {
+      out.push(`| ${cell(slug)} | ${cell(pair.earlier.url)} | ${cell(pair.later.url)} | ${pair.sameFile.length ? codes(pair.sameFile) : 'no'} | ${cell(pair.lanes.verdict)} | ${codes(pair.rework.a1) || '-'} | ${codes(pair.rework.a2) || '-'} |`);
+    }
+    out.push('');
+  }
+  out.push('## Skipped pairs', '');
+  const skips = skipReasons(results);
+  if (skips.length) {
+    for (const { slug, reasons } of skips) {
+      out.push(`- ${cell(slug)}`);
+      for (const [reason, n] of reasons) out.push(`  - ${n} x ${cell(reason)}`);
+    }
+  } else out.push('No pairs were skipped.');
+  out.push('', SAMPLE_NOTE, '');
   const sheet = reviewSheet(results);
   out.push('## Hand-review sheet', '');
   out.push(`Up to ${MAX_REVIEW} flagged pairs (same-file or Lanes flag), sorted by repository then pair key, every k-th. ${sheet.length} listed. Fill the last two columns by reading both pull requests.`, '');
   out.push('| Repository | Earlier pull request | Later pull request | Replayed at (earlier / later) | Lanes verdict | Same file | Real collision? | Why |');
   out.push('| --- | --- | --- | --- | --- | --- | --- | --- |');
   for (const { slug, pair } of sheet) {
-    out.push(`| ${cell(slug)} | ${cell(pair.earlier.url)} | ${cell(pair.later.url)} | \`${pair.replayedAt.earlier}\` / \`${pair.replayedAt.later}\` | ${cell(pair.lanes.verdict)} | ${pair.sameFile.length ? cell(pair.sameFile.join(', ')) : 'no'} |  |  |`);
+    out.push(`| ${cell(slug)} | ${cell(pair.earlier.url)} | ${cell(pair.later.url)} | ${code(pair.replayedAt.earlier)} / ${code(pair.replayedAt.later)} | ${cell(pair.lanes.verdict)} | ${pair.sameFile.length ? codes(pair.sameFile) : 'no'} |  |  |`);
   }
   out.push('');
   return out.join('\n');
@@ -177,6 +236,15 @@ export function renderHtml(summary, results, { ranAt, months }) {
   h.push(row(['<strong>Total</strong>', ...COLUMNS.map(([k]) => summary.total[k])]), '</table>',
     `<p>Repositories that failed: ${summary.repositoriesFailed}. Ground truth B (tests): ${esc(summary.proof)}.</p>`,
     '<h2>What this shows</h2>', `<p>${esc(whatThisShows(summary))}</p>`,
+    ...[
+    '<h2>Reworked pairs</h2>',
+    ...(reworkedPairs(results).length ? ['<table>',
+      row(['Repository', 'Earlier pull request', 'Later pull request', 'Same file', 'Lanes verdict', 'A1 commits', 'A2 commits'], 'th'),
+      ...reworkedPairs(results).map(({ slug, pair }) => row([esc(slug), link(pair.earlier.url), link(pair.later.url),
+        pair.sameFile.length ? pair.sameFile.map((f) => `<code>${esc(f)}</code>`).join(', ') : 'no', esc(pair.lanes.verdict),
+        pair.rework.a1.map((x) => `<code>${esc(x)}</code>`).join(', ') || '-', pair.rework.a2.map((x) => `<code>${esc(x)}</code>`).join(', ') || '-'])),
+      '</table>'] : ['<p>No pair was reworked.</p>'])
+    ],
     '<h2>Every pair</h2>', '<table>',
     row(['Repository', 'Earlier pull request', 'Later pull request', 'Replayed at (earlier / later)', 'Lanes verdict', 'Coupling', 'Conflicts', 'Same file', 'Rework A1', 'Rework A2'], 'th'));
   for (const repo of results) {
