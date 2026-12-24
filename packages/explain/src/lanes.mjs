@@ -37,6 +37,10 @@ export const NOTE_MAX_WORDS = 130;
 
 const NOT_MERGED = 'the two sides do not merge cleanly, so the merged state was not scanned';
 const NOT_SCANNED = 'the merge was built but not scanned';
+/** A lane that does not land on the base by itself: the pair's merge was never built. */
+const notLandedReason = (lane, baseName) => `lane ${lane.name} does not land cleanly on ${baseName}`
+  + `${asArray(lane.landingConflicts).length ? ` (text conflict in ${[...lane.landingConflicts].sort(byText).join(', ')})` : ''}`
+  + ', so the merge of the pair was not built';
 
 /**
  * Impact gap kinds that are not, by themselves, "unproven" for a lane:
@@ -315,9 +319,10 @@ function noteFor(name, links) {
 /**
  * @typedef {import('./impact.mjs').ImpactSide} ImpactSide
  * @typedef {{status: string, path: string, from?: string}} Change
- * @typedef {{name: string, ref?: string, sha: string, changes: Change[], side: ImpactSide, ruleFile?: object|null}} LaneInput
+ * @typedef {{name: string, ref?: string, sha: string, changes: Change[], side: ImpactSide, ruleFile?: object|null,
+ *   fork?: string, landed?: string|null, landingConflicts?: string[]}} LaneInput
  * @typedef {{a: string, b: string, clean: boolean, conflicts: string[], sha: string|null, side: ImpactSide|null,
- *   ruleFile?: object|null}} MergeInput
+ *   ruleFile?: object|null, notLanded?: string[]}} MergeInput
  */
 
 /**
@@ -327,8 +332,14 @@ function noteFor(name, links) {
  * with no entry (planned scopes) has no merge checks and no merge-shaped gap.
  * A merge's own rule file is used when given, else the base's.
  *
+ * A lane's `side` is the state it is judged at: the lane as it would land on
+ * the base. A lane given `landed: null` does not land cleanly by itself; a
+ * merge entry naming it in `notLanded` was never built, so its pair is
+ * unproven for the merge checks and never a conflict. `fork`, `landed` and
+ * `landingConflicts`, when given, are carried into the report's lanes.
+ *
  * @param {object} input
- * @param {{sha: string, side: ImpactSide, ruleFile?: object|null}} input.base
+ * @param {{sha: string, ref?: string, side: ImpactSide, ruleFile?: object|null}} input.base
  * @param {LaneInput[]} input.lanes
  * @param {MergeInput[]} [input.merges]
  * @param {{commits: number, touches: Map<string, number>}} [input.history]
@@ -343,6 +354,8 @@ export function analyseLanes({ base, lanes, merges = [], history = { commits: 0,
   const evidence = new Map(lanes.map((lane) => [lane.name, laneEvidence(lane, base)]));
   const mergeOf = new Map();
   for (const merge of asArray(merges)) mergeOf.set([merge.a, merge.b].sort(byText).join(NUL), merge);
+  const laneOf = new Map(lanes.map((lane) => [lane.name, lane]));
+  const baseName = base.ref ?? String(base.sha).slice(0, 12);
 
   const pairs = [];
   const allLinks = [];
@@ -358,8 +371,11 @@ export function analyseLanes({ base, lanes, merges = [], history = { commits: 0,
       const inB = new Set(eb.changed);
       const overlap = ea.changed.filter((file) => inB.has(file));
       const unproven = [...ea.outstanding, ...eb.outstanding];
+      const notLanded = asArray(merge?.notLanded).filter((name) => laneOf.has(name)).sort(byText);
+      const textConflict = Boolean(merge && !merge.clean && !notLanded.length);
       let together = null;
-      if (merge && !merge.clean) unproven.push({ path: null, reason: NOT_MERGED, cite: null });
+      if (notLanded.length) for (const name of notLanded) unproven.push({ path: null, reason: notLandedReason(laneOf.get(name), baseName), cite: null });
+      else if (merge && !merge.clean) unproven.push({ path: null, reason: NOT_MERGED, cite: null });
       else if (merge && !merge.side) unproven.push({ path: null, reason: NOT_SCANNED, cite: null });
       else if (merge) together = onlyTogether({ a, b, merge, evidence, baseRuleFile: base.ruleFile });
 
@@ -378,7 +394,7 @@ export function analyseLanes({ base, lanes, merges = [], history = { commits: 0,
 
       const breaks = together && (together.unresolved.length || together.cycles.length || together.rules.length);
       const gaps = uniqueGaps(unproven);
-      const verdict = merge && !merge.clean ? 'conflict'
+      const verdict = textConflict ? 'conflict'
         : breaks ? 'breaks-together'
           : coupling.length ? 'coupled'
             : gaps.length ? 'unproven' : 'independent';
@@ -387,7 +403,7 @@ export function analyseLanes({ base, lanes, merges = [], history = { commits: 0,
         b: b.name,
         verdict,
         overlap,
-        conflicts: merge && !merge.clean ? [...asArray(merge.conflicts)].sort(byText) : [],
+        conflicts: textConflict ? [...asArray(merge.conflicts)].sort(byText) : [],
         together,
         coupling,
         unproven: gaps,
@@ -439,7 +455,11 @@ export function analyseLanes({ base, lanes, merges = [], history = { commits: 0,
   return {
     schemaVersion: 1,
     base: { sha: base.sha },
-    lanes: lanes.map((lane) => ({ name: lane.name, sha: lane.sha, changed: evidence.get(lane.name).changed })),
+    lanes: lanes.map((lane) => ({
+      name: lane.name, sha: lane.sha, changed: evidence.get(lane.name).changed,
+      ...(lane.fork === undefined ? {} : { fork: lane.fork }),
+      ...(lane.landed === undefined ? {} : { landed: lane.landed, landingConflicts: [...asArray(lane.landingConflicts)].sort(byText) }),
+    })),
     hubs,
     pairs,
     order,

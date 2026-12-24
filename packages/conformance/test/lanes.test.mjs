@@ -612,3 +612,86 @@ test('[6.84] mirofy lanes refuses bad input with exit 2 and leaves nothing behin
   assert.equal(gitOut('worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).length, 1);
   gitOut('branch', '-q', '-D', orphan);
 });
+
+// ---- [6.90] each lane is judged as it would land on the base -------------------
+// helpers/lanes-fixture.mjs makeDriftFixture: lanes fork from different points
+// of main, and main changes files in between.
+import { makeDriftFixture } from './helpers/lanes-fixture.mjs';
+import { renderLanesText, renderLanesMarkdown } from '../../explain/src/lanes-view.mjs';
+
+const drift = makeDriftFixture(tmp);
+const driftPair = (report, x, y) => report.pairs.find((p) => (p.a === x && p.b === y) || (p.a === y && p.b === x));
+const driftLane = (report, name) => report.lanes.find((lane) => lane.name === name);
+
+test('[6.90] lanes that fork from different points of the base are judged on their own changes, not the base\'s drift', async () => {
+  const { report, warnings } = await lanesForRepository(drift.dir, { refs: ['early', 'late'], base: 'main' });
+  assert.deepEqual(warnings, []);
+  assert.equal(report.base.sha, drift.refs.main, 'the base is the --base tip, not the common merge base');
+  // late's changes are its own file only; main's edits to math.js, NOTES.md and README.md are not counted.
+  assert.deepEqual(driftLane(report, 'late').changed, ['src/other.js']);
+  assert.deepEqual(driftLane(report, 'early').changed, ['NOTES.md', 'src/feature.js']);
+  const pair = onlyPair(report);
+  assert.equal(pair.verdict, 'independent', JSON.stringify(pair));
+  assert.deepEqual(pair.overlap, []);
+  assert.deepEqual(pair.coupling, []);
+  assert.deepEqual(pair.unproven, []);
+  assert.equal(pair.merged, true);
+  // early is judged merged onto main (a dangling commit); late already contains main, so it is its own landed state.
+  const early = driftLane(report, 'early');
+  assert.equal(early.fork, drift.refs.first);
+  assert.match(early.landed, /^[0-9a-f]{40,64}$/);
+  assert.notEqual(early.landed, drift.refs.early);
+  assert.deepEqual(early.landingConflicts, []);
+  assert.equal(driftLane(report, 'late').fork, drift.refs.main);
+  assert.equal(driftLane(report, 'late').landed, drift.refs.late);
+  assert.match(renderLanesText(report), /early .*forks at @[0-9a-f]{12}.*merged onto main/);
+  assert.equal(gitOut('for-each-ref', 'refs/mirofy'), '');
+});
+
+test('[6.90] a lane that does not land cleanly on the base makes its pairs unproven, naming it, and is never a conflict with the other lane', async () => {
+  const { report, warnings } = await lanesForRepository(drift.dir, { refs: ['stale', 'late', 'early'], base: 'main' });
+  assert.deepEqual(warnings, ['lane stale does not land cleanly on main: text conflict in README.md']);
+  const stale = driftLane(report, 'stale');
+  assert.equal(stale.landed, null);
+  assert.deepEqual(stale.landingConflicts, ['README.md']);
+  assert.deepEqual(stale.changed, ['README.md']);
+  for (const other of ['late', 'early']) {
+    const pair = driftPair(report, 'stale', other);
+    assert.equal(pair.verdict, 'unproven', `${other}: ${JSON.stringify(pair)}`);
+    assert.deepEqual(pair.conflicts, []);
+    assert.equal(pair.together, null);
+    assert.equal(pair.merged, false);
+    assert.ok(pair.unproven.some((gap) => /lane stale does not land cleanly on main/.test(gap.reason)), JSON.stringify(pair.unproven));
+  }
+  assert.equal(driftPair(report, 'early', 'late').verdict, 'independent');
+  assert.match(renderLanesText(report), /stale .*does not land cleanly on main \(text conflict in README\.md\)/);
+  assert.match(renderLanesMarkdown(report), /stale.*does not land cleanly on `main` \(text conflict in `README\.md`\)/);
+});
+
+test('[6.90] a text conflict between two lanes\' own edits is still a conflict when they fork from different points', async () => {
+  const { report } = await lanesForRepository(drift.dir, { refs: ['early', 'clash'], base: 'main' });
+  const pair = onlyPair(report);
+  assert.equal(pair.verdict, 'conflict');
+  assert.deepEqual(pair.conflicts, ['NOTES.md']);
+  assert.deepEqual(pair.overlap, ['NOTES.md']);
+  assert.deepEqual(driftLane(report, 'clash').changed, ['NOTES.md']);
+  assert.notEqual(driftLane(report, 'early').landed, drift.refs.early);
+});
+
+test('[6.90] proof runs each lane as it lands on the base, and the merge of the landed states', async () => {
+  const { report } = await lanesForRepository(drift.dir, { refs: ['early', 'late', 'stale'], base: 'main', prove: { command: 'node test/run.js' } });
+  const early = driftLane(report, 'early');
+  const onEarly = report.proof.runs.find((run) => run.states.includes('lane early'));
+  assert.equal(onEarly.sha, early.landed, 'early is run merged onto main, not at its own commit');
+  assert.equal(report.proof.runs.find((run) => run.states.includes('lane late')).sha, drift.refs.late);
+  const pair = driftPair(report, 'early', 'late');
+  assert.equal(pair.proof.a.outcome, 'pass');
+  assert.equal(pair.proof.b.outcome, 'pass');
+  assert.equal(pair.proof.merge.outcome, 'pass');
+  // stale has no landed state: nothing runs for it, and its pairs have no merge to run.
+  assert.ok(report.proof.runs.every((run) => !run.states.includes('lane stale')));
+  const staled = driftPair(report, 'early', 'stale');
+  assert.equal(staled.proof.merge, null);
+  assert.equal([staled.proof.a, staled.proof.b].filter((side) => side === null).length, 1);
+  assert.match(renderLanesText(report), /does not land on main/);
+});

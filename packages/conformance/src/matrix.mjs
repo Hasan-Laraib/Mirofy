@@ -1854,6 +1854,26 @@ export const IMPORTED_ROWS = [
     testTitle: '[6.89] a changed file with only a computed route path has no changed-file-gaps; a computed import specifier does',
   },
   {
+    id: '6.90',
+    name: 'lanes judges each lane by its own changes, as it would land on the base',
+    // Lanes once measured every lane from the merge base of all refs, so a
+    // lane that forked later counted the base's drift as its own changes
+    // (one real pull request: 10 files of its own, 291 counted). Now a lane's
+    // changes run from its own fork point, it is scanned merged onto the base
+    // tip, a lane that conflicts with the base by itself leaves its pairs
+    // unproven (never a conflict with the other lane), and Proof runs on the
+    // landed states. Lanes that already contain the base are unchanged.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'lanes.test.mjs',
+    testTitle: [
+      '[6.90] lanes that fork from different points of the base are judged on their own changes, not the base\'s drift',
+      '[6.90] a lane that does not land cleanly on the base makes its pairs unproven, naming it, and is never a conflict with the other lane',
+      '[6.90] a text conflict between two lanes\' own edits is still a conflict when they fork from different points',
+      '[6.90] proof runs each lane as it lands on the base, and the merge of the landed states',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

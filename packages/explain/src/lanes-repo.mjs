@@ -1,7 +1,15 @@
-// `lanes` against a real repository: resolve the refs, find their common base,
-// scan the base, each lane and each clean pairwise merge once, and hand the
-// scanned sides to the pure analysis (lanes.mjs). Also the planned-scope mode,
-// where lanes are globs read at the base and no merge exists to check.
+// `lanes` against a real repository: resolve the refs and the base, land each
+// lane on the base, scan the base, each landed lane and each clean pairwise
+// merge of landed lanes once, and hand the scanned sides to the pure analysis
+// (lanes.mjs). Also the planned-scope mode, where lanes are globs read at the
+// base and no merge exists to check.
+//
+// Each lane is judged as it would land on the base. Its changes run from its
+// own fork point (the merge base of the base and the lane), so commits the base
+// gained after the lane forked are never counted as the lane's. Its landed
+// state is the lane itself when it already contains the base, else the merge
+// of the base and the lane; when that merge conflicts, the lane does not land
+// cleanly and no pair merge is built for it.
 //
 // Nothing here touches the user's branches, index or working tree: every scan
 // is a temporary checkout and the merges are dangling commits.
@@ -21,6 +29,8 @@ const NUL = String.fromCharCode(0);
 const MERGE_CHECKS = {
   refs: 'Each pair was merged in memory, as git would merge it, and the merged state was scanned; nothing was written to '
     + 'any branch, the index or the working tree.',
+  landed: 'Lanes that fork before the base\'s tip were first merged onto it in memory the same way, so each lane is '
+    + 'judged as it would land on the base, by its own changes only.',
   scopes: 'Merge checks do not run for planned scopes: there is no merge to build, so an "independent" pair here means '
     + 'only that the scopes share no file and neither imports what the other owns at the base. Whether the finished '
     + 'changes will merge, or break together, is not established.',
@@ -39,6 +49,20 @@ function touchHistory(dir, revision) {
     for (const file of paths) touches.set(file, (touches.get(file) ?? 0) + 1);
   }
   return { commits: log.commits.length, touches };
+}
+
+/**
+ * A lane as it would land on the base: the lane itself when it already
+ * contains the base, the base when the base already contains the lane, else
+ * the merge of the two as a dangling commit. `landed` is null when that merge
+ * conflicts, with the conflicted paths.
+ */
+function landOn(dir, baseSha, sha, fork) {
+  if (fork === baseSha) return { landed: sha, conflicts: [] };
+  if (fork === sha) return { landed: baseSha, conflicts: [] };
+  const { tree, clean, conflicts } = mergeTrees(dir, baseSha, sha);
+  if (!clean) return { landed: null, conflicts: [...conflicts].sort(byText) };
+  return { landed: mergeCommit(dir, tree, baseSha, sha), conflicts: [] };
 }
 
 /** One scan per distinct sha, whoever asks. */
@@ -72,40 +96,58 @@ async function refsMode(dir, { refs, base, prove, testPatterns }, warnings) {
     if (seen.has(shas[index])) throw new ChangeSetError(`${JSON.stringify(seen.get(shas[index]))} and ${JSON.stringify(ref)} name the same commit, so there is nothing to compare`);
     seen.set(shas[index], ref);
   });
-  let common = baseSha;
-  refs.forEach((ref, index) => {
-    common = mergeBase(dir, common, shas[index]);
-    if (!common) throw new ChangeSetError(`${JSON.stringify(ref)} shares no history with ${JSON.stringify(baseRef)} and the other refs, so there is no common base to compare from`);
+  const forks = refs.map((ref, index) => {
+    const fork = mergeBase(dir, baseSha, shas[index]);
+    if (!fork) throw new ChangeSetError(`${JSON.stringify(ref)} shares no history with ${JSON.stringify(baseRef)}, so there is no base to compare it from`);
+    return fork;
   });
 
   const scan = scanner(dir, warnings);
-  const baseScan = await scan(common);
+  const baseScan = await scan(baseSha);
   const lanes = [];
   for (const [index, ref] of refs.entries()) {
-    const scanned = await scan(shas[index]);
-    lanes.push({ name: ref, ref, sha: shas[index], changes: diffChanges(dir, { from: common, to: shas[index] }),
-      side: scanned.side, ruleFile: scanned.ruleFile });
+    const sha = shas[index];
+    const { landed, conflicts } = landOn(dir, baseSha, sha, forks[index]);
+    // A lane that does not land is read at its own commit: coupling still runs there.
+    const scanned = await scan(landed ?? sha);
+    lanes.push({ name: ref, ref, sha, fork: forks[index], landed, landingConflicts: conflicts,
+      changes: diffChanges(dir, { from: forks[index], to: sha }), side: scanned.side, ruleFile: scanned.ruleFile });
   }
   lanes.sort((x, y) => byText(x.name, y.name));
 
   const merges = [];
   for (let i = 0; i < lanes.length; i += 1) {
     for (let j = i + 1; j < lanes.length; j += 1) {
-      const { tree, clean, conflicts } = mergeTrees(dir, lanes[i].sha, lanes[j].sha);
-      if (!clean) { merges.push({ a: lanes[i].name, b: lanes[j].name, clean, conflicts, sha: null, side: null }); continue; }
-      const sha = mergeCommit(dir, tree, lanes[i].sha, lanes[j].sha);
+      const [x, y] = [lanes[i], lanes[j]];
+      const notLanded = [x, y].filter((lane) => !lane.landed).map((lane) => lane.name);
+      if (notLanded.length) {
+        merges.push({ a: x.name, b: y.name, clean: false, conflicts: [], sha: null, side: null, notLanded });
+        continue;
+      }
+      // Two lanes already in the base land as the base itself: that is their merge too.
+      if (x.landed === y.landed) {
+        const scanned = await scan(x.landed);
+        merges.push({ a: x.name, b: y.name, clean: true, conflicts: [], sha: x.landed, side: scanned.side, ruleFile: scanned.ruleFile });
+        continue;
+      }
+      const { tree, clean, conflicts } = mergeTrees(dir, x.landed, y.landed);
+      if (!clean) { merges.push({ a: x.name, b: y.name, clean, conflicts, sha: null, side: null }); continue; }
+      const sha = mergeCommit(dir, tree, x.landed, y.landed);
       const scanned = await scan(sha);
-      merges.push({ a: lanes[i].name, b: lanes[j].name, clean, conflicts, sha, side: scanned.side, ruleFile: scanned.ruleFile });
+      merges.push({ a: x.name, b: y.name, clean, conflicts, sha, side: scanned.side, ruleFile: scanned.ruleFile });
     }
   }
   const report = analyseLanes({
-    base: { sha: common, side: baseScan.side, ruleFile: baseScan.ruleFile },
-    lanes, merges, history: touchHistory(dir, common),
+    base: { sha: baseSha, ref: baseRef, side: baseScan.side, ruleFile: baseScan.ruleFile },
+    lanes, merges, history: touchHistory(dir, baseSha),
   });
   // A lane that is the base itself changes nothing, so every pair it is in reads "independent" for want of
   // anything to compare. Say so, in the warnings and in that lane's note.
   const notes = { ...report.notes };
   for (const lane of lanes) {
+    if (!lane.landed) {
+      warnings.push(`lane ${lane.name} does not land cleanly on ${baseRef}: text conflict in ${lane.landingConflicts.join(', ')}`);
+    }
     if (lane.changes.length) continue;
     const message = `lane ${lane.name} has no changes relative to ${baseRef}`;
     warnings.push(message);
@@ -113,7 +155,8 @@ async function refsMode(dir, { refs, base, prove, testPatterns }, warnings) {
   }
   const pairs = report.pairs.map((pair) => ({ ...pair, merged: pair.together !== null }));
   const proof = prove ? await proveAll(dir, { prove, pairs, lanes, merges, baseSide: baseScan.side, testPatterns }, warnings) : null;
-  return { ...report, mode: 'refs', baseRef, mergeChecks: MERGE_CHECKS.refs, notes, pairs,
+  const mergeChecks = lanes.every((lane) => lane.fork === baseSha) ? MERGE_CHECKS.refs : `${MERGE_CHECKS.refs} ${MERGE_CHECKS.landed}`;
+  return { ...report, mode: 'refs', baseRef, mergeChecks, notes, pairs,
     ...(testPatterns.length ? { testPatterns } : {}), ...(proof ? { proof } : {}) };
 }
 
@@ -122,9 +165,11 @@ const testsReached = (changes, head, base, testPatterns) => analyseImpact({ chan
   .tests.map((entry) => entry.path);
 
 /**
- * Run the user's command on each lane and on each clean merge, once per
- * (sha, tests) however many pairs share it; fills `pair.proof`, and turns a
- * pair whose sides pass and whose merge fails into breaks-together.
+ * Run the user's command on each lane as it lands on the base and on each
+ * clean merge of landed lanes, once per (sha, tests) however many pairs share
+ * it; fills `pair.proof`, and turns a pair whose sides pass and whose merge
+ * fails into breaks-together. A lane that does not land has no state to run:
+ * its side is null.
  */
 async function proveAll(dir, { prove, pairs, lanes, merges, baseSide, testPatterns }, warnings) {
   const options = { command: prove.command, setup: prove.setup ?? null, share: prove.share ?? [],
@@ -157,13 +202,13 @@ async function proveAll(dir, { prove, pairs, lanes, merges, baseSide, testPatter
     const ta = laneTests.get(pair.a);
     const tb = laneTests.get(pair.b);
     const proof = {
-      a: await run(a.sha, ta, `lane ${a.name}`),
-      b: await run(b.sha, tb, `lane ${b.name}`),
+      a: a.landed ? await run(a.landed, ta, `lane ${a.name}`) : null,
+      b: b.landed ? await run(b.landed, tb, `lane ${b.name}`) : null,
       merge: merge?.clean ? await run(merge.sha, [...new Set([...ta, ...tb])].sort(byText), `merge of ${a.name} + ${b.name}`) : null,
     };
     pair.proof = proof;
     if (pair.together) {
-      const brokenByMerge = proof.a.outcome === 'pass' && proof.b.outcome === 'pass' && proof.merge?.outcome === 'fail';
+      const brokenByMerge = proof.a?.outcome === 'pass' && proof.b?.outcome === 'pass' && proof.merge?.outcome === 'fail';
       pair.together = { ...pair.together, proof: brokenByMerge };
       if (brokenByMerge) pair.verdict = 'breaks-together';
     }

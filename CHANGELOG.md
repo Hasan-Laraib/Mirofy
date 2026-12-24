@@ -17,6 +17,10 @@ stops being one.
 
 ## 2026-12-24
 
+### `lanes`: each lane is judged as it would land on the base
+
+`lanes` measured every lane from the merge base of the base and all refs. Branches fork from different commits of a default branch that keeps moving, so a lane that forked later counted everything the default branch gained in between as its own changes: on a replay of honojs/hono one pull request had 10 files of its own and Lanes counted 291, inflating overlap, coupling, conflicts and breaks-together. Now the base is the `--base` tip, a lane's changes run from its own fork point, and a lane that forked earlier is scanned merged onto the base (a dangling commit), with Proof run on that landed state and pairs merged from landed states. A lane that conflicts with the base by itself is named in a warning and beside the lane in every view, has `landed: null` and its conflicted paths in the JSON, and leaves its pairs `unproven` instead of calling them a `conflict` with the other lane. Lanes that already contain the base, the usual case, get exactly the report they got before. Each lane in the JSON gains `fork`, `landed` and `landingConflicts`. Conformance row 6.90.
+
 ### `lanes` and `impact`: only a gap that can hide an import leaves a result unproven
 
 A changed file's scan gap made a `lanes` pair `unproven` and gave `impact` a `changed-file-gaps` entry whatever the gap was about. A computed route path says nothing about what a file imports, yet on a real replay of honojs/hono 21 of 40 pairs were `unproven` only for that reason. Now only a computed import specifier or a file that could not be read or parsed counts (`hidesImports` in `impact.mjs`, shared by both and by `mayAlsoAffect`). Rule outcomes are unchanged: a route gap still makes a route rule `unproven`. Conformance rows 6.88-6.89.

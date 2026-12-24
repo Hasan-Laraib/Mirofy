@@ -31,6 +31,38 @@ Nothing in your repository changes. The merge is a dangling commit with no ref
 pointing at it. Your branches, index and working tree are not touched, and
 `git worktree list` is the same after the run as before it.
 
+## Each lane is judged as it would land on the base
+
+The base is the tip of `--base` (or the default branch), not the oldest point
+the branches share. Branches often fork from different commits of the default
+branch, and the default branch keeps moving. If Lanes measured every branch
+from the oldest common commit, a branch that forked later would seem to change
+everything the default branch gained in between. So each lane is measured on
+its own:
+
+- **Its changes** run from its own fork point, the merge base of the base and
+  the lane, to the lane. Commits the base gained after the lane forked are not
+  the lane's.
+- **Its landed state** is the state it is scanned and judged at. A lane that
+  already contains the base is its own landed state, so its commit is what is
+  cited. A lane that forked earlier is first merged onto the base in memory,
+  as a dangling commit, and that merge is its landed state. The JSON report
+  gives each lane's `fork` and `landed` sha.
+- **A lane that does not land cleanly** conflicts with the base by itself. Its
+  `landed` is `null`, and `landingConflicts` lists the conflicted paths. It is
+  read at its own commit, so its coupling to other lanes is still reported. No
+  pair merge is built for it: every pair it is in is `unproven` for the merge
+  checks, with a reason naming the lane. It is never called a `conflict` with
+  the other lane, because the conflict is with the base. Rebase it and re-run.
+  The text and Markdown views say so beside the lane, and a warning names it.
+- **A pair's merge** is the merge of the two landed states, which is the same
+  as the base plus both lanes. A `conflict` is a text conflict in that merge.
+  "Only together" compares that merge with each landed state.
+
+When every lane already contains the base, which is the usual case for
+branches that were just rebased, this is the same as merging the branches
+directly, and nothing in the report changes.
+
 ## What each verdict means
 
 A pair gets exactly one verdict. When several apply, the first in this list
@@ -137,8 +169,10 @@ Hubs (changed by several lanes, often changed in recent history):
 ## Proof mode
 
 A static finding says the merge looks broken. `--prove` runs a command so you
-can see it. It runs your command in a temporary checkout of each side and of
-the merge, then reports pass, fail, timeout or skipped for each:
+can see it. It runs your command in a temporary checkout of each side as it
+lands on the base and of the merge, then reports pass, fail, timeout or skipped
+for each. A lane that does not land cleanly has no state to run, so its side is
+`null` in the JSON and reads "not run (does not land on main)" in the views:
 
 ```
 $ mirofy lanes rename report --base main --prove "node test/run.js"
@@ -232,6 +266,8 @@ supply-chain scanners flag the shell access. This is what to rely on:
   is what `--prove` is for.
 - **A text conflict means no merge.** Structural checks on the merge are
   `unproven` for that pair. Coupling between the two sides is still reported.
+  The same holds for every pair of a lane that does not land cleanly on the
+  base.
 - **`independent` is narrow.** It means nothing was found and nothing relevant
   was left unread. It does not mean the changes are unrelated.
 - **Files no adapter reads.** READMEs, data and configuration hold no imports.

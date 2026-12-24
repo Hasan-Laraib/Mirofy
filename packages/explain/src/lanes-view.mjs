@@ -12,8 +12,32 @@ const VERDICT_LABEL = {
   'breaks-together': 'breaks together', conflict: 'conflict',
 };
 
-const outcomeOf = (side) => (side ? side.outcome : 'not run (no clean merge)');
-const matrixOf = (proof) => ({ A: outcomeOf(proof.a), B: outcomeOf(proof.b), merge: outcomeOf(proof.merge) });
+const outcomeOf = (side, why = 'no clean merge') => (side ? side.outcome : `not run (${why})`);
+const matrixOf = (proof, report) => {
+  const why = `does not land on ${report.baseRef}`;
+  return { A: outcomeOf(proof.a, why), B: outcomeOf(proof.b, why), merge: outcomeOf(proof.merge) };
+};
+
+/**
+ * How a lane stands against the base when it is not simply its own commit:
+ * judged merged onto the base, already in it, or not landing cleanly. Null for a lane
+ * that already contains the base (and for planned scopes).
+ */
+function landingOf(lane) {
+  if (lane.landed === null) {
+    return { landed: false, conflicts: lane.landingConflicts ?? [] };
+  }
+  if (lane.landed && lane.landed !== lane.sha) return { landed: true, sha: lane.sha, fork: lane.fork, at: lane.landed };
+  return null;
+}
+const landingText = (landing, report) => (landing.landed && landing.fork === landing.sha
+  ? `already in ${report.baseRef}, so it lands as @${short(landing.at)}`
+  : landing.landed ? `forks at @${short(landing.fork)}, judged merged onto ${report.baseRef} as @${short(landing.at)}`
+  : `does not land cleanly on ${report.baseRef} (text conflict in ${landing.conflicts.join(', ')}); its pairs were not merged`);
+const landingMarkdown = (name, landing, report) => (landing.landed && landing.fork === landing.sha
+  ? `- \`${name}\` is already in \`${report.baseRef}\`, so it lands as ${short(landing.at)}.`
+  : landing.landed ? `- \`${name}\` forks at ${short(landing.fork)}; it is judged merged onto \`${report.baseRef}\` as ${short(landing.at)}.`
+  : `- \`${name}\` does not land cleanly on \`${report.baseRef}\` (text conflict in ${landing.conflicts.map((file) => `\`${file}\``).join(', ')}); its pairs were not merged.`);
 
 const SHOWS_TAIL = new Set(['fail', 'timeout', 'setup-failed']);
 const REBASE = 'merge one, rebase the other, re-run';
@@ -94,14 +118,17 @@ export function renderLanesText(report) {
   lines.push(`  ${report.mergeChecks}`);
   lines.push('');
   lines.push('Lanes:');
-  for (const lane of report.lanes) lines.push(`  ${lane.name}  ${lane.changed.length} file(s)${lane.sha ? `  @${short(lane.sha)}` : ''}`);
+  for (const lane of report.lanes) {
+    const landing = landingOf(lane);
+    lines.push(`  ${lane.name}  ${lane.changed.length} file(s)${lane.sha ? `  @${short(lane.sha)}` : ''}${landing ? `  ${landingText(landing, report)}` : ''}`);
+  }
   lines.push('');
   lines.push('Pairs:');
   for (const pair of report.pairs) {
     lines.push(`  ${pair.a} + ${pair.b}: ${VERDICT_LABEL[pair.verdict] ?? pair.verdict}`);
     for (const finding of pairFindings(pair)) lines.push(`    ${finding}`);
     if (pair.proof) {
-      const m = matrixOf(pair.proof);
+      const m = matrixOf(pair.proof, report);
       lines.push(`    proof  A: ${m.A}  B: ${m.B}  merge: ${m.merge}`);
     }
   }
@@ -147,6 +174,9 @@ export function renderLanesMarkdown(report) {
   lines.push('');
   lines.push(`Against \`${report.baseRef}\` (${short(report.base.sha)}). ${report.mergeChecks}`);
   lines.push('');
+  const landings = report.lanes.map((lane) => [lane.name, landingOf(lane)]).filter(([, landing]) => landing);
+  for (const [name, landing] of landings) lines.push(landingMarkdown(name, landing, report));
+  if (landings.length) lines.push('');
   lines.push('| Pair | Verdict | Findings |');
   lines.push('| --- | --- | --- |');
   for (const pair of report.pairs) {
@@ -160,7 +190,7 @@ export function renderLanesMarkdown(report) {
     lines.push('| Pair | A | B | merge |');
     lines.push('| --- | --- | --- | --- |');
     for (const pair of report.pairs) {
-      const m = matrixOf(pair.proof);
+      const m = matrixOf(pair.proof, report);
       lines.push(`| ${escapeCell(pair.a)} + ${escapeCell(pair.b)} | ${m.A} | ${m.B} | ${m.merge} |`);
     }
     lines.push('');
