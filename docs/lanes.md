@@ -50,14 +50,22 @@ its own:
   gives each lane's `fork` and `landed` sha.
 - **A lane that does not land cleanly** conflicts with the base by itself. Its
   `landed` is `null`, and `landingConflicts` lists the conflicted paths. It is
-  read at its own commit, so its coupling to other lanes is still reported. No
-  pair merge is built for it: every pair it is in is `unproven` for the merge
-  checks, with a reason naming the lane. It is never called a `conflict` with
-  the other lane, because the conflict is with the base. Rebase it and re-run.
+  read at its own commit. No pair merge is built for it, so every pair it is in
+  is `unproven`, with a reason naming the lane, whatever else is found. Import
+  coupling to the other lane is still listed and cited, and still orders the
+  merge, but it was read at the lane's own commit rather than at a state Lanes
+  could build, so it does not make the pair `coupled`. The pair is never called
+  a `conflict` with the other lane either, because the conflict is with the
+  base. Rebase the lane and re-run.
   The text and Markdown views say so beside the lane, and a warning names it.
 - **A pair's merge** is the merge of the two landed states, which is the same
-  as the base plus both lanes. A `conflict` is a text conflict in that merge.
-  "Only together" compares that merge with each landed state.
+  as the base plus both lanes. When one landed state already contains the
+  other, the merge is that later state itself, and findings are cited at its
+  sha. A `conflict` is a text conflict in that merge. "Only together" compares
+  that merge with each landed state.
+- **A lane the base already contains** (a branch that was merged, or one the
+  base has moved past) lands as the base itself. It has no changes of its own,
+  so it is warned about like a lane identical to the base.
 
 When every lane already contains the base, which is the usual case for
 branches that were just rebased, this is the same as merging the branches
@@ -67,6 +75,8 @@ directly, and nothing in the report changes.
 
 A pair gets exactly one verdict. When several apply, the first in this list
 wins: `conflict`, `breaks-together`, `coupled`, `unproven`, `independent`.
+The one exception: a pair with a lane that does not land cleanly on the base
+is `unproven` (see above).
 
 | Verdict | Meaning | Evidence |
 | --- | --- | --- |

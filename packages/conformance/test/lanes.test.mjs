@@ -695,3 +695,40 @@ test('[6.90] proof runs each lane as it lands on the base, and the merge of the 
   assert.equal([staled.proof.a, staled.proof.b].filter((side) => side === null).length, 1);
   assert.match(renderLanesText(report), /does not land on main/);
 });
+
+test('[6.90] a lane the base already contains lands as the base, is warned about, and its pair merge is the other lane itself', async () => {
+  const { report, warnings } = await lanesForRepository(drift.dir, { refs: ['behind', 'late'], base: 'main', prove: { command: 'node test/run.js' } });
+  assert.deepEqual(warnings, ['lane behind has no changes relative to main']);
+  const behind = driftLane(report, 'behind');
+  assert.equal(behind.landed, drift.refs.main);
+  assert.equal(behind.fork, drift.refs.first);
+  assert.deepEqual(behind.changed, []);
+  // Nothing was merged onto main in memory, so the report does not say so.
+  assert.doesNotMatch(report.mergeChecks, /first merged onto it/);
+  const pair = onlyPair(report);
+  assert.equal(pair.verdict, 'independent');
+  assert.equal(pair.merged, true);
+  // main is an ancestor of late, so the pair's merge is late itself: no dangling merge commit is cited.
+  const states = new Set([drift.refs.main, drift.refs.late]);
+  const cited = report.gaps.map((gap) => gap.cite).filter(Boolean);
+  assert.ok(cited.length, 'the acknowledged runner gap is cited');
+  for (const cite of cited) assert.ok(states.has(cite.slice(cite.lastIndexOf('@') + 1)), cite);
+  const onMerge = report.proof.runs.find((run) => run.states.includes('merge of behind + late'));
+  assert.equal(onMerge.sha, drift.refs.late);
+  assert.ok(onMerge.states.includes('lane late'), 'the merge run is the lane run, cached once');
+});
+
+test('[6.90] a pair with a lane that does not land is unproven even when it is coupled, and the coupling is still listed', async () => {
+  const { report, warnings } = await lanesForRepository(drift.dir, { refs: ['stale-math', 'early'], base: 'main' });
+  assert.deepEqual(warnings, ['lane stale-math does not land cleanly on main: text conflict in src/lib/math.js']);
+  const pair = onlyPair(report);
+  // The coupling was read at stale-math's own commit, not at a merge Lanes could build: no verdict rests on it.
+  assert.equal(pair.verdict, 'unproven', JSON.stringify(pair));
+  assert.deepEqual(pair.coupling.map((link) => [link.from, link.to, link.importer]), [['early', 'stale-math', 'src/feature.js']]);
+  assert.ok(pair.coupling[0].cite, 'the import is still cited');
+  assert.ok(pair.unproven.some((gap) => /lane stale-math does not land cleanly on main/.test(gap.reason)), JSON.stringify(pair.unproven));
+  assert.deepEqual(pair.conflicts, []);
+  assert.equal(pair.merged, false);
+  // The merge order may still use the link: early imports what stale-math changes.
+  assert.deepEqual(report.order, ['stale-math', 'early']);
+});

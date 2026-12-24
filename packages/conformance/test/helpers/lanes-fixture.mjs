@@ -149,6 +149,9 @@ export function makeLanesFixture(tmpDir) {
  *   stale  forks at the first commit: edits README.md, which main also edits,
  *          so it does not land cleanly on main by itself.
  *   clash  forks at main's tip: edits line 2 of NOTES.md, as `early` does.
+ *   behind points at the first commit: main already contains it.
+ *   stale-math forks at the first commit: rewrites src/lib/math.js, which
+ *          main also edits, so it does not land; `early` imports that file.
  *
  * @param {string} tmpDir an existing directory to build under
  * @returns {{dir: string, refs: Record<string, string>}}
@@ -211,6 +214,10 @@ export function makeDriftFixture(tmpDir) {
     'NOTES.md': notes({ 2: '- note 2 (early)' }),
   }));
   branch('stale', refs.first, () => write({ 'README.md': '# Drift fixture, as stale left it\n' }));
+  branch('stale-math', refs.first, () => write({ 'src/lib/math.js': 'export const add = (a, b) => b + a;\nexport const sub = (a, b) => b - a;\n' }));
+  // A lane main has already moved past: it points at main's first commit.
+  git(['branch', 'behind', refs.first]);
+  refs.behind = refs.first;
 
   write({
     'src/lib/math.js': 'export const add = (a, b) => a + b;\nexport const sub = (a, b) => a - b;\n',

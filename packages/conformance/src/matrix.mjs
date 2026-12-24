@@ -1871,6 +1871,8 @@ export const IMPORTED_ROWS = [
       '[6.90] a lane that does not land cleanly on the base makes its pairs unproven, naming it, and is never a conflict with the other lane',
       '[6.90] a text conflict between two lanes\' own edits is still a conflict when they fork from different points',
       '[6.90] proof runs each lane as it lands on the base, and the merge of the landed states',
+      '[6.90] a lane the base already contains lands as the base, is warned about, and its pair merge is the other lane itself',
+      '[6.90] a pair with a lane that does not land is unproven even when it is coupled, and the coupling is still listed',
     ],
   },
   {

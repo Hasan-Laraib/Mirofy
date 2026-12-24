@@ -124,10 +124,13 @@ async function refsMode(dir, { refs, base, prove, testPatterns }, warnings) {
         merges.push({ a: x.name, b: y.name, clean: false, conflicts: [], sha: null, side: null, notLanded });
         continue;
       }
-      // Two lanes already in the base land as the base itself: that is their merge too.
-      if (x.landed === y.landed) {
-        const scanned = await scan(x.landed);
-        merges.push({ a: x.name, b: y.name, clean: true, conflicts: [], sha: x.landed, side: scanned.side, ruleFile: scanned.ruleFile });
+      // When one landed state already contains the other, the merge is the later one
+      // itself: no merge commit is built, and the merge is cited at that state's sha.
+      const contained = mergeBase(dir, x.landed, y.landed);
+      if (contained === x.landed || contained === y.landed) {
+        const sha = contained === x.landed ? y.landed : x.landed;
+        const scanned = await scan(sha);
+        merges.push({ a: x.name, b: y.name, clean: true, conflicts: [], sha, side: scanned.side, ruleFile: scanned.ruleFile });
         continue;
       }
       const { tree, clean, conflicts } = mergeTrees(dir, x.landed, y.landed);
@@ -155,7 +158,9 @@ async function refsMode(dir, { refs, base, prove, testPatterns }, warnings) {
   }
   const pairs = report.pairs.map((pair) => ({ ...pair, merged: pair.together !== null }));
   const proof = prove ? await proveAll(dir, { prove, pairs, lanes, merges, baseSide: baseScan.side, testPatterns }, warnings) : null;
-  const mergeChecks = lanes.every((lane) => lane.fork === baseSha) ? MERGE_CHECKS.refs : `${MERGE_CHECKS.refs} ${MERGE_CHECKS.landed}`;
+  // Only a lane that forked before the base's tip and is not already in it was merged onto the base.
+  const mergedOnto = lanes.some((lane) => lane.landed !== lane.sha && lane.fork !== lane.sha);
+  const mergeChecks = mergedOnto ? `${MERGE_CHECKS.refs} ${MERGE_CHECKS.landed}` : MERGE_CHECKS.refs;
   return { ...report, mode: 'refs', baseRef, mergeChecks, notes, pairs,
     ...(testPatterns.length ? { testPatterns } : {}), ...(proof ? { proof } : {}) };
 }

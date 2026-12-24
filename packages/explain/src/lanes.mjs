@@ -128,7 +128,10 @@ function laneEvidence(lane, base) {
     }
   };
   check(present, lane.side);
-  check(gone, base.side);
+  // A path the lane deletes that the base has also lost since the lane forked
+  // is not there to read: it is neither a gap nor unread.
+  const atBase = Array.isArray(base.side?.files) ? new Set(base.side.files) : null;
+  check(atBase ? gone.filter((file) => atBase.has(file)) : gone, base.side);
 
   const impact = analyseImpact({ changes: asArray(lane.changes), head: lane.side, base: base.side });
   candidates.push(...countedGaps(impact));
@@ -335,7 +338,8 @@ function noteFor(name, links) {
  * A lane's `side` is the state it is judged at: the lane as it would land on
  * the base. A lane given `landed: null` does not land cleanly by itself; a
  * merge entry naming it in `notLanded` was never built, so its pair is
- * unproven for the merge checks and never a conflict. `fork`, `landed` and
+ * `unproven` whatever its coupling (the links are still listed and still
+ * order the merges), and never a conflict. `fork`, `landed` and
  * `landingConflicts`, when given, are carried into the report's lanes.
  *
  * @param {object} input
@@ -394,7 +398,10 @@ export function analyseLanes({ base, lanes, merges = [], history = { commits: 0,
 
       const breaks = together && (together.unresolved.length || together.cycles.length || together.rules.length);
       const gaps = uniqueGaps(unproven);
+      // A lane that does not land leaves no merge to judge: its coupling was read at
+      // its own commit, so it is listed but no verdict but `unproven` rests on it.
       const verdict = textConflict ? 'conflict'
+        : notLanded.length ? 'unproven'
         : breaks ? 'breaks-together'
           : coupling.length ? 'coupled'
             : gaps.length ? 'unproven' : 'independent';
