@@ -763,6 +763,22 @@ export const IMPORTED_ROWS = [
     testTitle: '[7.8] the benchmark workflow is not, and cannot become, a per-PR gate',
   },
   {
+    id: '7.9',
+    name: 'Replay pairs overlapping merged pull requests',
+    origin: 'N',
+    phase: 'P2',
+    proof: 'replay.test.mjs',
+    testTitle: '[7.9] overlapping merged pull requests pair only when their open intervals overlap, newest first, capped',
+  },
+  {
+    id: '7.10',
+    name: 'Replay reads the rework signal from author dates',
+    origin: 'N',
+    phase: 'P2',
+    proof: 'replay.test.mjs',
+    testTitle: '[7.10] the rework signal counts later commits on shared files by author date, and follow-up fixes touching both within 7 days',
+  },
+  {
     id: '6.12',
     name: 'Attribution on artifacts',
     // The baseline this project forked ships none, and that is its single
