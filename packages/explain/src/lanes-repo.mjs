@@ -159,7 +159,7 @@ async function refsMode(dir, { refs, base, prove, testPatterns }, warnings) {
   const pairs = report.pairs.map((pair) => ({ ...pair, merged: pair.together !== null }));
   const proof = prove ? await proveAll(dir, { prove, pairs, lanes, merges, baseSide: baseScan.side, testPatterns }, warnings) : null;
   // Only a lane that forked before the base's tip and is not already in it was merged onto the base.
-  const mergedOnto = lanes.some((lane) => lane.landed !== lane.sha && lane.fork !== lane.sha);
+  const mergedOnto = lanes.some((lane) => lane.landed && lane.landed !== lane.sha && lane.fork !== lane.sha);
   const mergeChecks = mergedOnto ? `${MERGE_CHECKS.refs} ${MERGE_CHECKS.landed}` : MERGE_CHECKS.refs;
   return { ...report, mode: 'refs', baseRef, mergeChecks, notes, pairs,
     ...(testPatterns.length ? { testPatterns } : {}), ...(proof ? { proof } : {}) };

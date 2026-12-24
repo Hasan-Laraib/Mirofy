@@ -1889,6 +1889,23 @@ export const IMPORTED_ROWS = [
     testTitle: '[6.91] a file both lanes change makes the pair coupled, with no import link, and the views name the file',
   },
   {
+    id: '6.92',
+    name: 'lanes: merge-check wording, shared files in lane notes, and Markdown paths that cannot break out',
+    // The "first merged onto it" sentence was written for a lane that did not
+    // land at all. It is now written only when a lane landed through a merge.
+    // A lane note names the files another lane also changes. Every path in the
+    // Markdown view is a code span whose fence is longer than any backtick run
+    // inside it, so a path cannot break out or become a mention.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'lanes.test.mjs',
+    testTitle: [
+      '[6.92] the merge-check sentence about lanes first merged onto the base is written only when a lane really landed through a merge',
+      '[6.92] a lane note names the files another lane also changes, within the word limit',
+      '[6.92] the Markdown view renders every path as a code span that no path can break out of, and no path becomes a mention',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

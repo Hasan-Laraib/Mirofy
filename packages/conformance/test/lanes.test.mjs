@@ -741,9 +741,52 @@ test('[6.91] a file both lanes change makes the pair coupled, with no import lin
   assert.deepEqual(pair.coupling, []);
   assert.deepEqual(pair.overlap, ['CHANGELOG.md']);
   assert.match(renderLanesText(report), /hub-a \+ hub-b: coupled\n\s+both change CHANGELOG\.md \(no import links them\)/);
-  assert.match(renderLanesMarkdown(report), /hub-a \+ hub-b \| coupled \| both change `?CHANGELOG\.md`? \(no import links them\)/);
+  assert.match(renderLanesMarkdown(report), /`?hub-a`? \+ `?hub-b`? \| coupled \| both change `?CHANGELOG\.md`? \(no import links them\)/);
   // The hub advice is kept.
   assert.deepEqual(report.hubs.map((hub) => hub.path), ['CHANGELOG.md']);
   // A pair with no shared file and no import is still independent.
   assert.equal(onlyPair(analyseLanes(await lanesInput(['report', 'docs']))).verdict, 'independent');
+});
+
+test('[6.92] the merge-check sentence about lanes first merged onto the base is written only when a lane really landed through a merge', async () => {
+  // stale does not land and late is the base's tip: nothing was merged onto main in memory.
+  const none = await lanesForRepository(drift.dir, { refs: ['stale', 'late'], base: 'main' });
+  assert.doesNotMatch(none.report.mergeChecks, /first merged onto it/);
+  // early forks before main's tip and lands cleanly: it was merged.
+  const merged = await lanesForRepository(drift.dir, { refs: ['early', 'late'], base: 'main' });
+  assert.match(merged.report.mergeChecks, /first merged onto it/);
+});
+
+test('[6.92] a lane note names the files another lane also changes, within the word limit', async () => {
+  const report = analyseLanes(await lanesInput(['hub-a', 'hub-b']));
+  assert.match(report.notes['hub-a'], /hub-b also changes CHANGELOG\.md\./);
+  assert.match(report.notes['hub-b'], /hub-a also changes CHANGELOG\.md\./);
+  for (const note of Object.values(report.notes)) assert.ok(note.split(/\s+/).filter(Boolean).length <= NOTE_MAX_WORDS);
+  // A pair that shares nothing says nothing about shared files.
+  const apart = analyseLanes(await lanesInput(['report', 'docs']));
+  for (const note of Object.values(apart.notes)) assert.doesNotMatch(note, /also changes/);
+});
+
+test('[6.92] the Markdown view renders every path as a code span that no path can break out of, and no path becomes a mention', () => {
+  const evil = 'src/@org/team`x.js';
+  const report = {
+    mode: 'refs', baseRef: 'main', base: { sha: 'a'.repeat(40) }, mergeChecks: 'checked.',
+    lanes: [
+      { name: 'one', sha: 'b'.repeat(40), changed: [evil] },
+      { name: 'two', sha: 'c'.repeat(40), changed: [evil] },
+    ],
+    pairs: [{ a: 'one', b: 'two', verdict: 'coupled', overlap: [evil], conflicts: [], together: null, coupling: [], unproven: [], notRead: [evil], proof: null }],
+    hubs: [{ path: evil, commits: 4, share: 0.4, lanes: ['one', 'two'] }],
+    order: ['one', 'two'],
+    notes: { one: `two also changes ${evil}.`, two: `one also changes ${evil}.` },
+    gaps: [{ kind: 'unproven', path: evil, reason: 'computed import specifier', cite: null }],
+    claim: 'claim.',
+  };
+  const md = renderLanesMarkdown(report);
+  const fenced = '``src/@org/team`x.js``';
+  assert.ok(md.includes(fenced), md);
+  // Every appearance of the path sits inside that span: removing the spans leaves no path text and no mention.
+  const rest = md.split(fenced).join('');
+  assert.ok(!rest.includes('@org'), rest);
+  assert.ok(!rest.includes('x.js'), rest);
 });

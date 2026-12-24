@@ -7,6 +7,45 @@ const short = (sha) => String(sha).slice(0, 12);
 const citeOf = (cite) => (cite ? String(cite).replace(/@([0-9a-f]{12})[0-9a-f]+$/, '@$1') : null);
 const escapeCell = (text) => String(text).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 
+/**
+ * Markdown view: a value (path, lane name, ref) as an inline code span whose
+ * backtick fence is longer than any run of backticks inside it, so it cannot
+ * break out of the span; inside a span nothing becomes a mention or markup.
+ */
+export function codeSpan(value) {
+  const text = String(value).replace(/\r?\n/g, ' ');
+  const longest = (text.match(/`+/g) ?? []).reduce((n, run) => Math.max(n, run.length), 0);
+  const fence = '`'.repeat(longest + 1);
+  const pad = text.startsWith('`') || text.endsWith('`') || (text.startsWith(' ') && text.endsWith(' ') && text.trim()) ? ' ' : '';
+  return `${fence}${pad}${text}${pad}${fence}`;
+}
+
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Everything in a report that is a path or a lane name, for marking up free text (notes). */
+function knownNames(report) {
+  const names = new Set();
+  for (const lane of report.lanes) {
+    names.add(lane.name);
+    for (const file of lane.changed) names.add(file);
+  }
+  for (const pair of report.pairs) {
+    for (const file of [...pair.overlap, ...pair.conflicts, ...pair.notRead]) names.add(file);
+    for (const link of pair.coupling) for (const name of [link.importer, link.imported]) names.add(name);
+  }
+  for (const hub of report.hubs) names.add(hub.path);
+  for (const gap of report.gaps) if (gap.path) names.add(gap.path);
+  return [...names].filter(Boolean).sort((x, y) => y.length - x.length || (x < y ? -1 : 1));
+}
+
+/** Free text from the report, with every known path and lane name as a code span and nothing else left to chance. */
+function markUp(text, report) {
+  const names = knownNames(report);
+  if (!names.length) return String(text);
+  const pattern = new RegExp(`(?<![\\w./@-])(?:${names.map(escapeRegExp).join('|')})(?![\\w/@-])`, 'g');
+  return String(text).replace(pattern, (match) => codeSpan(match));
+}
+
 const VERDICT_LABEL = {
   independent: 'independent', coupled: 'coupled', unproven: 'unproven',
   'breaks-together': 'breaks together', conflict: 'conflict',
@@ -35,9 +74,9 @@ const landingText = (landing, report) => (landing.landed && landing.fork === lan
   : landing.landed ? `forks at @${short(landing.fork)}, judged merged onto ${report.baseRef} as @${short(landing.at)}`
   : `does not land cleanly on ${report.baseRef} (text conflict in ${landing.conflicts.join(', ')}); its pairs were not merged`);
 const landingMarkdown = (name, landing, report) => (landing.landed && landing.fork === landing.sha
-  ? `- \`${name}\` is already in \`${report.baseRef}\`, so it lands as ${short(landing.at)}.`
-  : landing.landed ? `- \`${name}\` forks at ${short(landing.fork)}; it is judged merged onto \`${report.baseRef}\` as ${short(landing.at)}.`
-  : `- \`${name}\` does not land cleanly on \`${report.baseRef}\` (text conflict in ${landing.conflicts.map((file) => `\`${file}\``).join(', ')}); its pairs were not merged.`);
+  ? `- ${codeSpan(name)} is already in ${codeSpan(report.baseRef)}, so it lands as ${short(landing.at)}.`
+  : landing.landed ? `- ${codeSpan(name)} forks at ${short(landing.fork)}; it is judged merged onto ${codeSpan(report.baseRef)} as ${short(landing.at)}.`
+  : `- ${codeSpan(name)} does not land cleanly on ${codeSpan(report.baseRef)} (text conflict in ${landing.conflicts.map(codeSpan).join(', ')}); its pairs were not merged.`);
 
 const SHOWS_TAIL = new Set(['fail', 'timeout', 'setup-failed']);
 const REBASE = 'merge one, rebase the other, re-run';
@@ -72,34 +111,35 @@ function proofLines(report) {
 }
 
 /** One line per finding of a pair, each with its citation. */
-function pairFindings(pair) {
+function pairFindings(pair, p = String, mark = String) {
   const lines = [];
+  const list = (files) => files.map(p).join(', ');
   if (pair.verdict === 'conflict') {
     const files = pair.conflicts.length ? pair.conflicts : pair.overlap;
-    lines.push(`both change ${files.join(', ') || 'the same file'}${pair.reason ? ` (${pair.reason})` : ''}`);
+    lines.push(`both change ${list(files) || 'the same file'}${pair.reason ? ` (${mark(pair.reason)})` : ''}`);
   } else if (pair.overlap.length) {
-    lines.push(`both change ${pair.overlap.join(', ')}${pair.coupling.length ? '' : ' (no import links them)'}`);
+    lines.push(`both change ${list(pair.overlap)}${pair.coupling.length ? '' : ' (no import links them)'}`);
   }
   const together = pair.together;
   if (together) {
     for (const item of together.unresolved) {
-      lines.push(`only together: import of "${item.specifier}" in ${item.path}:${item.line} resolves to no file (${citeOf(item.cite)})`);
+      lines.push(`only together: import of "${p(item.specifier)}" in ${p(`${item.path}:${item.line}`)} resolves to no file (${p(citeOf(item.cite))})`);
     }
     for (const cycle of together.cycles) {
-      lines.push(`only together: import cycle ${cycle.files.join(' <-> ')} (${citeOf(cycle.cite)})`);
+      lines.push(`only together: import cycle ${cycle.files.map(p).join(' <-> ')} (${p(citeOf(cycle.cite))})`);
     }
     for (const rule of together.rules) {
-      lines.push(`only together: rule ${rule.id} passes on each side and fails in the merge`);
+      lines.push(`only together: rule ${p(rule.id)} passes on each side and fails in the merge`);
     }
   }
   if (pair.proof && pair.together?.proof) lines.push('proven by running the command: each side passes alone and the merge fails');
   for (const link of pair.coupling) {
-    lines.push(`${link.importer}:${link.chain[0]?.line ?? '?'} (${link.from}) imports ${link.imported}, which ${link.to} changes (${citeOf(link.cite)})`);
+    lines.push(`${p(`${link.importer}:${link.chain[0]?.line ?? '?'}`)} (${p(link.from)}) imports ${p(link.imported)}, which ${p(link.to)} changes (${p(citeOf(link.cite))})`);
   }
   for (const gap of pair.unproven) {
-    lines.push(`unproven${gap.path ? `: ${gap.path}` : ''}: ${gap.reason}${gap.cite ? ` (${citeOf(gap.cite)})` : ''}`);
+    lines.push(`unproven${gap.path ? `: ${p(gap.path)}` : ''}: ${mark(gap.reason)}${gap.cite ? ` (${p(citeOf(gap.cite))})` : ''}`);
   }
-  if (pair.notRead.length) lines.push(`not read by any adapter, so not checked for imports: ${pair.notRead.join(', ')}`);
+  if (pair.notRead.length) lines.push(`not read by any adapter, so not checked for imports: ${list(pair.notRead)}`);
   return lines;
 }
 
@@ -174,7 +214,7 @@ export function renderLanesMarkdown(report) {
   const lines = [];
   lines.push(`## mirofy lanes — ${headline(report)}`);
   lines.push('');
-  lines.push(`Against \`${report.baseRef}\` (${short(report.base.sha)}). ${report.mergeChecks}`);
+  lines.push(`Against ${codeSpan(report.baseRef)} (${short(report.base.sha)}). ${report.mergeChecks}`);
   lines.push('');
   const landings = report.lanes.map((lane) => [lane.name, landingOf(lane)]).filter(([, landing]) => landing);
   for (const [name, landing] of landings) lines.push(landingMarkdown(name, landing, report));
@@ -182,21 +222,21 @@ export function renderLanesMarkdown(report) {
   lines.push('| Pair | Verdict | Findings |');
   lines.push('| --- | --- | --- |');
   for (const pair of report.pairs) {
-    const findings = pairFindings(pair);
-    lines.push(`| ${escapeCell(pair.a)} + ${escapeCell(pair.b)} | ${VERDICT_LABEL[pair.verdict] ?? pair.verdict} | ${findings.map(escapeCell).join('<br>') || '—'} |`);
+    const findings = pairFindings(pair, codeSpan, (text) => markUp(text, report));
+    lines.push(`| ${escapeCell(codeSpan(pair.a))} + ${escapeCell(codeSpan(pair.b))} | ${VERDICT_LABEL[pair.verdict] ?? pair.verdict} | ${findings.map(escapeCell).join('<br>') || '—'} |`);
   }
   lines.push('');
   if (report.proof) {
-    lines.push(`**Proof** — \`${report.proof.command}\`${report.proof.setup ? ` after \`${report.proof.setup}\`` : ''}, timeout ${report.proof.timeoutSeconds}s`);
+    lines.push(`**Proof** — ${codeSpan(report.proof.command)}${report.proof.setup ? ` after ${codeSpan(report.proof.setup)}` : ''}, timeout ${report.proof.timeoutSeconds}s`);
     lines.push('');
     lines.push('| Pair | A | B | merge |');
     lines.push('| --- | --- | --- | --- |');
     for (const pair of report.pairs) {
       const m = matrixOf(pair.proof, report);
-      lines.push(`| ${escapeCell(pair.a)} + ${escapeCell(pair.b)} | ${m.A} | ${m.B} | ${m.merge} |`);
+      lines.push(`| ${escapeCell(codeSpan(pair.a))} + ${escapeCell(codeSpan(pair.b))} | ${m.A} | ${m.B} | ${m.merge} |`);
     }
     lines.push('');
-    for (const line of proofLines(report).slice(1)) lines.push(`- ${line.trim()}`);
+    for (const line of proofLines(report).slice(1)) lines.push(`- ${markUp(line.trim(), report)}`);
     lines.push('');
     for (const run of failedRuns(report)) {
       const fence = '`'.repeat(Math.max(3, ...run.tail.map((line) => (line.match(/`+/g) ?? []).reduce((n, ticks) => Math.max(n, ticks.length + 1), 0))));
@@ -214,21 +254,21 @@ export function renderLanesMarkdown(report) {
   if (report.hubs.length) {
     lines.push(`**Hubs** — ${HUB_ADVICE}`);
     lines.push('');
-    for (const hub of report.hubs) lines.push(`- \`${hub.path}\` — ${hub.commits} commit(s), ${Math.round(hub.share * 100)}% of recent history; changed by ${hub.lanes.join(', ')}`);
+    for (const hub of report.hubs) lines.push(`- ${codeSpan(hub.path)} — ${hub.commits} commit(s), ${Math.round(hub.share * 100)}% of recent history; changed by ${hub.lanes.map(codeSpan).join(', ')}`);
     lines.push('');
   }
-  lines.push(`**Merge order:** ${report.order.map((name) => `\`${name}\``).join(' → ')}`);
+  lines.push(`**Merge order:** ${report.order.map(codeSpan).join(' → ')}`);
   lines.push('');
-  for (const pair of needsRebase(report)) lines.push(`- \`${pair.a}\` + \`${pair.b}\` (${VERDICT_LABEL[pair.verdict]}): ${REBASE}`);
+  for (const pair of needsRebase(report)) lines.push(`- ${codeSpan(pair.a)} + ${codeSpan(pair.b)} (${VERDICT_LABEL[pair.verdict]}): ${REBASE}`);
   if (needsRebase(report).length) lines.push('');
   for (const lane of report.lanes) {
     lines.push('<details>');
-    lines.push(`<summary>${escapeCell(lane.name)} — ${lane.changed.length} file(s)</summary>`);
+    lines.push(`<summary>${escapeCell(codeSpan(lane.name))} — ${lane.changed.length} file(s)</summary>`);
     lines.push('');
-    lines.push(report.notes[lane.name]);
+    lines.push(markUp(report.notes[lane.name], report));
     lines.push('');
     if (lane.changed.length) {
-      for (const file of lane.changed) lines.push(`- \`${file}\``);
+      for (const file of lane.changed) lines.push(`- ${codeSpan(file)}`);
       lines.push('');
     }
     lines.push('</details>');
@@ -239,8 +279,8 @@ export function renderLanesMarkdown(report) {
     lines.push('');
     for (const gap of report.gaps) {
       lines.push(gap.kind === 'order-cycle'
-        ? `- order cycle among ${gap.lanes.join(', ')}`
-        : `- \`${gap.path ?? '—'}\`: ${gap.reason}${gap.cite ? ` (${citeOf(gap.cite)})` : ''}${gap.because ? ` — acknowledged: ${gap.because}` : ''}`);
+        ? `- order cycle among ${gap.lanes.map(codeSpan).join(', ')}`
+        : `- ${codeSpan(gap.path ?? '—')}: ${markUp(gap.reason, report)}${gap.cite ? ` (${codeSpan(citeOf(gap.cite))})` : ''}${gap.because ? ` — acknowledged: ${markUp(gap.because, report)}` : ''}`);
     }
     lines.push('');
   }

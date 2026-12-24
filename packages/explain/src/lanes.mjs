@@ -299,7 +299,7 @@ function mergeOrder(lanes, evidence, links) {
 }
 
 /** A heads-up for one lane: the other lanes' changed files it imports or is imported by, cited. */
-function noteFor(name, links) {
+function noteFor(name, links, shared = []) {
   const lineOf = (link) => link.chain[0]?.line ?? '?';
   const through = (link) => (link.chain.length > 1 ? ` through ${link.chain.length} imports` : '');
   const sentences = [
@@ -307,6 +307,7 @@ function noteFor(name, links) {
       .map((link) => `${link.importer}:${lineOf(link)} imports ${link.imported}${through(link)}, which ${link.to} changes.`),
     ...links.filter((link) => link.to === name)
       .map((link) => `In ${link.from}, ${link.importer}:${lineOf(link)} imports ${link.imported}${through(link)}, which this lane changes.`),
+    ...shared.map((entry) => `${entry.other} also changes ${entry.files.slice(0, 8).join(', ')}${entry.files.length > 8 ? ` and ${entry.files.length - 8} more files` : ''}.`),
   ];
   if (!sentences.length) return 'No other lane imports what this lane changes, and this lane imports nothing the others change.';
   if (wordsOf(sentences.join(' ')) <= NOTE_MAX_WORDS) return sentences.join(' ');
@@ -440,7 +441,12 @@ export function analyseLanes({ base, lanes, merges = [], history = { commits: 0,
   const { order, broken } = mergeOrder(lanes, evidence, allLinks);
 
   const notes = {};
-  for (const name of names) notes[name] = noteFor(name, allLinks.filter((link) => link.from === name || link.to === name));
+  for (const name of names) {
+    const shared = pairs.filter((pair) => pair.overlap.length && (pair.a === name || pair.b === name))
+      .map((pair) => ({ other: pair.a === name ? pair.b : pair.a, files: pair.overlap }))
+      .sort((x, y) => names.indexOf(x.other) - names.indexOf(y.other));
+    notes[name] = noteFor(name, allLinks.filter((link) => link.from === name || link.to === name), shared);
+  }
 
   // Acknowledged gaps are never dropped: listed once, with the reason given and the lanes they came from.
   const acknowledged = new Map();
