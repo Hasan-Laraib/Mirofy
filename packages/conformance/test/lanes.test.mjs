@@ -277,10 +277,11 @@ test('[6.82] cyc-a and cyc-b break together: a cycle between src/lib and src/fmt
   assert.doesNotMatch(cycle[0].reason, /fewest/);
 });
 
-test('[6.82] hub-a and hub-b are independent, and CHANGELOG.md is a hub', async () => {
+test('[6.82] hub-a and hub-b are coupled by the file they share, and CHANGELOG.md is a hub', async () => {
   const report = analyseLanes(await lanesInput(['hub-a', 'hub-b']));
   const pair = onlyPair(report);
-  assert.equal(pair.verdict, 'independent');
+  assert.equal(pair.verdict, 'coupled');
+  assert.deepEqual(pair.coupling, []);
   assert.deepEqual(pair.overlap, ['CHANGELOG.md']);
   assert.deepEqual(pair.notRead, ['CHANGELOG.md']);
   assert.deepEqual(report.hubs, [{ path: 'CHANGELOG.md', share: 0.6, commits: 6, lanes: ['hub-a', 'hub-b'] }]);
@@ -479,7 +480,7 @@ test('[6.83] lanesForRepository compares refs against their merge base and leave
   const second = await lanesForRepository(dir, { refs: ['hub-b', 'cyc-b', 'hub-a', 'cyc-a'], base: 'main' });
   const spair = (x, y) => second.report.pairs.find((p) => p.a === x && p.b === y);
   assert.equal(spair('cyc-a', 'cyc-b').verdict, 'breaks-together');
-  assert.equal(spair('hub-a', 'hub-b').verdict, 'independent');
+  assert.equal(spair('hub-a', 'hub-b').verdict, 'coupled');
   assert.deepEqual(second.report.hubs.map((hub) => hub.path), ['CHANGELOG.md']);
   assert.equal(second.report.hubs[0].commits, 6);
 
@@ -731,4 +732,18 @@ test('[6.90] a pair with a lane that does not land is unproven even when it is c
   assert.equal(pair.merged, false);
   // The merge order may still use the link: early imports what stale-math changes.
   assert.deepEqual(report.order, ['stale-math', 'early']);
+});
+
+test('[6.91] a file both lanes change makes the pair coupled, with no import link, and the views name the file', async () => {
+  const report = analyseLanes(await lanesInput(['hub-a', 'hub-b']));
+  const pair = onlyPair(report);
+  assert.equal(pair.verdict, 'coupled');
+  assert.deepEqual(pair.coupling, []);
+  assert.deepEqual(pair.overlap, ['CHANGELOG.md']);
+  assert.match(renderLanesText(report), /hub-a \+ hub-b: coupled\n\s+both change CHANGELOG\.md \(no import links them\)/);
+  assert.match(renderLanesMarkdown(report), /hub-a \+ hub-b \| coupled \| both change `?CHANGELOG\.md`? \(no import links them\)/);
+  // The hub advice is kept.
+  assert.deepEqual(report.hubs.map((hub) => hub.path), ['CHANGELOG.md']);
+  // A pair with no shared file and no import is still independent.
+  assert.equal(onlyPair(analyseLanes(await lanesInput(['report', 'docs']))).verdict, 'independent');
 });

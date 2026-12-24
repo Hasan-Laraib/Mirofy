@@ -17,6 +17,10 @@ stops being one.
 
 ## 2026-12-24
 
+### `lanes`: a file both lanes change is a link between them
+
+Two branches that edit one file, merge cleanly and share no import read `independent`, and a replay on pmndrs/zustand found two such pairs that later needed rework on that file. A pair whose `overlap` is not empty is now at least `coupled`, in refs and scopes mode: `conflict` > `breaks-together` > `coupled` (import links or shared files) > `unproven` > `independent`, and a pair with a lane that does not land is still `unproven`. `coupling` keeps only import links; the text and Markdown views say "both change <files>" when a shared file is the only reason. Conformance row 6.91.
+
 ### `lanes`: each lane is judged as it would land on the base
 
 `lanes` measured every lane from the merge base of the base and all refs. Branches fork from different commits of a default branch that keeps moving, so a lane that forked later counted everything the default branch gained in between as its own changes: on a replay of honojs/hono one pull request had 10 files of its own and Lanes counted 291, inflating overlap, coupling, conflicts and breaks-together. Now the base is the `--base` tip, a lane's changes run from its own fork point, and a lane that forked earlier is scanned merged onto the base (a dangling commit), with Proof run on that landed state and pairs merged from landed states. A lane that conflicts with the base by itself is named in a warning and beside the lane in every view, has `landed: null` and its conflicted paths in the JSON, and leaves every pair it is in `unproven`, never a `conflict` with the other lane and never `coupled` on the strength of coupling read at its own commit (the links are still listed). Lanes that already contain the base, the usual case, get exactly the report they got before. Each lane in the JSON gains `fork`, `landed` and `landingConflicts`. Conformance row 6.90.

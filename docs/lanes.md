@@ -25,7 +25,7 @@ mirofy lanes [ref...] [--repo path] [--base ref] [--scope name=glob,glob]...
 - `--ci` exits 1 when any pair is a `conflict` or `breaks-together`. A bad ref,
   two refs with no common history, or a bad flag exits 2 and names the problem.
   A lane identical to the base is warned about: the warning replaces its note,
-  and its pairs keep the verdict `independent`.
+  and its pairs keep the verdict `independent` (unless they share a file).
 
 Nothing in your repository changes. The merge is a dangling commit with no ref
 pointing at it. Your branches, index and working tree are not touched, and
@@ -82,7 +82,7 @@ is `unproven` (see above).
 | --- | --- | --- |
 | `conflict` | Git cannot merge the two text changes. | The conflicted paths. Structural merge checks are `unproven`, because no merged state exists. Coupling between the two sides is still reported. |
 | `breaks-together` | The merge is clean, and something fails only in it. | An import that resolves on each side but not in the merge, a cycle only the merge has, or a rule that fails only in the merge. Each is cited in the merge commit. With `--prove`, it is also a test run: both sides pass and the merge fails. |
-| `coupled` | No break was found, but one side changes a file the other side's code imports. | The import chain, cited at its line. Coupled pairs are the ones to merge in order. |
+| `coupled` | No break was found, but one side changes a file the other side's code imports, or both sides change the same file. | The import chain, cited at its line, or the shared files (listed as `overlap`; `coupling` holds import links only). Coupled pairs are the ones to merge in order. |
 | `unproven` | Something relevant could not be read. | The unread files or scan gaps. Mirofy does not guess that they are fine. |
 | `independent` | Nothing above, and nothing relevant is unread. | If a changed file is one no code adapter reads (a README, a data file), it is listed as not read, so you can see what was not checked. |
 
@@ -166,8 +166,9 @@ How to read it:
   do not merge cleanly, so the merged state was not scanned". Its coupling to
   the other lanes is still reported.
 
-Two branches that edit different lines of a busy file are not a collision, but
-they are a hub:
+Two branches that edit different lines of a busy file are not a text conflict,
+but a file both change links them: the pair is `coupled`, and the file is a hub
+when it is also changed often:
 
 ```
 $ mirofy lanes hub-a hub-b --base main
@@ -278,8 +279,8 @@ supply-chain scanners flag the shell access. This is what to rely on:
   `unproven` for that pair. Coupling between the two sides is still reported.
   The same holds for every pair of a lane that does not land cleanly on the
   base.
-- **`independent` is narrow.** It means nothing was found and nothing relevant
-  was left unread. It does not mean the changes are unrelated.
+- **`independent` is narrow.** It means no file is changed by both lanes, no
+  import links them, and nothing relevant was left unread. It does not mean the changes are unrelated.
 - **Files no adapter reads.** READMEs, data and configuration hold no imports.
   They are listed as not read. A program that reads them at run time is not
   seen.

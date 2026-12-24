@@ -1762,7 +1762,7 @@ export const IMPORTED_ROWS = [
       '[6.82] rename and body are coupled: body edits a file rename moves, and rename imports it at its new path',
       '[6.82] a gap the coupling walk meets in the merge makes the pair unproven unless the merge\'s rule file acknowledges it',
       '[6.82] cyc-a and cyc-b break together: a cycle between src/lib and src/fmt exists only in the merge',
-      '[6.82] hub-a and hub-b are independent, and CHANGELOG.md is a hub',
+      '[6.82] hub-a and hub-b are coupled by the file they share, and CHANGELOG.md is a hub',
       '[6.82] a pair that conflicts is still checked for coupling and its merge checks are unproven',
       '[6.82] the analysis is deterministic: the same input gives the same report',
       '[6.82] a heads-up note stays within NOTE_MAX_WORDS and says how many more',
@@ -1874,6 +1874,19 @@ export const IMPORTED_ROWS = [
       '[6.90] a lane the base already contains lands as the base, is warned about, and its pair merge is the other lane itself',
       '[6.90] a pair with a lane that does not land is unproven even when it is coupled, and the coupling is still listed',
     ],
+  },
+  {
+    id: '6.91',
+    name: 'lanes: a file both lanes change makes the pair at least coupled',
+    // Two branches that edit one file, merge cleanly and share no import were
+    // called independent. A replay on pmndrs/zustand found two such pairs that
+    // later needed rework on that file. A non-empty overlap now makes a pair
+    // coupled (conflict and breaks-together still win; a lane that does not
+    // land still makes it unproven), and the views name the shared files.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'lanes.test.mjs',
+    testTitle: '[6.91] a file both lanes change makes the pair coupled, with no import link, and the views name the file',
   },
   {
     id: '6.60',

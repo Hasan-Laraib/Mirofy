@@ -400,10 +400,11 @@ export function analyseLanes({ base, lanes, merges = [], history = { commits: 0,
       const gaps = uniqueGaps(unproven);
       // A lane that does not land leaves no merge to judge: its coupling was read at
       // its own commit, so it is listed but no verdict but `unproven` rests on it.
+      // A file both lanes change is a link too: even a clean merge of one file needs an order.
       const verdict = textConflict ? 'conflict'
         : notLanded.length ? 'unproven'
         : breaks ? 'breaks-together'
-          : coupling.length ? 'coupled'
+          : coupling.length || overlap.length ? 'coupled'
             : gaps.length ? 'unproven' : 'independent';
       pairs.push({
         a: a.name,

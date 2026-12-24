@@ -77,6 +77,8 @@ function pairFindings(pair) {
   if (pair.verdict === 'conflict') {
     const files = pair.conflicts.length ? pair.conflicts : pair.overlap;
     lines.push(`both change ${files.join(', ') || 'the same file'}${pair.reason ? ` (${pair.reason})` : ''}`);
+  } else if (pair.overlap.length) {
+    lines.push(`both change ${pair.overlap.join(', ')}${pair.coupling.length ? '' : ' (no import links them)'}`);
   }
   const together = pair.together;
   if (together) {
