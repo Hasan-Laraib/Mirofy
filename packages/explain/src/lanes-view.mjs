@@ -14,7 +14,7 @@ const escapeCell = (text) => String(text).replace(/\|/g, '\\|').replace(/\r?\n/g
  */
 export function codeSpan(value) {
   const text = String(value).replace(/\r?\n/g, ' ');
-  const longest = (text.match(/`+/g) ?? []).reduce((n, run) => Math.max(n, run.length), 0);
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
   const fence = '`'.repeat(longest + 1);
   const pad = text.startsWith('`') || text.endsWith('`') || (text.startsWith(' ') && text.endsWith(' ') && text.trim()) ? ' ' : '';
   return `${fence}${pad}${text}${pad}${fence}`;
@@ -111,7 +111,8 @@ function proofLines(report) {
 }
 
 /** One line per finding of a pair, each with its citation. */
-function pairFindings(pair, p = String, mark = String) {
+/** @param {any} pair @param {(value: any) => string} [p] @param {(value: any) => string} [mark] */
+function pairFindings(pair, p = (value) => String(value), mark = (value) => String(value)) {
   const lines = [];
   const list = (files) => files.map(p).join(', ');
   if (pair.verdict === 'conflict') {
