@@ -1,7 +1,7 @@
 {
   "repositories": [
     { "slug": "honojs/hono", "note": "TypeScript web framework; many concurrent pull requests, quick clone." },
-    { "slug": "unjs/h3", "note": "TypeScript HTTP server framework; small, active." },
+    { "slug": "h3js/h3", "note": "TypeScript HTTP server framework; small, active." },
     { "slug": "pmndrs/zustand", "note": "TypeScript state library; small, active." }
   ]
 }

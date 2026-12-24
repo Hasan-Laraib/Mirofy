@@ -185,7 +185,7 @@ test('[7.12] a pull request whose head cannot be fetched is skipped with its rea
   assert.equal(thrown.pairs.length, 0);
   assert.equal(thrown.skipped.length, 3);
   const empty = await replayRepository({ slug: 'fixture/repo', cloneUrl: fixture.url, listPulls: async () => [], now: FIXTURE_NOW });
-  assert.deepEqual({ ...empty, defaultBranch: '' }, { slug: 'fixture/repo', defaultBranch: '', pulls: 0, attempted: 0, pairs: [], skipped: [], errors: [], warnings: [] });
+  assert.deepEqual({ ...empty, defaultBranch: '' }, { slug: 'fixture/repo', defaultBranch: '', pulls: 0, otherBase: 0, attempted: 0, pairs: [], skipped: [], errors: [], warnings: [] });
 
   // A Lanes failure for one pair is an error entry; the other pair still runs.
   const broken = await replayRepository({
@@ -317,17 +317,17 @@ test('[7.13] the replay summary counts what Lanes flags beyond the same-file che
   assert.equal(summary.repositoriesFailed, 1);
   assert.deepEqual(summary.repositories.map((r) => r.slug), ['a/one', 'b/two', 'c/broken']);
   assert.deepEqual(summary.repositories[0], {
-    slug: 'a/one', pulls: 9, pairs: 4, attempted: 4, skipped: 0, errors: 0, sameFileFlags: 2, lanesFlags: 3, lanesOnlyFlags: 2, unproven: 0,
+    slug: 'a/one', pulls: 9, pairs: 4, otherBase: 0, attempted: 4, skipped: 0, errors: 0, sameFileFlags: 2, lanesFlags: 3, lanesOnlyFlags: 2, unproven: 0,
     reworked: 2, reworkedCaughtBySameFile: 1, reworkedCaughtByLanes: 1, reworkedCaughtOnlyByLanes: 1,
-    flaggedBySameFileAndReworked: 1, flaggedByLanesAndReworked: 1,
+    flaggedBySameFileAndReworked: 1, flaggedByLanesAndReworked: 1, reworkedSameFileLanesUnproven: 0,
   });
   assert.equal(/** @type {any} */ (summary.repositories[1]).unproven, 1);
   assert.equal(/** @type {any} */ (summary.repositories[1]).lanesFlags, 0);
   assert.deepEqual(summary.repositories[2], { slug: 'c/broken', error: 'clone failed' });
   assert.deepEqual(summary.total, {
-    pairs: 6, attempted: 8, skipped: 1, errors: 1, sameFileFlags: 2, lanesFlags: 3, lanesOnlyFlags: 2, unproven: 1, reworked: 2,
+    pairs: 6, otherBase: 0, attempted: 8, skipped: 1, errors: 1, sameFileFlags: 2, lanesFlags: 3, lanesOnlyFlags: 2, unproven: 1, reworked: 2,
     reworkedCaughtBySameFile: 1, reworkedCaughtByLanes: 1, reworkedCaughtOnlyByLanes: 1,
-    flaggedBySameFileAndReworked: 1, flaggedByLanesAndReworked: 1,
+    flaggedBySameFileAndReworked: 1, flaggedByLanesAndReworked: 1, reworkedSameFileLanesUnproven: 0,
   });
   assert.equal(summarise(results).proof, 'not run');
   assert.match(renderMarkdown(summary, results, { ranAt: 'x', months: 6 }), /Ground truth B \(tests\): not run/);
@@ -360,11 +360,13 @@ test('[7.14] the replay report names its window, its repositories and the bias o
   for (const slug of ['a/one', 'b/two', 'c/broken']) assert.ok(md.includes(slug), slug);
   assert.match(md, /last 6 months/);
   assert.match(md, /2026-03-20/);
-  assert.match(md, /A1 is built from shared files, so it favours the same-file check, never Lanes\./);
+  assert.match(md, /A1 is built from shared files\. A shared file makes a pair at least `coupled`, so A1 credits both detectors whenever Lanes is not `unproven`; only A2 can separate them\./);
+  assert.ok(!md.includes('favours the same-file check'));
+  assert.match(md, /A2 dates default-branch commits by commit date, over all commits reachable from the default branch, so "within 7 days" is approximate for commits that arrived through a merge commit\./);
   assert.match(md, /merged the default branch into itself, its changes are counted from that merge-in onward/);
   // Every sheet row cites both pull-request URLs and the replayed shas.
   assert.ok(md.includes('https://example.test/pull/5') && md.includes('https://example.test/pull/6'));
-  assert.ok(md.includes('e5+6'.padEnd(40, '0')) && md.includes('l5+6'.padEnd(40, '0')));
+  assert.ok(md.includes('`' + 'e5+6'.padEnd(40, '0') + '`') && md.includes('`' + 'l5+6'.padEnd(40, '0') + '`'));
   const html = renderHtml(summary, results, meta);
   assert.ok(!html.includes('<script'));
   assert.ok(html.includes('href="https://example.test/pull/7"'));
@@ -379,10 +381,108 @@ test('the report escapes what it prints and links only https addresses', () => {
   const meta = { ranAt: 'x', months: 6 };
   const md = renderMarkdown(summarise(results), results, meta);
   const row = md.split('\n').find((l) => l.includes('javascript:'));
-  assert.ok(row && row.includes('a&lt;b.js') && row.includes('2 x\\|y') && !row.includes('<b'));
+  assert.ok(row && row.includes('`a<b.js`') && row.includes('2 x\\|y'));
   const html = renderHtml(summarise(results), results, meta);
   assert.ok(!html.includes('href="javascript:'));
   assert.ok(html.includes('javascript:alert(1)'));
   assert.ok(html.includes('href="https://example.test/pull/2'));
   assert.match(md, /merged by rebase, only its last rebased commit is excluded/);
+});
+
+test('[7.15] the report lists each reworked pair with its evidence, counts same-file reworked pairs Lanes left unproven, and groups skips per repository', () => {
+  const full = (c) => c.repeat(40);
+  const results = [
+    repo('z/last', [pairResult('1+2')], { skipped: [{ key: '3+4', reason: 'head of #3 could not be fetched' }, { key: '5+6', reason: 'head of #5 and #6 could not be fetched' }, { key: '7+8', reason: 'later pull request had no commits before the earlier one merged' }] }),
+    repo('a/first', [
+      { ...pairResult('1+2', { files: ['src/a.js', 'we`ird|[x].js'], verdict: 'unproven', reworked: true }), rework: { reworked: true, a1: [full('a')], a2: [full('b'), full('c')] } },
+      pairResult('3+4', { verdict: 'coupled', reworked: true }),
+      pairResult('5+6', { verdict: 'coupled' }),
+      pairResult('7+8', { verdict: 'conflict' }),
+    ]),
+  ];
+  const summary = summarise(results);
+  assert.equal(summary.total.reworked, 2);
+  assert.equal(summary.total.reworkedSameFileLanesUnproven, 1);
+  assert.equal(summary.total.lanesOnlyFlags, 3);
+  assert.equal(summary.total.reworkedCaughtOnlyByLanes, 1);
+  const meta = { ranAt: '2026-03-20T00:00:00.000Z', months: 6 };
+  const md = renderMarkdown(summary, results, meta);
+  assert.match(md, /Lanes flagged 3 pairs that a same-file check missed; 1 of those 3 were reworked\. 2 of those 3 were not reworked\./);
+  assert.match(md, /1 reworked pairs were flagged by the same-file check while Lanes left them unproven/);
+  assert.ok(md.includes('Reworked, same-file flagged, Lanes unproven'));
+  const section = md.slice(md.indexOf('## Reworked pairs'), md.indexOf('## Skipped pairs'));
+  const rows = section.split('\n').filter((l) => l.startsWith('| a/first'));
+  assert.equal(rows.length, 2);
+  assert.ok(rows[0].includes('https://example.test/pull/1') && rows[0].includes('https://example.test/pull/2'));
+  assert.ok(rows[0].includes('`src/a.js`') && rows[0].includes('``we`ird\\|[x].js``'), rows[0]);
+  assert.ok(rows[0].includes(`\`${full('a')}\``) && rows[0].includes(`\`${full('b')}\`, \`${full('c')}\``));
+  assert.ok(rows[0].includes('| unproven |'));
+  assert.ok(section.includes('a/first') && !section.includes('| z/last'));
+  assert.match(md, /- z\/last\n {2}- 1 x head of #N and #N could not be fetched\n {2}- 1 x head of #N could not be fetched/);
+  assert.ok(md.includes('  - 1 x later pull request had no commits before the earlier one merged'));
+  assert.ok(md.includes('Pairs that could be replayed are not a random sample, because a project that rebases pull requests contributes only the pairs that were not rebased.'));
+  const html = renderHtml(summary, results, meta);
+  assert.ok(html.includes('<h2>Reworked pairs</h2>'));
+  assert.ok(html.includes(`<code>${full('b')}</code>, <code>${full('c')}</code>`));
+  assert.ok(html.includes('href="https://example.test/pull/1"'));
+});
+
+test('[7.15] the Markdown report escapes brackets, backticks and ampersands in prose cells', () => {
+  const bad = pairResult('1+2', { files: ['a.js'], verdict: 'coupled' });
+  bad.later.url = 'https://example.test/[x](y)&`z`';
+  const results = [repo('o/r&[s]', [bad])];
+  const md = renderMarkdown(summarise(results), results, { ranAt: 'x', months: 6 });
+  const row = md.split('\n').find((l) => l.includes('example.test/pull/1'));
+  assert.ok(row.includes('\\[x\\](y)&amp;\\`z\\`'), row);
+  assert.ok(row.startsWith('| o/r&amp;\\[s\\] |'), row);
+});
+
+test('[7.16] only pull requests that merged into the default branch are paired; the others are counted per repository', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-replay-test-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const fixture = makeReplayFixture(tmp);
+  const pulls = fixture.pulls.map((p) => (p.number === 4 ? { ...p, baseRef: 'release' } : p));
+  const result = await replayRepository({
+    slug: 'fixture/repo', cloneUrl: fixture.url, listPulls: async () => pulls, fetchHead: fixture.fetchHead, now: FIXTURE_NOW,
+  });
+  assert.equal(result.pulls, 6);
+  assert.equal(result.otherBase, 1);
+  assert.deepEqual(result.pairs.map((p) => p.key).sort(), ['1+2', '5+6']);
+  assert.deepEqual(result.skipped, []);
+  const summary = summarise([result]);
+  assert.equal(summary.total.otherBase, 1);
+  assert.ok(renderMarkdown(summary, [result], { ranAt: 'x', months: 6 }).includes('Not on the default branch'));
+});
+
+test('[7.17] --render-only rebuilds the reports from a saved results file offline, and still refuses a test field', () => {
+  const script = fileURLToPath(new URL('../../../scripts/replay.mjs', import.meta.url));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-replay-test-'));
+  try {
+    const repos = [repo('o/r', [pairResult('1+2', { files: ['a.js'], verdict: 'coupled', reworked: true })])];
+    const saved = path.join(tmp, 'results.json');
+    fs.writeFileSync(saved, JSON.stringify({ ranAt: '2026-03-20T00:00:00.000Z', months: 6, repositories: repos }));
+    const docs = path.join(tmp, 'docs', 'replay.md');
+    const out = path.join(tmp, 'out');
+    // An environment with no gh on the path: nothing may need it.
+    const env = { ...process.env, PATH: path.dirname(process.execPath) };
+    const run = spawnSync(process.execPath, [script, '--render-only', saved, '--out', out, '--docs', docs], { encoding: 'utf8', env });
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(fs.readFileSync(docs, 'utf8'), /## Reworked pairs/);
+    assert.match(fs.readFileSync(path.join(out, 'report.html'), 'utf8'), /<h2>Reworked pairs<\/h2>/);
+    assert.equal(fs.existsSync(path.join(out, 'results.json')), false);
+
+    const withTest = path.join(tmp, 'repos.json');
+    fs.writeFileSync(withTest, JSON.stringify({ repositories: [{ slug: 'o/r', test: 'npm test' }] }));
+    const refused = spawnSync(process.execPath, [script, '--render-only', saved, '--repos', withTest, '--out', path.join(tmp, 'out2'), '--docs', path.join(tmp, 'x.md')], { encoding: 'utf8', env });
+    assert.equal(refused.status, 2);
+    assert.match(refused.stderr, /remove the test field from o\/r/);
+    assert.equal(fs.existsSync(path.join(tmp, 'out2')), false);
+
+    const tainted = path.join(tmp, 'tainted.json');
+    fs.writeFileSync(tainted, JSON.stringify({ ranAt: 'x', months: 6, repositories: [{ ...repos[0], test: 'npm test' }] }));
+    const refusedSaved = spawnSync(process.execPath, [script, '--render-only', tainted, '--out', path.join(tmp, 'out3'), '--docs', path.join(tmp, 'y.md')], { encoding: 'utf8', env });
+    assert.equal(refusedSaved.status, 2);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

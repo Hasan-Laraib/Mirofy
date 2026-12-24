@@ -811,6 +811,33 @@ export const IMPORTED_ROWS = [
     testTitle: '[7.14] the replay report names its window, its repositories and the bias of its ground truth',
   },
   {
+    id: '7.15',
+    name: 'Replay lists reworked pairs and skip reasons, counts same-file pairs Lanes left unproven, and escapes what it prints',
+    origin: 'N',
+    phase: 'P2',
+    proof: 'replay.test.mjs',
+    testTitle: [
+      '[7.15] the report lists each reworked pair with its evidence, counts same-file reworked pairs Lanes left unproven, and groups skips per repository',
+      '[7.15] the Markdown report escapes brackets, backticks and ampersands in prose cells',
+    ],
+  },
+  {
+    id: '7.16',
+    name: 'Replay pairs only pull requests that merged into the default branch',
+    origin: 'N',
+    phase: 'P2',
+    proof: 'replay.test.mjs',
+    testTitle: '[7.16] only pull requests that merged into the default branch are paired; the others are counted per repository',
+  },
+  {
+    id: '7.17',
+    name: 'Replay re-renders its reports from a saved results file, offline',
+    origin: 'N',
+    phase: 'P2',
+    proof: 'replay.test.mjs',
+    testTitle: '[7.17] --render-only rebuilds the reports from a saved results file offline, and still refuses a test field',
+  },
+  {
     id: '6.12',
     name: 'Attribution on artifacts',
     // The baseline this project forked ships none, and that is its single

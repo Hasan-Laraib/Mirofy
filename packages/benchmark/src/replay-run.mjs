@@ -68,14 +68,13 @@ function parseLog(out) {
 export async function replayRepository({
   slug, cloneUrl, listPulls, fetchHead = fetchPullHead, months = 6, maxPairs = 40, now = new Date(),
 }) {
-  const result = { slug, defaultBranch: '', pulls: 0, attempted: 0, pairs: [], skipped: [], errors: [], warnings: [] };
+  const result = { slug, defaultBranch: '', pulls: 0, otherBase: 0, attempted: 0, pairs: [], skipped: [], errors: [], warnings: [] };
   const since = new Date(now.getTime());
   since.setUTCMonth(since.getUTCMonth() - months);
   const sinceIso = since.toISOString();
 
   const pulls = await listPulls(slug, sinceIso);
   result.pulls = pulls.length;
-  const pairs = overlappingPairs(pulls);
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-replay-'));
   // Never throws: a scanner can hold a file for a moment on Windows. What could not be removed is a warning.
@@ -92,6 +91,11 @@ export async function replayRepository({
     const defaultBranch = git(dir, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']).trim().replace(/^origin\//, '');
     result.defaultBranch = defaultBranch;
     const base = `origin/${defaultBranch}`;
+    // Only pull requests that merged into the default branch are paired: the replay measures
+    // against that branch, so one that targeted another branch is counted, not replayed.
+    const onDefault = pulls.filter((p) => p.baseRef === defaultBranch);
+    result.otherBase = pulls.length - onDefault.length;
+    const pairs = overlappingPairs(onDefault);
     if (!pairs.length) return result;
 
     // One head per pull request, fetched at most once.
