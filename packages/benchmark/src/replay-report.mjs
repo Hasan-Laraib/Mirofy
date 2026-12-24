@@ -39,9 +39,8 @@ function countRepository(repo) {
 
 /**
  * @param {any[]} repoResults RepoResult, or `{ slug, error }` for a repository that failed outright
- * @param {{ proofRun?: boolean }} [options] `proofRun`: some repository entry had a test command
  */
-export function summarise(repoResults, { proofRun = false } = {}) {
+export function summarise(repoResults) {
   const sorted = [...repoResults].sort((a, b) => compareText(a.slug, b.slug));
   const total = zero();
   const repositories = [];
@@ -56,7 +55,7 @@ export function summarise(repoResults, { proofRun = false } = {}) {
     for (const k of COUNT_KEYS) total[k] += counts[k];
     repositories.push({ slug: repo.slug, pulls: repo.pulls, ...counts });
   }
-  return { repositories, total, repositoriesFailed, proof: proofRun ? 'run' : 'not run' };
+  return { repositories, total, repositoriesFailed, proof: 'not run' };
 }
 
 /**
@@ -78,7 +77,7 @@ export function reviewSheet(results) {
 }
 
 /** @param {unknown} s */
-const cell = (s) => String(s).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+const cell = (s) => String(s).replace(/[\r\n]+/g, ' ').replace(/</g, '&lt;').replace(/\|/g, '\\|');
 /** @param {unknown} s */
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -101,9 +100,7 @@ function whatThisShows(summary) {
     `${t.unproven} pairs were unproven and are not counted as flags. ${t.skipped} pairs were skipped and ${t.errors} ended in an error.`,
   ];
   if (summary.repositoriesFailed) lines.push(`${summary.repositoriesFailed} of ${summary.repositories.length} repositories could not be replayed.`);
-  lines.push(summary.proof === 'not run'
-    ? 'Ground truth B (running the tests on the merged state) was not run.'
-    : 'Ground truth B (running the tests on the merged state) was run for repositories that name a test command.');
+  lines.push('Ground truth B (running the tests on the merged state) was not run.');
   return lines.join(' ');
 }
 
@@ -114,9 +111,10 @@ const DEFINITIONS = [
   '- **Same-file flag:** the two sets of changed files intersect. The later pull request is read as it stood when the earlier one merged.',
   '- **Lanes flag:** the Lanes verdict is `conflict`, `breaks-together` or `coupled`. `unproven` is counted separately and is never a flag.',
   '- **Rework (ground truth A):** A1 holds when the later pull request has a non-merge commit authored after the earlier one merged that touches a file the earlier one changed. A2 holds when the default branch has a non-merge commit within 7 days after the later one merged that touches a file changed by each pull request (the squash commits of the two pull requests themselves are excluded). A pair is reworked when A1 or A2 holds.',
-  '- **Ground truth B:** the tests run on the merged state. Run only for a repository entry that names a test command.',
+  '- **Ground truth B:** the tests run on the merged state. Replay does not run it: it is always reported as not run.',
   '- **Known limit:** A1 is built from shared files, so it favours the same-file check, never Lanes.',
   '- **Known limit:** when a pull request merged the default branch into itself, its changes are counted from that merge-in onward.',
+  '- **Known limit:** For a pull request merged by rebase, only its last rebased commit is excluded from the follow-up check, so its other commits can count as follow-up rework.',
 ].join('\n');
 
 /**
@@ -160,7 +158,7 @@ export function renderMarkdown(summary, results, { ranAt, months }) {
  */
 export function renderHtml(summary, results, { ranAt, months }) {
   const row = (cells, tag = 'td') => `<tr>${cells.map((c) => `<${tag}>${c}</${tag}>`).join('')}</tr>`;
-  const link = (url) => `<a href="${esc(url)}">${esc(url)}</a>`;
+  const link = (url) => (String(url).startsWith('https://') ? `<a href="${esc(url)}">${esc(url)}</a>` : esc(url));
   const h = [];
   h.push('<!DOCTYPE html>', '<html lang="en">', '<head>', '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',

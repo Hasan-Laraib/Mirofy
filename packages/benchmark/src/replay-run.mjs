@@ -200,26 +200,29 @@ export async function replayRepository({
 }
 
 /**
- * Parse one JSON object per line (the shape `gh api --jq` is asked to print) into
- * pull records, keeping only pull requests merged on or after `sinceIso`.
- * Lines that are not JSON, or that carry no merge time, are dropped.
- * @param {string} text
+ * Merged pull requests from `sinceIso` on, read one page at a time (newest update first).
+ * Stops after an empty page, or after a page whose last item was updated before the window.
+ * @param {string} slug
  * @param {string} sinceIso
- * @returns {import('./replay-pairs.mjs').PullRecord[]}
+ * @param {(slug: string, page: number) => Promise<any[]> | any[]} fetchPage raw API objects for one page
+ * @returns {Promise<import('./replay-pairs.mjs').PullRecord[]>}
  */
-export function parsePullLines(text, sinceIso) {
+export async function listMergedPulls(slug, sinceIso, fetchPage) {
   const since = Date.parse(sinceIso);
   const byNumber = new Map();
-  for (const line of String(text).split('\n')) {
-    if (!line.trim()) continue;
-    let o;
-    try { o = JSON.parse(line); } catch { continue; }
-    if (!o || typeof o !== 'object' || !o.merged_at || !(Date.parse(o.merged_at) >= since)) continue;
-    byNumber.set(o.number, {
-      number: o.number, title: String(o.title ?? ''), url: String(o.html_url ?? ''),
-      createdAt: o.created_at, mergedAt: o.merged_at, baseRef: String(o.base_ref ?? ''),
-      mergeCommitSha: o.merge_commit_sha ?? null,
-    });
+  for (let page = 1; ; page += 1) {
+    const items = await fetchPage(slug, page);
+    if (!Array.isArray(items) || items.length === 0) break;
+    for (const o of items) {
+      if (!o || !o.merged_at || !(Date.parse(o.merged_at) >= since)) continue;
+      byNumber.set(o.number, {
+        number: o.number, title: String(o.title ?? ''), url: String(o.html_url ?? ''),
+        createdAt: o.created_at, mergedAt: o.merged_at, baseRef: String(o.base?.ref ?? ''),
+        mergeCommitSha: o.merge_commit_sha ?? null,
+      });
+    }
+    const last = items[items.length - 1];
+    if (last && last.updated_at && Date.parse(last.updated_at) < since) break;
   }
   return [...byNumber.values()].sort((a, b) => a.number - b.number);
 }

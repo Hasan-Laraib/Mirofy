@@ -3,13 +3,15 @@
 // requests pair up, and what counts as rework afterwards (7.9, 7.10). Then the
 // runner over one cloned repository (7.11, 7.12).
 import { test } from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { overlappingPairs, sameFile, reworkSignal, isLanesFlag } from '../../benchmark/src/replay-pairs.mjs';
 import { summarise, renderMarkdown, renderHtml, reviewSheet } from '../../benchmark/src/replay-report.mjs';
-import { replayRepository, parsePullLines } from '../../benchmark/src/replay-run.mjs';
+import { replayRepository, listMergedPulls } from '../../benchmark/src/replay-run.mjs';
 import { FIXTURE_NOW, makeReplayFixture } from './helpers/replay-fixture.mjs';
 
 const pull = (number, createdAt, mergedAt) => ({
@@ -226,16 +228,46 @@ test('a squash commit of either pull request is not counted as follow-up work', 
   assert.deepEqual(squashed.pairs.find((p) => p.key === '1+2').rework.a2, []);
 });
 
-test('merged pull requests are read from one JSON object per line within the window', () => {
-  const line = (n, mergedAt) => JSON.stringify({
+test('merged pull requests are listed page by page and paging stops early', async () => {
+  const raw = (n, mergedAt, updatedAt) => ({
     number: n, title: `t${n}`, html_url: `https://example.test/pull/${n}`, created_at: '2026-01-01T00:00:00Z',
-    merged_at: mergedAt, base_ref: 'main', merge_commit_sha: `sha${n}`,
+    merged_at: mergedAt, updated_at: updatedAt, base: { ref: 'main' }, merge_commit_sha: `sha${n}`,
   });
-  const text = [line(2, '2026-03-02T00:00:00Z'), 'not json', line(1, '2025-01-01T00:00:00Z'), line(3, null), ''].join('\n');
-  const got = parsePullLines(text, '2026-01-01T00:00:00.000Z');
-  assert.deepEqual(got.map((p) => p.number), [2]);
+  const pages = [
+    [raw(4, '2026-03-04T00:00:00Z', '2026-03-04T00:00:00Z'), raw(3, null, '2026-03-03T00:00:00Z')],
+    [raw(2, '2026-03-02T00:00:00Z', '2026-03-02T00:00:00Z'), raw(1, '2025-01-01T00:00:00Z', '2025-12-01T00:00:00Z')],
+    [raw(9, '2026-03-09T00:00:00Z', '2026-03-09T00:00:00Z')],
+  ];
+  const asked = [];
+  const fetchPage = (slug, page) => { asked.push(page); return pages[page - 1] ?? []; };
+  const got = await listMergedPulls('o/r', '2026-01-01T00:00:00.000Z', fetchPage);
+  assert.deepEqual(got.map((p) => p.number), [2, 4]);
   assert.equal(got[0].mergeCommitSha, 'sha2');
   assert.equal(got[0].baseRef, 'main');
+  assert.deepEqual(asked, [1, 2], 'stops after the page whose last item predates the window');
+
+  // An empty page also stops it.
+  const askedEmpty = [];
+  await listMergedPulls('o/r', '2020-01-01T00:00:00.000Z', (slug, page) => { askedEmpty.push(page); return pages[page - 1]?.slice(0, 1) ?? []; });
+  assert.deepEqual(askedEmpty, [1, 2, 3, 4]);
+});
+
+test('the replay script refuses a test field and prints its usage', () => {
+  const script = fileURLToPath(new URL('../../../scripts/replay.mjs', import.meta.url));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-replay-test-'));
+  try {
+    const repos = path.join(tmp, 'repos.json');
+    fs.writeFileSync(repos, JSON.stringify({ repositories: [{ slug: 'o/r', test: 'npm test' }] }));
+    const refused = spawnSync(process.execPath, [script, '--repos', repos, '--out', path.join(tmp, 'out')], { encoding: 'utf8' });
+    assert.equal(refused.status, 2);
+    assert.match(refused.stderr, /running a project's tests in replay is not enabled; remove the test field from o\/r/);
+    assert.equal(fs.existsSync(path.join(tmp, 'out')), false);
+    const help = spawnSync(process.execPath, [script, '--help'], { encoding: 'utf8' });
+    assert.equal(help.status, 0);
+    assert.match(help.stdout, /usage: node scripts\/replay\.mjs/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 const pairResult = (key, { files = [], verdict = 'independent', reworked = false } = {}) => ({
@@ -278,7 +310,8 @@ test('[7.13] the replay summary counts what Lanes flags beyond the same-file che
     reworkedCaughtBySameFile: 1, reworkedCaughtByLanes: 1, reworkedCaughtOnlyByLanes: 1,
     flaggedBySameFileAndReworked: 1, flaggedByLanesAndReworked: 1,
   });
-  assert.equal(summarise(results, { proofRun: true }).proof, 'run');
+  assert.equal(summarise(results).proof, 'not run');
+  assert.match(renderMarkdown(summary, results, { ranAt: 'x', months: 6 }), /Ground truth B \(tests\): not run/);
 
   const meta = { ranAt: '2026-03-20T00:00:00.000Z', months: 6 };
   const md = renderMarkdown(summary, results, meta);
@@ -317,4 +350,20 @@ test('[7.14] the replay report names its window, its repositories and the bias o
   assert.ok(!html.includes('<script'));
   assert.ok(html.includes('href="https://example.test/pull/7"'));
   assert.ok(html.includes('a/one') && html.includes('failed: clone failed'));
+});
+
+test('the report escapes what it prints and links only https addresses', () => {
+  const bad = pairResult('1+2', { files: ['a<b.js'], verdict: 'coupled' });
+  bad.earlier.url = 'javascript:alert(1)';
+  bad.later.url = 'https://example.test/pull/2\nx|y';
+  const results = [repo('o/r', [bad])];
+  const meta = { ranAt: 'x', months: 6 };
+  const md = renderMarkdown(summarise(results), results, meta);
+  const row = md.split('\n').find((l) => l.includes('javascript:'));
+  assert.ok(row && row.includes('a&lt;b.js') && row.includes('2 x\\|y') && !row.includes('<b'));
+  const html = renderHtml(summarise(results), results, meta);
+  assert.ok(!html.includes('href="javascript:'));
+  assert.ok(html.includes('javascript:alert(1)'));
+  assert.ok(html.includes('href="https://example.test/pull/2'));
+  assert.match(md, /merged by rebase, only its last rebased commit is excluded/);
 });
