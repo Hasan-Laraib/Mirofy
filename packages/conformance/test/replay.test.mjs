@@ -1,4 +1,4 @@
-// Rows 7.9 to 7.12. Replay measures, on real pull-request history, what
+// Rows 7.9 to 7.14. Replay measures, on real pull-request history, what
 // `mirofy lanes` flags beyond a same-file check. The pure parts: which pull
 // requests pair up, and what counts as rework afterwards (7.9, 7.10). Then the
 // runner over one cloned repository (7.11, 7.12).
@@ -8,7 +8,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { overlappingPairs, sameFile, reworkSignal, isLanesFlag } from '../../benchmark/src/replay-pairs.mjs';
-import { replayRepository } from '../../benchmark/src/replay-run.mjs';
+import { summarise, renderMarkdown, renderHtml, reviewSheet } from '../../benchmark/src/replay-report.mjs';
+import { replayRepository, parsePullLines } from '../../benchmark/src/replay-run.mjs';
 import { FIXTURE_NOW, makeReplayFixture } from './helpers/replay-fixture.mjs';
 
 const pull = (number, createdAt, mergedAt) => ({
@@ -210,4 +211,110 @@ test('[7.12] a pull request whose head cannot be fetched is skipped with its rea
     fetchHead: (dir, number) => (number === 3 ? 'refs/remotes/origin/main' : fixture.fetchHead(dir, number)),
   });
   assert.deepEqual(inMain.skipped, [{ key: '3+4', reason: 'no base: head 3 is already in the default branch' }]);
+});
+
+test('a squash commit of either pull request is not counted as follow-up work', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-replay-test-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const fixture = makeReplayFixture(tmp);
+  const run = (pulls) => replayRepository({
+    slug: 'fixture/repo', cloneUrl: fixture.url, listPulls: async () => pulls, now: FIXTURE_NOW, fetchHead: fixture.fetchHead,
+  });
+  const before = await run(fixture.pulls);
+  assert.equal(before.pairs.find((p) => p.key === '1+2').rework.a2.length, 1);
+  const squashed = await run(fixture.pulls.map((p) => (p.number === 2 ? { ...p, mergeCommitSha: fixture.shas.reconcile } : p)));
+  assert.deepEqual(squashed.pairs.find((p) => p.key === '1+2').rework.a2, []);
+});
+
+test('merged pull requests are read from one JSON object per line within the window', () => {
+  const line = (n, mergedAt) => JSON.stringify({
+    number: n, title: `t${n}`, html_url: `https://example.test/pull/${n}`, created_at: '2026-01-01T00:00:00Z',
+    merged_at: mergedAt, base_ref: 'main', merge_commit_sha: `sha${n}`,
+  });
+  const text = [line(2, '2026-03-02T00:00:00Z'), 'not json', line(1, '2025-01-01T00:00:00Z'), line(3, null), ''].join('\n');
+  const got = parsePullLines(text, '2026-01-01T00:00:00.000Z');
+  assert.deepEqual(got.map((p) => p.number), [2]);
+  assert.equal(got[0].mergeCommitSha, 'sha2');
+  assert.equal(got[0].baseRef, 'main');
+});
+
+const pairResult = (key, { files = [], verdict = 'independent', reworked = false } = {}) => ({
+  key,
+  earlier: { number: Number(key.split('+')[0]), url: `https://example.test/pull/${key.split('+')[0]}` },
+  later: { number: Number(key.split('+')[1]), url: `https://example.test/pull/${key.split('+')[1]}` },
+  sameFile: files,
+  lanes: { verdict, coupling: verdict === 'coupled' ? 1 : 0, conflicts: [], unproven: 0 },
+  rework: { reworked, a1: reworked ? ['aa'] : [], a2: [] },
+  replayedAt: { earlier: `e${key}`.padEnd(40, '0'), later: `l${key}`.padEnd(40, '0') },
+});
+const repo = (slug, pairs, extra = {}) => ({ slug, defaultBranch: 'main', pulls: 9, pairs, skipped: [], errors: [], warnings: [], ...extra });
+const handBuilt = () => [
+  repo('b/two', [pairResult('1+2'), pairResult('3+4', { verdict: 'unproven' })], { skipped: [{ key: '9+10', reason: 'x' }], errors: [{ key: '11+12', message: 'y' }] }),
+  repo('a/one', [
+    pairResult('1+2', { files: ['s.js'], reworked: true }),
+    pairResult('3+4', { verdict: 'coupled', reworked: true }),
+    pairResult('5+6', { verdict: 'conflict' }),
+    pairResult('7+8', { files: ['t.js'], verdict: 'coupled' }),
+  ]),
+  { slug: 'c/broken', error: 'clone failed' },
+];
+
+test('[7.13] the replay summary counts what Lanes flags beyond the same-file check and what was reworked, with no score', () => {
+  const results = handBuilt();
+  const summary = summarise(results);
+  assert.equal(summary.proof, 'not run');
+  assert.equal(summary.repositoriesFailed, 1);
+  assert.deepEqual(summary.repositories.map((r) => r.slug), ['a/one', 'b/two', 'c/broken']);
+  assert.deepEqual(summary.repositories[0], {
+    slug: 'a/one', pulls: 9, pairs: 4, skipped: 0, errors: 0, sameFileFlags: 2, lanesFlags: 3, lanesOnlyFlags: 2, unproven: 0,
+    reworked: 2, reworkedCaughtBySameFile: 1, reworkedCaughtByLanes: 1, reworkedCaughtOnlyByLanes: 1,
+    flaggedBySameFileAndReworked: 1, flaggedByLanesAndReworked: 1,
+  });
+  assert.equal(/** @type {any} */ (summary.repositories[1]).unproven, 1);
+  assert.equal(/** @type {any} */ (summary.repositories[1]).lanesFlags, 0);
+  assert.deepEqual(summary.repositories[2], { slug: 'c/broken', error: 'clone failed' });
+  assert.deepEqual(summary.total, {
+    pairs: 6, skipped: 1, errors: 1, sameFileFlags: 2, lanesFlags: 3, lanesOnlyFlags: 2, unproven: 1, reworked: 2,
+    reworkedCaughtBySameFile: 1, reworkedCaughtByLanes: 1, reworkedCaughtOnlyByLanes: 1,
+    flaggedBySameFileAndReworked: 1, flaggedByLanesAndReworked: 1,
+  });
+  assert.equal(summarise(results, { proofRun: true }).proof, 'run');
+
+  const meta = { ranAt: '2026-03-20T00:00:00.000Z', months: 6 };
+  const md = renderMarkdown(summary, results, meta);
+  assert.ok(!md.includes('%'), 'no percentage');
+  assert.ok(!/score/i.test(md), 'no score');
+  assert.match(md, /Lanes flagged 2 pairs that a same-file check missed; 1 of those 2 were reworked\./);
+  assert.equal(md, renderMarkdown(summary, results, meta));
+  const html = renderHtml(summary, results, meta);
+  assert.ok(!html.includes('%'));
+  assert.ok(!/score/i.test(html));
+
+  // The hand-review sheet lists flagged pairs only, in repository then key order, every k-th past 30.
+  const sheet = reviewSheet(results);
+  assert.deepEqual(sheet.map((s) => `${s.slug} ${s.pair.key}`), ['a/one 1+2', 'a/one 3+4', 'a/one 5+6', 'a/one 7+8']);
+  const many = [repo('m/many', Array.from({ length: 70 }, (_, i) => pairResult(`${String(i).padStart(3, '0')}+x`, { files: ['f.js'] })))];
+  const picked = reviewSheet(many);
+  assert.ok(picked.length <= 30);
+  assert.equal(picked[0].pair.key, '000+x');
+  assert.equal(picked[1].pair.key, '003+x');
+});
+
+test('[7.14] the replay report names its window, its repositories and the bias of its ground truth', () => {
+  const results = handBuilt();
+  const summary = summarise(results);
+  const meta = { ranAt: '2026-03-20T00:00:00.000Z', months: 6 };
+  const md = renderMarkdown(summary, results, meta);
+  for (const slug of ['a/one', 'b/two', 'c/broken']) assert.ok(md.includes(slug), slug);
+  assert.match(md, /last 6 months/);
+  assert.match(md, /2026-03-20/);
+  assert.match(md, /A1 is built from shared files, so it favours the same-file check, never Lanes\./);
+  assert.match(md, /merged the default branch into itself, its changes are counted from that merge-in onward/);
+  // Every sheet row cites both pull-request URLs and the replayed shas.
+  assert.ok(md.includes('https://example.test/pull/5') && md.includes('https://example.test/pull/6'));
+  assert.ok(md.includes('e5+6'.padEnd(40, '0')) && md.includes('l5+6'.padEnd(40, '0')));
+  const html = renderHtml(summary, results, meta);
+  assert.ok(!html.includes('<script'));
+  assert.ok(html.includes('href="https://example.test/pull/7"'));
+  assert.ok(html.includes('a/one') && html.includes('failed: clone failed'));
 });

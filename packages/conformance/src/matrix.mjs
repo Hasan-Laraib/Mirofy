@@ -795,6 +795,22 @@ export const IMPORTED_ROWS = [
     testTitle: '[7.12] a pull request whose head cannot be fetched is skipped with its reason and the run goes on',
   },
   {
+    id: '7.13',
+    name: 'Replay summarises what Lanes flags beyond the same-file check, as counts only',
+    origin: 'N',
+    phase: 'P2',
+    proof: 'replay.test.mjs',
+    testTitle: '[7.13] the replay summary counts what Lanes flags beyond the same-file check and what was reworked, with no score',
+  },
+  {
+    id: '7.14',
+    name: 'Replay reports its window, its repositories and the bias of its ground truth',
+    origin: 'N',
+    phase: 'P2',
+    proof: 'replay.test.mjs',
+    testTitle: '[7.14] the replay report names its window, its repositories and the bias of its ground truth',
+  },
+  {
     id: '6.12',
     name: 'Attribution on artifacts',
     // The baseline this project forked ships none, and that is its single

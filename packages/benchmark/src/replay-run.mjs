@@ -182,7 +182,9 @@ export async function replayRepository({
           rework: reworkSignal({
             earlierFiles, laterFiles: laterFilesFinal,
             earlierMergedAt: earlier.mergedAt, laterMergedAt: later.mergedAt,
-            laterCommits, mainCommits,
+            laterCommits,
+            // A squash commit of either pull request lands at its merge time and is not follow-up work.
+            mainCommits: mainCommits.filter((c) => c.sha !== earlier.mergeCommitSha && c.sha !== later.mergeCommitSha),
           }),
         });
       } catch (error) {
@@ -195,4 +197,29 @@ export async function replayRepository({
     unhook();
     remove();
   }
+}
+
+/**
+ * Parse one JSON object per line (the shape `gh api --jq` is asked to print) into
+ * pull records, keeping only pull requests merged on or after `sinceIso`.
+ * Lines that are not JSON, or that carry no merge time, are dropped.
+ * @param {string} text
+ * @param {string} sinceIso
+ * @returns {import('./replay-pairs.mjs').PullRecord[]}
+ */
+export function parsePullLines(text, sinceIso) {
+  const since = Date.parse(sinceIso);
+  const byNumber = new Map();
+  for (const line of String(text).split('\n')) {
+    if (!line.trim()) continue;
+    let o;
+    try { o = JSON.parse(line); } catch { continue; }
+    if (!o || typeof o !== 'object' || !o.merged_at || !(Date.parse(o.merged_at) >= since)) continue;
+    byNumber.set(o.number, {
+      number: o.number, title: String(o.title ?? ''), url: String(o.html_url ?? ''),
+      createdAt: o.created_at, mergedAt: o.merged_at, baseRef: String(o.base_ref ?? ''),
+      mergeCommitSha: o.merge_commit_sha ?? null,
+    });
+  }
+  return [...byNumber.values()].sort((a, b) => a.number - b.number);
 }

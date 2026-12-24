@@ -1,0 +1,95 @@
+// @ts-check
+// Replay: what `mirofy lanes` flags beyond a same-file check, measured on real
+// pull-request history.
+//
+//   node scripts/replay.mjs [--repos file] [--months 6] [--max-pairs 40]
+//                           [--out benchmarks/replay/results] [--docs docs/replay.md]
+//
+// Needs `gh`, logged in, to read pull-request metadata. The repositories are
+// cloned from GitHub into scratch directories that are removed afterwards.
+// Exits 2 when `gh` is missing or not logged in.
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { replayRepository, parsePullLines } from '../packages/benchmark/src/replay-run.mjs';
+import { summarise, renderMarkdown, renderHtml } from '../packages/benchmark/src/replay-report.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** @param {string[]} argv */
+function parseArgs(argv) {
+  const opts = {
+    repos: path.join(root, 'benchmarks/replay/repos.json'), months: 6, maxPairs: 40,
+    out: path.join(root, 'benchmarks/replay/results'), docs: path.join(root, 'docs/replay.md'),
+  };
+  for (let i = 0; i < argv.length; i += 2) {
+    const flag = argv[i];
+    const value = argv[i + 1];
+    if (value === undefined) throw new Error(`${flag} needs a value`);
+    if (flag === '--repos') opts.repos = path.resolve(value);
+    else if (flag === '--months') opts.months = Number(value);
+    else if (flag === '--max-pairs') opts.maxPairs = Number(value);
+    else if (flag === '--out') opts.out = path.resolve(value);
+    else if (flag === '--docs') opts.docs = path.resolve(value);
+    else throw new Error(`unknown option ${flag}`);
+  }
+  if (!Number.isInteger(opts.months) || opts.months < 1) throw new Error('--months must be a whole number of at least 1');
+  if (!Number.isInteger(opts.maxPairs) || opts.maxPairs < 1) throw new Error('--max-pairs must be a whole number of at least 1');
+  return opts;
+}
+
+function requireGh() {
+  const status = spawnSync('gh', ['auth', 'status'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  if (status.error || status.status !== 0) {
+    process.stderr.write('replay needs the GitHub CLI (gh), installed and logged in. Run: gh auth login\n');
+    process.exit(2);
+  }
+}
+
+const JQ = '.[] | select(.merged_at != null) | {number, title, html_url, created_at, merged_at, base_ref: .base.ref, merge_commit_sha} | tojson';
+
+/** @param {string} slug @param {string} sinceIso */
+async function listPulls(slug, sinceIso) {
+  const run = spawnSync('gh', ['api', '--paginate', `repos/${slug}/pulls?state=closed&per_page=100&sort=updated&direction=desc`, '--jq', JQ],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 512 * 1024 * 1024 });
+  if (run.error || run.status !== 0) throw new Error(`gh api failed for ${slug}: ${String(run.stderr || run.error?.message || '').trim().split('\n')[0]}`);
+  return parsePullLines(run.stdout, sinceIso);
+}
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  requireGh();
+  const config = JSON.parse(fs.readFileSync(opts.repos, 'utf8'));
+  const entries = [...new Map((config.repositories ?? []).map((/** @type {{slug: string, test?: string}} */ r) => [r.slug, r])).values()];
+  const proofRun = entries.some((r) => Boolean(r.test));
+  const ranAt = new Date();
+  const results = [];
+  for (const entry of entries) {
+    process.stderr.write(`replaying ${entry.slug}\n`);
+    try {
+      results.push(await replayRepository({
+        slug: entry.slug, cloneUrl: `https://github.com/${entry.slug}.git`, listPulls,
+        months: opts.months, maxPairs: opts.maxPairs, now: ranAt,
+      }));
+    } catch (error) {
+      const message = String(error instanceof Error ? error.message : error).trim().split('\n').find((l) => l.trim()) ?? 'unknown error';
+      process.stderr.write(`  failed: ${message}\n`);
+      results.push({ slug: entry.slug, error: message });
+    }
+  }
+  results.sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0));
+  const summary = summarise(results, { proofRun });
+  const meta = { ranAt: ranAt.toISOString(), months: opts.months };
+  fs.mkdirSync(opts.out, { recursive: true });
+  fs.writeFileSync(path.join(opts.out, 'results.json'), `${JSON.stringify({ ...meta, maxPairs: opts.maxPairs, summary, repositories: results }, null, 2)}\n`);
+  fs.writeFileSync(path.join(opts.out, 'report.html'), renderHtml(summary, results, meta));
+  fs.mkdirSync(path.dirname(opts.docs), { recursive: true });
+  fs.writeFileSync(opts.docs, renderMarkdown(summary, results, meta));
+  process.stderr.write(`wrote ${path.join(opts.out, 'results.json')}, report.html and ${opts.docs}\n`);
+}
+
+main().catch((error) => {
+  process.stderr.write(`${error instanceof Error ? error.message : error}\n`);
+  process.exit(1);
+});

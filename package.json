@@ -37,6 +37,7 @@
     "model": "node packages/model/bin/model.mjs",
     "compile": "node packages/compile/bin/compile.mjs",
     "check": "npm run lint && npm run typecheck && npm run test && npm run test:golden && npm run check:template && npm run check:drift && npm run test:conformance && npm run check:artifacts && npm run check:brand-marks && npm run check:size && npm run check:audit && npm run check:shell && npm run check:readme && npm run check:assert && npm run check:server-json && npm run check:changelog && npm run check:lockfile && npm run check:scratch",
+    "replay": "node scripts/replay.mjs",
     "test:quarantine": "node scripts/run-tests.mjs --quarantine",
     "explain": "node packages/explain/bin/explain.mjs",
     "assert": "node packages/explain/bin/assert.mjs",

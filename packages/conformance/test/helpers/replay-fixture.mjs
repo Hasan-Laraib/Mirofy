@@ -71,6 +71,7 @@ export function makeReplayFixture(tmpDir) {
   // The follow-up on the default branch: after #2 merged, touching shared.js.
   write({ 'shared.js': shared(10, 20) });
   commit('fix: reconcile shared.js', '2026-03-07T12:00:00Z');
+  const reconcile = git(['rev-parse', 'HEAD']).trim();
 
   // #5 and #6 branch from main as it stands; #5 merges with a merge commit, then #6 merges main in.
   branch('pr-5', '2026-03-15T12:00:00Z', () => write({ 'x.js': xfile(10, 2) }));
@@ -84,6 +85,7 @@ export function makeReplayFixture(tmpDir) {
   merge(['-m', 'Merge pull request 6', 'pr-6'], '2026-03-19T12:00:00Z');
   const merge6 = git(['rev-parse', 'HEAD']).trim();
   const shas = {
+    reconcile,
     pr5Head: git(['rev-parse', 'pr-5']).trim(),
     pr6Head: git(['rev-parse', 'pr-6']).trim(),
     pr6Before: git(['rev-parse', 'pr-6^1']).trim(),
