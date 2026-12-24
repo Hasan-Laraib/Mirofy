@@ -67,10 +67,11 @@ export function reworkSignal({ earlierFiles, laterFiles, earlierMergedAt, laterM
   const earlierAt = ms(earlierMergedAt);
   const laterAt = ms(laterMergedAt);
 
-  const a1 = laterCommits
+  const once = (commits) => [...new Map(commits.map((c) => [c.sha, c])).values()];
+  const a1 = once(laterCommits)
     .filter((c) => !c.merge && ms(c.authorDate) > earlierAt && c.files.some((f) => earlier.has(f)))
     .map((c) => c.sha);
-  const a2 = mainCommits
+  const a2 = once(mainCommits)
     .filter((c) => !c.merge
       && ms(c.authorDate) > laterAt
       && ms(c.authorDate) <= laterAt + FOLLOW_UP_DAYS * DAY_MS

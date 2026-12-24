@@ -779,6 +779,22 @@ export const IMPORTED_ROWS = [
     testTitle: '[7.10] the rework signal counts later commits on shared files by author date, and follow-up fixes touching both within 7 days',
   },
   {
+    id: '7.11',
+    name: 'Replay runs Lanes beside the same-file check on each pair from a clone, and removes the clone',
+    origin: 'N',
+    phase: 'P2',
+    proof: 'replay.test.mjs',
+    testTitle: '[7.11] replay rebuilds each overlapping pair from a cloned repository and reports Lanes beside the same-file check',
+  },
+  {
+    id: '7.12',
+    name: 'Replay skips a pull request it cannot fetch, with the reason, and goes on',
+    origin: 'N',
+    phase: 'P2',
+    proof: 'replay.test.mjs',
+    testTitle: '[7.12] a pull request whose head cannot be fetched is skipped with its reason and the run goes on',
+  },
+  {
     id: '6.12',
     name: 'Attribution on artifacts',
     // The baseline this project forked ships none, and that is its single
