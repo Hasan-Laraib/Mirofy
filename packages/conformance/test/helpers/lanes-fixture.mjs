@@ -136,3 +136,98 @@ export function makeLanesFixture(tmpDir) {
   });
   return { dir, refs };
 }
+
+/**
+ * Lanes that fork from different points of `main`, built in its own repository
+ * (row 6.90). `main` moves on after `early` and `stale` fork: its second commit
+ * edits src/lib/math.js (which `early` imports), line 19 of NOTES.md and
+ * README.md.
+ *
+ *   early  forks at the first commit: adds src/feature.js, which imports
+ *          ./lib/math.js, and edits line 2 of NOTES.md. Lands cleanly.
+ *   late   forks at main's tip: edits src/other.js.
+ *   stale  forks at the first commit: edits README.md, which main also edits,
+ *          so it does not land cleanly on main by itself.
+ *   clash  forks at main's tip: edits line 2 of NOTES.md, as `early` does.
+ *   behind points at the first commit: main already contains it.
+ *   stale-math forks at the first commit: rewrites src/lib/math.js, which
+ *          main also edits, so it does not land; `early` imports that file.
+ *
+ * @param {string} tmpDir an existing directory to build under
+ * @returns {{dir: string, refs: Record<string, string>}}
+ */
+export function makeDriftFixture(tmpDir) {
+  const dir = path.join(tmpDir, 'drift-repo');
+  fs.mkdirSync(dir, { recursive: true });
+  const emptyConfig = path.join(tmpDir, 'drift-gitconfig');
+  fs.writeFileSync(emptyConfig, '');
+  const env = {
+    ...process.env,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: emptyConfig,
+    GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+    GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
+  };
+  const git = (args, extra = {}) => execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false', ...args],
+    { cwd: dir, env: { ...env, ...extra }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const write = (files) => {
+    for (const [file, content] of Object.entries(files)) {
+      const full = path.join(dir, file);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, content);
+    }
+  };
+  let day = 0;
+  const commit = (message) => {
+    day += 1;
+    const date = `2026-04-${String(day).padStart(2, '0')}T12:00:00Z`;
+    git(['add', '-A']);
+    git(['commit', '-q', '-m', message], { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
+  };
+  const notes = (extra = {}) => changelog(extra).replaceAll('entry', 'note');
+
+  git(['init', '-q', '-b', 'main']);
+  git(['config', 'core.autocrlf', 'false']);
+  write({
+    'src/lib/math.js': 'export const add = (a, b) => a + b;\n',
+    'src/app.js': "import { add } from './lib/math.js';\nexport const total = add(1, 2);\n",
+    'src/other.js': 'export const other = 1;\n',
+    'test/run.js': RUNNER,
+    'package.json': '{"type":"module"}\n',
+    'README.md': '# Drift fixture\n',
+    'NOTES.md': notes(),
+    'architecture-rules.json': JSON.stringify(RULES) + '\n',
+  });
+  commit('chore: initial layout');
+  /** @type {Record<string, string>} */
+  const refs = { first: git(['rev-parse', 'HEAD']).trim() };
+
+  const branch = (name, from, build) => {
+    git(['checkout', '-q', '-b', name, from]);
+    build();
+    commit(`feat: ${name}`);
+    refs[name] = git(['rev-parse', 'HEAD']).trim();
+    git(['checkout', '-q', 'main']);
+  };
+  branch('early', refs.first, () => write({
+    'src/feature.js': "import { add } from './lib/math.js';\nexport const twice = add(2, 2);\n",
+    'NOTES.md': notes({ 2: '- note 2 (early)' }),
+  }));
+  branch('stale', refs.first, () => write({ 'README.md': '# Drift fixture, as stale left it\n' }));
+  branch('stale-math', refs.first, () => write({ 'src/lib/math.js': 'export const add = (a, b) => b + a;\nexport const sub = (a, b) => b - a;\n' }));
+  // A lane main has already moved past: it points at main's first commit.
+  git(['branch', 'behind', refs.first]);
+  refs.behind = refs.first;
+
+  write({
+    'src/lib/math.js': 'export const add = (a, b) => a + b;\nexport const sub = (a, b) => a - b;\n',
+    'NOTES.md': notes({ 19: '- note 19 (main)' }),
+    'README.md': '# Drift fixture, as main has it\n',
+  });
+  commit('chore: main moves on');
+  refs.main = git(['rev-parse', 'HEAD']).trim();
+
+  branch('late', 'main', () => write({ 'src/other.js': 'export const other = 2;\n' }));
+  branch('clash', 'main', () => write({ 'NOTES.md': notes({ 2: '- note 2 (clash)', 19: '- note 19 (main)' }) }));
+  return { dir, refs };
+}

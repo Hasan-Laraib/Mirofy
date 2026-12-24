@@ -763,6 +763,89 @@ export const IMPORTED_ROWS = [
     testTitle: '[7.8] the benchmark workflow is not, and cannot become, a per-PR gate',
   },
   {
+    id: '7.9',
+    name: 'Replay pairs overlapping merged pull requests',
+    origin: 'N',
+    phase: 'P2',
+    proof: 'replay.test.mjs',
+    testTitle: '[7.9] overlapping merged pull requests pair only when their open intervals overlap, newest first, uncapped',
+  },
+  {
+    id: '7.10',
+    name: 'Replay reads the rework signal from author dates',
+    origin: 'N',
+    phase: 'P2',
+    proof: 'replay.test.mjs',
+    testTitle: '[7.10] the rework signal counts later commits on shared files by author date, and follow-up fixes touching both within 7 days',
+  },
+  {
+    id: '7.11',
+    name: 'Replay runs Lanes beside the same-file check on each pair from a clone, and removes the clone',
+    origin: 'N',
+    phase: 'P2',
+    proof: 'replay.test.mjs',
+    testTitle: '[7.11] replay rebuilds each overlapping pair from a cloned repository and reports Lanes beside the same-file check',
+  },
+  {
+    id: '7.12',
+    name: 'Replay skips a pull request it cannot fetch, with the reason, and goes on',
+    origin: 'N',
+    phase: 'P2',
+    proof: 'replay.test.mjs',
+    testTitle: '[7.12] a pull request whose head cannot be fetched is skipped with its reason and the run goes on',
+  },
+  {
+    id: '7.13',
+    name: 'Replay summarises what Lanes flags beyond the same-file check, as counts only',
+    origin: 'N',
+    phase: 'P2',
+    proof: 'replay.test.mjs',
+    testTitle: '[7.13] the replay summary counts what Lanes flags beyond the same-file check and what was reworked, with no score',
+  },
+  {
+    id: '7.14',
+    name: 'Replay reports its window, its repositories and the bias of its ground truth',
+    origin: 'N',
+    phase: 'P2',
+    proof: 'replay.test.mjs',
+    testTitle: '[7.14] the replay report names its window, its repositories and the bias of its ground truth',
+  },
+  {
+    id: '7.15',
+    name: 'Replay lists reworked pairs and skip reasons, counts same-file pairs Lanes left unproven, and escapes what it prints',
+    origin: 'N',
+    phase: 'P2',
+    proof: 'replay.test.mjs',
+    testTitle: [
+      '[7.15] the report lists each reworked pair with its evidence, counts same-file reworked pairs Lanes left unproven, and groups skips per repository',
+      '[7.15] the Markdown report escapes brackets, backticks and ampersands in prose cells',
+    ],
+  },
+  {
+    id: '7.16',
+    name: 'Replay pairs only pull requests that merged into the default branch',
+    origin: 'N',
+    phase: 'P2',
+    proof: 'replay.test.mjs',
+    testTitle: '[7.16] only pull requests that merged into the default branch are paired; the others are counted per repository',
+  },
+  {
+    id: '7.17',
+    name: 'Replay re-renders its reports from a saved results file, offline',
+    origin: 'N',
+    phase: 'P2',
+    proof: 'replay.test.mjs',
+    testTitle: '[7.17] --render-only rebuilds the reports from a saved results file offline, and still refuses a test field',
+  },
+  {
+    id: '7.18',
+    name: 'Replay escapes a backslash first in report cells',
+    origin: 'N',
+    phase: 'P2',
+    proof: 'replay.test.mjs',
+    testTitle: '[7.18] the Markdown report escapes a backslash before anything else, so it cannot cancel another escape',
+  },
+  {
     id: '6.12',
     name: 'Attribution on artifacts',
     // The baseline this project forked ships none, and that is its single
@@ -1714,7 +1797,7 @@ export const IMPORTED_ROWS = [
       '[6.82] rename and body are coupled: body edits a file rename moves, and rename imports it at its new path',
       '[6.82] a gap the coupling walk meets in the merge makes the pair unproven unless the merge\'s rule file acknowledges it',
       '[6.82] cyc-a and cyc-b break together: a cycle between src/lib and src/fmt exists only in the merge',
-      '[6.82] hub-a and hub-b are independent, and CHANGELOG.md is a hub',
+      '[6.82] hub-a and hub-b are coupled by the file they share, and CHANGELOG.md is a hub',
       '[6.82] a pair that conflicts is still checked for coupling and its merge checks are unproven',
       '[6.82] the analysis is deterministic: the same input gives the same report',
       '[6.82] a heads-up note stays within NOTE_MAX_WORDS and says how many more',
@@ -1783,6 +1866,90 @@ export const IMPORTED_ROWS = [
     testTitle: [
       '[6.87] --test-pattern names which files count as tests, so {tests} expands to them instead of skipping',
       '[6.87] mirofy lanes --test-pattern is repeatable, listed in usage, and refuses a missing value with exit 2',
+    ],
+  },
+  {
+    id: '6.88',
+    name: 'only scan gaps that can hide an import leave a lanes pair unproven',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'lanes.test.mjs',
+    testTitle: [
+      '[6.88] a computed route path on a changed file does not leave a pair unproven; a computed import specifier does',
+      '[6.88] hidesImports is false only for route reasons; every import, parse and unclosed-literal reason counts',
+      '[6.88] a changed file that is not analysed and has only a route gap is still listed as notRead',
+    ],
+  },
+  {
+    id: '6.89',
+    name: 'impact reports changed-file-gaps only for gaps that can hide an import',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'impact.test.mjs',
+    testTitle: '[6.89] a changed file with only a computed route path has no changed-file-gaps; a computed import specifier does',
+  },
+  {
+    id: '6.90',
+    name: 'lanes judges each lane by its own changes, as it would land on the base',
+    // Lanes once measured every lane from the merge base of all refs, so a
+    // lane that forked later counted the base's drift as its own changes
+    // (one real pull request: 10 files of its own, 291 counted). Now a lane's
+    // changes run from its own fork point, it is scanned merged onto the base
+    // tip, a lane that conflicts with the base by itself leaves its pairs
+    // unproven (never a conflict with the other lane), and Proof runs on the
+    // landed states. Lanes that already contain the base are unchanged.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'lanes.test.mjs',
+    testTitle: [
+      '[6.90] lanes that fork from different points of the base are judged on their own changes, not the base\'s drift',
+      '[6.90] a lane that does not land cleanly on the base makes its pairs unproven, naming it, and is never a conflict with the other lane',
+      '[6.90] a text conflict between two lanes\' own edits is still a conflict when they fork from different points',
+      '[6.90] proof runs each lane as it lands on the base, and the merge of the landed states',
+      '[6.90] a lane the base already contains lands as the base, is warned about, and its pair merge is the other lane itself',
+      '[6.90] a pair with a lane that does not land is unproven even when it is coupled, and the coupling is still listed',
+    ],
+  },
+  {
+    id: '6.91',
+    name: 'lanes: a file both lanes change makes the pair at least coupled',
+    // Two branches that edit one file, merge cleanly and share no import were
+    // called independent. A replay on pmndrs/zustand found two such pairs that
+    // later needed rework on that file. A non-empty overlap now makes a pair
+    // coupled (conflict and breaks-together still win; a lane that does not
+    // land still makes it unproven), and the views name the shared files.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'lanes.test.mjs',
+    testTitle: '[6.91] a file both lanes change makes the pair coupled, with no import link, and the views name the file',
+  },
+  {
+    id: '6.92',
+    name: 'lanes: merge-check wording, shared files in lane notes, and Markdown paths that cannot break out',
+    // The "first merged onto it" sentence was written for a lane that did not
+    // land at all. It is now written only when a lane landed through a merge.
+    // A lane note names the files another lane also changes. Every path in the
+    // Markdown view is a code span whose fence is longer than any backtick run
+    // inside it, so a path cannot break out or become a mention.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'lanes.test.mjs',
+    testTitle: [
+      '[6.92] the merge-check sentence about lanes first merged onto the base is written only when a lane really landed through a merge',
+      '[6.92] a lane note names the files another lane also changes, within the word limit',
+      '[6.92] the Markdown view renders every path as a code span that no path can break out of, and no path becomes a mention',
+    ],
+  },
+  {
+    id: '6.93',
+    name: 'lanes: Markdown places each name where it is built and never searches finished prose',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'lanes.test.mjs',
+    testTitle: [
+      '[6.93] a proof line puts each command in one code span even when it names a changed file',
+      '[6.93] a lane named like a common word is code-spanned only where it is a lane, never inside other prose',
+      '[6.93] a path is never matched inside a longer path that starts with it',
     ],
   },
   {

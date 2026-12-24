@@ -334,6 +334,29 @@ function componentEdges(model) {
     });
 }
 
+/**
+ * Reasons of scan gaps that provably say nothing about what a file imports.
+ * Only the routes adapter's two are listed: it reads route registrations, and
+ * a computed route path or a registration spread over several lines concerns
+ * the path a route exposes, not any import. Every other reason, including any
+ * added later, counts as possibly hiding an import. Compose, SQL and similar
+ * gaps are left off: nothing here shows they cannot sit in a file that imports.
+ */
+export const NEVER_HIDES_IMPORTS = Object.freeze([
+  /^computed route path at line \d+/,
+  /^route registration at line \d+ spreads beyond one line/,
+]);
+
+/**
+ * Whether a scan gap's reason may hide an import. True unless the reason is
+ * one known to be about something else (NEVER_HIDES_IMPORTS).
+ * @param {string} reason
+ */
+export function hidesImports(reason) {
+  const text = String(reason ?? '');
+  return !NEVER_HIDES_IMPORTS.some((pattern) => pattern.test(text));
+}
+
 /** The line a scan gap names in its reason, when it names one. */
 export const lineOfReason = (reason) => {
   const match = /\bat line (\d+)\b/.exec(String(reason ?? ''));
@@ -671,7 +694,7 @@ export function analyseImpact({ changes, head, base = null, ruleFile = null, tes
       reason: `${headWalk.unprovenSiblings.length} file(s) sit in the directory of a changed Go file, but a package clause `
         + 'could not be read, so whether they are compiled with it is not proven.' });
   }
-  const changedGaps = asArray(head.scanGaps).filter((gap) => gap.path && headSeeds.includes(gap.path));
+  const changedGaps = asArray(head.scanGaps).filter((gap) => gap.path && headSeeds.includes(gap.path) && hidesImports(String(gap.reason ?? '')));
   if (changedGaps.length) {
     gaps.push({ kind: 'changed-file-gaps', count: changedGaps.length,
       paths: [...new Set(changedGaps.map((gap) => gap.path))].sort(byText),

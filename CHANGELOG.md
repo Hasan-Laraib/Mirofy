@@ -15,6 +15,26 @@ stops being one.
 
 ---
 
+## 2026-12-24
+
+### Replay: Lanes measured on real pull-request history
+
+`npm run replay` (`scripts/replay.mjs`) clones the repositories in `benchmarks/replay/repos.json`, pairs merged pull requests that were open at the same time, rebuilds each pair as it stood when the earlier one merged, runs `lanes` on it, and compares what Lanes flags with a same-file check and with what was reworked afterwards. It runs no project's tests. The first results are in `docs/replay.md`: 81 pairs replayed from honojs/hono, pmndrs/zustand and h3js/h3; a same-file check flagged 8 pairs and Lanes 28; of the 8 pairs reworked afterwards, the same-file check flagged 5 and Lanes 8; Lanes flagged 20 pairs the same-file check missed: 3 were reworked (all in one project, all by one follow-up commit) and 17 were not. Pull requests merged into a branch other than the default (82 in the window, 73 of them in honojs/hono) are left out. Running it found the three `lanes` fixes below. Conformance rows 7.9-7.18.
+
+### `lanes`: a file both lanes change is a link between them
+
+Two branches that edit one file, merge cleanly and share no import read `independent`, and a replay on pmndrs/zustand found two such pairs that later needed rework. A pair whose `overlap` is not empty is now at least `coupled`, in refs and scopes mode: `conflict` > `breaks-together` > `coupled` (import links or shared files) > `unproven` > `independent`, and a pair with a lane that does not land is still `unproven`. `coupling` keeps only import links; the text and Markdown views say "both change <files>" when a shared file is the only reason. Conformance row 6.91.
+
+### `lanes`: each lane is judged as it would land on the base
+
+`lanes` measured every lane from the merge base of the base and all refs. Branches fork from different commits of a default branch that keeps moving, so a lane that forked later counted everything the default branch gained in between as its own changes: on a replay of honojs/hono one pull request had 10 files of its own and Lanes counted 291, inflating overlap, coupling, conflicts and breaks-together. Now the base is the `--base` tip, a lane's changes run from its own fork point, and a lane that forked earlier is scanned merged onto the base (a dangling commit), with Proof run on that landed state and pairs merged from landed states. A lane that conflicts with the base by itself is named in a warning and beside the lane in every view, has `landed: null` and its conflicted paths in the JSON, and leaves every pair it is in `unproven`, never a `conflict` with the other lane and never `coupled` on the strength of coupling read at its own commit (the links are still listed). Lanes that already contain the base, the usual case, get exactly the report they got before. Each lane in the JSON gains `fork`, `landed` and `landingConflicts`. Conformance row 6.90.
+
+### `lanes` and `impact`: only a gap that can hide an import leaves a result unproven
+
+A changed file's scan gap made a `lanes` pair `unproven` and gave `impact` a `changed-file-gaps` entry whatever the gap was about. A computed route path says nothing about what a file imports, yet on a real replay of honojs/hono 21 of 40 pairs were `unproven` only for that reason. Now every gap still counts except the two route reasons that provably say nothing about imports (a computed route path, and a route registration spread over several lines): `hidesImports` in `impact.mjs`, a deny-list, so any new or unknown reason still counts. Files outside the closure (`mayAlsoAffect`) keep their own rule, unchanged. Rule outcomes are unchanged: a route gap still makes a route rule `unproven`. Conformance rows 6.88-6.89.
+
+---
+
 ## 2026-12-23
 
 ### `mirofy lanes`: which parallel branches collide, and in what order to merge them

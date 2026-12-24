@@ -4,5 +4,10 @@
   "private": true,
   "type": "module",
   "description": "First-pass usable rate: measured on a schedule, never per PR.",
-  "exports": { "./harness": "./src/harness.mjs" }
+  "exports": {
+    "./harness": "./src/harness.mjs",
+    "./replay-pairs": "./src/replay-pairs.mjs",
+    "./replay-run": "./src/replay-run.mjs",
+    "./replay-report": "./src/replay-report.mjs"
+  }
 }

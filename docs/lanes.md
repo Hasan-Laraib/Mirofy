@@ -31,16 +31,58 @@ Nothing in your repository changes. The merge is a dangling commit with no ref
 pointing at it. Your branches, index and working tree are not touched, and
 `git worktree list` is the same after the run as before it.
 
+## Each lane is judged as it would land on the base
+
+The base is the tip of `--base` (or the default branch), not the oldest point
+the branches share. Branches often fork from different commits of the default
+branch, and the default branch keeps moving. If Lanes measured every branch
+from the oldest common commit, a branch that forked later would seem to change
+everything the default branch gained in between. So each lane is measured on
+its own:
+
+- **Its changes** run from its own fork point, the merge base of the base and
+  the lane, to the lane. Commits the base gained after the lane forked are not
+  the lane's.
+- **Its landed state** is the state it is scanned and judged at. A lane that
+  already contains the base is its own landed state, so its commit is what is
+  cited. A lane that forked earlier is first merged onto the base in memory,
+  as a dangling commit, and that merge is its landed state. The JSON report
+  gives each lane's `fork` and `landed` sha.
+- **A lane that does not land cleanly** conflicts with the base by itself. Its
+  `landed` is `null`, and `landingConflicts` lists the conflicted paths. It is
+  read at its own commit. No pair merge is built for it, so every pair it is in
+  is `unproven`, with a reason naming the lane, whatever else is found. Import
+  coupling to the other lane is still listed and cited, and still orders the
+  merge, but it was read at the lane's own commit rather than at a state Lanes
+  could build, so it does not make the pair `coupled`. The pair is never called
+  a `conflict` with the other lane either, because the conflict is with the
+  base. Rebase the lane and re-run.
+  The text and Markdown views say so beside the lane, and a warning names it.
+- **A pair's merge** is the merge of the two landed states, which is the same
+  as the base plus both lanes. When one landed state already contains the
+  other, the merge is that later state itself, and findings are cited at its
+  sha. A `conflict` is a text conflict in that merge. "Only together" compares
+  that merge with each landed state.
+- **A lane the base already contains** (a branch that was merged, or one the
+  base has moved past) lands as the base itself. It has no changes of its own,
+  so it is warned about like a lane identical to the base.
+
+When every lane already contains the base, which is the usual case for
+branches that were just rebased, this is the same as merging the branches
+directly, and nothing in the report changes.
+
 ## What each verdict means
 
 A pair gets exactly one verdict. When several apply, the first in this list
 wins: `conflict`, `breaks-together`, `coupled`, `unproven`, `independent`.
+The one exception: a pair with a lane that does not land cleanly on the base
+is `unproven` (see above).
 
 | Verdict | Meaning | Evidence |
 | --- | --- | --- |
 | `conflict` | Git cannot merge the two text changes. | The conflicted paths. Structural merge checks are `unproven`, because no merged state exists. Coupling between the two sides is still reported. |
 | `breaks-together` | The merge is clean, and something fails only in it. | An import that resolves on each side but not in the merge, a cycle only the merge has, or a rule that fails only in the merge. Each is cited in the merge commit. With `--prove`, it is also a test run: both sides pass and the merge fails. |
-| `coupled` | No break was found, but one side changes a file the other side's code imports. | The import chain, cited at its line. Coupled pairs are the ones to merge in order. |
+| `coupled` | No break was found, but one side changes a file the other side's code imports, or both sides change the same file. | The import chain, cited at its line, or the shared files (listed as `overlap`; `coupling` holds import links only). Coupled pairs are the ones to merge in order. |
 | `unproven` | Something relevant could not be read. | The unread files or scan gaps. Mirofy does not guess that they are fine. |
 | `independent` | Nothing above, and nothing relevant is unread. | If a changed file is one no code adapter reads (a README, a data file), it is listed as not read, so you can see what was not checked. |
 
@@ -53,7 +95,8 @@ does not make a pair `unproven`. It is still listed, with the reason.
   least 20% of the last 200 commits. Hubs are the files that collide again
   and again, so they are named separately from the pair verdict, as files to
   merge last or give to a single owner.
-- **Merge order.** Built only from import links between lanes. A branch whose
+- **Merge order.** Built only from import links between lanes. A pair coupled
+  only by a shared file adds no order constraint. A branch whose
   changes are imported by another goes first. Ties go to the branch with fewer
   changed files, then by name. The verdict does not change the order: a pair
   that conflicts or breaks together is ordered like any other. (In the example
@@ -124,8 +167,9 @@ How to read it:
   do not merge cleanly, so the merged state was not scanned". Its coupling to
   the other lanes is still reported.
 
-Two branches that edit different lines of a busy file are not a collision, but
-they are a hub:
+Two branches that edit different lines of a busy file are not a text conflict,
+but a file both change links them: the pair is `coupled`, and the file is a hub
+when it is also changed often:
 
 ```
 $ mirofy lanes hub-a hub-b --base main
@@ -137,8 +181,10 @@ Hubs (changed by several lanes, often changed in recent history):
 ## Proof mode
 
 A static finding says the merge looks broken. `--prove` runs a command so you
-can see it. It runs your command in a temporary checkout of each side and of
-the merge, then reports pass, fail, timeout or skipped for each:
+can see it. It runs your command in a temporary checkout of each side as it
+lands on the base and of the merge, then reports pass, fail, timeout or skipped
+for each. A lane that does not land cleanly has no state to run, so its side is
+`null` in the JSON and reads "not run (does not land on main)" in the views:
 
 ```
 $ mirofy lanes rename report --base main --prove "node test/run.js"
@@ -232,12 +278,17 @@ supply-chain scanners flag the shell access. This is what to rely on:
   is what `--prove` is for.
 - **A text conflict means no merge.** Structural checks on the merge are
   `unproven` for that pair. Coupling between the two sides is still reported.
-- **`independent` is narrow.** It means nothing was found and nothing relevant
-  was left unread. It does not mean the changes are unrelated.
+  The same holds for every pair of a lane that does not land cleanly on the
+  base.
+- **`independent` is narrow.** It means no file is changed by both lanes, no
+  import links them, and nothing relevant was left unread. It does not mean the changes are unrelated.
 - **Files no adapter reads.** READMEs, data and configuration hold no imports.
   They are listed as not read. A program that reads them at run time is not
   seen.
-- **No replay results yet.** The plan is to rebuild concurrent pull-request
-  pairs from real project history and count how often Lanes flags a pair that
-  went on to need rework. That has not been run. No accuracy claim is made here,
-  and none should be read into this page until it is.
+- **Replay, first results.** [docs/replay.md](replay.md) rebuilds 81 concurrent
+  pull-request pairs from three real projects. A same-file check flagged 8
+  pairs and Lanes 28. Of the 8 pairs reworked afterwards, the same-file check
+  flagged 5 and Lanes 8. Lanes flagged 20 pairs the same-file check missed: 3
+  were reworked (all in one project, all by one follow-up commit) and 17 were
+  not. That is three cases, not a rate. 26 pairs were `unproven`. The tests of
+  those projects were not run.

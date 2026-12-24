@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { makeLanesFixture } from './helpers/lanes-fixture.mjs';
 import { mergeTrees, mergeCommit, diffChanges } from '../../explain/src/git-history.mjs';
 import { readRevisionSide } from '../../explain/src/impact-repo.mjs';
-import { ruleOutcomes } from '../../explain/src/impact.mjs';
+import { ruleOutcomes, hidesImports } from '../../explain/src/impact.mjs';
 import { analyseLanes, HUB_SHARE, MAX_LANES, NOTE_MAX_WORDS } from '../../explain/src/lanes.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-lanes-'));
@@ -277,10 +277,11 @@ test('[6.82] cyc-a and cyc-b break together: a cycle between src/lib and src/fmt
   assert.doesNotMatch(cycle[0].reason, /fewest/);
 });
 
-test('[6.82] hub-a and hub-b are independent, and CHANGELOG.md is a hub', async () => {
+test('[6.82] hub-a and hub-b are coupled by the file they share, and CHANGELOG.md is a hub', async () => {
   const report = analyseLanes(await lanesInput(['hub-a', 'hub-b']));
   const pair = onlyPair(report);
-  assert.equal(pair.verdict, 'independent');
+  assert.equal(pair.verdict, 'coupled');
+  assert.deepEqual(pair.coupling, []);
   assert.deepEqual(pair.overlap, ['CHANGELOG.md']);
   assert.deepEqual(pair.notRead, ['CHANGELOG.md']);
   assert.deepEqual(report.hubs, [{ path: 'CHANGELOG.md', share: 0.6, commits: 6, lanes: ['hub-a', 'hub-b'] }]);
@@ -382,6 +383,76 @@ test('[6.82] a scan gap on a changed file is unproven with its citation at the l
   assert.deepEqual(pair.unproven, [{ path: 'src/p.js', reason, cite: 'src/p.js:4@p' }]);
 });
 
+test('[6.88] a computed route path on a changed file does not leave a pair unproven; a computed import specifier does', () => {
+  const route = 'computed route path at line 7; the route cannot be known statically';
+  const specifier = 'computed import specifier at line 4; the target cannot be known statically';
+  const files = ['src/p.js', 'src/q.js'];
+  const pairWith = (gaps, dependencies = []) => onlyPair(analyseLanes({
+    base: { sha: 'base', side: handSide('base', files, []), ruleFile: null },
+    lanes: [
+      { name: 'p', ref: 'p', sha: 'p', changes: [{ status: 'modified', path: 'src/p.js' }], ruleFile: null,
+        side: handSide('p', files, dependencies, gaps) },
+      { name: 'q', ref: 'q', sha: 'q', changes: [{ status: 'modified', path: 'src/q.js' }], ruleFile: null, side: handSide('q', files, dependencies) },
+    ],
+    merges: [{ a: 'p', b: 'q', clean: true, conflicts: [], sha: 'pq', side: handSide('pq', files, dependencies), ruleFile: null }],
+  }));
+  const routeOnly = pairWith([{ path: 'src/p.js', reason: route }]);
+  assert.equal(routeOnly.verdict, 'independent');
+  assert.deepEqual(routeOnly.unproven, []);
+  assert.equal(pairWith([{ path: 'src/p.js', reason: route }], [edge('src/q.js', 'src/p.js')]).verdict, 'coupled');
+  const hidden = pairWith([{ path: 'src/p.js', reason: specifier }]);
+  assert.equal(hidden.verdict, 'unproven');
+  assert.deepEqual(hidden.unproven, [{ path: 'src/p.js', reason: specifier, cite: 'src/p.js:4@p' }]);
+});
+
+test('[6.88] hidesImports is false only for route reasons; every import, parse and unclosed-literal reason counts', () => {
+  const never = [
+    'computed route path at line 12; the exposed path cannot be known statically',
+    'route registration at line 9 spreads beyond one line; not followed rather than guessed',
+  ];
+  const hides = [
+    'computed import specifier at line 4; the target cannot be known statically',
+    'unreadable: EACCES',
+    'could not be read: EACCES',
+    'could not parse as JSON: Unexpected token',
+    'template literal opened at line 3 never closes; imports after it cannot be read',
+    'import of "./x" at line 5 resolves to no file',
+    'computed import at line 8; the target cannot be known statically',
+    'relative import at line 2 resolves to no file in this repository',
+    'import at line 6 matches 3 files in this repository',
+    'import at line 6 names a.b.C, which is inside a package the scan could not index',
+    'literal opened at line 7 never closes; requires after it cannot be read',
+    'require at line 3 is a computed require; the target cannot be known statically',
+    '#include at line 5 names "x.h", which resolves to no file',
+    'using at line 4 names Foo.Bar, which resolves to no file',
+    'use at line 9 names crate::x, which is inside a crate the scan did not index',
+    'a reason added by some future adapter',
+    '',
+  ];
+  for (const reason of never) assert.equal(hidesImports(reason), false, reason);
+  for (const reason of hides) assert.equal(hidesImports(reason), true, reason);
+});
+
+test('[6.88] a changed file that is not analysed and has only a route gap is still listed as notRead', () => {
+  const route = 'computed route path at line 7; the exposed path cannot be known statically';
+  const files = ['src/p.js', 'src/q.js'];
+  const unread = (label, gaps) => /** @type {import('../../explain/src/impact.mjs').ImpactSide} */ ({
+    ...handSide(label, files, [], gaps), analysed: ['src/q.js'] });
+  const report = analyseLanes({
+    base: { sha: 'base', side: handSide('base', files, []), ruleFile: null },
+    lanes: [
+      { name: 'p', ref: 'p', sha: 'p', changes: [{ status: 'modified', path: 'src/p.js' }], ruleFile: null,
+        side: unread('p', [{ path: 'src/p.js', reason: route }]) },
+      { name: 'q', ref: 'q', sha: 'q', changes: [{ status: 'modified', path: 'src/q.js' }], ruleFile: null, side: handSide('q', files, []) },
+    ],
+    merges: [{ a: 'p', b: 'q', clean: true, conflicts: [], sha: 'pq', side: handSide('pq', files, []), ruleFile: null }],
+  });
+  const pair = onlyPair(report);
+  // Not analysed means listed as notRead, as before; the route gap must not hide that.
+  assert.deepEqual(pair.notRead, ['src/p.js']);
+  assert.deepEqual(pair.unproven, []);
+});
+
 // ---- [6.83] lanes over a repository, and over planned scopes ---------------
 import { lanesForRepository } from '../../explain/src/lanes-repo.mjs';
 import { ChangeSetError } from '../../explain/src/git-history.mjs';
@@ -409,7 +480,7 @@ test('[6.83] lanesForRepository compares refs against their merge base and leave
   const second = await lanesForRepository(dir, { refs: ['hub-b', 'cyc-b', 'hub-a', 'cyc-a'], base: 'main' });
   const spair = (x, y) => second.report.pairs.find((p) => p.a === x && p.b === y);
   assert.equal(spair('cyc-a', 'cyc-b').verdict, 'breaks-together');
-  assert.equal(spair('hub-a', 'hub-b').verdict, 'independent');
+  assert.equal(spair('hub-a', 'hub-b').verdict, 'coupled');
   assert.deepEqual(second.report.hubs.map((hub) => hub.path), ['CHANGELOG.md']);
   assert.equal(second.report.hubs[0].commits, 6);
 
@@ -541,4 +612,228 @@ test('[6.84] mirofy lanes refuses bad input with exit 2 and leaves nothing behin
   assert.equal(snapshot(), before);
   assert.equal(gitOut('worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).length, 1);
   gitOut('branch', '-q', '-D', orphan);
+});
+
+// ---- [6.90] each lane is judged as it would land on the base -------------------
+// helpers/lanes-fixture.mjs makeDriftFixture: lanes fork from different points
+// of main, and main changes files in between.
+import { makeDriftFixture } from './helpers/lanes-fixture.mjs';
+import { renderLanesText, renderLanesMarkdown, codeSpan } from '../../explain/src/lanes-view.mjs';
+
+const drift = makeDriftFixture(tmp);
+const driftPair = (report, x, y) => report.pairs.find((p) => (p.a === x && p.b === y) || (p.a === y && p.b === x));
+const driftLane = (report, name) => report.lanes.find((lane) => lane.name === name);
+
+test('[6.90] lanes that fork from different points of the base are judged on their own changes, not the base\'s drift', async () => {
+  const { report, warnings } = await lanesForRepository(drift.dir, { refs: ['early', 'late'], base: 'main' });
+  assert.deepEqual(warnings, []);
+  assert.equal(report.base.sha, drift.refs.main, 'the base is the --base tip, not the common merge base');
+  // late's changes are its own file only; main's edits to math.js, NOTES.md and README.md are not counted.
+  assert.deepEqual(driftLane(report, 'late').changed, ['src/other.js']);
+  assert.deepEqual(driftLane(report, 'early').changed, ['NOTES.md', 'src/feature.js']);
+  const pair = onlyPair(report);
+  assert.equal(pair.verdict, 'independent', JSON.stringify(pair));
+  assert.deepEqual(pair.overlap, []);
+  assert.deepEqual(pair.coupling, []);
+  assert.deepEqual(pair.unproven, []);
+  assert.equal(pair.merged, true);
+  // early is judged merged onto main (a dangling commit); late already contains main, so it is its own landed state.
+  const early = driftLane(report, 'early');
+  assert.equal(early.fork, drift.refs.first);
+  assert.match(early.landed, /^[0-9a-f]{40,64}$/);
+  assert.notEqual(early.landed, drift.refs.early);
+  assert.deepEqual(early.landingConflicts, []);
+  assert.equal(driftLane(report, 'late').fork, drift.refs.main);
+  assert.equal(driftLane(report, 'late').landed, drift.refs.late);
+  assert.match(renderLanesText(report), /early .*forks at @[0-9a-f]{12}.*merged onto main/);
+  assert.equal(gitOut('for-each-ref', 'refs/mirofy'), '');
+});
+
+test('[6.90] a lane that does not land cleanly on the base makes its pairs unproven, naming it, and is never a conflict with the other lane', async () => {
+  const { report, warnings } = await lanesForRepository(drift.dir, { refs: ['stale', 'late', 'early'], base: 'main' });
+  assert.deepEqual(warnings, ['lane stale does not land cleanly on main: text conflict in README.md']);
+  const stale = driftLane(report, 'stale');
+  assert.equal(stale.landed, null);
+  assert.deepEqual(stale.landingConflicts, ['README.md']);
+  assert.deepEqual(stale.changed, ['README.md']);
+  for (const other of ['late', 'early']) {
+    const pair = driftPair(report, 'stale', other);
+    assert.equal(pair.verdict, 'unproven', `${other}: ${JSON.stringify(pair)}`);
+    assert.deepEqual(pair.conflicts, []);
+    assert.equal(pair.together, null);
+    assert.equal(pair.merged, false);
+    assert.ok(pair.unproven.some((gap) => /lane stale does not land cleanly on main/.test(gap.reason)), JSON.stringify(pair.unproven));
+  }
+  assert.equal(driftPair(report, 'early', 'late').verdict, 'independent');
+  assert.match(renderLanesText(report), /stale .*does not land cleanly on main \(text conflict in README\.md\)/);
+  assert.match(renderLanesMarkdown(report), /stale.*does not land cleanly on `main` \(text conflict in `README\.md`\)/);
+});
+
+test('[6.90] a text conflict between two lanes\' own edits is still a conflict when they fork from different points', async () => {
+  const { report } = await lanesForRepository(drift.dir, { refs: ['early', 'clash'], base: 'main' });
+  const pair = onlyPair(report);
+  assert.equal(pair.verdict, 'conflict');
+  assert.deepEqual(pair.conflicts, ['NOTES.md']);
+  assert.deepEqual(pair.overlap, ['NOTES.md']);
+  assert.deepEqual(driftLane(report, 'clash').changed, ['NOTES.md']);
+  assert.notEqual(driftLane(report, 'early').landed, drift.refs.early);
+});
+
+test('[6.90] proof runs each lane as it lands on the base, and the merge of the landed states', async () => {
+  const { report } = await lanesForRepository(drift.dir, { refs: ['early', 'late', 'stale'], base: 'main', prove: { command: 'node test/run.js' } });
+  const early = driftLane(report, 'early');
+  const onEarly = report.proof.runs.find((run) => run.states.includes('lane early'));
+  assert.equal(onEarly.sha, early.landed, 'early is run merged onto main, not at its own commit');
+  assert.equal(report.proof.runs.find((run) => run.states.includes('lane late')).sha, drift.refs.late);
+  const pair = driftPair(report, 'early', 'late');
+  assert.equal(pair.proof.a.outcome, 'pass');
+  assert.equal(pair.proof.b.outcome, 'pass');
+  assert.equal(pair.proof.merge.outcome, 'pass');
+  // stale has no landed state: nothing runs for it, and its pairs have no merge to run.
+  assert.ok(report.proof.runs.every((run) => !run.states.includes('lane stale')));
+  const staled = driftPair(report, 'early', 'stale');
+  assert.equal(staled.proof.merge, null);
+  assert.equal([staled.proof.a, staled.proof.b].filter((side) => side === null).length, 1);
+  assert.match(renderLanesText(report), /does not land on main/);
+});
+
+test('[6.90] a lane the base already contains lands as the base, is warned about, and its pair merge is the other lane itself', async () => {
+  const { report, warnings } = await lanesForRepository(drift.dir, { refs: ['behind', 'late'], base: 'main', prove: { command: 'node test/run.js' } });
+  assert.deepEqual(warnings, ['lane behind has no changes relative to main']);
+  const behind = driftLane(report, 'behind');
+  assert.equal(behind.landed, drift.refs.main);
+  assert.equal(behind.fork, drift.refs.first);
+  assert.deepEqual(behind.changed, []);
+  // Nothing was merged onto main in memory, so the report does not say so.
+  assert.doesNotMatch(report.mergeChecks, /first merged onto it/);
+  const pair = onlyPair(report);
+  assert.equal(pair.verdict, 'independent');
+  assert.equal(pair.merged, true);
+  // main is an ancestor of late, so the pair's merge is late itself: no dangling merge commit is cited.
+  const states = new Set([drift.refs.main, drift.refs.late]);
+  const cited = report.gaps.map((gap) => gap.cite).filter(Boolean);
+  assert.ok(cited.length, 'the acknowledged runner gap is cited');
+  for (const cite of cited) assert.ok(states.has(cite.slice(cite.lastIndexOf('@') + 1)), cite);
+  const onMerge = report.proof.runs.find((run) => run.states.includes('merge of behind + late'));
+  assert.equal(onMerge.sha, drift.refs.late);
+  assert.ok(onMerge.states.includes('lane late'), 'the merge run is the lane run, cached once');
+});
+
+test('[6.90] a pair with a lane that does not land is unproven even when it is coupled, and the coupling is still listed', async () => {
+  const { report, warnings } = await lanesForRepository(drift.dir, { refs: ['stale-math', 'early'], base: 'main' });
+  assert.deepEqual(warnings, ['lane stale-math does not land cleanly on main: text conflict in src/lib/math.js']);
+  const pair = onlyPair(report);
+  // The coupling was read at stale-math's own commit, not at a merge Lanes could build: no verdict rests on it.
+  assert.equal(pair.verdict, 'unproven', JSON.stringify(pair));
+  assert.deepEqual(pair.coupling.map((link) => [link.from, link.to, link.importer]), [['early', 'stale-math', 'src/feature.js']]);
+  assert.ok(pair.coupling[0].cite, 'the import is still cited');
+  assert.ok(pair.unproven.some((gap) => /lane stale-math does not land cleanly on main/.test(gap.reason)), JSON.stringify(pair.unproven));
+  assert.deepEqual(pair.conflicts, []);
+  assert.equal(pair.merged, false);
+  // The merge order may still use the link: early imports what stale-math changes.
+  assert.deepEqual(report.order, ['stale-math', 'early']);
+});
+
+test('[6.91] a file both lanes change makes the pair coupled, with no import link, and the views name the file', async () => {
+  const report = analyseLanes(await lanesInput(['hub-a', 'hub-b']));
+  const pair = onlyPair(report);
+  assert.equal(pair.verdict, 'coupled');
+  assert.deepEqual(pair.coupling, []);
+  assert.deepEqual(pair.overlap, ['CHANGELOG.md']);
+  assert.match(renderLanesText(report), /hub-a \+ hub-b: coupled\n\s+both change CHANGELOG\.md \(no import links them\)/);
+  assert.match(renderLanesMarkdown(report), /`?hub-a`? \+ `?hub-b`? \| coupled \| both change `?CHANGELOG\.md`? \(no import links them\)/);
+  // The hub advice is kept.
+  assert.deepEqual(report.hubs.map((hub) => hub.path), ['CHANGELOG.md']);
+  // A pair with no shared file and no import is still independent.
+  assert.equal(onlyPair(analyseLanes(await lanesInput(['report', 'docs']))).verdict, 'independent');
+});
+
+test('[6.92] the merge-check sentence about lanes first merged onto the base is written only when a lane really landed through a merge', async () => {
+  // stale does not land and late is the base's tip: nothing was merged onto main in memory.
+  const none = await lanesForRepository(drift.dir, { refs: ['stale', 'late'], base: 'main' });
+  assert.doesNotMatch(none.report.mergeChecks, /first merged onto it/);
+  // early forks before main's tip and lands cleanly: it was merged.
+  const merged = await lanesForRepository(drift.dir, { refs: ['early', 'late'], base: 'main' });
+  assert.match(merged.report.mergeChecks, /first merged onto it/);
+});
+
+test('[6.92] a lane note names the files another lane also changes, within the word limit', async () => {
+  const report = analyseLanes(await lanesInput(['hub-a', 'hub-b']));
+  assert.match(report.notes['hub-a'], /hub-b also changes CHANGELOG\.md\./);
+  assert.match(report.notes['hub-b'], /hub-a also changes CHANGELOG\.md\./);
+  for (const note of Object.values(report.notes)) assert.ok(note.split(/\s+/).filter(Boolean).length <= NOTE_MAX_WORDS);
+  // A pair that shares nothing says nothing about shared files.
+  const apart = analyseLanes(await lanesInput(['report', 'docs']));
+  for (const note of Object.values(apart.notes)) assert.doesNotMatch(note, /also changes/);
+});
+
+test('[6.92] the Markdown view renders every path as a code span that no path can break out of, and no path becomes a mention', () => {
+  const evil = 'src/@org/team`x.js';
+  const report = {
+    mode: 'refs', baseRef: 'main', base: { sha: 'a'.repeat(40) }, mergeChecks: 'checked.',
+    lanes: [
+      { name: 'one', sha: 'b'.repeat(40), changed: [evil] },
+      { name: 'two', sha: 'c'.repeat(40), changed: [evil] },
+    ],
+    pairs: [{ a: 'one', b: 'two', verdict: 'coupled', overlap: [evil], conflicts: [], together: null, coupling: [], unproven: [], notRead: [evil], proof: null }],
+    hubs: [{ path: evil, commits: 4, share: 0.4, lanes: ['one', 'two'] }],
+    order: ['one', 'two'],
+    notes: { one: `two also changes ${evil}.`, two: `one also changes ${evil}.` },
+    gaps: [{ kind: 'unproven', path: evil, reason: 'computed import specifier', cite: null }],
+    claim: 'claim.',
+  };
+  const md = renderLanesMarkdown(report);
+  const fenced = '``src/@org/team`x.js``';
+  assert.ok(md.includes(fenced), md);
+  // Every appearance of the path sits inside that span: removing the spans leaves no path text and no mention.
+  const rest = md.split(fenced).join('');
+  assert.ok(!rest.includes('@org'), rest);
+  assert.ok(!rest.includes('x.js'), rest);
+});
+
+/** A hand-built report, for Markdown cases the fixture does not have. */
+const handReport = (over = {}) => ({
+  mode: 'refs', baseRef: 'main', base: { sha: 'a'.repeat(40) }, mergeChecks: 'checked.',
+  lanes: [{ name: 'one', sha: 'b'.repeat(40), changed: [] }, { name: 'two', sha: 'c'.repeat(40), changed: [] }],
+  pairs: [{ a: 'one', b: 'two', verdict: 'independent', overlap: [], conflicts: [], together: null, coupling: [], unproven: [], notRead: [], proof: null }],
+  hubs: [], order: ['one', 'two'], notes: { one: 'n', two: 'n' }, gaps: [], claim: 'claim.', ...over,
+});
+
+test('[6.93] a proof line puts each command in one code span even when it names a changed file', () => {
+  const run = { sha: 'd'.repeat(40), states: ['lane one', 'merge of one + two'], outcome: 'pass', ran: true, command: 'node test/run.js', exitCode: 0, tail: [], checkout: 'temporary checkout of dddddddddddd' };
+  const report = handReport({
+    lanes: [{ name: 'one', sha: 'b'.repeat(40), changed: ['test/run.js'] }, { name: 'two', sha: 'c'.repeat(40), changed: [] }],
+    proof: { command: 'node test/run.js', setup: null, share: [], timeoutSeconds: 60, runs: [run] },
+  });
+  report.pairs[0].proof = { a: run, b: run, merge: run };
+  const md = renderLanesMarkdown(report);
+  assert.ok(md.includes('- ran `node test/run.js` in the temporary checkout of dddddddddddd for lane `one`, merge of `one` + `two`: pass (exit 0)'), md);
+  assert.ok(!md.includes('`node `test'), md);
+  // The text view is the same as before: plain, with the command in single backticks.
+  assert.match(renderLanesText(report), /\n {2}ran `node test\/run\.js` in the temporary checkout of dddddddddddd for lane one, merge of one \+ two: pass \(exit 0\)/);
+});
+
+test('[6.93] a lane named like a common word is code-spanned only where it is a lane, never inside other prose', () => {
+  const report = handReport({
+    lanes: [{ name: 'fix', sha: 'b'.repeat(40), changed: ['x.js'] }, { name: 'merge', sha: 'c'.repeat(40), changed: ['x.js'] }],
+    pairs: [{ a: 'fix', b: 'merge', verdict: 'coupled', overlap: ['x.js'], conflicts: [], together: null, coupling: [], unproven: [], notRead: [], proof: null }],
+    order: ['fix', 'merge'], notes: { fix: 'n', merge: 'n' },
+    gaps: [{ kind: 'unproven', path: 'x.js', reason: 'fix the merge of the lockfile', cite: null }],
+  });
+  const md = renderLanesMarkdown(report);
+  assert.ok(md.includes('`merge` also changes `x.js`.'), md);
+  assert.ok(md.includes('`fix` also changes `x.js`.'), md);
+  assert.ok(md.includes('`fix the merge of the lockfile`'), md);
+  assert.ok(!md.includes('`fix` the `merge`'), md);
+  assert.equal(codeSpan(''), '`""`');
+});
+
+test('[6.93] a path is never matched inside a longer path that starts with it', () => {
+  const report = handReport({
+    lanes: [{ name: 'one', sha: 'b'.repeat(40), changed: ['src/a', 'src/a.min'] }, { name: 'two', sha: 'c'.repeat(40), changed: ['src/a', 'src/a.min'] }],
+    pairs: [{ a: 'one', b: 'two', verdict: 'coupled', overlap: ['src/a', 'src/a.min'], conflicts: [], together: null, coupling: [], unproven: [], notRead: [], proof: null }],
+  });
+  const md = renderLanesMarkdown(report);
+  assert.ok(md.includes('`two` also changes `src/a`, `src/a.min`.'), md);
+  assert.ok(!md.includes('`src/a`.min'), md);
 });
