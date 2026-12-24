@@ -486,3 +486,12 @@ test('[7.17] --render-only rebuilds the reports from a saved results file offlin
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('[7.18] the Markdown report escapes a backslash before anything else, so it cannot cancel another escape', () => {
+  const bad = pairResult('1+2', { files: ['a.js'], verdict: 'coupled' });
+  bad.later.url = 'https://example.test/a\\|b';
+  const results = [repo('o/r', [bad])];
+  const md = renderMarkdown(summarise(results), results, { ranAt: 'x', months: 6 });
+  const row = md.split('\n').find((l) => l.includes('example.test/pull/1'));
+  assert.ok(row.includes('a\\\\\\|b'), row);
+});

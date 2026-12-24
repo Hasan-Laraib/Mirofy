@@ -81,7 +81,7 @@ export function reviewSheet(results) {
 }
 
 /** @param {unknown} s */
-const cell = (s) => String(s).replace(/[\r\n]+/g, ' ').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+const cell = (s) => String(s).replace(/[\r\n]+/g, ' ').replace(/\\/g, '\\\\').replace(/&/g, '&amp;').replace(/</g, '&lt;')
   .replace(/\[/g, '\\[').replace(/\]/g, '\\]').replace(/`/g, '\\`').replace(/\|/g, '\\|');
 /** A value as a code span (fence longer than any backtick run inside it), safe inside a table cell. @param {unknown} s */
 const code = (s) => codeSpan(s).replace(/\|/g, '\\|');

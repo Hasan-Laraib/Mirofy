@@ -838,6 +838,14 @@ export const IMPORTED_ROWS = [
     testTitle: '[7.17] --render-only rebuilds the reports from a saved results file offline, and still refuses a test field',
   },
   {
+    id: '7.18',
+    name: 'Replay escapes a backslash first in report cells',
+    origin: 'N',
+    phase: 'P2',
+    proof: 'replay.test.mjs',
+    testTitle: '[7.18] the Markdown report escapes a backslash before anything else, so it cannot cancel another escape',
+  },
+  {
     id: '6.12',
     name: 'Attribution on artifacts',
     // The baseline this project forked ships none, and that is its single
@@ -1930,6 +1938,18 @@ export const IMPORTED_ROWS = [
       '[6.92] the merge-check sentence about lanes first merged onto the base is written only when a lane really landed through a merge',
       '[6.92] a lane note names the files another lane also changes, within the word limit',
       '[6.92] the Markdown view renders every path as a code span that no path can break out of, and no path becomes a mention',
+    ],
+  },
+  {
+    id: '6.93',
+    name: 'lanes: Markdown places each name where it is built and never searches finished prose',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'lanes.test.mjs',
+    testTitle: [
+      '[6.93] a proof line puts each command in one code span even when it names a changed file',
+      '[6.93] a lane named like a common word is code-spanned only where it is a lane, never inside other prose',
+      '[6.93] a path is never matched inside a longer path that starts with it',
     ],
   },
   {

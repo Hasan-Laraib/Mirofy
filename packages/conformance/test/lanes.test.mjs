@@ -618,7 +618,7 @@ test('[6.84] mirofy lanes refuses bad input with exit 2 and leaves nothing behin
 // helpers/lanes-fixture.mjs makeDriftFixture: lanes fork from different points
 // of main, and main changes files in between.
 import { makeDriftFixture } from './helpers/lanes-fixture.mjs';
-import { renderLanesText, renderLanesMarkdown } from '../../explain/src/lanes-view.mjs';
+import { renderLanesText, renderLanesMarkdown, codeSpan } from '../../explain/src/lanes-view.mjs';
 
 const drift = makeDriftFixture(tmp);
 const driftPair = (report, x, y) => report.pairs.find((p) => (p.a === x && p.b === y) || (p.a === y && p.b === x));
@@ -789,4 +789,51 @@ test('[6.92] the Markdown view renders every path as a code span that no path ca
   const rest = md.split(fenced).join('');
   assert.ok(!rest.includes('@org'), rest);
   assert.ok(!rest.includes('x.js'), rest);
+});
+
+/** A hand-built report, for Markdown cases the fixture does not have. */
+const handReport = (over = {}) => ({
+  mode: 'refs', baseRef: 'main', base: { sha: 'a'.repeat(40) }, mergeChecks: 'checked.',
+  lanes: [{ name: 'one', sha: 'b'.repeat(40), changed: [] }, { name: 'two', sha: 'c'.repeat(40), changed: [] }],
+  pairs: [{ a: 'one', b: 'two', verdict: 'independent', overlap: [], conflicts: [], together: null, coupling: [], unproven: [], notRead: [], proof: null }],
+  hubs: [], order: ['one', 'two'], notes: { one: 'n', two: 'n' }, gaps: [], claim: 'claim.', ...over,
+});
+
+test('[6.93] a proof line puts each command in one code span even when it names a changed file', () => {
+  const run = { sha: 'd'.repeat(40), states: ['lane one', 'merge of one + two'], outcome: 'pass', ran: true, command: 'node test/run.js', exitCode: 0, tail: [], checkout: 'temporary checkout of dddddddddddd' };
+  const report = handReport({
+    lanes: [{ name: 'one', sha: 'b'.repeat(40), changed: ['test/run.js'] }, { name: 'two', sha: 'c'.repeat(40), changed: [] }],
+    proof: { command: 'node test/run.js', setup: null, share: [], timeoutSeconds: 60, runs: [run] },
+  });
+  report.pairs[0].proof = { a: run, b: run, merge: run };
+  const md = renderLanesMarkdown(report);
+  assert.ok(md.includes('- ran `node test/run.js` in the temporary checkout of dddddddddddd for lane `one`, merge of `one` + `two`: pass (exit 0)'), md);
+  assert.ok(!md.includes('`node `test'), md);
+  // The text view is the same as before: plain, with the command in single backticks.
+  assert.match(renderLanesText(report), /\n {2}ran `node test\/run\.js` in the temporary checkout of dddddddddddd for lane one, merge of one \+ two: pass \(exit 0\)/);
+});
+
+test('[6.93] a lane named like a common word is code-spanned only where it is a lane, never inside other prose', () => {
+  const report = handReport({
+    lanes: [{ name: 'fix', sha: 'b'.repeat(40), changed: ['x.js'] }, { name: 'merge', sha: 'c'.repeat(40), changed: ['x.js'] }],
+    pairs: [{ a: 'fix', b: 'merge', verdict: 'coupled', overlap: ['x.js'], conflicts: [], together: null, coupling: [], unproven: [], notRead: [], proof: null }],
+    order: ['fix', 'merge'], notes: { fix: 'n', merge: 'n' },
+    gaps: [{ kind: 'unproven', path: 'x.js', reason: 'fix the merge of the lockfile', cite: null }],
+  });
+  const md = renderLanesMarkdown(report);
+  assert.ok(md.includes('`merge` also changes `x.js`.'), md);
+  assert.ok(md.includes('`fix` also changes `x.js`.'), md);
+  assert.ok(md.includes('`fix the merge of the lockfile`'), md);
+  assert.ok(!md.includes('`fix` the `merge`'), md);
+  assert.equal(codeSpan(''), '`""`');
+});
+
+test('[6.93] a path is never matched inside a longer path that starts with it', () => {
+  const report = handReport({
+    lanes: [{ name: 'one', sha: 'b'.repeat(40), changed: ['src/a', 'src/a.min'] }, { name: 'two', sha: 'c'.repeat(40), changed: ['src/a', 'src/a.min'] }],
+    pairs: [{ a: 'one', b: 'two', verdict: 'coupled', overlap: ['src/a', 'src/a.min'], conflicts: [], together: null, coupling: [], unproven: [], notRead: [], proof: null }],
+  });
+  const md = renderLanesMarkdown(report);
+  assert.ok(md.includes('`two` also changes `src/a`, `src/a.min`.'), md);
+  assert.ok(!md.includes('`src/a`.min'), md);
 });

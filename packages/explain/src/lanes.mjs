@@ -298,26 +298,40 @@ function mergeOrder(lanes, evidence, links) {
   return { order: placed, broken };
 }
 
-/** A heads-up for one lane: the other lanes' changed files it imports or is imported by, cited. */
-function noteFor(name, links, shared = []) {
+/**
+ * A heads-up for one lane: the other lanes' changed files it imports or is imported by, cited,
+ * and the files another lane also changes. `p` renders each path or lane name (the Markdown
+ * view passes a code-span function); the word limit is always counted on the plain text.
+ * @param {string} name @param {any[]} links @param {any[]} [shared] @param {(value: any) => string} [p]
+ */
+export function noteFor(name, links, shared = [], p = (value) => String(value)) {
   const lineOf = (link) => link.chain[0]?.line ?? '?';
   const through = (link) => (link.chain.length > 1 ? ` through ${link.chain.length} imports` : '');
-  const sentences = [
+  const build = (q) => [
     ...links.filter((link) => link.from === name)
-      .map((link) => `${link.importer}:${lineOf(link)} imports ${link.imported}${through(link)}, which ${link.to} changes.`),
+      .map((link) => `${q(`${link.importer}:${lineOf(link)}`)} imports ${q(link.imported)}${through(link)}, which ${q(link.to)} changes.`),
     ...links.filter((link) => link.to === name)
-      .map((link) => `In ${link.from}, ${link.importer}:${lineOf(link)} imports ${link.imported}${through(link)}, which this lane changes.`),
-    ...shared.map((entry) => `${entry.other} also changes ${entry.files.slice(0, 8).join(', ')}${entry.files.length > 8 ? ` and ${entry.files.length - 8} more files` : ''}.`),
+      .map((link) => `In ${q(link.from)}, ${q(`${link.importer}:${lineOf(link)}`)} imports ${q(link.imported)}${through(link)}, which this lane changes.`),
+    ...shared.map((entry) => `${q(entry.other)} also changes ${entry.files.slice(0, 8).map(q).join(', ')}${entry.files.length > 8 ? ` and ${entry.files.length - 8} more files` : ''}.`),
   ];
+  const sentences = build(String);
+  const shown = build(p);
   if (!sentences.length) return 'No other lane imports what this lane changes, and this lane imports nothing the others change.';
-  if (wordsOf(sentences.join(' ')) <= NOTE_MAX_WORDS) return sentences.join(' ');
+  if (wordsOf(sentences.join(' ')) <= NOTE_MAX_WORDS) return shown.join(' ');
   const kept = [];
   // Three words are kept back for "and N more."
-  for (const sentence of sentences) {
-    if (wordsOf([...kept, sentence].join(' ')) > NOTE_MAX_WORDS - 3) break;
-    kept.push(sentence);
+  for (const [index, sentence] of sentences.entries()) {
+    if (wordsOf([...kept.map((i) => sentences[i]), sentence].join(' ')) > NOTE_MAX_WORDS - 3) break;
+    kept.push(index);
   }
-  return [...kept, `and ${sentences.length - kept.length} more.`].join(' ');
+  return [...kept.map((i) => shown[i]), `and ${sentences.length - kept.length} more.`].join(' ');
+}
+
+/** The lanes a note is written for: shared files per other lane, in lane order. */
+export function sharedFilesOf(name, pairs, names) {
+  return pairs.filter((pair) => pair.overlap.length && (pair.a === name || pair.b === name))
+    .map((pair) => ({ other: pair.a === name ? pair.b : pair.a, files: pair.overlap }))
+    .sort((x, y) => names.indexOf(x.other) - names.indexOf(y.other));
 }
 
 /**
@@ -442,10 +456,7 @@ export function analyseLanes({ base, lanes, merges = [], history = { commits: 0,
 
   const notes = {};
   for (const name of names) {
-    const shared = pairs.filter((pair) => pair.overlap.length && (pair.a === name || pair.b === name))
-      .map((pair) => ({ other: pair.a === name ? pair.b : pair.a, files: pair.overlap }))
-      .sort((x, y) => names.indexOf(x.other) - names.indexOf(y.other));
-    notes[name] = noteFor(name, allLinks.filter((link) => link.from === name || link.to === name), shared);
+    notes[name] = noteFor(name, allLinks.filter((link) => link.from === name || link.to === name), sharedFilesOf(name, pairs, names));
   }
 
   // Acknowledged gaps are never dropped: listed once, with the reason given and the lanes they came from.
