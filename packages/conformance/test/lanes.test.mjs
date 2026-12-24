@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { makeLanesFixture } from './helpers/lanes-fixture.mjs';
 import { mergeTrees, mergeCommit, diffChanges } from '../../explain/src/git-history.mjs';
 import { readRevisionSide } from '../../explain/src/impact-repo.mjs';
-import { ruleOutcomes } from '../../explain/src/impact.mjs';
+import { ruleOutcomes, hidesImports } from '../../explain/src/impact.mjs';
 import { analyseLanes, HUB_SHARE, MAX_LANES, NOTE_MAX_WORDS } from '../../explain/src/lanes.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-lanes-'));
@@ -402,6 +402,54 @@ test('[6.88] a computed route path on a changed file does not leave a pair unpro
   const hidden = pairWith([{ path: 'src/p.js', reason: specifier }]);
   assert.equal(hidden.verdict, 'unproven');
   assert.deepEqual(hidden.unproven, [{ path: 'src/p.js', reason: specifier, cite: 'src/p.js:4@p' }]);
+});
+
+test('[6.88] hidesImports is false only for route reasons; every import, parse and unclosed-literal reason counts', () => {
+  const never = [
+    'computed route path at line 12; the exposed path cannot be known statically',
+    'route registration at line 9 spreads beyond one line; not followed rather than guessed',
+  ];
+  const hides = [
+    'computed import specifier at line 4; the target cannot be known statically',
+    'unreadable: EACCES',
+    'could not be read: EACCES',
+    'could not parse as JSON: Unexpected token',
+    'template literal opened at line 3 never closes; imports after it cannot be read',
+    'import of "./x" at line 5 resolves to no file',
+    'computed import at line 8; the target cannot be known statically',
+    'relative import at line 2 resolves to no file in this repository',
+    'import at line 6 matches 3 files in this repository',
+    'import at line 6 names a.b.C, which is inside a package the scan could not index',
+    'literal opened at line 7 never closes; requires after it cannot be read',
+    'require at line 3 is a computed require; the target cannot be known statically',
+    '#include at line 5 names "x.h", which resolves to no file',
+    'using at line 4 names Foo.Bar, which resolves to no file',
+    'use at line 9 names crate::x, which is inside a crate the scan did not index',
+    'a reason added by some future adapter',
+    '',
+  ];
+  for (const reason of never) assert.equal(hidesImports(reason), false, reason);
+  for (const reason of hides) assert.equal(hidesImports(reason), true, reason);
+});
+
+test('[6.88] a changed file that is not analysed and has only a route gap is still listed as notRead', () => {
+  const route = 'computed route path at line 7; the exposed path cannot be known statically';
+  const files = ['src/p.js', 'src/q.js'];
+  const unread = (label, gaps) => /** @type {import('../../explain/src/impact.mjs').ImpactSide} */ ({
+    ...handSide(label, files, [], gaps), analysed: ['src/q.js'] });
+  const report = analyseLanes({
+    base: { sha: 'base', side: handSide('base', files, []), ruleFile: null },
+    lanes: [
+      { name: 'p', ref: 'p', sha: 'p', changes: [{ status: 'modified', path: 'src/p.js' }], ruleFile: null,
+        side: unread('p', [{ path: 'src/p.js', reason: route }]) },
+      { name: 'q', ref: 'q', sha: 'q', changes: [{ status: 'modified', path: 'src/q.js' }], ruleFile: null, side: handSide('q', files, []) },
+    ],
+    merges: [{ a: 'p', b: 'q', clean: true, conflicts: [], sha: 'pq', side: handSide('pq', files, []), ruleFile: null }],
+  });
+  const pair = onlyPair(report);
+  // Not analysed means listed as notRead, as before; the route gap must not hide that.
+  assert.deepEqual(pair.notRead, ['src/p.js']);
+  assert.deepEqual(pair.unproven, []);
 });
 
 // ---- [6.83] lanes over a repository, and over planned scopes ---------------

@@ -335,14 +335,26 @@ function componentEdges(model) {
 }
 
 /**
- * Whether a scan gap's reason can hide an import: a computed specifier, or a
- * file that could not be read or parsed. Any other gap (a computed route
- * path, say) says nothing about what a file imports.
+ * Reasons of scan gaps that provably say nothing about what a file imports.
+ * Only the routes adapter's two are listed: it reads route registrations, and
+ * a computed route path or a registration spread over several lines concerns
+ * the path a route exposes, not any import. Every other reason, including any
+ * added later, counts as possibly hiding an import. Compose, SQL and similar
+ * gaps are left off: nothing here shows they cannot sit in a file that imports.
+ */
+export const NEVER_HIDES_IMPORTS = Object.freeze([
+  /^computed route path at line \d+/,
+  /^route registration at line \d+ spreads beyond one line/,
+]);
+
+/**
+ * Whether a scan gap's reason may hide an import. True unless the reason is
+ * one known to be about something else (NEVER_HIDES_IMPORTS).
  * @param {string} reason
  */
 export function hidesImports(reason) {
   const text = String(reason ?? '');
-  return /computed import specifier|^unreadable/.test(text) || /could not (?:be )?(?:read|parse)/i.test(text);
+  return !NEVER_HIDES_IMPORTS.some((pattern) => pattern.test(text));
 }
 
 /** The line a scan gap names in its reason, when it names one. */
@@ -656,7 +668,7 @@ export function analyseImpact({ changes, head, base = null, ruleFile = null, tes
   };
   for (const gap of asArray(head.scanGaps)) {
     const reason = String(gap.reason ?? '');
-    if (hidesImports(reason)) {
+    if (/computed import specifier|^unreadable/.test(reason) || /could not (?:be )?(?:read|parse)/i.test(reason)) {
       note(gap.path, lineOfReason(reason), reason);
     }
   }

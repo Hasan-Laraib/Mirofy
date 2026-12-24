@@ -115,12 +115,12 @@ function laneEvidence(lane, base) {
     const gaps = asArray(side?.scanGaps);
     for (const file of paths) {
       const own = gaps.filter((gap) => gap.path === file);
-      for (const gap of own) {
+      const hiding = own.filter((gap) => hidesImports(String(gap.reason ?? '')));
+      for (const gap of hiding) {
         const reason = String(gap.reason ?? '');
-        if (!hidesImports(reason)) continue;
         candidates.push({ path: file, reason, cite: citeAt(file, lineOfReason(reason), side.state.label) });
       }
-      if (!own.length && !analysed.has(file)) notRead.push(file);
+      if (!hiding.length && !analysed.has(file)) notRead.push(file);
     }
   };
   check(present, lane.side);

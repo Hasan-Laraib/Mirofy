@@ -1839,7 +1839,11 @@ export const IMPORTED_ROWS = [
     origin: 'N',
     phase: 'P5',
     proof: 'lanes.test.mjs',
-    testTitle: '[6.88] a computed route path on a changed file does not leave a pair unproven; a computed import specifier does',
+    testTitle: [
+      '[6.88] a computed route path on a changed file does not leave a pair unproven; a computed import specifier does',
+      '[6.88] hidesImports is false only for route reasons; every import, parse and unclosed-literal reason counts',
+      '[6.88] a changed file that is not analysed and has only a route gap is still listed as notRead',
+    ],
   },
   {
     id: '6.89',
