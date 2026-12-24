@@ -25,7 +25,7 @@ mirofy lanes [ref...] [--repo path] [--base ref] [--scope name=glob,glob]...
 - `--ci` exits 1 when any pair is a `conflict` or `breaks-together`. A bad ref,
   two refs with no common history, or a bad flag exits 2 and names the problem.
   A lane identical to the base is warned about: the warning replaces its note,
-  and its pairs keep the verdict `independent` (unless they share a file).
+  and its pairs keep the verdict `independent`.
 
 Nothing in your repository changes. The merge is a dangling commit with no ref
 pointing at it. Your branches, index and working tree are not touched, and
@@ -95,7 +95,8 @@ does not make a pair `unproven`. It is still listed, with the reason.
   least 20% of the last 200 commits. Hubs are the files that collide again
   and again, so they are named separately from the pair verdict, as files to
   merge last or give to a single owner.
-- **Merge order.** Built only from import links between lanes. A branch whose
+- **Merge order.** Built only from import links between lanes. A pair coupled
+  only by a shared file adds no order constraint. A branch whose
   changes are imported by another goes first. Ties go to the branch with fewer
   changed files, then by name. The verdict does not change the order: a pair
   that conflicts or breaks together is ordered like any other. (In the example
@@ -285,9 +286,9 @@ supply-chain scanners flag the shell access. This is what to rely on:
   They are listed as not read. A program that reads them at run time is not
   seen.
 - **Replay, first results.** [docs/replay.md](replay.md) rebuilds 81 concurrent
-  pull-request pairs from three real projects. A same-file check flagged 12 and
-  Lanes 23. Of the 10 pairs that were reworked afterwards, the same-file check
-  flagged 7 and Lanes 9. Lanes flagged 13 pairs the same-file check missed; 3 of
-  those were reworked, all in one project and all by one follow-up fix. That is
-  three cases, not a rate. 31 pairs were `unproven`. The tests of those projects
-  were not run.
+  pull-request pairs from three real projects. A same-file check flagged 12
+  pairs and Lanes 23. Of the 10 pairs reworked afterwards, the same-file check
+  flagged 7 and Lanes 9. Lanes flagged 13 pairs the same-file check missed: 3
+  were reworked (all in one project, all by one follow-up commit) and 10 were
+  not. That is three cases, not a rate. 31 pairs were `unproven`. The tests of
+  those projects were not run.

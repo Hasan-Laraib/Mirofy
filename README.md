@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-136%20rows%20proved-3b82f6?style=flat-square" alt="136 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-140%20rows%20proved-3b82f6?style=flat-square" alt="140 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -717,13 +717,15 @@ mirofy lanes a b --prove "npm test"            # then run your own command on ea
 ```
 
 Reports, per pair, whether the branches conflict, break only together, are
-coupled by an import, or are independent, with every finding cited to a file,
-line and commit, plus a merge order. See [docs/lanes.md](docs/lanes.md).
+coupled by an import or a file both change, or are independent, with every
+finding cited to a file, line and commit, plus a merge order. See
+[docs/lanes.md](docs/lanes.md).
 On 81 concurrent pull-request pairs replayed from three real projects, a
-same-file check flagged 7 of the 10 that were reworked and Lanes flagged 9.
-Lanes caught 3 the same-file check missed (all in one project, by one follow-up
-fix) and left 1 it caught as unproven. Counts and limits are in
-[docs/replay.md](docs/replay.md).
+same-file check flagged 12 pairs and Lanes 23. Of the 10 pairs reworked
+afterwards, the same-file check flagged 7 and Lanes 9. Lanes flagged 13 pairs
+the same-file check missed: 3 were reworked (all in one project, all by one
+follow-up commit) and 10 were not. Counts, the reworked pairs and every limit
+are in [docs/replay.md](docs/replay.md).
 
 ### It tells you what a change reaches
 
@@ -1003,8 +1005,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **158 rows**. **136 are proved without a browser**;
-21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 157.
+The conformance matrix has **162 rows**. **140 are proved without a browser**;
+21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 161.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit
