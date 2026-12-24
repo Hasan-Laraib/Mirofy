@@ -721,10 +721,10 @@ coupled by an import or a file both change, or are independent, with every
 finding cited to a file, line and commit, plus a merge order. See
 [docs/lanes.md](docs/lanes.md).
 On 81 concurrent pull-request pairs replayed from three real projects, a
-same-file check flagged 12 pairs and Lanes 23. Of the 10 pairs reworked
-afterwards, the same-file check flagged 7 and Lanes 9. Lanes flagged 13 pairs
+same-file check flagged 8 pairs and Lanes 28. Of the 8 pairs reworked
+afterwards, the same-file check flagged 5 and Lanes 8. Lanes flagged 20 pairs
 the same-file check missed: 3 were reworked (all in one project, all by one
-follow-up commit) and 10 were not. Counts, the reworked pairs and every limit
+follow-up commit) and 17 were not. Counts, the reworked pairs and every limit
 are in [docs/replay.md](docs/replay.md).
 
 ### It tells you what a change reaches

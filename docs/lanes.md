@@ -286,9 +286,9 @@ supply-chain scanners flag the shell access. This is what to rely on:
   They are listed as not read. A program that reads them at run time is not
   seen.
 - **Replay, first results.** [docs/replay.md](replay.md) rebuilds 81 concurrent
-  pull-request pairs from three real projects. A same-file check flagged 12
-  pairs and Lanes 23. Of the 10 pairs reworked afterwards, the same-file check
-  flagged 7 and Lanes 9. Lanes flagged 13 pairs the same-file check missed: 3
-  were reworked (all in one project, all by one follow-up commit) and 10 were
-  not. That is three cases, not a rate. 31 pairs were `unproven`. The tests of
+  pull-request pairs from three real projects. A same-file check flagged 8
+  pairs and Lanes 28. Of the 8 pairs reworked afterwards, the same-file check
+  flagged 5 and Lanes 8. Lanes flagged 20 pairs the same-file check missed: 3
+  were reworked (all in one project, all by one follow-up commit) and 17 were
+  not. That is three cases, not a rate. 26 pairs were `unproven`. The tests of
   those projects were not run.
