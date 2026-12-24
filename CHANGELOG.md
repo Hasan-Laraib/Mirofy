@@ -15,6 +15,14 @@ stops being one.
 
 ---
 
+## 2026-12-24
+
+### `lanes` and `impact`: only a gap that can hide an import leaves a result unproven
+
+A changed file's scan gap made a `lanes` pair `unproven` and gave `impact` a `changed-file-gaps` entry whatever the gap was about. A computed route path says nothing about what a file imports, yet on a real replay of honojs/hono 21 of 40 pairs were `unproven` only for that reason. Now only a computed import specifier or a file that could not be read or parsed counts (`hidesImports` in `impact.mjs`, shared by both and by `mayAlsoAffect`). Rule outcomes are unchanged: a route gap still makes a route rule `unproven`. Conformance rows 6.88-6.89.
+
+---
+
 ## 2026-12-23
 
 ### `mirofy lanes`: which parallel branches collide, and in what order to merge them

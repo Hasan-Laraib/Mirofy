@@ -21,7 +21,7 @@
 // lanes-repo.mjs. Every array is sorted, so the same input gives the same
 // report byte for byte.
 
-import { analyseImpact, lineOfReason, ruleOutcomes, unresolvedImportOf } from './impact.mjs';
+import { analyseImpact, hidesImports, lineOfReason, ruleOutcomes, unresolvedImportOf } from './impact.mjs';
 import { partitionGaps } from './assert.mjs';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -117,6 +117,7 @@ function laneEvidence(lane, base) {
       const own = gaps.filter((gap) => gap.path === file);
       for (const gap of own) {
         const reason = String(gap.reason ?? '');
+        if (!hidesImports(reason)) continue;
         candidates.push({ path: file, reason, cite: citeAt(file, lineOfReason(reason), side.state.label) });
       }
       if (!own.length && !analysed.has(file)) notRead.push(file);

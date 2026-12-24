@@ -334,6 +334,17 @@ function componentEdges(model) {
     });
 }
 
+/**
+ * Whether a scan gap's reason can hide an import: a computed specifier, or a
+ * file that could not be read or parsed. Any other gap (a computed route
+ * path, say) says nothing about what a file imports.
+ * @param {string} reason
+ */
+export function hidesImports(reason) {
+  const text = String(reason ?? '');
+  return /computed import specifier|^unreadable/.test(text) || /could not (?:be )?(?:read|parse)/i.test(text);
+}
+
 /** The line a scan gap names in its reason, when it names one. */
 export const lineOfReason = (reason) => {
   const match = /\bat line (\d+)\b/.exec(String(reason ?? ''));
@@ -645,7 +656,7 @@ export function analyseImpact({ changes, head, base = null, ruleFile = null, tes
   };
   for (const gap of asArray(head.scanGaps)) {
     const reason = String(gap.reason ?? '');
-    if (/computed import specifier|^unreadable/.test(reason) || /could not (?:be )?(?:read|parse)/i.test(reason)) {
+    if (hidesImports(reason)) {
       note(gap.path, lineOfReason(reason), reason);
     }
   }
@@ -671,7 +682,7 @@ export function analyseImpact({ changes, head, base = null, ruleFile = null, tes
       reason: `${headWalk.unprovenSiblings.length} file(s) sit in the directory of a changed Go file, but a package clause `
         + 'could not be read, so whether they are compiled with it is not proven.' });
   }
-  const changedGaps = asArray(head.scanGaps).filter((gap) => gap.path && headSeeds.includes(gap.path));
+  const changedGaps = asArray(head.scanGaps).filter((gap) => gap.path && headSeeds.includes(gap.path) && hidesImports(String(gap.reason ?? '')));
   if (changedGaps.length) {
     gaps.push({ kind: 'changed-file-gaps', count: changedGaps.length,
       paths: [...new Set(changedGaps.map((gap) => gap.path))].sort(byText),

@@ -1834,6 +1834,22 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.88',
+    name: 'only scan gaps that can hide an import leave a lanes pair unproven',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'lanes.test.mjs',
+    testTitle: '[6.88] a computed route path on a changed file does not leave a pair unproven; a computed import specifier does',
+  },
+  {
+    id: '6.89',
+    name: 'impact reports changed-file-gaps only for gaps that can hide an import',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'impact.test.mjs',
+    testTitle: '[6.89] a changed file with only a computed route path has no changed-file-gaps; a computed import specifier does',
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

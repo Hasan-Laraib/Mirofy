@@ -382,6 +382,28 @@ test('[6.82] a scan gap on a changed file is unproven with its citation at the l
   assert.deepEqual(pair.unproven, [{ path: 'src/p.js', reason, cite: 'src/p.js:4@p' }]);
 });
 
+test('[6.88] a computed route path on a changed file does not leave a pair unproven; a computed import specifier does', () => {
+  const route = 'computed route path at line 7; the route cannot be known statically';
+  const specifier = 'computed import specifier at line 4; the target cannot be known statically';
+  const files = ['src/p.js', 'src/q.js'];
+  const pairWith = (gaps, dependencies = []) => onlyPair(analyseLanes({
+    base: { sha: 'base', side: handSide('base', files, []), ruleFile: null },
+    lanes: [
+      { name: 'p', ref: 'p', sha: 'p', changes: [{ status: 'modified', path: 'src/p.js' }], ruleFile: null,
+        side: handSide('p', files, dependencies, gaps) },
+      { name: 'q', ref: 'q', sha: 'q', changes: [{ status: 'modified', path: 'src/q.js' }], ruleFile: null, side: handSide('q', files, dependencies) },
+    ],
+    merges: [{ a: 'p', b: 'q', clean: true, conflicts: [], sha: 'pq', side: handSide('pq', files, dependencies), ruleFile: null }],
+  }));
+  const routeOnly = pairWith([{ path: 'src/p.js', reason: route }]);
+  assert.equal(routeOnly.verdict, 'independent');
+  assert.deepEqual(routeOnly.unproven, []);
+  assert.equal(pairWith([{ path: 'src/p.js', reason: route }], [edge('src/q.js', 'src/p.js')]).verdict, 'coupled');
+  const hidden = pairWith([{ path: 'src/p.js', reason: specifier }]);
+  assert.equal(hidden.verdict, 'unproven');
+  assert.deepEqual(hidden.unproven, [{ path: 'src/p.js', reason: specifier, cite: 'src/p.js:4@p' }]);
+});
+
 // ---- [6.83] lanes over a repository, and over planned scopes ---------------
 import { lanesForRepository } from '../../explain/src/lanes-repo.mjs';
 import { ChangeSetError } from '../../explain/src/git-history.mjs';

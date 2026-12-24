@@ -216,6 +216,15 @@ test('[6.52] an unresolved or computed import is may-also-affect, never folded i
   assert.deepEqual(notAnalysed.paths, ['README.md']);
 });
 
+test('[6.89] a changed file with only a computed route path has no changed-file-gaps; a computed import specifier does', () => {
+  const side = (scanGaps) => /** @type {import('../../explain/src/impact.mjs').ImpactSide} */ ({ state: { kind: /** @type {const} */ ('revision'), revision: 'h', label: 'h' }, files: ['src/a.js'], analysed: ['src/a.js'],
+    dependencies: [], scanGaps, unresolved: [], componentOf: () => 'src', model: null });
+  const changes = [{ status: 'modified', path: 'src/a.js' }];
+  const kinds = (gaps) => analyseImpact({ changes, head: side(gaps) }).gaps.map((gap) => gap.kind);
+  assert.ok(!kinds([{ path: 'src/a.js', reason: 'computed route path at line 3; the route cannot be known statically' }]).includes('changed-file-gaps'));
+  assert.ok(kinds([{ path: 'src/a.js', reason: 'computed import specifier at line 3; the target cannot be known statically' }]).includes('changed-file-gaps'));
+});
+
 test('[6.52] --depth and --max-files stop the walk and say so', async () => {
   const shallow = (await impactForRepository(repo, { base: 'main', depth: 1, scanBase: false })).report;
   assert.deepEqual(shallow.files.map((file) => file.path), ['src/api/server.js', 'src/cycle/b.js']);
