@@ -19,12 +19,12 @@ const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 /**
  * Two merged pull requests overlap when each was opened before the other merged.
  * `earlier` is the one merged first (ties by lower number). Result is newest
- * first by the later merge time (ties by key) and capped to the most recent.
+ * first by the later merge time (ties by key). Every pair is returned; the
+ * caller decides how many it can replay.
  * @param {PullRecord[]} pulls
- * @param {{ maxPairs?: number }} [options]
  * @returns {PullPair[]}
  */
-export function overlappingPairs(pulls, { maxPairs = 40 } = {}) {
+export function overlappingPairs(pulls) {
   /** @type {PullPair[]} */
   const pairs = [];
   for (let i = 0; i < pulls.length; i += 1) {
@@ -39,7 +39,7 @@ export function overlappingPairs(pulls, { maxPairs = 40 } = {}) {
     }
   }
   pairs.sort((a, b) => ms(b.later.mergedAt) - ms(a.later.mergedAt) || compareText(a.key, b.key));
-  return pairs.slice(0, Math.max(0, maxPairs));
+  return pairs;
 }
 
 /**

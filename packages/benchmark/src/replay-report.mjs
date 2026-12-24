@@ -8,7 +8,7 @@ const MAX_REVIEW = 30;
 const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 const COUNT_KEYS = [
-  'pairs', 'skipped', 'errors', 'sameFileFlags', 'lanesFlags', 'lanesOnlyFlags', 'unproven', 'reworked',
+  'pairs', 'attempted', 'skipped', 'errors', 'sameFileFlags', 'lanesFlags', 'lanesOnlyFlags', 'unproven', 'reworked',
   'reworkedCaughtBySameFile', 'reworkedCaughtByLanes', 'reworkedCaughtOnlyByLanes',
   'flaggedBySameFileAndReworked', 'flaggedByLanesAndReworked',
 ];
@@ -19,6 +19,7 @@ const zero = () => Object.fromEntries(COUNT_KEYS.map((k) => [k, 0]));
 function countRepository(repo) {
   const c = zero();
   c.pairs = repo.pairs.length;
+  c.attempted = repo.attempted ?? repo.pairs.length + repo.skipped.length + repo.errors.length;
   c.skipped = repo.skipped.length;
   c.errors = repo.errors.length;
   for (const p of repo.pairs) {
@@ -82,7 +83,7 @@ const cell = (s) => String(s).replace(/[\r\n]+/g, ' ').replace(/</g, '&lt;').rep
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 const COLUMNS = [
-  ['pairs', 'Pairs replayed'], ['skipped', 'Skipped'], ['errors', 'Errors'],
+  ['attempted', 'Pairs attempted'], ['pairs', 'Pairs replayed'], ['skipped', 'Skipped'], ['errors', 'Errors'],
   ['sameFileFlags', 'Same-file flags'], ['lanesFlags', 'Lanes flags'], ['lanesOnlyFlags', 'Lanes flags with no same-file flag'],
   ['unproven', 'Unproven'], ['reworked', 'Reworked'],
   ['reworkedCaughtBySameFile', 'Reworked, same-file flagged'], ['reworkedCaughtByLanes', 'Reworked, Lanes flagged'],
@@ -97,7 +98,7 @@ function whatThisShows(summary) {
     `Across ${t.pairs} replayed pairs in ${ok} repositories, a same-file check flagged ${t.sameFileFlags} and Lanes flagged ${t.lanesFlags}.`,
     `Lanes flagged ${t.lanesOnlyFlags} pairs that a same-file check missed; ${t.reworkedCaughtOnlyByLanes} of those ${t.lanesOnlyFlags} were reworked.`,
     `${t.reworked} pairs were reworked. The same-file check flagged ${t.reworkedCaughtBySameFile} of those ${t.reworked}; Lanes flagged ${t.reworkedCaughtByLanes} of those ${t.reworked}.`,
-    `${t.unproven} pairs were unproven and are not counted as flags. ${t.skipped} pairs were skipped and ${t.errors} ended in an error.`,
+    `${t.unproven} pairs were unproven and are not counted as flags. ${t.attempted} pairs were attempted; ${t.skipped} were skipped and ${t.errors} ended in an error.`,
   ];
   if (summary.repositoriesFailed) lines.push(`${summary.repositoriesFailed} of ${summary.repositories.length} repositories could not be replayed.`);
   lines.push('Ground truth B (running the tests on the merged state) was not run.');

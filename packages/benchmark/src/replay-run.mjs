@@ -68,14 +68,14 @@ function parseLog(out) {
 export async function replayRepository({
   slug, cloneUrl, listPulls, fetchHead = fetchPullHead, months = 6, maxPairs = 40, now = new Date(),
 }) {
-  const result = { slug, defaultBranch: '', pulls: 0, pairs: [], skipped: [], errors: [], warnings: [] };
+  const result = { slug, defaultBranch: '', pulls: 0, attempted: 0, pairs: [], skipped: [], errors: [], warnings: [] };
   const since = new Date(now.getTime());
   since.setUTCMonth(since.getUTCMonth() - months);
   const sinceIso = since.toISOString();
 
   const pulls = await listPulls(slug, sinceIso);
   result.pulls = pulls.length;
-  const pairs = overlappingPairs(pulls, { maxPairs });
+  const pairs = overlappingPairs(pulls);
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-replay-'));
   // Never throws: a scanner can hold a file for a moment on Windows. What could not be removed is a warning.
@@ -133,7 +133,11 @@ export async function replayRepository({
     const mainCommits = parseLog(git(dir, ['log', base, `--since=${sinceIso}`, '--no-renames',
       `--format=${REC}%H${FLD}%cI${FLD}%P`, '--name-only']));
 
+    // Walk newest first until maxPairs were replayed; errors and skips count as attempted only.
+    const maxAttempts = 4 * maxPairs;
     for (const pair of pairs) {
+      if (result.pairs.length >= maxPairs || result.attempted >= maxAttempts) break;
+      result.attempted += 1;
       const { earlier, later, key } = pair;
       const eRef = headOf(earlier.number);
       const lRef = headOf(later.number);

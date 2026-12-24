@@ -18,7 +18,7 @@ const pull = (number, createdAt, mergedAt) => ({
   number, title: `pr ${number}`, url: `https://example.test/pull/${number}`, createdAt, mergedAt, baseRef: 'main',
 });
 
-test('[7.9] overlapping merged pull requests pair only when their open intervals overlap, newest first, capped', () => {
+test('[7.9] overlapping merged pull requests pair only when their open intervals overlap, newest first, uncapped', () => {
   const one = pull(1, '2026-01-01T00:00:00Z', '2026-01-05T00:00:00Z');
   const two = pull(2, '2026-01-03T00:00:00Z', '2026-01-08T00:00:00Z');
   const three = pull(3, '2026-01-09T00:00:00Z', '2026-01-10T00:00:00Z');
@@ -38,15 +38,11 @@ test('[7.9] overlapping merged pull requests pair only when their open intervals
   const touching = pull(21, '2026-04-05T00:00:00Z', '2026-04-09T00:00:00Z');
   assert.equal(overlappingPairs([first, touching]).length, 0);
 
-  // Cap keeps the most recent pairs.
+  // No cap: every overlapping pair comes back, newest first.
   const a = pull(10, '2026-03-01T00:00:00Z', '2026-03-10T00:00:00Z');
   const b = pull(11, '2026-03-02T00:00:00Z', '2026-03-11T00:00:00Z');
   const c = pull(12, '2026-03-03T00:00:00Z', '2026-03-12T00:00:00Z');
-  assert.equal(overlappingPairs([a, b, c]).length, 3);
-  const capped = overlappingPairs([a, b, c], { maxPairs: 1 });
-  assert.equal(capped.length, 1);
-  assert.equal(capped[0].later.number, 12);
-  assert.equal(capped[0].key, '10+12');
+  assert.deepEqual(overlappingPairs([a, b, c]).map((p) => p.key), ['10+12', '11+12', '10+11']);
 
   assert.deepEqual(sameFile(['b.js', 'a.js', 'c.js'], ['c.js', 'a.js', 'z.js']), ['a.js', 'c.js']);
   assert.deepEqual(sameFile(['a.js'], ['b.js']), []);
@@ -189,7 +185,7 @@ test('[7.12] a pull request whose head cannot be fetched is skipped with its rea
   assert.equal(thrown.pairs.length, 0);
   assert.equal(thrown.skipped.length, 3);
   const empty = await replayRepository({ slug: 'fixture/repo', cloneUrl: fixture.url, listPulls: async () => [], now: FIXTURE_NOW });
-  assert.deepEqual({ ...empty, defaultBranch: '' }, { slug: 'fixture/repo', defaultBranch: '', pulls: 0, pairs: [], skipped: [], errors: [], warnings: [] });
+  assert.deepEqual({ ...empty, defaultBranch: '' }, { slug: 'fixture/repo', defaultBranch: '', pulls: 0, attempted: 0, pairs: [], skipped: [], errors: [], warnings: [] });
 
   // A Lanes failure for one pair is an error entry; the other pair still runs.
   const broken = await replayRepository({
@@ -213,6 +209,29 @@ test('[7.12] a pull request whose head cannot be fetched is skipped with its rea
     fetchHead: (dir, number) => (number === 3 ? 'refs/remotes/origin/main' : fixture.fetchHead(dir, number)),
   });
   assert.deepEqual(inMain.skipped, [{ key: '3+4', reason: 'no base: head 3 is already in the default branch' }]);
+});
+
+test('replay fills its sample from the newest pairs it can replay', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-replay-test-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const fixture = makeReplayFixture(tmp);
+  const run = (maxPairs, fetchHead) => replayRepository({
+    slug: 'fixture/repo', cloneUrl: fixture.url, listPulls: async () => fixture.pulls, now: FIXTURE_NOW, maxPairs, fetchHead,
+  });
+  // The newest pair (5+6) cannot be replayed: the sample of one comes from the next one back.
+  const one = await run(1, (dir, number) => (number === 6 ? null : fixture.fetchHead(dir, number)));
+  assert.deepEqual(one.pairs.map((p) => p.key), ['3+4']);
+  assert.deepEqual(one.skipped.map((s) => s.key), ['5+6']);
+  assert.equal(one.attempted, 2);
+  // Without trouble, one replayed pair means one attempt.
+  const plain = await run(1, fixture.fetchHead);
+  assert.deepEqual(plain.pairs.map((p) => p.key), ['5+6']);
+  assert.equal(plain.attempted, 1);
+  // Attempts stop at 4 * maxPairs: nothing replayable, three pairs exist, maxPairs 1 tries four at most.
+  const none = await run(1, () => null);
+  assert.equal(none.pairs.length, 0);
+  assert.equal(none.attempted, 3);
+  assert.equal(none.skipped.length, 3);
 });
 
 test('a squash commit of either pull request is not counted as follow-up work', async (t) => {
@@ -298,7 +317,7 @@ test('[7.13] the replay summary counts what Lanes flags beyond the same-file che
   assert.equal(summary.repositoriesFailed, 1);
   assert.deepEqual(summary.repositories.map((r) => r.slug), ['a/one', 'b/two', 'c/broken']);
   assert.deepEqual(summary.repositories[0], {
-    slug: 'a/one', pulls: 9, pairs: 4, skipped: 0, errors: 0, sameFileFlags: 2, lanesFlags: 3, lanesOnlyFlags: 2, unproven: 0,
+    slug: 'a/one', pulls: 9, pairs: 4, attempted: 4, skipped: 0, errors: 0, sameFileFlags: 2, lanesFlags: 3, lanesOnlyFlags: 2, unproven: 0,
     reworked: 2, reworkedCaughtBySameFile: 1, reworkedCaughtByLanes: 1, reworkedCaughtOnlyByLanes: 1,
     flaggedBySameFileAndReworked: 1, flaggedByLanesAndReworked: 1,
   });
@@ -306,7 +325,7 @@ test('[7.13] the replay summary counts what Lanes flags beyond the same-file che
   assert.equal(/** @type {any} */ (summary.repositories[1]).lanesFlags, 0);
   assert.deepEqual(summary.repositories[2], { slug: 'c/broken', error: 'clone failed' });
   assert.deepEqual(summary.total, {
-    pairs: 6, skipped: 1, errors: 1, sameFileFlags: 2, lanesFlags: 3, lanesOnlyFlags: 2, unproven: 1, reworked: 2,
+    pairs: 6, attempted: 8, skipped: 1, errors: 1, sameFileFlags: 2, lanesFlags: 3, lanesOnlyFlags: 2, unproven: 1, reworked: 2,
     reworkedCaughtBySameFile: 1, reworkedCaughtByLanes: 1, reworkedCaughtOnlyByLanes: 1,
     flaggedBySameFileAndReworked: 1, flaggedByLanesAndReworked: 1,
   });

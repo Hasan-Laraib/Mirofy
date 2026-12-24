@@ -768,7 +768,7 @@ export const IMPORTED_ROWS = [
     origin: 'N',
     phase: 'P2',
     proof: 'replay.test.mjs',
-    testTitle: '[7.9] overlapping merged pull requests pair only when their open intervals overlap, newest first, capped',
+    testTitle: '[7.9] overlapping merged pull requests pair only when their open intervals overlap, newest first, uncapped',
   },
   {
     id: '7.10',
