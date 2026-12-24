@@ -284,7 +284,10 @@ supply-chain scanners flag the shell access. This is what to rely on:
 - **Files no adapter reads.** READMEs, data and configuration hold no imports.
   They are listed as not read. A program that reads them at run time is not
   seen.
-- **No replay results yet.** The plan is to rebuild concurrent pull-request
-  pairs from real project history and count how often Lanes flags a pair that
-  went on to need rework. That has not been run. No accuracy claim is made here,
-  and none should be read into this page until it is.
+- **Replay, first results.** [docs/replay.md](replay.md) rebuilds 81 concurrent
+  pull-request pairs from three real projects. A same-file check flagged 12 and
+  Lanes 23. Of the 10 pairs that were reworked afterwards, the same-file check
+  flagged 7 and Lanes 9. Lanes flagged 13 pairs the same-file check missed; 3 of
+  those were reworked, all in one project and all by one follow-up fix. That is
+  three cases, not a rate. 31 pairs were `unproven`. The tests of those projects
+  were not run.

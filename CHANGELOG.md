@@ -17,6 +17,10 @@ stops being one.
 
 ## 2026-12-24
 
+### Replay: Lanes measured on real pull-request history
+
+`npm run replay` (`scripts/replay.mjs`) clones the repositories in `benchmarks/replay/repos.json`, pairs merged pull requests that were open at the same time, rebuilds each pair as it stood when the earlier one merged, runs `lanes` on it, and compares what Lanes flags with a same-file check and with what was reworked afterwards. It runs no project's tests. The first results are in `docs/replay.md`: 81 pairs replayed from honojs/hono, pmndrs/zustand and unjs/h3; a same-file check flagged 12 and Lanes 23; 10 pairs were reworked, the same-file check flagged 7 of them and Lanes 9; Lanes flagged 13 pairs the same-file check missed, and 3 of those were reworked, all three in unjs/h3 and all three by one follow-up fix. Running it found the three `lanes` fixes below. Conformance rows 7.9-7.14.
+
 ### `lanes`: a file both lanes change is a link between them
 
 Two branches that edit one file, merge cleanly and share no import read `independent`, and a replay on pmndrs/zustand found two such pairs that later needed rework on that file. A pair whose `overlap` is not empty is now at least `coupled`, in refs and scopes mode: `conflict` > `breaks-together` > `coupled` (import links or shared files) > `unproven` > `independent`, and a pair with a lane that does not land is still `unproven`. `coupling` keeps only import links; the text and Markdown views say "both change <files>" when a shared file is the only reason. Conformance row 6.91.
@@ -27,7 +31,7 @@ Two branches that edit one file, merge cleanly and share no import read `indepen
 
 ### `lanes` and `impact`: only a gap that can hide an import leaves a result unproven
 
-A changed file's scan gap made a `lanes` pair `unproven` and gave `impact` a `changed-file-gaps` entry whatever the gap was about. A computed route path says nothing about what a file imports, yet on a real replay of honojs/hono 21 of 40 pairs were `unproven` only for that reason. Now only a computed import specifier or a file that could not be read or parsed counts (`hidesImports` in `impact.mjs`, shared by both and by `mayAlsoAffect`). Rule outcomes are unchanged: a route gap still makes a route rule `unproven`. Conformance rows 6.88-6.89.
+A changed file's scan gap made a `lanes` pair `unproven` and gave `impact` a `changed-file-gaps` entry whatever the gap was about. A computed route path says nothing about what a file imports, yet on a real replay of honojs/hono 21 of 40 pairs were `unproven` only for that reason. Now every gap still counts except the two route reasons that provably say nothing about imports (a computed route path, and a route registration spread over several lines): `hidesImports` in `impact.mjs`, a deny-list, so any new or unknown reason still counts. Files outside the closure (`mayAlsoAffect`) keep their own rule, unchanged. Rule outcomes are unchanged: a route gap still makes a route rule `unproven`. Conformance rows 6.88-6.89.
 
 ---
 

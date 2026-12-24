@@ -719,6 +719,11 @@ mirofy lanes a b --prove "npm test"            # then run your own command on ea
 Reports, per pair, whether the branches conflict, break only together, are
 coupled by an import, or are independent, with every finding cited to a file,
 line and commit, plus a merge order. See [docs/lanes.md](docs/lanes.md).
+On 81 concurrent pull-request pairs replayed from three real projects, a
+same-file check flagged 7 of the 10 that were reworked and Lanes flagged 9.
+Lanes caught 3 the same-file check missed (all in one project, by one follow-up
+fix) and left 1 it caught as unproven. Counts and limits are in
+[docs/replay.md](docs/replay.md).
 
 ### It tells you what a change reaches
 
