@@ -2,13 +2,13 @@
 // Pure: no I/O, no clock. Every list that leaves here is sorted.
 
 /**
- * @typedef {{ number: number, title: string, url: string, createdAt: string, mergedAt: string, baseRef: string }} PullRecord
+ * @typedef {{ number: number, title: string, url: string, createdAt: string, mergedAt: string, baseRef: string, mergeCommitSha?: string | null }} PullRecord
  * @typedef {{ sha: string, authorDate: string, files: string[], merge: boolean }} CommitRecord
  * @typedef {{ earlier: PullRecord, later: PullRecord, key: string }} PullPair
  */
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-const FOLLOW_UP_DAYS = 7;
+export const DAY_MS = 24 * 60 * 60 * 1000;
+export const FOLLOW_UP_DAYS = 7;
 
 /** @param {string} iso */
 const ms = (iso) => Date.parse(iso);

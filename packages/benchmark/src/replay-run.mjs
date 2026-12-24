@@ -10,8 +10,6 @@ import { lanesForRepository } from '../../explain/src/lanes-repo.mjs';
 import { onInterrupt } from '../../explain/src/git-history.mjs';
 import { overlappingPairs, sameFile, reworkSignal } from './replay-pairs.mjs';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-const FOLLOW_UP_DAYS = 7;
 const REC = '\u001e';
 const FLD = '\u001f';
 
@@ -70,7 +68,7 @@ function parseLog(out) {
 export async function replayRepository({
   slug, cloneUrl, listPulls, fetchHead = fetchPullHead, months = 6, maxPairs = 40, now = new Date(),
 }) {
-  const result = { slug, defaultBranch: '', pulls: 0, pairs: [], skipped: [], errors: [] };
+  const result = { slug, defaultBranch: '', pulls: 0, pairs: [], skipped: [], errors: [], warnings: [] };
   const since = new Date(now.getTime());
   since.setUTCMonth(since.getUTCMonth() - months);
   const sinceIso = since.toISOString();
@@ -80,7 +78,14 @@ export async function replayRepository({
   const pairs = overlappingPairs(pulls, { maxPairs });
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-replay-'));
-  const remove = () => { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* best effort */ } };
+  // Never throws: a scanner can hold a file for a moment on Windows. What could not be removed is a warning.
+  const remove = () => {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    } catch (error) {
+      result.warnings.push(`could not remove scratch clone ${dir}: ${firstLine(error instanceof Error ? error.message : error)}`);
+    }
+  };
   const unhook = onInterrupt(remove);
   try {
     git(dir, ['clone', '--quiet', '--no-tags', cloneUrl, '.']);
@@ -99,18 +104,30 @@ export async function replayRepository({
       }
       return heads.get(number);
     };
+    const rev = (ref) => {
+      try { return git(dir, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).trim() || null; } catch { return null; }
+    };
+    /** Where the pull request forked: from the parent of its merge commit when we have it, else from the default branch tip. */
+    const forkPoint = (pull, ref) => {
+      const head = rev(ref);
+      const parent = pull.mergeCommitSha ? rev(`${pull.mergeCommitSha}^1`) : null;
+      const mb = git(dir, ['merge-base', parent ?? base, ref]).trim();
+      if (!mb || mb === head) return { reason: `no base: head ${pull.number} is already in the default branch` };
+      return { mergeBase: mb, head };
+    };
     const filesCache = new Map();
-    const filesOf = (number, ref) => {
-      if (!filesCache.has(number)) {
-        const mb = git(dir, ['merge-base', base, ref]).trim();
-        const names = git(dir, ['diff', '--name-only', '--no-renames', mb, ref]).split('\n').map((f) => f.trim()).filter(Boolean);
-        filesCache.set(number, { mergeBase: mb, files: [...new Set(names)].sort(compareText) });
+    const filesBetween = (from, to) => {
+      const k = `${from}..${to}`;
+      if (!filesCache.has(k)) {
+        const names = git(dir, ['diff', '--name-only', '--no-renames', from, to]).split('\n').map((f) => f.trim()).filter(Boolean);
+        filesCache.set(k, [...new Set(names)].sort(compareText));
       }
-      return filesCache.get(number);
+      return filesCache.get(k);
     };
 
     // The default branch over the window, once. A2 asks when a fix *landed*, so
-    // it uses the commit date there (author dates on rebased or cherry-picked
+    // it uses the commit date there, carried in the `authorDate` field that
+    // reworkSignal reads (author dates on rebased or cherry-picked
     // commits can predate the merge they follow); A1 asks when work was *done*
     // on the pull request, so it uses author dates.
     const mainCommits = parseLog(git(dir, ['log', base, `--since=${sinceIso}`, '--no-renames',
@@ -126,31 +143,46 @@ export async function replayRepository({
         continue;
       }
       try {
-        const e = filesOf(earlier.number, eRef);
-        const l = filesOf(later.number, lRef);
+        const e = forkPoint(earlier, eRef);
+        const l = forkPoint(later, lRef);
+        const noBase = [e, l].find((x) => x.reason);
+        if (noBase) { result.skipped.push({ key, reason: noBase.reason }); continue; }
+        // The later pull request is replayed as it stood when the earlier one merged
+        // (committer date, first-parent chain of its own commits); the earlier one at its final head.
+        const at = git(dir, ['rev-list', '-1', '--first-parent', `--before=${earlier.mergedAt}`, `${l.mergeBase}..${lRef}`]).trim();
+        if (!at) {
+          result.skipped.push({ key, reason: 'later pull request had no commits before the earlier one merged' });
+          continue;
+        }
+        const atRef = `refs/mirofy/tmp/pr-${later.number}-at-${earlier.number}`;
+        git(dir, ['update-ref', atRef, at]);
+        const atBase = git(dir, ['merge-base', l.mergeBase, at]).trim();
+        const earlierFiles = filesBetween(e.mergeBase, e.head);
+        const laterFilesAt = filesBetween(atBase, at);
+        const laterFilesFinal = filesBetween(l.mergeBase, l.head);
         const laterCommits = parseLog(git(dir, ['log', '--no-renames', `--format=${REC}%H${FLD}%aI${FLD}%P`, '--name-only',
           `${l.mergeBase}..${lRef}`]));
-        const { report } = await lanesForRepository(dir, { refs: [eRef, lRef], base });
+        const earlierParent = earlier.mergeCommitSha ? rev(`${earlier.mergeCommitSha}^1`) : null;
+        const { report } = await lanesForRepository(dir, { refs: [eRef, atRef], base: earlierParent ?? base });
         const lanes = report.pairs[0];
         if (!lanes) throw new Error('Lanes returned no pair');
-        const laterAt = Date.parse(later.mergedAt);
-        const windowEnd = laterAt + FOLLOW_UP_DAYS * DAY_MS;
-        const followUps = mainCommits.filter((c) => Date.parse(c.authorDate) >= laterAt && Date.parse(c.authorDate) <= windowEnd);
         result.pairs.push({
           key,
           earlier: { number: earlier.number, url: earlier.url },
           later: { number: later.number, url: later.url },
-          sameFile: sameFile(e.files, l.files),
+          replayedAt: { earlier: e.head, later: at },
+          sameFile: sameFile(earlierFiles, laterFilesAt),
           lanes: {
             verdict: lanes.verdict,
             coupling: Array.isArray(lanes.coupling) ? lanes.coupling.length : Number(lanes.coupling) || 0,
             conflicts: [...(lanes.conflicts ?? [])].sort(compareText),
             unproven: Array.isArray(lanes.unproven) ? lanes.unproven.length : Number(lanes.unproven) || 0,
           },
+          // Ground truth reads what the later pull request finally changed, not just its replayed state.
           rework: reworkSignal({
-            earlierFiles: e.files, laterFiles: l.files,
+            earlierFiles, laterFiles: laterFilesFinal,
             earlierMergedAt: earlier.mergedAt, laterMergedAt: later.mergedAt,
-            laterCommits, mainCommits: followUps,
+            laterCommits, mainCommits,
           }),
         });
       } catch (error) {

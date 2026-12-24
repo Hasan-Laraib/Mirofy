@@ -128,10 +128,11 @@ test('[7.11] replay rebuilds each overlapping pair from a cloned repository and 
     fetchHead: fixture.fetchHead, now: FIXTURE_NOW,
   }));
   assert.equal(result.defaultBranch, 'main');
-  assert.equal(result.pulls, 4);
+  assert.equal(result.pulls, 6);
+  assert.deepEqual(result.warnings, []);
   assert.deepEqual(result.skipped, []);
   assert.deepEqual(result.errors, []);
-  assert.deepEqual(result.pairs.map((p) => p.key).sort(), ['1+2', '3+4']);
+  assert.deepEqual(result.pairs.map((p) => p.key).sort(), ['1+2', '3+4', '5+6']);
 
   const same = result.pairs.find((p) => p.key === '1+2');
   assert.deepEqual(same.sameFile, ['shared.js']);
@@ -146,6 +147,17 @@ test('[7.11] replay rebuilds each overlapping pair from a cloned repository and 
   assert.ok(coupled.lanes.coupling >= 1);
   assert.deepEqual(coupled.lanes.conflicts, []);
   assert.equal(coupled.rework.reworked, false);
+
+  // Merged by merge commit, the later one having merged main into itself: both sides still show their own
+  // changes, and the later side is replayed at the commit it had before the earlier one merged.
+  const merged = result.pairs.find((p) => p.key === '5+6');
+  assert.deepEqual(merged.sameFile, ['x.js']);
+  assert.equal(merged.rework.reworked, false);
+  const preMerge = fixture.shas.pr6Before;
+  assert.equal(merged.replayedAt.later, preMerge);
+  assert.notEqual(merged.replayedAt.later, fixture.shas.pr6Head);
+  assert.equal(merged.replayedAt.earlier, fixture.shas.pr5Head);
+  assert.ok(['independent', 'coupled', 'conflict', 'breaks-together', 'unproven'].includes(merged.lanes.verdict));
 
   assert.ok(made.length >= 1);
   for (const dir of made) assert.equal(fs.existsSync(dir), false, `${dir} should have been removed`);
@@ -162,7 +174,7 @@ test('[7.12] a pull request whose head cannot be fetched is skipped with its rea
   assert.equal(result.skipped.length, 1);
   assert.equal(result.skipped[0].key, '1+2');
   assert.match(result.skipped[0].reason, /#2/);
-  assert.deepEqual(result.pairs.map((p) => p.key), ['3+4']);
+  assert.deepEqual(result.pairs.map((p) => p.key).sort(), ['3+4', '5+6']);
   assert.deepEqual(result.errors, []);
   for (const dir of made) assert.equal(fs.existsSync(dir), false);
 
@@ -172,9 +184,9 @@ test('[7.12] a pull request whose head cannot be fetched is skipped with its rea
     fetchHead: () => { throw new Error('boom'); },
   });
   assert.equal(thrown.pairs.length, 0);
-  assert.equal(thrown.skipped.length, 2);
+  assert.equal(thrown.skipped.length, 3);
   const empty = await replayRepository({ slug: 'fixture/repo', cloneUrl: fixture.url, listPulls: async () => [], now: FIXTURE_NOW });
-  assert.deepEqual({ ...empty, defaultBranch: '' }, { slug: 'fixture/repo', defaultBranch: '', pulls: 0, pairs: [], skipped: [], errors: [] });
+  assert.deepEqual({ ...empty, defaultBranch: '' }, { slug: 'fixture/repo', defaultBranch: '', pulls: 0, pairs: [], skipped: [], errors: [], warnings: [] });
 
   // A Lanes failure for one pair is an error entry; the other pair still runs.
   const broken = await replayRepository({
@@ -182,5 +194,20 @@ test('[7.12] a pull request whose head cannot be fetched is skipped with its rea
     fetchHead: (dir, number) => (number === 1 ? 'refs/mirofy/tmp/no-such-ref' : fixture.fetchHead(dir, number)),
   });
   assert.deepEqual(broken.errors.map((e) => e.key), ['1+2']);
-  assert.deepEqual(broken.pairs.map((p) => p.key), ['3+4']);
+  assert.deepEqual(broken.pairs.map((p) => p.key).sort(), ['3+4', '5+6']);
+
+  // The later pull request had no commit yet when the earlier one merged: skipped, with that reason.
+  const early = fixture.pulls.map((p) => (p.number === 3 ? { ...p, mergedAt: '2026-03-11T06:00:00Z' }
+    : p.number === 4 ? { ...p, createdAt: '2026-03-10T12:00:00Z' } : p));
+  const none = await replayRepository({
+    slug: 'fixture/repo', cloneUrl: fixture.url, listPulls: async () => early, now: FIXTURE_NOW, fetchHead: fixture.fetchHead,
+  });
+  assert.deepEqual(none.skipped, [{ key: '3+4', reason: 'later pull request had no commits before the earlier one merged' }]);
+
+  // A head already in the default branch has no base to diff from: skipped, not an empty result.
+  const inMain = await replayRepository({
+    slug: 'fixture/repo', cloneUrl: fixture.url, listPulls: async () => fixture.pulls, now: FIXTURE_NOW,
+    fetchHead: (dir, number) => (number === 3 ? 'refs/remotes/origin/main' : fixture.fetchHead(dir, number)),
+  });
+  assert.deepEqual(inMain.skipped, [{ key: '3+4', reason: 'no base: head 3 is already in the default branch' }]);
 });
