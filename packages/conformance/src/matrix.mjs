@@ -1997,6 +1997,21 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.97',
+    name: 'mirofy lanes --format html writes one offline page of the base architecture with each lane lettered, refs and scopes alike',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'lanes-map.test.mjs',
+    testTitle: [
+      '[6.97] mirofy lanes --format html writes one offline page: the base drawn, each lane lettered in the order given, pairs tabled',
+      '[6.97] mirofy lanes --format html draws planned scopes from the base, and a conflicting pair with no merge',
+      '[6.97] html-only flags are refused without --format html, and a bad --budget, --theme or --lang exits 2',
+      '[6.97] --lang renders the lanes page in that locale, right to left for Arabic, with the diagram kept left to right',
+      '[6.97] mirofy lanes --json is unchanged by the map: no drawing data in the report',
+      '[6.97] a verdict with no translation is shown as written, a lane named __proto__ prints no [object Object], and a missing base ref does not print the sha twice',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

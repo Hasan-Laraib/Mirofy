@@ -398,3 +398,123 @@ test('[6.96] a conflicting pair is tabled with its conflicted files and no merge
   for (const sha of [SHA('a'), SHA('1'), SHA('2')]) assert.ok(html.includes(sha), sha);
   assert.match(html, /data-theme="dark"/);
 });
+
+// ---- Task 4: mirofy lanes --format html ----
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const CLI = fileURLToPath(new URL('../../core/bin/mirofy.mjs', import.meta.url));
+const runLanes = (args, cwd) => spawnSync(process.execPath, [CLI, 'lanes', '--repo', dir, ...args], { encoding: 'utf8', cwd });
+const git = (...args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).stdout;
+const scratchNow = () => fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('mirofy-lanes-map-') && path.join(os.tmpdir(), name) !== tmp).sort();
+/** The svg group of one node: from its data-node-id to the next node. */
+const nodeSlice = (html, id) => {
+  const at = html.indexOf(`data-node-id="${id}"`);
+  assert.ok(at >= 0, `node ${id} is on the page`);
+  const next = html.indexOf('data-node-id="', at + 10);
+  return html.slice(at, next < 0 ? at + 3000 : next);
+};
+const repoState = () => `${git('worktree', 'list', '--porcelain')}|${git('for-each-ref', 'refs/mirofy')}`;
+
+test('[6.97] mirofy lanes --format html writes one offline page: the base drawn, each lane lettered in the order given, pairs tabled', () => {
+  const out = path.join(tmp, 'nested', 'deeper', 'lanes.html');
+  const scratchBefore = scratchNow();
+  const stateBefore = repoState();
+  const run = runLanes(['report', 'docs', 'rename', '--base', 'main', '--format', 'html', '--out', out]);
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  assert.match(run.stdout, /^mirofy lanes: 3 lane\(s\), 3 pair\(s\): .* -> /);
+  const html = fs.readFileSync(out, 'utf8');
+  assert.match(html, /<html lang="en" dir="ltr"/);
+  assert.doesNotMatch(html, /<script src|<link\b/);
+  assert.doesNotMatch(html.replaceAll('http://www.w3.org/2000/svg', ''), /https?:\/\//);
+  const around = nodeSlice(html, 'src');
+  assert.match(around, /lanes-outline-collision/);
+  assert.match(around, /lanes-badge-0[\s\S]*>A</);
+  assert.match(around, />C</);
+  assert.doesNotMatch(around, />B</);
+  assert.match(nodeSlice(html, 'src-lib'), />C</);
+  assert.ok(html.includes(escapeHtml(translateMessage('en', 'lanes.lane.offMap'))));
+  assert.ok(html.includes(escapeHtml(translateMessage('en', 'lanes.offMap.title'))));
+  assert.match(html, /README\.md/);
+  const row = html.split('<tr').find((chunk) => chunk.includes(escapeHtml(translateMessage('en', 'lanes.verdict.breaks-together')))) ?? '';
+  assert.match(row, /src\/report\.js:1@/);
+  const again = path.join(tmp, 'again.html');
+  assert.equal(runLanes(['report', 'docs', 'rename', '--base', 'main', '--format', 'html', '--out', again]).status, 0);
+  assert.deepEqual(fs.readFileSync(again), fs.readFileSync(out));
+  assert.deepEqual(scratchNow(), scratchBefore, 'no scratch left behind');
+  assert.equal(repoState(), stateBefore);
+});
+
+test('[6.97] mirofy lanes --format html draws planned scopes from the base, and a conflicting pair with no merge', () => {
+  const out = path.join(tmp, 'scopes.html');
+  const run = runLanes(['--base', 'main', '--scope', 'x<y>&"z"=src/lib/**', '--scope', 'app=src/app.js', '--format', 'html', '--out', out]);
+  assert.equal(run.status, 0, run.stderr);
+  const html = fs.readFileSync(out, 'utf8');
+  assert.ok(html.includes('x&lt;y&gt;&amp;&quot;z&quot;'));
+  assert.ok(!html.includes('x<y>'));
+  const conflictOut = path.join(tmp, 'conflict.html');
+  const conflict = runLanes(['rename', 'conflict', '--base', 'main', '--format', 'html', '--out', conflictOut]);
+  assert.equal(conflict.status, 0, conflict.stderr);
+  const page = fs.readFileSync(conflictOut, 'utf8');
+  const row = page.match(/<td class="lanes-conflicts">([\s\S]*?)<\/td>/)?.[1] ?? '';
+  assert.match(row, /src\/app\.js/);
+  assert.ok(page.includes(escapeHtml(translateMessage('en', 'lanes.order.rebase'))));
+  assert.match(nodeSlice(page, 'src'), /lanes-outline-collision/);
+});
+
+test('[6.97] html-only flags are refused without --format html, and a bad --budget, --theme or --lang exits 2', () => {
+  const stateBefore = repoState();
+  const out = path.join(tmp, 'never.html');
+  /** @type {Array<[string[], RegExp]>} */
+  const cases = [
+    [['rename', 'report', '--base', 'main', '--out', out], /--out only applies with --format html/],
+    [['rename', 'report', '--base', 'main', '--theme', 'dark'], /--theme only applies/],
+    [['rename', 'report', '--base', 'main', '--budget', '9'], /--budget only applies/],
+    [['rename', 'report', '--base', 'main', '--lang', 'en'], /--lang only applies/],
+    [['rename', 'report', '--base', 'main', '--format', 'html', '--out', out, '--budget', '1'], /--budget/],
+    [['rename', 'report', '--base', 'main', '--format', 'html', '--out', out, '--budget', 'abc'], /--budget/],
+    [['rename', 'report', '--base', 'main', '--format', 'html', '--out', out, '--budget', 'NaN'], /--budget/],
+    [['rename', 'report', '--base', 'main', '--format', 'html', '--out', out, '--theme', 'blue'], /--theme/],
+    [['rename', 'report', '--base', 'main', '--format', 'html', '--out', out, '--lang', 'xx'], /--lang[\s\S]*zh-CN/],
+  ];
+  for (const [args, pattern] of cases) {
+    const result = runLanes(args);
+    assert.equal(result.status, 2, `${args.join(' ')}: ${result.stdout}${result.stderr}`);
+    assert.match(result.stderr, pattern);
+  }
+  assert.equal(fs.existsSync(out), false);
+  assert.equal(fs.existsSync(path.join(process.cwd(), 'lanes.html')), false);
+  assert.equal(repoState(), stateBefore);
+});
+
+test('[6.97] --lang renders the lanes page in that locale, right to left for Arabic, with the diagram kept left to right', () => {
+  const out = path.join(tmp, 'ar.html');
+  const run = runLanes(['report', 'rename', '--base', 'main', '--format', 'html', '--lang', 'ar', '--out', out]);
+  assert.equal(run.status, 0, run.stderr);
+  const html = fs.readFileSync(out, 'utf8');
+  assert.match(html, /<html lang="ar" dir="rtl"/);
+  assert.ok(html.includes('<figure class="lanes-stage" dir="ltr">'));
+  assert.ok(html.includes(escapeHtml(translateMessage('ar', 'lanes.verdict.breaks-together'))));
+});
+
+test('[6.97] mirofy lanes --json is unchanged by the map: no drawing data in the report', async () => {
+  const run = runLanes(['report', 'docs', 'rename', '--base', 'main', '--json']);
+  assert.equal(run.status, 0, run.stderr);
+  const cli = JSON.parse(run.stdout);
+  assert.equal('drawing' in cli, false);
+  const { report } = await lanesForRepository(dir, { refs: ['report', 'docs', 'rename'], base: 'main' });
+  assert.deepEqual(cli, JSON.parse(JSON.stringify(report)));
+});
+
+test('[6.97] a verdict with no translation is shown as written, a lane named __proto__ prints no [object Object], and a missing base ref does not print the sha twice', async () => {
+  const { renderLanesHtml } = await viewMarks();
+  const keys = laneKeys(['__proto__', 'b']);
+  const report = fullReport(['__proto__', 'b'], [mkPair('__proto__', 'b', { verdict: 'odd<verdict>' })], { baseRef: undefined, notes: { b: 'plain' } });
+  const drawn = { budget: 24, nodes: [], edges: [], offMap: [], unplaced: [] };
+  const html = renderLanesHtml({ report, drawn, keys, svg: null, css: '', title: 'repo', locale: 'en', theme: 'light', preset: 'classic', repository: null, warnings: [] });
+  assert.ok(html.includes('odd&lt;verdict&gt;'));
+  assert.doesNotMatch(html, /\[object Object\]/);
+  const sha = SHA('a').slice(0, 12);
+  const head = html.slice(html.indexOf('<header'), html.indexOf('</header>'));
+  assert.equal(head.split(sha).length - 1, 1, head);
+});

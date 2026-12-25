@@ -16,11 +16,13 @@
 // measures. Row 6.96 measures every colour used here against every canvas, in
 // both themes.
 
-import { escapeHtml as esc, localeDirection, resolveLocale, translateMessage } from '../renderers/shared/i18n.mjs';
+import { catalogKeys, escapeHtml as esc, localeDirection, resolveLocale, translateMessage } from '../renderers/shared/i18n.mjs';
 import { hostOrLocal } from '../renderers/shared/hosts.mjs';
 import { addClass, midpoint, nodeGroupRanges } from '../delta/repository-delta-view.mjs';
 
 const codepoint = (left, right) => (left < right ? -1 : left > right ? 1 : 0);
+const CATALOG = new Set(catalogKeys());
+const catalogHas = (key) => CATALOG.has(key);
 const short = (sha) => (sha ? String(sha).slice(0, 12) : '?');
 const round = (value) => Math.round(value * 10) / 10;
 const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -309,7 +311,11 @@ export function renderLanesHtml({
   const list = (items, className = 'lanes-list') => (items.length ? `<ul${className ? ` class="${className}"` : ''}>${items.map((item) => `<li>${item}</li>`).join('')}</ul>` : '');
   const section = (id, heading, body) => (body ? `<section aria-labelledby="lanes-${id}-title"><h2 id="lanes-${id}-title">${esc(heading)}</h2>\n${body}\n</section>\n` : '');
   const swatch = (className) => `<svg class="lanes-swatch lanes-marks" viewBox="0 0 34 10" aria-hidden="true" focusable="false"><line x1="2" y1="5" x2="32" y2="5" fill="none" class="${className}"/></svg>`;
-  const verdictWord = (verdict) => t(`lanes.verdict.${verdict}`);
+  const verdictWord = (verdict) => {
+    const key = `lanes.verdict.${verdict}`;
+    // An unknown verdict is shown as written (escaped by every caller), never a crash.
+    return typeof verdict === 'string' && catalogHas(key) ? t(key) : String(verdict);
+  };
   const pairs = asArray(report.pairs);
   const shown = new Set(asArray(drawn?.nodes).flatMap((entry) => asArray(entry.lanes)));
   const reportLane = new Map(asArray(report.lanes).map((entry) => [entry.name, entry]));
@@ -380,7 +386,7 @@ export function renderLanesHtml({
   const table = `<div class="lanes-table-wrap"><table class="lanes-pairs"><thead><tr>${head}</tr></thead><tbody>\n${rows.join('\n')}\n</tbody></table></div>`;
 
   // ---- notes, order, hubs ----
-  const notes = asArray(report.lanes).map((entry) => `<dt>${lane(entry.name)}</dt><dd>${esc(report.notes?.[entry.name] ?? '')}</dd>`).join('');
+  const notes = asArray(report.lanes).map((entry) => `<dt>${lane(entry.name)}</dt><dd>${esc(report.notes && Object.hasOwn(report.notes, entry.name) ? report.notes[entry.name] : '')}</dd>`).join('');
   const rebase = pairs.filter((pair) => pair.verdict === 'conflict' || pair.verdict === 'breaks-together')
     .map((pair) => `${pairName(pair)} (${esc(verdictWord(pair.verdict))}): ${esc(t('lanes.order.rebase'))}`);
   const order = `<ol class="lanes-list">${asArray(report.order).map((name) => `<li>${lane(name)}</li>`).join('')}</ol>${list(rebase)}`;
@@ -441,7 +447,7 @@ ${PAGE_CSS}
 <div class="lanes-shell">
 <header class="lanes-head">
 <h1>${esc(pageTitle)}</h1>
-<p>${tHtml('lanes.against', { base: `<bdi>${esc(report.baseRef ?? short(report.base?.sha))}</bdi>`, sha: esc(short(report.base?.sha)) })} · ${esc(mode)}</p>
+<p>${report.baseRef ? tHtml('lanes.against', { base: `<bdi>${esc(report.baseRef)}</bdi>`, sha: esc(short(report.base?.sha)) }) : esc(`@${short(report.base?.sha)}`)} · ${esc(mode)}</p>
 <p>${esc(report.mergeChecks ?? '')}</p>
 </header>
 <div class="lanes-tools">
