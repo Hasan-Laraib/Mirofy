@@ -2338,12 +2338,13 @@ const WINDOWS_CTRL_C_EXIT = 0xC000013A;
  * keypress.
  *
  * @param {{signal?: NodeJS.Signals | null, status: number | null}} result @param {string} what
+ * @param {string} [command] the command named in the message
  */
-function deltaInterruption(result, what) {
+function deltaInterruption(result, what, command = 'delta') {
   const signal = result.signal ?? (result.status === WINDOWS_CTRL_C_EXIT ? 'SIGINT' : null);
   if (!signal) return null;
   const number = os.constants.signals[signal];
-  return new DeltaFailure(`delta: interrupted (${signal}) while ${what}.`, number ? 128 + number : 1);
+  return new DeltaFailure(`${command}: interrupted (${signal}) while ${what}.`, number ? 128 + number : 1);
 }
 
 /** Run one pipeline step; a failure carries the step's own output. */
@@ -2423,11 +2424,11 @@ function removeDeltaWorktree({ repo, checkout }) {
 }
 
 /** Remove the scratch directory, retrying past Windows' transient locks. */
-function removeDeltaScratch(scratch) {
+function removeDeltaScratch(scratch, command = 'delta') {
   try {
     fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
   } catch (error) {
-    console.warn(`delta: could not remove ${scratch}: ${error.message}`);
+    console.warn(`${command}: could not remove ${scratch}: ${error.message}`);
   }
 }
 
@@ -3311,10 +3312,16 @@ async function commandLanes(argv) {
   const prove = flags.prove === undefined ? null : { command: flags.prove, setup: flags.setup ?? null, share, timeoutSeconds };
   const target = path.resolve(flags.repo ?? '.');
   if (!fs.existsSync(target)) fail(`No such directory: ${target}`);
+  if (flags.format === 'html') {
+    const outTarget = path.resolve(flags.out ?? 'lanes.html');
+    if (fs.existsSync(outTarget) && fs.statSync(outTarget).isDirectory()) {
+      fail(`lanes: --out names a directory: ${outTarget}. Name a file, such as lanes.html.`);
+    }
+  }
 
   const { lanesForRepository } = await import(bundledModule('explain/src/lanes-repo.mjs'));
   const { ChangeSetError } = await import(bundledModule('explain/src/git-history.mjs'));
-  const { renderLanesText, renderLanesMarkdown } = await import(bundledModule('explain/src/lanes-view.mjs'));
+  const { renderLanesText, renderLanesMarkdown, headline } = await import(bundledModule('explain/src/lanes-view.mjs'));
   let analysed;
   try {
     analysed = await lanesForRepository(target, { refs, scopes, base: flags.base, prove, testPatterns });
@@ -3331,7 +3338,7 @@ async function commandLanes(argv) {
   else if (flags.format === 'html') {
     let failure = null;
     try {
-      await lanesPage({ analysed, given: refs.length ? refs : scopes.map((scope) => scope.name), flags, target });
+      await lanesPage({ analysed, given: refs.length ? refs : scopes.map((scope) => scope.name), flags, target, headline });
     } catch (error) {
       if (!(error instanceof DeltaFailure)) throw error;
       failure = error;
@@ -3348,13 +3355,12 @@ async function commandLanes(argv) {
  * lettered in the order given. The diagram is rendered exactly as `delta`'s.
  * Throws DeltaFailure (exit 1) when the render fails; no page is written then.
  *
- * @param {{analysed: {report: object, warnings: string[], drawing: object}, given: string[], flags: object, target: string}} input
+ * @param {{analysed: {report: object, warnings: string[], drawing: object}, given: string[], flags: object, target: string, headline: (report: object) => string}} input
  */
-async function lanesPage({ analysed, given, flags, target }) {
+async function lanesPage({ analysed, given, flags, target, headline }) {
   const { report, warnings, drawing } = analysed;
-  const [{ selectLanesDrawn, laneKeys }, { headline }, { viewToDocument, safeId }, view] = await Promise.all([
+  const [{ selectLanesDrawn, laneKeys }, { viewToDocument, safeId }, view] = await Promise.all([
     import(bundledModule('explain/src/lanes-map.mjs')),
-    import(bundledModule('explain/src/lanes-view.mjs')),
     import(bundledModule('layout/src/document.mjs')),
     import('../lanes/lanes-map-view.mjs'),
   ]);
@@ -3367,10 +3373,9 @@ async function lanesPage({ analysed, given, flags, target }) {
   let svg = null;
   let css = '';
   let preset = 'classic';
-  let nodeIds = new Map();
   let scratch = null;
   const interrupted = (signal) => {
-    if (scratch) removeDeltaScratch(scratch);
+    if (scratch) removeDeltaScratch(scratch, 'lanes');
     process.exit(signal === 'SIGINT' ? 130 : 143);
   };
   process.once('SIGINT', interrupted);
@@ -3379,11 +3384,12 @@ async function lanesPage({ analysed, given, flags, target }) {
     if (drawn.nodes.length) {
       scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-lanes-map-')));
       const made = view.lanesDocument(drawn, { viewToDocument, safeId, title, locale });
-      nodeIds = made.nodeIds;
       const documentFile = path.join(scratch, 'lanes.architecture.json');
       const artifactFile = path.join(scratch, 'lanes.html');
       fs.writeFileSync(documentFile, JSON.stringify(made.document));
       const rendered = runNode([rendererPath('architecture'), documentFile, artifactFile], { stdio: ['ignore', 'pipe', 'pipe'] });
+      const interruption = deltaInterruption(rendered, 'rendering the lanes diagram', 'lanes');
+      if (interruption) throw interruption;
       if (rendered.status !== 0) {
         throw new DeltaFailure(`lanes: the lanes diagram did not render.\n${String(rendered.stderr || rendered.stdout || '').trim().slice(0, 2000)}`, 1);
       }
@@ -3395,13 +3401,13 @@ async function lanesPage({ analysed, given, flags, target }) {
       svg = view.annotateLanesSvg(drawing_, drawn, keys, made, { locale });
     }
     const page = view.renderLanesHtml({
-      report, drawn, keys, svg, css, nodeIds, title, locale, theme: flags.theme ?? 'light', preset, repository, warnings,
+      report, drawn, keys, svg, css, title, locale, theme: flags.theme ?? 'light', preset, repository, warnings,
     });
     fs.mkdirSync(path.dirname(outFile), { recursive: true });
     fs.writeFileSync(outFile, page);
     console.log(`mirofy lanes: ${headline(report)} -> ${outFile}`);
   } finally {
-    if (scratch) removeDeltaScratch(scratch);
+    if (scratch) removeDeltaScratch(scratch, 'lanes');
     process.removeListener('SIGINT', interrupted);
     process.removeListener('SIGTERM', interrupted);
   }

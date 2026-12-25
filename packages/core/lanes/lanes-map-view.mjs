@@ -273,7 +273,6 @@ theme.setAttribute('aria-pressed',next==='dark'?'true':'false');});})();`;
  * @param {Array<{name: string, letter: string, index: number}>} options.keys
  * @param {string|null} options.svg the annotated svg, or null when nothing is drawn
  * @param {string} options.css the rendered artifact's stylesheet (palette tokens and diagram classes)
- * @param {Map<string,string>} [options.nodeIds]
  * @param {string} [options.title]
  * @param {string} [options.locale]
  * @param {'light'|'dark'} [options.theme]

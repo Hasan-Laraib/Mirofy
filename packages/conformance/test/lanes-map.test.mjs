@@ -340,7 +340,7 @@ test('[6.96] names and labels with HTML specials are escaped everywhere on the p
     baseRef: '<trunk>', hubs: [{ path: '<p>.md', share: 0.5, commits: 3, lanes: [evil, 'ok'] }],
     gaps: [{ kind: 'order-cycle', path: null, lanes: [evil, 'ok'], reason: `${evil} waits` }],
   });
-  const html = renderLanesHtml({ report, drawn, keys, svg: annotated, css: '', nodeIds: ids.nodeIds, title: label,
+  const html = renderLanesHtml({ report, drawn, keys, svg: annotated, css: '', title: label,
     locale: 'en', theme: 'light', preset: 'classic', repository: 'https://github.com/o/r.git', warnings: [`lane ${evil} warns`] });
   for (const out of [annotated, html]) {
     assert.doesNotMatch(out, /<img\b/);
@@ -360,7 +360,7 @@ test('[6.96] a page with nothing to draw still holds the pairs table and says wh
   const drawn = { budget: 24, nodes: [], edges: [], offMap: [
     { lane: 'docs', path: 'README.md', reason: 'no-component' }, { lane: 'hub', path: 'CHANGELOG.md', reason: 'no-component' }], unplaced: [] };
   const html = renderLanesHtml({ report: fullReport(['docs', 'hub'], [mkPair('docs', 'hub')]), drawn, keys, svg: null, css: '',
-    nodeIds: new Map(), title: 'repo', locale: 'en', theme: 'light', preset: 'classic', repository: null, warnings: [] });
+    title: 'repo', locale: 'en', theme: 'light', preset: 'classic', repository: null, warnings: [] });
   assert.doesNotMatch(html, /<figure/);
   assert.ok(html.includes(`<p class="lanes-empty">${escapeHtml(translateMessage('en', 'lanes.empty'))}</p>`));
   assert.match(html, /<table class="lanes-pairs">[\s\S]*<tbody>\s*<tr/);
@@ -384,7 +384,7 @@ test('[6.96] a conflicting pair is tabled with its conflicted files and no merge
       runs: [{ sha: SHA('1'), states: ['lane rename'], ...pass }, { sha: SHA('2'), states: ['lane conflict'], ...pass }] },
   });
   const drawn = { budget: 24, nodes: [node('src', ['rename', 'conflict'])], edges: [], offMap: [], unplaced: [] };
-  const html = renderLanesHtml({ report, drawn, keys, svg: svgOf(nodeSvg('src', 'src', 0)), css: '', nodeIds: new Map([['src', 'src']]),
+  const html = renderLanesHtml({ report, drawn, keys, svg: svgOf(nodeSvg('src', 'src', 0)), css: '',
     title: 'repo', locale: 'en', theme: 'dark', preset: 'classic', repository: null, warnings: [] });
   const conflicts = html.match(/<td class="lanes-conflicts">([\s\S]*?)<\/td>/)?.[1] ?? '';
   assert.match(conflicts, /src\/app\.js/);
@@ -476,6 +476,7 @@ test('[6.97] html-only flags are refused without --format html, and a bad --budg
     [['rename', 'report', '--base', 'main', '--format', 'html', '--out', out, '--budget', 'NaN'], /--budget/],
     [['rename', 'report', '--base', 'main', '--format', 'html', '--out', out, '--theme', 'blue'], /--theme/],
     [['rename', 'report', '--base', 'main', '--format', 'html', '--out', out, '--lang', 'xx'], /--lang[\s\S]*zh-CN/],
+    [['rename', 'report', '--base', 'main', '--format', 'html', '--out', tmp], /lanes: --out names a directory: .*Name a file, such as lanes\.html\./],
   ];
   for (const [args, pattern] of cases) {
     const result = runLanes(args);
