@@ -112,7 +112,7 @@ export function selectLanesDrawn(drawing, report, { budget = DEFAULT_BUDGET } = 
   const laneList = (id) => [...laneNames.get(id)].sort((x, y) => at(x) - at(y) || byText(x, y));
   const changed = [...laneNames.keys()].sort((x, y) => {
     const lx = laneList(x); const ly = laneList(y);
-    return (ly.length >= 2) - (lx.length >= 2) || ly.length - lx.length || at(lx[0]) - at(ly[0]) || byText(x, y);
+    return Number(ly.length >= 2) - Number(lx.length >= 2) || ly.length - lx.length || at(lx[0]) - at(ly[0]) || byText(x, y);
   });
 
   // Links, placed on the base relationship they run along.
