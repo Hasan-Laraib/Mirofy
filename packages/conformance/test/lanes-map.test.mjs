@@ -8,6 +8,10 @@ import { makeLanesFixture } from './helpers/lanes-fixture.mjs';
 import { lanesForRepository } from '../../explain/src/lanes-repo.mjs';
 import { LANE_LETTERS, laneKeys, lanesDrawing, selectLanesDrawn } from '../../explain/src/lanes-map.mjs';
 import { MAX_LANES } from '../../explain/src/lanes.mjs';
+import { SUPPORTED_LOCALES, catalogKeys, escapeHtml, translateMessage } from '../../core/renderers/shared/i18n.mjs';
+import { resolveTokens } from '../../viewer/src/tokens/tokens.mjs';
+import { contrastRatio, compositeOver } from '../src/color-science.mjs';
+import { PRESETS, THEMES, canvasSamples } from '../src/palette-audit.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-lanes-map-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }));
@@ -182,4 +186,215 @@ test('[6.95] a file only a lane\'s own scan owns is drawn as that lane\'s, never
   assert.deepEqual(d.files['docs/c.md'], { component: null, where: null });
   assert.deepEqual(d.components, [{ id: 'src', label: 'src', kind: 'module' }, { id: 'src/lib', label: 'lib', kind: 'module' }]);
   assert.deepEqual(d.relationships.map((r) => [r.id, r.label]), [['b', null], ['z', 'uses']]);
+});
+
+// ---- Task 3: the view -- marks, tokens, page and strings ----
+
+const viewMarks = () => import('../../core/lanes/lanes-map-view.mjs');
+const nodeSvg = (id, label, x) => `<g id="node-${id}" data-node-id="${id}" aria-label="Focus ${label}">`
+  + `<rect x="${x}" y="10" width="100" height="40" rx="6" class="c-mask"/><rect x="${x}" y="10" width="100" height="40" rx="6" class="c-k" stroke-width="1.5"/>`
+  + `<text data-node-label="" x="${x + 50}" y="34" class="t-primary">${label}</text></g>`;
+const edgeSvg = (id, from, to, points) => `<path data-edge-from="${from}" data-edge-to="${to}" data-edge-id="${id}" data-composition-points="${points}" d="M0 0" class="a-default" stroke-width="1.5"/>`;
+const svgOf = (...parts) => `<svg viewBox="0 0 900 200" role="graphics-document">\n${parts.join('\n')}\n        <!-- Legend -->\n</svg>`;
+const groupOf = (svg, id) => {
+  const at = svg.indexOf(` data-node-id="${id}"`);
+  assert.ok(at > 0, `no node ${id}`);
+  const start = svg.lastIndexOf('<g', at);
+  const after = svg.indexOf(' data-node-id="', at + 1);
+  return svg.slice(start, after === -1 ? svg.length : svg.lastIndexOf('<g', after));
+};
+const node = (id, lanes, label = id) => ({ id, label, kind: 'module', lanes, collision: lanes.length >= 2 });
+const sameIds = (drawn) => ({
+  nodeIds: new Map(drawn.nodes.map((n) => [n.id, n.id])),
+  edgeIds: new Map(drawn.edges.map((e, i) => [e.id, `lanes-edge-${i + 1}`])),
+});
+const SHA = (c) => c.repeat(40);
+const mkPair = (a, b, extra = {}) => ({
+  a, b, verdict: 'independent', overlap: [], conflicts: [], together: null, coupling: [], unproven: [], notRead: [], proof: null, merged: false, ...extra,
+});
+const fullReport = (names, pairs, extra = {}) => ({
+  schemaVersion: 1,
+  base: { sha: SHA('a') },
+  lanes: names.map((name, i) => ({ name, sha: SHA(String(i + 1)), changed: [] })),
+  hubs: [],
+  pairs,
+  order: [...names],
+  notes: Object.fromEntries(names.map((name) => [name, `note for ${name}`])),
+  gaps: [],
+  claim: 'Import evidence only.',
+  mode: 'refs',
+  baseRef: 'main',
+  mergeChecks: 'Each pair was merged in memory.',
+  ...extra,
+});
+
+test('[6.96] every lane mark is a letter and a line style as well as a colour, and lanes past the fourth reuse a colour with a dashed outline and a square badge', async () => {
+  const { annotateLanesSvg, LANES_MARK_CSS } = await viewMarks();
+  const names = ['l0', 'l1', 'l2', 'l3', 'l4', 'l5'];
+  const keys = laneKeys(names);
+  const drawn = { budget: 24, nodes: names.map((name, i) => node(`n${i}`, [name])), edges: [], offMap: [], unplaced: [] };
+  const svg = svgOf(...drawn.nodes.map((n, i) => nodeSvg(n.id, n.id, i * 140)));
+  const out = annotateLanesSvg(svg, drawn, keys, sameIds(drawn));
+  assert.match(out, /^<svg[^>]*class="lanes-marks"/);
+  for (const [i, key] of keys.entries()) {
+    const group = groupOf(out, `n${i}`);
+    assert.match(group, new RegExp(`<rect [^>]*class="c-k lanes-outline-${i}"`), `n${i} outline`);
+    const badge = group.match(new RegExp(`<g class="lanes-badge lanes-badge-${i}"[^>]*>(<circle|<rect)[^>]*/><text[^>]*>([^<]*)</text></g>`));
+    assert.ok(badge, `n${i} badge`);
+    assert.equal(badge[2], key.letter);
+    assert.equal(badge[1], i < 4 ? '<circle' : '<rect', `n${i} badge shape`);
+    assert.match(group.match(/aria-label="([^"]*)"/)[1], /changed by lane/);
+  }
+  assert.match(LANES_MARK_CSS, /\.lanes-outline-4\{[^}]*stroke-dasharray:8 4/);
+  assert.match(LANES_MARK_CSS, /\.lanes-outline-0\{(?![^}]*dasharray)[^}]*stroke:var\(--lane-0\)/);
+  assert.match(LANES_MARK_CSS, /\.lanes-outline-5\{[^}]*stroke:var\(--lane-1\)/);
+});
+
+test('[6.96] a collision node says so in its accessible name, its outline and a glyph, and a link edge carries both letters', async () => {
+  const { annotateLanesSvg, LANES_MARK_CSS, COLLISION_GLYPH } = await viewMarks();
+  const keys = laneKeys(['x', 'y', 'z']);
+  const links = [link('x', 'y', 'a/1.js', 'b/1.js'), link('z', 'y', 'a/2.js', 'b/2.js'), link('x', 'y', 'a/3.js', 'b/1.js')];
+  const drawn = {
+    budget: 24,
+    nodes: [node('a', ['x', 'z']), node('b', ['y'])],
+    edges: [{ id: 'a->b', from: 'a', to: 'b', label: null, links }, { id: 'b->a', from: 'b', to: 'a', label: null, links: [] }],
+    offMap: [], unplaced: [],
+  };
+  const svg = svgOf(nodeSvg('a', 'a', 0), nodeSvg('b', 'b', 300), edgeSvg('lanes-edge-1', 'a', 'b', '100,30;300,30'), edgeSvg('lanes-edge-2', 'b', 'a', '300,40;100,40'));
+  const out = annotateLanesSvg(svg, drawn, keys, sameIds(drawn));
+  const a = groupOf(out, 'a');
+  assert.match(a, /class="c-k lanes-outline-collision"/);
+  assert.doesNotMatch(a, /lanes-outline-\d/);
+  const name = a.match(/aria-label="([^"]*)"/)[1];
+  assert.ok(name.includes(translateMessage('en', 'lanes.status.collision')), name);
+  assert.ok(name.includes('changed by lane A') && name.includes('changed by lane C'), name);
+  const glyph = a.indexOf(`>${COLLISION_GLYPH}</text>`);
+  assert.ok(glyph > 0, 'a collision glyph');
+  assert.match(a, /<g class="lanes-badge lanes-badge-collision"/);
+  assert.ok(glyph < a.indexOf('>A</text>') && a.indexOf('>A</text>') < a.indexOf('>C</text>'), 'the glyph comes before the letters');
+  assert.match(out, /<path [^>]*data-edge-id="lanes-edge-1"[^>]*class="a-default lanes-link"/);
+  assert.doesNotMatch(out, /data-edge-id="lanes-edge-2"[^>]*lanes-link/);
+  assert.match(out, /<g class="lanes-badge lanes-badge-link"[^>]*><rect[^>]*\/><text[^>]*>A\u2192B,C\u2192B<\/text><\/g>/);
+  assert.match(LANES_MARK_CSS, /\.lanes-outline-collision\{[^}]*stroke-dasharray:10 3 2 3/);
+  assert.match(LANES_MARK_CSS, /\.lanes-link\{[^}]*stroke-dasharray:1 5[^}]*stroke-linecap:round/);
+});
+
+test('[6.96] the lane marks clear WCAG AA against every preset canvas in both themes', async () => {
+  const { LANE_TOKENS } = await viewMarks();
+  const failures = [];
+  for (const preset of PRESETS) {
+    for (const theme of THEMES) {
+      const tokens = resolveTokens(preset, theme).tokens;
+      const marks = LANE_TOKENS[theme];
+      const grounds = [...canvasSamples(preset, theme, tokens), compositeOver(tokens['--mask'], tokens['--bg'])];
+      for (const name of ['--lane-0', '--lane-1', '--lane-2', '--lane-3', '--lanes-collision', '--lanes-link']) {
+        const colour = marks[name];
+        assert.ok(colour, `${theme} ${name}`);
+        for (const ground of grounds) {
+          const ratio = contrastRatio(colour, ground);
+          if (ratio < 3) failures.push(`${preset}/${theme} ${name} ${colour} on ${ground}: ${ratio.toFixed(2)}`);
+        }
+        const letter = contrastRatio(marks['--lanes-on-mark'], colour);
+        if (letter < 4.5) failures.push(`${preset}/${theme} ${name} letter: ${letter.toFixed(2)}`);
+      }
+    }
+  }
+  assert.deepEqual(failures, []);
+});
+
+test('[6.96] every lanes string is translated in all 12 locales', () => {
+  const keys = catalogKeys().filter((key) => key.startsWith('lanes.'));
+  assert.ok(keys.length >= 40, `only ${keys.length} lanes keys`);
+  assert.equal(SUPPORTED_LOCALES.length, 12);
+  for (const key of keys) {
+    for (const locale of SUPPORTED_LOCALES) assert.ok(translateMessage(locale, key).trim(), `${key} is empty in ${locale}`);
+  }
+  const seen = ['lanes.page.title', 'lanes.claim', 'lanes.legend.collision', 'lanes.pairs.title',
+    ...keys.filter((key) => key.startsWith('lanes.verdict.'))];
+  assert.equal(seen.length, 9);
+  for (const key of seen) {
+    for (const locale of SUPPORTED_LOCALES.filter((entry) => entry !== 'en')) {
+      assert.notEqual(translateMessage(locale, key), translateMessage('en', key), `${key} is English in ${locale}`);
+    }
+  }
+});
+
+test('[6.96] names and labels with HTML specials are escaped everywhere on the page', async () => {
+  const { annotateLanesSvg, renderLanesHtml } = await viewMarks();
+  const evil = '<img src=x onerror=alert(1)>&"\'';
+  const label = '<b>a&b</b>';
+  const keys = laneKeys([evil, 'ok']);
+  const coupling = [link(evil, 'ok', 'c/x.js', 'd/y.js')];
+  const drawn = {
+    budget: 24,
+    nodes: [node('c', [evil], label), node('d', ['ok'])],
+    edges: [{ id: 'c->d', from: 'c', to: 'd', label: null, links: coupling }],
+    offMap: [{ lane: evil, path: '<p>.md', reason: 'no-component' }],
+    unplaced: [{ link: link(evil, 'ok', 'c/x.js', 'c/z.js'), reason: 'same-component', component: label }],
+  };
+  const svg = svgOf(nodeSvg('c', '&lt;b&gt;a&amp;b&lt;/b&gt;', 0), nodeSvg('d', 'd', 300), edgeSvg('lanes-edge-1', 'c', 'd', '100,30;300,30'));
+  const ids = sameIds(drawn);
+  const annotated = annotateLanesSvg(svg, drawn, keys, ids);
+  const report = fullReport([evil, 'ok'], [mkPair(evil, 'ok', { verdict: 'coupled', overlap: ['<p>.md'], coupling,
+    unproven: [{ path: '<q>.js', reason: 'a <reason>', cite: '<q>.js:3@' + SHA('b') }] })], {
+    baseRef: '<trunk>', hubs: [{ path: '<p>.md', share: 0.5, commits: 3, lanes: [evil, 'ok'] }],
+    gaps: [{ kind: 'order-cycle', path: null, lanes: [evil, 'ok'], reason: `${evil} waits` }],
+  });
+  const html = renderLanesHtml({ report, drawn, keys, svg: annotated, css: '', nodeIds: ids.nodeIds, title: label,
+    locale: 'en', theme: 'light', preset: 'classic', repository: 'https://github.com/o/r.git', warnings: [`lane ${evil} warns`] });
+  for (const out of [annotated, html]) {
+    assert.doesNotMatch(out, /<img\b/);
+    assert.doesNotMatch(out, /<b>a&b/);
+    assert.doesNotMatch(out, /<p>\.md|<q>\.js|<trunk>|<reason>/);
+    for (const [, value] of out.matchAll(/aria-label="([^"]*)"/g)) assert.ok(!value.includes('<'), value);
+  }
+  assert.ok(html.includes('&lt;img src=x'));
+  assert.ok(annotated.includes('&lt;img src=x'));
+  // A cited link on a known forge goes to the blob at the cited commit.
+  assert.ok(html.includes(`href="https://github.com/o/r/blob/${SHA('b')}/%3Cq%3E.js#L3"`), 'a forge link');
+});
+
+test('[6.96] a page with nothing to draw still holds the pairs table and says why there is no diagram', async () => {
+  const { renderLanesHtml } = await viewMarks();
+  const keys = laneKeys(['docs', 'hub']);
+  const drawn = { budget: 24, nodes: [], edges: [], offMap: [
+    { lane: 'docs', path: 'README.md', reason: 'no-component' }, { lane: 'hub', path: 'CHANGELOG.md', reason: 'no-component' }], unplaced: [] };
+  const html = renderLanesHtml({ report: fullReport(['docs', 'hub'], [mkPair('docs', 'hub')]), drawn, keys, svg: null, css: '',
+    nodeIds: new Map(), title: 'repo', locale: 'en', theme: 'light', preset: 'classic', repository: null, warnings: [] });
+  assert.doesNotMatch(html, /<figure/);
+  assert.ok(html.includes(`<p class="lanes-empty">${escapeHtml(translateMessage('en', 'lanes.empty'))}</p>`));
+  assert.match(html, /<table class="lanes-pairs">[\s\S]*<tbody>\s*<tr/);
+  assert.ok(html.includes(escapeHtml(translateMessage('en', 'lanes.lane.offMap'))), 'the legend says the lane changes no component');
+  assert.ok(html.includes(escapeHtml(translateMessage('en', 'lanes.offMap.noComponent'))));
+  assert.match(html, /README\.md/);
+  assert.match(html, /<html lang="en" dir="ltr" data-theme="light" data-preset="classic">/);
+  assert.equal((html.match(/<script\b/g) ?? []).length, 1, 'one inline script, for the theme');
+  assert.doesNotMatch(html, /<(?:link|img|iframe)\b|src=|https?:\/\/(?!www\.w3\.org)/);
+});
+
+test('[6.96] a conflicting pair is tabled with its conflicted files and no merge result, and the merge order says to rebase', async () => {
+  const { renderLanesHtml } = await viewMarks();
+  const keys = laneKeys(['rename', 'conflict']);
+  const reason = 'the two sides do not merge cleanly, so the merged state was not scanned';
+  const pass = { outcome: 'pass', exitCode: 0, durationMs: 1, command: 'npm test', ran: true, tail: [] };
+  const pair = mkPair('rename', 'conflict', { verdict: 'conflict', overlap: ['src/app.js'], conflicts: ['src/app.js'],
+    unproven: [{ path: null, reason, cite: null }], proof: { a: pass, b: pass, merge: null } });
+  const report = fullReport(['rename', 'conflict'], [pair], {
+    proof: { command: 'npm test', setup: null, share: [], timeoutSeconds: 600, testPatterns: [],
+      runs: [{ sha: SHA('1'), states: ['lane rename'], ...pass }, { sha: SHA('2'), states: ['lane conflict'], ...pass }] },
+  });
+  const drawn = { budget: 24, nodes: [node('src', ['rename', 'conflict'])], edges: [], offMap: [], unplaced: [] };
+  const html = renderLanesHtml({ report, drawn, keys, svg: svgOf(nodeSvg('src', 'src', 0)), css: '', nodeIds: new Map([['src', 'src']]),
+    title: 'repo', locale: 'en', theme: 'dark', preset: 'classic', repository: null, warnings: [] });
+  const conflicts = html.match(/<td class="lanes-conflicts">([\s\S]*?)<\/td>/)?.[1] ?? '';
+  assert.match(conflicts, /src\/app\.js/);
+  const proof = html.match(/<td class="lanes-proof">([\s\S]*?)<\/td>/)?.[1] ?? '';
+  assert.ok(proof.includes(escapeHtml(translateMessage('en', 'lanes.proof.notRun'))), proof);
+  assert.ok(proof.includes(escapeHtml(reason)), proof);
+  assert.match(proof, /pass[\s\S]*pass/);
+  assert.ok(html.includes(escapeHtml(translateMessage('en', 'lanes.order.rebase'))));
+  assert.ok(html.includes(escapeHtml(translateMessage('en', 'lanes.verdict.conflict'))));
+  // Every sha the page rests on is listed in full.
+  for (const sha of [SHA('a'), SHA('1'), SHA('2')]) assert.ok(html.includes(sha), sha);
+  assert.match(html, /data-theme="dark"/);
 });

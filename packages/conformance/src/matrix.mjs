@@ -1981,6 +1981,22 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.96',
+    name: 'lanes map marks: a letter, a line style and a shape per lane, collisions and links named, contrast-measured, escaped and translated',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'lanes-map.test.mjs',
+    testTitle: [
+      '[6.96] every lane mark is a letter and a line style as well as a colour, and lanes past the fourth reuse a colour with a dashed outline and a square badge',
+      '[6.96] a collision node says so in its accessible name, its outline and a glyph, and a link edge carries both letters',
+      '[6.96] the lane marks clear WCAG AA against every preset canvas in both themes',
+      '[6.96] every lanes string is translated in all 12 locales',
+      '[6.96] names and labels with HTML specials are escaped everywhere on the page',
+      '[6.96] a page with nothing to draw still holds the pairs table and says why there is no diagram',
+      '[6.96] a conflicting pair is tabled with its conflicted files and no merge result, and the merge order says to rebase',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is
