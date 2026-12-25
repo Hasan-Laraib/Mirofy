@@ -36,6 +36,15 @@ stops being one.
 The GitHub Action pins in the README, `docs/github-action.md` and the example
 workflows move to v0.12.0.
 
+### The MCP server no longer drops its last answer on macOS
+
+When a client closed stdin straight after its last request, both MCP entry
+points (`mirofy mcp` and `mirofy-mcp`) called `process.exit` as soon as the
+last answer was written. Writes to a pipe are asynchronous on macOS, so that
+answer could be lost; the CI run for this release caught it once, as two
+answers where three were sent. The server now exits only after stdout has
+flushed.
+
 ## 2026-12-24
 
 ### Replay: Lanes measured on real pull-request history

@@ -1470,7 +1470,11 @@ async function commandMcp(argv) {
     }
     write(response);
   });
-  rl.on('close', () => { Promise.all([...pending]).then(() => process.exit(0)); });
+  // Exit only once stdout has flushed: pipe writes are asynchronous on macOS,
+  // and exiting right after the last write dropped the last answer.
+  rl.on('close', () => {
+    Promise.all([...pending]).then(() => process.stdout.write('', () => process.exit(0)));
+  });
   await new Promise(() => {});
 }
 

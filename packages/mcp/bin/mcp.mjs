@@ -86,4 +86,9 @@ rl.on('line', (line) => {
   write(response);
 });
 
-rl.on('close', () => { Promise.all([...pending]).then(() => process.exit(0)); });
+// Exit only once stdout has flushed. Writes to a pipe are asynchronous on
+// macOS, and exiting right after the last write dropped the last answer when a
+// client closed stdin straight after its final request.
+rl.on('close', () => {
+  Promise.all([...pending]).then(() => process.stdout.write('', () => process.exit(0)));
+});
