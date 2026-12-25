@@ -1965,6 +1965,22 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.95',
+    name: 'the lanes map draws changed components first under a budget, marks collisions and places links on base relationships, and names what it cannot draw',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'lanes-map.test.mjs',
+    testTitle: [
+      '[6.95] a component two lanes change is one collision node carrying both letters',
+      '[6.95] a coupling link is placed on the base relationship it runs along, and one inside a single component is listed, not drawn',
+      '[6.95] the budget keeps changed components first and names every one it cannot draw',
+      '[6.95] eight lanes get eight letters, in the order given, whatever order the report lists them',
+      '[6.95] a lane that changes no component is reported off the map with its files, and an all-off-map run draws nothing',
+      '[6.95] the selection is deterministic and ignores the order of the model\'s arrays',
+      '[6.95] a file only a lane\'s own scan owns is drawn as that lane\'s, never the base\'s, and the model comes out sorted and labelled',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is
