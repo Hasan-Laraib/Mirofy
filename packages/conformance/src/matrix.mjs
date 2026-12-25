@@ -1953,6 +1953,18 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.94',
+    name: 'lanes hands the map the base model and each changed file\'s component, leaving the report unchanged',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'lanes-map.test.mjs',
+    testTitle: [
+      '[6.94] lanesForRepository hands the drawing the base model and the component of every changed file, and the report is unchanged',
+      '[6.94] planned scopes are drawn from the base too, with letters in the order the scopes are given',
+      '[6.94] a lane that changes only files no component owns maps them to no component, never to a guessed one',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is
