@@ -15,6 +15,27 @@ stops being one.
 
 ---
 
+## 2026-12-25
+
+### Released as 0.12.0: Lanes, Proof and Replay
+
+`mirofy-cli` 0.12.0 ships what landed on 2026-12-23 and 2026-12-24:
+
+- `mirofy lanes` tells which parallel branches or agent worktrees collide: a
+  text conflict, code that breaks only once both are merged (with `--prove`,
+  which runs your test command on each merged result), or a link by import or
+  by a file both change. It suggests a merge order, and every link is cited.
+- `--test-pattern` says which files count as tests for `lanes`, as it already
+  did for `impact`.
+- Each lane is judged as it would land on the base, a lane that does not land
+  leaves its pairs `unproven`, and only a gap that can hide an import leaves a
+  result unproven.
+- `npm run replay` measures Lanes on real pull-request history; the results
+  are in `docs/replay.md`.
+
+The GitHub Action pins in the README, `docs/github-action.md` and the example
+workflows move to v0.12.0.
+
 ## 2026-12-24
 
 ### Replay: Lanes measured on real pull-request history
