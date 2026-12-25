@@ -778,7 +778,7 @@ delta go into a workflow artifact the comment links to:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: Hasan-Laraib/Mirofy@v0.11.0   # needs pull-requests: write to comment
+      - uses: Hasan-Laraib/Mirofy@v0.12.0   # needs pull-requests: write to comment
         with:
           fail-on: rule-violation           # optional; the default, none, never fails
           baseline: architecture-baseline.json   # optional, v0.11.0 or later; only new violations count

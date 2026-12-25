@@ -15,6 +15,36 @@ stops being one.
 
 ---
 
+## 2026-12-25
+
+### Released as 0.12.0: Lanes, Proof and Replay
+
+`mirofy-cli` 0.12.0 ships what landed on 2026-12-23 and 2026-12-24:
+
+- `mirofy lanes` tells which parallel branches or agent worktrees collide: a
+  text conflict, code that breaks only once both are merged (with `--prove`,
+  which runs your test command on each merged result), or a link by import or
+  by a file both change. It suggests a merge order, and every link is cited.
+- `--test-pattern` says which files count as tests for `lanes`, as it already
+  did for `impact`.
+- Each lane is judged as it would land on the base, a lane that does not land
+  leaves its pairs `unproven`, and only a gap that can hide an import leaves a
+  result unproven.
+- `npm run replay` measures Lanes on real pull-request history; the results
+  are in `docs/replay.md`.
+
+The GitHub Action pins in the README, `docs/github-action.md` and the example
+workflows move to v0.12.0.
+
+### The MCP server no longer drops its last answer on macOS
+
+When a client closed stdin straight after its last request, both MCP entry
+points (`mirofy mcp` and `mirofy-mcp`) called `process.exit` as soon as the
+last answer was written. Writes to a pipe are asynchronous on macOS, so that
+answer could be lost; the CI run for this release caught it once, as two
+answers where three were sent. The server now exits only after stdout has
+flushed.
+
 ## 2026-12-24
 
 ### Replay: Lanes measured on real pull-request history

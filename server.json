@@ -3,7 +3,7 @@
   "name": "io.github.Hasan-Laraib/mirofy",
   "title": "Mirofy",
   "description": "Ask a repository what depends on what. Every answer cites the file, line and commit it came from.",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "repository": {
     "url": "https://github.com/Hasan-Laraib/Mirofy",
     "source": "github"
@@ -14,7 +14,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "mirofy-cli",
-      "version": "0.11.0",
+      "version": "0.12.0",
       "transport": {
         "type": "stdio"
       },
