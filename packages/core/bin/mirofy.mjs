@@ -3330,12 +3330,9 @@ async function commandLanes(argv) {
     }
   }
 
+  const { lanesForRepository, checkLaneGlobs } = await import(bundledModule('explain/src/lanes-repo.mjs'));
   // Every glob is compiled once here, so an overlong one is refused before the scan.
-  const { globToRegExp } = await import(bundledModule('explain/src/impact.mjs'));
-  for (const glob of [...scopes.flatMap((scope) => scope.globs), ...testPatterns]) {
-    try { globToRegExp(glob); } catch (error) { fail(`lanes: ${error.message}`); }
-  }
-  const { lanesForRepository } = await import(bundledModule('explain/src/lanes-repo.mjs'));
+  try { checkLaneGlobs([...scopes.flatMap((scope) => scope.globs), ...testPatterns]); } catch (error) { fail(`lanes: ${error.message}`); }
   const { ChangeSetError } = await import(bundledModule('explain/src/git-history.mjs'));
   const { renderLanesText, renderLanesMarkdown, headline } = await import(bundledModule('explain/src/lanes-view.mjs'));
   let analysed;

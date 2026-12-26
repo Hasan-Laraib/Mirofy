@@ -264,6 +264,17 @@ async function scopesMode(dir, { scopes, base, testPatterns }, warnings) {
 }
 
 /**
+ * Compile every glob a lanes run is given, as the run would ('\' read as '/'),
+ * so a glob that cannot be compiled is refused before any scan.
+ *
+ * @param {string[]} globs scope globs and test patterns
+ * @throws {TypeError} for a glob longer than MAX_GLOB_LENGTH characters
+ */
+export function checkLaneGlobs(globs) {
+  for (const glob of globs) globToRegExp(String(glob).replaceAll('\\', '/'));
+}
+
+/**
  * Which parallel changes collide.
  *
  * @param {string} dir
