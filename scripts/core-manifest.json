@@ -40,7 +40,7 @@
     "examples/service-org.tree.json": "af3bddbf7e3a9849a25d1853a53c0b565b007c71",
     "examples/slow-page-load.waterfall.json": "89d8dcf96238f7d6b6083bf5176fb14ab3791299",
     "examples/web-app.architecture.json": "9f6cb1404b005bd2feff1274cee73a1e94a2ae2c",
-    "lanes/lanes-map-view.mjs": "c751dd0129f1a91b4530be98e690f823796770c9",
+    "lanes/lanes-map-view.mjs": "9d16499cd82a3746385002e13ef15f8c88822802",
     "package.json": "2e7f1d4405a73d604086f9bb59360b53b91901c8",
     "recipes/scenarios.mjs": "8823cd09a66fbf1f275af572d451e30805bbd10e",
     "references/authoring-contract.md": "6fa7d5fd7d8aec911452727cb3c61e12be7e4333",

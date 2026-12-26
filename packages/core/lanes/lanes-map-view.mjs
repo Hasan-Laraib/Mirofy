@@ -422,7 +422,7 @@ export function renderLanesHtml({
     ? list([
       field('lanes.proof.command', code(report.proof.command)),
       ...(report.proof.setup ? [field('lanes.proof.setup', code(report.proof.setup))] : []),
-      ...(asArray(report.proof.share).length ? [field('lanes.proof.shared', report.proof.share.map(code).join(', '))] : []),
+      ...(asArray(report.proof.share).length ? [field('lanes.proof.shared', asArray(report.proof.share).map(code).join(', '))] : []),
       esc(t('lanes.proof.timeout', { seconds: report.proof.timeoutSeconds ?? '?' })),
     ]) + list(runs, 'lanes-list lanes-runs')
     : '';
