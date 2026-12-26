@@ -2049,6 +2049,25 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    // A missing route, package or service is the claim's answer, but only
+    // where the reader's silence is evidence. The route reader knows six
+    // receivers and composes no mount prefix, so route-exists never fails. A
+    // Compose service that set only `environment:` used to produce no fact,
+    // so each service is now declared with the line of its key, and a service
+    // is absent only when every Compose file in the tree was read cleanly.
+    id: '6.100',
+    name: 'claims about routes, packages and Compose services: cited when found, unproven when absence is not evidence, and a service declared with its line',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'claims.test.mjs',
+    testTitle: [
+      '[6.100] the Compose reader records each service it declares, with the line of its key',
+      '[6.100] service-exists passes with the line, fails only when every Compose file in the tree was read cleanly, and is unproven otherwise',
+      '[6.100] route-exists never answers fail: it passes on a registration as written and is unproven when none is read',
+      '[6.100] uses-package passes on an import of the package or a subpath, cites the line, and fails only with no gap that could hide an import',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

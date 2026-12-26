@@ -1,4 +1,4 @@
-// Row 6.99. Structured claims: a statement about the architecture, answered
+// Rows 6.99 and 6.100. Structured claims: a statement about the architecture, answered
 // pass, fail or unproven from the scan, every answer cited.
 //
 // The fixture is hand-written imports-adapter facts, so every chain, line and
@@ -14,8 +14,12 @@
 // nothing reaches src/ui.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { deriveFromGraph } from '../../model/src/derive.mjs';
+import { composeAdapter } from '../../scanner/src/adapters/compose.mjs';
 import {
   CALLS_REASON, CLAIM_KINDS, CLAIMS_CLAIM, ClaimError, MAX_CLAIMS, checkClaims, readClaims,
 } from '../../explain/src/claims.mjs';
@@ -304,4 +308,234 @@ test('[6.99] the claims report is deterministic and never counts unproven as pas
   assert.equal(report.revision, rev);
   assert.equal(report.outstandingGaps, 3);
   assert.equal(report.claim, CLAIMS_CLAIM);
+});
+
+// Row 6.100. Claims about routes, packages and Compose services. Each is
+// answered from the facts its reader writes, and each says unproven where the
+// reader's silence is not evidence: the route reader knows six receivers and
+// composes no mount prefix, so a route it did not find may still exist.
+
+// The [2.12] Compose file, with a service that sets only its environment:
+// before row 6.100 such a service produced no fact at all.
+const COMPOSE = `version: "3.9"
+services:
+  web:
+    image: nginx:1.25
+    ports:
+      - "80:80"
+      - "443:443"
+    depends_on:
+      - api
+  api:
+    build:
+      context: ./api
+    ports:
+      - "8080:8080"
+    depends_on:
+      - db
+  db:
+    image: postgres:16
+  worker:
+    environment:
+      - MODE=batch
+networks:
+  default:
+    driver: bridge
+`;
+const lineOf = (text, line) => text.split('\n').indexOf(line) + 1;
+
+/** The Compose reader's facts for COMPOSE, stamped with the fixture's revision as runAdapter would. */
+async function composeFacts() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-claims-compose-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'docker-compose.yml'), COMPOSE);
+    const result = await composeAdapter.scan({ repoRoot: dir, revision: rev });
+    return { ...result, facts: result.facts.map((fact) => ({ ...fact, revision: rev, adapter: 'compose' })) };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+test('[6.100] the Compose reader records each service it declares, with the line of its key', async () => {
+  const result = await composeFacts();
+  const declared = result.facts.filter((fact) => fact.predicate === 'declares-service');
+  assert.deepEqual(declared.map((fact) => `${fact.subject} ${fact.predicate} ${fact.object}`), [
+    'web declares-service docker-compose.yml',
+    'api declares-service docker-compose.yml',
+    'db declares-service docker-compose.yml',
+    'worker declares-service docker-compose.yml',
+  ]);
+  assert.equal(lineOf(COMPOSE, '  web:'), 3);
+  assert.deepEqual(declared[0].location, { path: 'docker-compose.yml', lines: [3, 3] });
+  assert.deepEqual(declared[3].location.lines, [lineOf(COMPOSE, '  worker:'), lineOf(COMPOSE, '  worker:')]);
+  for (const fact of result.facts) assert.equal(fact.provenance, 'config-derived');
+  // The service is declared before what it runs, publishes and depends on.
+  const said = result.facts.map((fact) => `${fact.subject} ${fact.predicate}`);
+  assert.ok(said.indexOf('web declares-service') < said.indexOf('web runs-image'));
+  assert.ok(said.indexOf('api declares-service') < said.indexOf('api builds-from'));
+  // `worker` sets only its environment, and still is a declared service.
+  assert.deepEqual(result.facts.filter((fact) => fact.subject === 'worker').map((fact) => fact.predicate), ['declares-service']);
+  assert.deepEqual(result.gaps, []);
+});
+
+test('[6.100] service-exists passes with the line, fails only when every Compose file in the tree was read cleanly, and is unproven otherwise', async () => {
+  const compose = await composeFacts();
+  const scan = syntheticScan({ extra: compose.facts });
+  const files = ['docker-compose.yml', 'src/app/main.js'];
+  const service = (name, over = scan, options = { files }) => one({ kind: 'service-exists', service: name }, over, options);
+
+  const worker = service('worker');
+  assert.equal(worker.outcome, 'pass');
+  assert.deepEqual(worker.citations.map((citation) => citation.cite), [`docker-compose.yml:${lineOf(COMPOSE, '  worker:')}@${rev}`]);
+  assert.deepEqual(worker.blockedBy, []);
+  // Found is found, whether or not the file list is known.
+  assert.equal(service('worker', scan, { files: null }).outcome, 'pass');
+
+  const missing = service('cache');
+  assert.equal(missing.outcome, 'fail');
+  assert.match(missing.reason, /"docker-compose\.yml"/);
+  assert.deepEqual(missing.citations, []);
+  assert.deepEqual(missing.blockedBy, []);
+
+  // A Compose file the reader never opens: the service could be declared there.
+  const elsewhere = service('cache', scan, { files: [...files, 'deploy/compose.prod.yml'] });
+  assert.equal(elsewhere.outcome, 'unproven');
+  assert.match(elsewhere.reason, /"deploy\/compose\.prod\.yml"/);
+
+  // A construct the reader would not guess at: the service could be behind it.
+  const anchor = { path: 'docker-compose.yml', reason: 'YAML anchor or merge key at line 4; this adapter reads a subset and will not guess', adapter: 'compose' };
+  const anchored = service('cache', syntheticScan({ extra: compose.facts, gaps: [anchor] }));
+  assert.equal(anchored.outcome, 'unproven');
+  assert.deepEqual(anchored.blockedBy.map((gap) => gap.cite), ['docker-compose.yml:4@' + rev]);
+  // Acknowledged with a reason, the gap lets the claim fail, and the claim says what it rests on.
+  const acknowledged = service('cache', syntheticScan({ extra: compose.facts, gaps: [anchor] }),
+    { files, acknowledgements: [{ path: 'docker-compose.yml', reasonContains: 'anchor', because: 'the anchor only shares logging options' }] });
+  assert.equal(acknowledged.outcome, 'fail');
+  assert.equal(acknowledged.restsOnAcknowledgements, 1);
+
+  // The file list unknown: whether some Compose file went unread cannot be told.
+  const unknown = service('cache', scan, { files: null });
+  assert.equal(unknown.outcome, 'unproven');
+
+  // No Compose file at all is evidence: nothing declares any service.
+  const none = service('cache', syntheticScan(), { files: ['src/app/main.js', 'src/lib/math.js'] });
+  assert.equal(none.outcome, 'fail');
+  assert.match(none.reason, /no Compose file/);
+
+  // The same scan in another order answers the same, byte for byte.
+  const reversed = { ...scan, facts: [...scan.facts].reverse() };
+  assert.deepEqual(check([{ kind: 'service-exists', service: 'cache' }, { kind: 'service-exists', service: 'web' }], reversed, { files }),
+    check([{ kind: 'service-exists', service: 'cache' }, { kind: 'service-exists', service: 'web' }], scan, { files }));
+});
+
+/** One route registration, as the routes adapter records it. */
+const exposes = (file, object, line, provenance = 'statically-derived') => ({
+  subject: file,
+  predicate: 'exposes',
+  object,
+  provenance,
+  location: { path: file, ...(line ? { lines: [line, line] } : {}) },
+  revision: rev,
+});
+
+test('[6.100] route-exists never answers fail: it passes on a registration as written and is unproven when none is read', () => {
+  const routes = [
+    exposes('src/server.js', 'GET /users/:id', 5),
+    exposes('src/server.js', 'ALL /health', 9),
+    exposes('pages/api/orders.js', 'ANY /api/orders', null, 'config-derived'),
+  ];
+  const routeGap = { path: 'src/app/routes.js', reason: 'computed route path at line 9; the exposed path cannot be known statically', adapter: 'routes' };
+  const scan = syntheticScan({ extra: routes, gaps: [routeGap] });
+  const route = (claim) => one({ kind: 'route-exists', ...claim }, scan);
+
+  const get = route({ method: 'GET', path: '/users/:id' });
+  assert.equal(get.outcome, 'pass');
+  assert.deepEqual(get.citations.map((citation) => citation.cite), ['src/server.js:5@' + rev]);
+  assert.deepEqual(get.blockedBy, []);
+  // A trailing slash names the same route, and no method means any.
+  const slash = route({ path: '/users/:id/' });
+  assert.equal(slash.outcome, 'pass');
+  assert.equal(slash.citations[0].cite, 'src/server.js:5@' + rev);
+  // A registration for every method answers for each.
+  assert.equal(route({ method: 'POST', path: '/health' }).outcome, 'pass');
+  const orders = route({ method: 'delete', path: '/api/orders' });
+  assert.equal(orders.outcome, 'pass');
+  // A Next.js pages route has no line, and none is guessed.
+  assert.deepEqual(orders.citations.map((citation) => citation.cite), ['pages/api/orders.js@' + rev]);
+
+  // Registered under a router whose mount prefix the reader does not compose.
+  const prefixed = route({ method: 'GET', path: '/api/users/:id' });
+  assert.equal(prefixed.outcome, 'unproven');
+  assert.match(prefixed.reason, /mount prefix/);
+  assert.equal(prefixed.candidates[0].cite, 'src/server.js:5@' + rev);
+  assert.deepEqual(prefixed.blockedBy.map((gap) => gap.cite), ['src/app/routes.js:9@' + rev]);
+
+  // The same path under another method is named, never counted.
+  const put = route({ method: 'PUT', path: '/users/:id' });
+  assert.equal(put.outcome, 'unproven');
+  assert.deepEqual(put.candidates.map((citation) => citation.cite), ['src/server.js:5@' + rev]);
+
+  const nowhere = route({ method: 'GET', path: '/nowhere' });
+  assert.equal(nowhere.outcome, 'unproven');
+  assert.match(nowhere.reason, /app, router, server, api, fastify, express/);
+  assert.match(nowhere.reason, /Next\.js route files/);
+  assert.equal(nowhere.candidates, undefined);
+
+  assert.throws(() => check([{ kind: 'route-exists', method: 'FETCH', path: '/users' }]), ClaimError);
+  assert.throws(() => check([{ kind: 'route-exists', path: 'users' }]), ClaimError);
+
+  const all = check(['/users/:id', '/health', '/api/orders', '/api/users/:id', '/nowhere', '/']
+    .flatMap((p) => [{ kind: 'route-exists', path: p }, ...['GET', 'POST', 'ALL'].map((method) => ({ kind: 'route-exists', method, path: p }))]), scan);
+  assert.equal(all.failed, 0);
+  assert.ok(all.results.every((result) => result.outcome !== 'fail'));
+  // The same registrations in another order answer the same, byte for byte.
+  const reversed = { ...scan, facts: [...scan.facts].reverse() };
+  assert.deepEqual(check(all.results.map((result) => ({ kind: 'route-exists', ...result.claim })), reversed), all);
+});
+
+test('[6.100] uses-package passes on an import of the package or a subpath, cites the line, and fails only with no gap that could hide an import', () => {
+  const scan = syntheticScan({ extra: [
+    imports('src/lib/math.js', 'package:@scope/pkg/sub', 4),
+    imports('src/lib/math.js', 'package:node:fs', 5),
+    imports('src/util/fmt.js', 'package:gem:rails', 2),
+  ] });
+  const uses = (claim, over = scan) => one({ kind: 'uses-package', ...claim }, over);
+
+  const lodash = uses({ package: 'lodash' });
+  assert.equal(lodash.outcome, 'pass');
+  assert.deepEqual(lodash.citations.map((citation) => citation.cite), ['src/app/main.js:2@' + rev]);
+  assert.equal(uses({ package: 'lodash/fp' }).outcome, 'pass');
+  // A prefix of a name is not the package: `lod` is not `lodash`.
+  const lod = uses({ package: 'lod' });
+  assert.equal(lod.outcome, 'fail');
+  assert.deepEqual(lod.blockedBy, []);
+  assert.equal(uses({ package: 'lodash/f' }).outcome, 'fail');
+  const scoped = uses({ package: '@scope/pkg' });
+  assert.equal(scoped.outcome, 'pass');
+  assert.equal(scoped.citations[0].cite, 'src/lib/math.js:4@' + rev);
+  assert.equal(uses({ package: '@scope' }).outcome, 'fail');
+  // A Node builtin answers to either spelling; a gem to its name, as the model draws it, and as written.
+  assert.equal(uses({ package: 'fs' }).citations[0].cite, 'src/lib/math.js:5@' + rev);
+  assert.equal(uses({ package: 'node:fs' }).outcome, 'pass');
+  assert.equal(uses({ package: 'rails' }).citations[0].cite, 'src/util/fmt.js:2@' + rev);
+  assert.equal(uses({ package: 'gem:rails' }).outcome, 'pass');
+
+  // Scoped to where it is imported from.
+  assert.equal(uses({ package: 'lodash', from: 'src/app' }).outcome, 'pass');
+  assert.equal(uses({ package: 'lodash', from: 'file:src/app/*.js' }).outcome, 'pass');
+  const fromUi = uses({ package: 'lodash', from: 'src/ui' });
+  assert.equal(fromUi.id, 'uses-package:lodash@src/ui');
+  assert.equal(fromUi.outcome, 'fail');
+  assert.deepEqual(fromUi.blockedBy, []);
+
+  // An unread import in scope could be the one; outside the scope it could not.
+  const gap = { path: 'src/ui/view.js', reason: 'computed import specifier at line 3', adapter: 'imports' };
+  const gapped = syntheticScan({ extra: [imports('src/lib/math.js', 'package:@scope/pkg/sub', 4)], gaps: [gap] });
+  const blocked = uses({ package: 'lodash', from: 'src/ui' }, gapped);
+  assert.equal(blocked.outcome, 'unproven');
+  assert.deepEqual(blocked.blockedBy.map((ref) => ref.cite), ['src/ui/view.js:3@' + rev]);
+  assert.equal(uses({ package: 'left-pad' }, gapped).outcome, 'unproven');
+  assert.equal(uses({ package: 'left-pad', from: 'src/lib' }, gapped).outcome, 'fail');
+  // The gap does not hold back an import that was read.
+  assert.equal(uses({ package: 'lodash' }, gapped).outcome, 'pass');
 });

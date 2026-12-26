@@ -21,13 +21,14 @@
 //     and an import is not a call.
 //
 // Pure: it never reads a file or runs git. The facts are indexed once per
-// call, never per claim, and every list is sorted, so the same scan in any
-// order gives the same report byte for byte.
+// call (claims-scan.mjs), never per claim, and every list is sorted, so the
+// same scan in any order gives the same report byte for byte.
 
 import { evaluateRule, partitionGaps, resolveSelector } from './assert.mjs';
-import { compileGlob, hidesImports, lineOfReason, MAX_GLOB_LENGTH } from './impact.mjs';
-import { indexModel } from './query.mjs';
-import { classifyTarget, componentIndex, ownerOf } from '../../model/src/derive.mjs';
+import {
+  asArray, byText, citation, COMPOSE_FILE, indexScan, relationshipCitations, routeKey, sortedCitations, sortedGapRefs,
+} from './claims-scan.mjs';
+import { compileGlob, hidesImports, MAX_GLOB_LENGTH } from './impact.mjs';
 
 /** Claim kinds, in the order the specification lists them. */
 export const CLAIM_KINDS = Object.freeze(['imports', 'depends-on', 'no-path', 'path-exists', 'no-cycle', 'route-exists',
@@ -47,12 +48,20 @@ export const CALLS_REASON = 'Mirofy has no call graph: it reads imports, routes,
   + 'This claim is not checked; ask imports or depends-on for what the code can show.';
 
 /** What a claims report establishes, and what it does not. */
-export const CLAIMS_CLAIM = 'Checked against the scan named: imports, model relationships and paths over them, as the '
-  + 'scanner read them. Reachability, not behaviour: a pass says the code is connected so, not that it runs so. '
-  + 'An unproven claim has not been shown either way.';
+export const CLAIMS_CLAIM = 'Checked against the scan named: imports, model relationships and paths over them, route '
+  + 'registrations, package imports and Compose services, as the scanner read them. Reachability, not behaviour: a pass '
+  + 'says the code is connected so, not that it runs so. An unproven claim has not been shown either way.';
 
-/** Why route-exists, uses-package and service-exists answer nothing yet. */
-const NOT_IMPLEMENTED = 'not implemented yet';
+/**
+ * What the route reader does not see, said whenever a route is not found: a
+ * route it missed is invisible, so its silence is never evidence of absence.
+ */
+const ROUTE_LIMITS = 'The route reader reads registrations on the receivers app, router, server, api, fastify, express '
+  + '(app.get(...), fastify.route({...})) and Next.js route files (pages/..., app/.../route), and does not compose '
+  + 'mount prefixes (app.use("/api", router)), so a route it did not read may still exist.';
+
+/** The Compose files the reader opens, as its reasons name them. */
+const COMPOSE_READS = 'it reads docker-compose.yml, docker-compose.yaml, compose.yml and compose.yaml at the repository root';
 
 /** A claims file the reader refuses: the caller's input, not a fault in the scan. */
 export class ClaimError extends TypeError {
@@ -62,9 +71,10 @@ export class ClaimError extends TypeError {
   }
 }
 
-const asArray = (value) => (Array.isArray(value) ? value : []);
-const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const quote = (value) => JSON.stringify(String(value));
+/** Quoted items, at most `cap` of them, then how many more. */
+const listed = (items, cap = 10) => items.slice(0, cap).map(quote).join(', ')
+  + (items.length > cap ? `, and ${items.length - cap} more` : '');
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 
@@ -240,152 +250,6 @@ export function readClaims(document) {
     }
     return { id, ...claim };
   });
-}
-
-/** `path[:line]@revision`; a citation without a line stays a path, never a guessed line 1. */
-function citation(path, line, endLine, revision) {
-  /** @type {Record<string, any>} */
-  const entry = { path };
-  const first = Number.isInteger(line) && line >= 1 ? line : null;
-  if (first !== null) {
-    entry.line = first;
-    if (Number.isInteger(endLine) && endLine > first) entry.endLine = endLine;
-  }
-  entry.revision = revision;
-  entry.cite = `${path}${first !== null ? `:${first}` : ''}${revision ? `@${revision}` : ''}`;
-  return entry;
-}
-
-/** Citations in path then line order, each once. */
-function sortedCitations(list) {
-  const seen = new Set();
-  return list
-    .filter((entry) => {
-      const key = `${entry.cite}\u0000${entry.endLine ?? ''}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .sort((a, b) => byText(a.path, b.path) || (a.line ?? 0) - (b.line ?? 0) || (a.endLine ?? 0) - (b.endLine ?? 0));
-}
-
-/** A relationship's citations: its evidence, then its sources, as assert's sites read them. */
-function relationshipCitations(relationship, revision) {
-  const out = [];
-  for (const ref of [...asArray(relationship?.evidenceRefs), ...asArray(relationship?.sources)]) {
-    if (!ref) continue;
-    const file = typeof ref === 'string' ? ref : (ref.path ?? ref.document ?? null);
-    if (!file) continue;
-    const lines = typeof ref === 'string' ? null
-      : Array.isArray(ref.lines) ? ref.lines : (Number.isInteger(ref.line) ? [ref.line, ref.line] : null);
-    out.push(citation(String(file), lines?.[0], lines?.[1], revision));
-  }
-  return sortedCitations(out);
-}
-
-/** A gap as a claim names it: where, why, and the line its reason gives, never a guessed one. */
-function gapRef(gap, revision) {
-  if (!gap.path) return { path: null, reason: gap.reason, adapter: gap.adapter, cite: null };
-  const line = lineOfReason(gap.reason);
-  return { path: gap.path, reason: gap.reason, adapter: gap.adapter,
-    cite: `${gap.path}${line !== null ? `:${line}` : ''}${revision ? `@${revision}` : ''}` };
-}
-
-const sortedGapRefs = (gaps, revision) => gaps.map((gap) => gapRef(gap, revision))
-  .sort((a, b) => byText(a.path ?? '', b.path ?? '') || byText(a.cite ?? '', b.cite ?? '') || byText(a.reason, b.reason));
-
-/**
- * Everything the claims read, built once per call: the model sorted so every
- * walk is the same whatever order the scan listed things in, the components
- * files belong to, and every import statement with both ends resolved.
- */
-function indexScan({ model, facts, gaps, files }) {
-  const sortedModel = {
-    ...model,
-    components: [...asArray(model?.components)].sort((a, b) => byText(String(a.id), String(b.id))),
-    relationships: [...asArray(model?.relationships)].sort((a, b) => byText(String(a.from), String(b.from))
-      || byText(String(a.to), String(b.to)) || byText(String(a.id ?? ''), String(b.id ?? ''))),
-  };
-  const modelIndex = indexModel(sortedModel);
-  const { packages } = componentIndex(asArray(facts));
-  // ownerOf walks every package; a scan names the same file thousands of times.
-  const owners = new Map();
-  const componentOf = (file) => {
-    if (!owners.has(file)) owners.set(file, ownerOf(file, packages)?.name ?? null);
-    return owners.get(file);
-  };
-
-  // A package import lands where the model's own derivation puts it:
-  // classifyTarget reads every ecosystem prefix (`gem:rails` is `rails`) and
-  // names builtins, which are no component even beside a directory called
-  // `fs`. Then the component with that id, or the longest id that prefixes it
-  // at a `/` (`lodash` for `lodash/fp`).
-  const componentIds = [...modelIndex.components.keys()].map(String).sort((a, b) => b.length - a.length || byText(a, b));
-  const targets = new Map();
-  const packageComponent = (object) => {
-    if (!targets.has(object)) {
-      const target = classifyTarget(object);
-      targets.set(object, target.kind !== 'external-package' ? null
-        : componentIds.find((id) => target.name === id || target.name.startsWith(`${id}/`)) ?? null);
-    }
-    return targets.get(object);
-  };
-
-  const imports = [];
-  const named = new Set();
-  for (const fact of asArray(facts)) {
-    const where = fact?.location?.path ?? null;
-    if (where) named.add(String(where));
-    if (fact?.predicate !== 'depends-on' || fact.provenance !== 'statically-derived') continue;
-    const from = String(where ?? fact.subject ?? '');
-    if (!from) continue;
-    const object = String(fact.object ?? '');
-    const lines = asArray(fact.location?.lines);
-    const edge = { from, fromComponent: componentOf(from), line: lines[0], endLine: lines[1], to: null, toComponent: null };
-    if (object.startsWith('package:')) edge.toComponent = packageComponent(object);
-    else {
-      edge.to = object;
-      edge.toComponent = componentOf(object);
-      named.add(object);
-    }
-    imports.push(edge);
-  }
-  imports.sort((a, b) => byText(a.from, b.from) || (a.line ?? 0) - (b.line ?? 0) || byText(a.to ?? '', b.to ?? '')
-    || byText(a.toComponent ?? '', b.toComponent ?? ''));
-  // Indexed once, so a claim reads only the edges of the files or components it
-  // names: 200 claims over 90,000 imports is 200 short lists, not 18 million tests.
-  const importsByFile = new Map();
-  const importsByComponent = new Map();
-  for (const edge of imports) {
-    if (!importsByFile.has(edge.from)) importsByFile.set(edge.from, []);
-    importsByFile.get(edge.from).push(edge);
-    if (edge.fromComponent === null) continue;
-    if (!importsByComponent.has(edge.fromComponent)) importsByComponent.set(edge.fromComponent, []);
-    importsByComponent.get(edge.fromComponent).push(edge);
-  }
-
-  const gapList = asArray(gaps).map((gap) => {
-    const path = gap?.path ?? gap?.location?.path ?? null;
-    return {
-      path,
-      reason: String(gap?.reason ?? gap?.message ?? 'unanalysable'),
-      adapter: gap?.adapter ?? null,
-      component: path ? componentOf(path) : null,
-    };
-  });
-  for (const gap of gapList) if (gap.path) named.add(gap.path);
-
-  // Each component's distinct successors, sorted, so every walk is the same.
-  const successors = new Map();
-  for (const [id, relationships] of modelIndex.outgoing) {
-    successors.set(String(id), [...new Set(relationships.map((r) => String(r.to)))].sort(byText));
-  }
-
-  const universe = files === null || files === undefined
-    ? [...named]
-    : [...files].map((file) => String(file).replace(/\\/g, '/'));
-  return { model: sortedModel, modelIndex, componentOf, imports, importsByFile, importsByComponent, successors,
-    gaps: gapList, files: [...new Set(universe)].sort(byText), cache: new Map() };
 }
 
 /**
@@ -646,10 +510,133 @@ function evaluate(entry, scan, { acknowledgements, revision }) {
     }
     case 'calls':
       return { outcome: 'unproven', reason: CALLS_REASON, citations: [], blockedBy: [] };
+    case 'route-exists':
+      return routeExists(claim, scan, acknowledgements, revision);
+    case 'uses-package':
+      return usesPackage(claim, ends.from ?? null, scan, acknowledgements, revision);
+    case 'service-exists':
+      return serviceExists(claim, scan, acknowledgements, revision);
     default:
-      // route-exists, uses-package and service-exists: answered by the next change.
-      return { outcome: 'unproven', reason: NOT_IMPLEMENTED, citations: [], blockedBy: [] };
+      throw new TypeError(`claims: no evaluator for kind ${quote(claim.kind)}`);
   }
+}
+
+/**
+ * route-exists: an `exposes` fact with the claimed path (a trailing `/`
+ * ignored) and method, where a registration for ALL or ANY answers for every
+ * method. Never a fail: the reader knows six receivers and Next.js route
+ * files, and composes no mount prefix, so a route it did not read may be
+ * registered all the same. Not found, the answer names those limits, the
+ * registrations that could be this route under a mount prefix (a path that
+ * ends the claimed one at a `/`), the same path under other methods, and the
+ * route gaps.
+ */
+function routeExists(claim, scan, acknowledgements, revision) {
+  const method = claim.method ?? null;
+  const said = method ? `${method} ${claim.path}` : claim.path;
+  const answers = (registered) => method === null || registered === method || registered === 'ALL' || registered === 'ANY';
+  const cite = (registration) => citation(registration.path, registration.line, undefined, revision);
+  const named = (list) => listed(list.map((r) => `${r.method} ${r.route}`), 5);
+  const key = routeKey(claim.path);
+  const atPath = scan.routes.get(key) ?? [];
+  const found = atPath.filter((registration) => answers(registration.method));
+  if (found.length) {
+    const citations = sortedCitations(found.map(cite));
+    return { outcome: 'pass', reason: `${quote(said)} is registered, as written in ${citations.length} place(s), each cited: `
+      + `${named(found)}.`, citations, blockedBy: [] };
+  }
+
+  // Every tail of the claimed path that starts at a `/`, written with and
+  // without that `/`: `/api/users/:id` looks up `/users/:id`, `users/:id`,
+  // `/:id` and `:id`, and the path itself without its leading `/`.
+  const suffixes = [];
+  for (let at = key.indexOf('/'); at !== -1; at = key.indexOf('/', at + 1)) {
+    if (at > 0) suffixes.push(key.slice(at));
+    if (at + 1 < key.length) suffixes.push(key.slice(at + 1));
+  }
+  const mounted = suffixes.flatMap((suffix) => scan.routes.get(suffix) ?? []).filter((r) => answers(r.method));
+  const otherMethods = atPath.filter((registration) => !answers(registration.method));
+  const candidates = sortedCitations([...mounted, ...otherMethods].map(cite));
+  const relevant = partitionGaps(scan.gaps.filter((gap) => gap.adapter === 'routes' || gap.path === null), acknowledgements);
+  const parts = [`No registration of ${quote(said)} was read.`];
+  if (mounted.length) {
+    parts.push(`${mounted.length} registration(s) end its path and could be it under a mount prefix: ${named(mounted)}.`);
+  }
+  if (otherMethods.length) parts.push(`The same path is registered for other methods: ${named(otherMethods)}.`);
+  parts.push(ROUTE_LIMITS);
+  if (relevant.outstanding.length) parts.push(`${relevant.outstanding.length} route gap(s) could hide it.`);
+  return { outcome: 'unproven', reason: parts.join(' '), citations: [],
+    ...(candidates.length ? { candidates } : {}), blockedBy: sortedGapRefs(relevant.outstanding, revision) };
+}
+
+/**
+ * uses-package: an import whose specifier is the package or a path inside it
+ * (`lodash` for `lodash/fp`, never for `lodash-es`), from a file in scope
+ * (`from`, or every file). Nothing found fails only when no gap that could
+ * hide an import sits in scope, as `imports` decides.
+ */
+function usesPackage(claim, from, scan, acknowledgements, revision) {
+  const inScope = from === null ? () => true
+    : from.components ? (edge) => edge.fromComponent !== null && from.components.has(edge.fromComponent)
+      : (edge) => from.matcher.test(edge.from);
+  const found = (scan.importsByPackage.get(claim.package) ?? []).filter(inScope);
+  const where = from === null ? '' : ` from ${quote(claim.from)}`;
+  if (found.length) {
+    const citations = sortedCitations(found.map((edge) => citation(edge.from, edge.line, edge.endLine, revision)));
+    return { outcome: 'pass', reason: `${citations.length} import statement(s) of ${quote(claim.package)}${where}, each cited.`,
+      citations, blockedBy: [] };
+  }
+  return { citations: [], ...nothingFound({ found: 'fail',
+    missing: `No import of ${quote(claim.package)}${where} was found.`,
+    blocked: `No import of ${quote(claim.package)}${where} was found, but` },
+  gapsFor(scan, acknowledgements, (gap) => from === null || gapInside(from, gap)), revision) };
+}
+
+/**
+ * service-exists: a `declares-service` fact, cited `file:line@commit`. Not
+ * declared is a fail only when the absence is evidence: the repository's file
+ * list is known, every Compose-named file in it was read, and none has a gap.
+ * A file with no Compose file is a fail too: nothing declares any service.
+ */
+function serviceExists(claim, scan, acknowledgements, revision) {
+  const name = quote(claim.service);
+  const declared = scan.services.get(claim.service) ?? [];
+  if (declared.length) {
+    const citations = sortedCitations(declared.map((entry) => citation(entry.path, entry.line, undefined, revision)));
+    return { outcome: 'pass', reason: `${name} is declared as a Compose service in ${citations.length} place(s), each cited.`,
+      citations, blockedBy: [] };
+  }
+  const composeGaps = scan.gaps.filter((gap) => (gap.path === null ? gap.adapter === 'compose' : COMPOSE_FILE.test(gap.path)));
+  const { acknowledged, outstanding } = partitionGaps(composeGaps, acknowledgements);
+  const blockedBy = sortedGapRefs(outstanding, revision);
+  const hiding = outstanding.length ? `${outstanding.length} gap(s) in Compose files could hide it` : null;
+  const unproven = (reasons, read) => ({ outcome: 'unproven', citations: [], blockedBy,
+    reason: `${name} is not declared in ${read.length ? `the Compose file(s) read, ${listed(read)}` : 'any Compose file read'}, `
+      + `but ${reasons.filter(Boolean).join(', and ')}, so this has not been shown either way.` });
+
+  if (!scan.filesKnown) {
+    return unproven(['the repository\'s file list is not known, so a Compose file the reader did not open cannot be ruled out',
+      hiding], [...scan.declaringFiles].sort(byText));
+  }
+  const composeFiles = scan.files.filter((file) => COMPOSE_FILE.test(file));
+  const gapped = new Set(composeGaps.map((gap) => gap.path));
+  const unread = composeFiles.filter((file) => !scan.declaringFiles.has(file) && !gapped.has(file));
+  const read = composeFiles.filter((file) => !unread.includes(file));
+  if (unread.length || outstanding.length) {
+    return unproven([unread.length ? `${listed(unread)} ${unread.length === 1 ? 'is a Compose file' : 'are Compose files'} `
+      + `the reader did not open (${COMPOSE_READS})` : null, hiding], read);
+  }
+  if (composeFiles.length === 0) {
+    return { outcome: 'fail', reason: `${name} is not declared: there is no Compose file in the repository.`,
+      citations: [], blockedBy: [] };
+  }
+  if (acknowledged.length) {
+    return { outcome: 'fail', reason: `${name} is not declared in ${listed(read)}; ${acknowledged.length} gap(s) in them are `
+      + 'acknowledged as unable to hide a service, so this rests on that judgement, not on a complete read.',
+    citations: [], blockedBy: [], restsOnAcknowledgements: acknowledged.length };
+  }
+  return { outcome: 'fail', reason: `${name} is not declared in ${listed(read)}, each read with no gap.`,
+    citations: [], blockedBy: [] };
 }
 
 /**

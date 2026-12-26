@@ -1,0 +1,247 @@
+// The scan as structured claims read it (rows 6.99 and 6.100): indexed once
+// per check, never per claim, and every citation and gap written the same way.
+//
+// Split from claims.mjs, which reads and answers claims; this holds what the
+// answers are read from. Pure: it never reads a file or runs git.
+
+import { lineOfReason } from './impact.mjs';
+import { indexModel } from './query.mjs';
+import { classifyTarget, componentIndex, ownerOf } from '../../model/src/derive.mjs';
+
+export const asArray = (value) => (Array.isArray(value) ? value : []);
+export const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * A Compose file by name, wherever it sits: `docker-compose.yml`,
+ * `compose.yaml`, `docker-compose.override.yml`, `deploy/compose.prod.yml`.
+ * The Compose reader opens only the four plain names at the root, so the
+ * others are the files whose services a scan has not read.
+ */
+export const COMPOSE_FILE = /(^|\/)(docker-)?compose[^/]*\.ya?ml$/;
+
+/** `path[:line]@revision`; a citation without a line stays a path, never a guessed line 1. */
+export function citation(path, line, endLine, revision) {
+  /** @type {Record<string, any>} */
+  const entry = { path };
+  const first = Number.isInteger(line) && line >= 1 ? line : null;
+  if (first !== null) {
+    entry.line = first;
+    if (Number.isInteger(endLine) && endLine > first) entry.endLine = endLine;
+  }
+  entry.revision = revision;
+  entry.cite = `${path}${first !== null ? `:${first}` : ''}${revision ? `@${revision}` : ''}`;
+  return entry;
+}
+
+/** Citations in path then line order, each once. */
+export function sortedCitations(list) {
+  const seen = new Set();
+  return list
+    .filter((entry) => {
+      const key = `${entry.cite}\u0000${entry.endLine ?? ''}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => byText(a.path, b.path) || (a.line ?? 0) - (b.line ?? 0) || (a.endLine ?? 0) - (b.endLine ?? 0));
+}
+
+/** A relationship's citations: its evidence, then its sources, as assert's sites read them. */
+export function relationshipCitations(relationship, revision) {
+  const out = [];
+  for (const ref of [...asArray(relationship?.evidenceRefs), ...asArray(relationship?.sources)]) {
+    if (!ref) continue;
+    const file = typeof ref === 'string' ? ref : (ref.path ?? ref.document ?? null);
+    if (!file) continue;
+    const lines = typeof ref === 'string' ? null
+      : Array.isArray(ref.lines) ? ref.lines : (Number.isInteger(ref.line) ? [ref.line, ref.line] : null);
+    out.push(citation(String(file), lines?.[0], lines?.[1], revision));
+  }
+  return sortedCitations(out);
+}
+
+/** A gap as a claim names it: where, why, and the line its reason gives, never a guessed one. */
+function gapRef(gap, revision) {
+  if (!gap.path) return { path: null, reason: gap.reason, adapter: gap.adapter, cite: null };
+  const line = lineOfReason(gap.reason);
+  return { path: gap.path, reason: gap.reason, adapter: gap.adapter,
+    cite: `${gap.path}${line !== null ? `:${line}` : ''}${revision ? `@${revision}` : ''}` };
+}
+
+export const sortedGapRefs = (gaps, revision) => gaps.map((gap) => gapRef(gap, revision))
+  .sort((a, b) => byText(a.path ?? '', b.path ?? '') || byText(a.cite ?? '', b.cite ?? '') || byText(a.reason, b.reason));
+
+/**
+ * The names a package import answers to, each with its `/`-boundary prefixes,
+ * so a claim about `lodash` finds `lodash/fp` and one about `lod` finds
+ * nothing. The names: the specifier as the scanner wrote it after `package:`
+ * (`gem:rails`, `node:fs`, `lodash/fp`), the name the model's derivation gives
+ * it (classifyTarget: `rails` for `gem:rails`), and for a Node builtin both
+ * spellings, since `fs` and `node:fs` are the same module, as derive treats
+ * them. Another ecosystem's standard library keeps its prefix (`python:os`):
+ * bare, `os` would be Node's. A scoped name's first prefix is the package
+ * (`@scope/pkg`), never the bare scope.
+ */
+function packageNames(object) {
+  const spec = object.slice('package:'.length);
+  const target = classifyTarget(object);
+  const names = new Set([spec, target.name]);
+  if (target.kind === 'node-builtin') {
+    if (spec.startsWith('node:')) names.add(spec.slice('node:'.length));
+    else if (!spec.includes(':')) names.add(`node:${spec}`);
+  }
+  const keys = new Set();
+  for (const name of names) {
+    if (!name) continue;
+    const segments = name.split('/');
+    for (let i = Math.min(name.startsWith('@') ? 2 : 1, segments.length); i <= segments.length; i += 1) {
+      keys.add(segments.slice(0, i).join('/'));
+    }
+  }
+  return [...keys];
+}
+
+/** A route path as registrations and claims compare: a trailing `/` ignored, except the root's. */
+export function routeKey(route) {
+  const text = String(route);
+  const trimmed = text.replace(/\/+$/, '');
+  return trimmed === '' && text !== '' ? '/' : trimmed;
+}
+
+/**
+ * Everything the claims read, built once per call: the model sorted so every
+ * walk is the same whatever order the scan listed things in, the components
+ * files belong to, every import statement with both ends resolved, and the
+ * package imports, route registrations and Compose services by name.
+ */
+export function indexScan({ model, facts, gaps, files }) {
+  const sortedModel = {
+    ...model,
+    components: [...asArray(model?.components)].sort((a, b) => byText(String(a.id), String(b.id))),
+    relationships: [...asArray(model?.relationships)].sort((a, b) => byText(String(a.from), String(b.from))
+      || byText(String(a.to), String(b.to)) || byText(String(a.id ?? ''), String(b.id ?? ''))),
+  };
+  const modelIndex = indexModel(sortedModel);
+  const { packages } = componentIndex(asArray(facts));
+  // ownerOf walks every package; a scan names the same file thousands of times.
+  const owners = new Map();
+  const componentOf = (file) => {
+    if (!owners.has(file)) owners.set(file, ownerOf(file, packages)?.name ?? null);
+    return owners.get(file);
+  };
+
+  // A package import lands where the model's own derivation puts it:
+  // classifyTarget reads every ecosystem prefix (`gem:rails` is `rails`) and
+  // names builtins, which are no component even beside a directory called
+  // `fs`. Then the component with that id, or the longest id that prefixes it
+  // at a `/` (`lodash` for `lodash/fp`).
+  const componentIds = [...modelIndex.components.keys()].map(String).sort((a, b) => b.length - a.length || byText(a, b));
+  const targets = new Map();
+  const packageComponent = (object) => {
+    if (!targets.has(object)) {
+      const target = classifyTarget(object);
+      targets.set(object, target.kind !== 'external-package' ? null
+        : componentIds.find((id) => target.name === id || target.name.startsWith(`${id}/`)) ?? null);
+    }
+    return targets.get(object);
+  };
+
+  const imports = [];
+  const named = new Set();
+  /** @type {Map<string, Array<{path: string, line: number|undefined, method: string, route: string}>>} */
+  const routes = new Map();
+  /** @type {Map<string, Array<{path: string, line: number|undefined}>>} */
+  const services = new Map();
+  const declaringFiles = new Set();
+  for (const fact of asArray(facts)) {
+    const where = fact?.location?.path ?? null;
+    if (where) named.add(String(where));
+    const lines = asArray(fact?.location?.lines);
+    if (fact?.predicate === 'exposes') {
+      // The routes reader writes `METHOD path`; anything else is not a registration it made.
+      const object = String(fact.object ?? '');
+      const space = object.indexOf(' ');
+      const path = String(where ?? fact.subject ?? '');
+      if (space > 0 && path) {
+        const route = object.slice(space + 1);
+        const key = routeKey(route);
+        if (!routes.has(key)) routes.set(key, []);
+        routes.get(key).push({ path, line: lines[0], method: object.slice(0, space).toUpperCase(), route });
+      }
+      continue;
+    }
+    if (fact?.predicate === 'declares-service') {
+      const path = String(where ?? fact.object ?? '');
+      const name = String(fact.subject ?? '');
+      if (path && name) {
+        if (!services.has(name)) services.set(name, []);
+        services.get(name).push({ path, line: lines[0] });
+        declaringFiles.add(path);
+      }
+      continue;
+    }
+    if (fact?.predicate !== 'depends-on' || fact.provenance !== 'statically-derived') continue;
+    const from = String(where ?? fact.subject ?? '');
+    if (!from) continue;
+    const object = String(fact.object ?? '');
+    const edge = { from, fromComponent: componentOf(from), line: lines[0], endLine: lines[1], to: null, toComponent: null,
+      package: null };
+    if (object.startsWith('package:')) {
+      edge.toComponent = packageComponent(object);
+      edge.package = object;
+    } else {
+      edge.to = object;
+      edge.toComponent = componentOf(object);
+      named.add(object);
+    }
+    imports.push(edge);
+  }
+  imports.sort((a, b) => byText(a.from, b.from) || (a.line ?? 0) - (b.line ?? 0) || byText(a.to ?? '', b.to ?? '')
+    || byText(a.toComponent ?? '', b.toComponent ?? '') || byText(a.package ?? '', b.package ?? ''));
+  // Indexed once, so a claim reads only the edges of the files or components it
+  // names: 200 claims over 90,000 imports is 200 short lists, not 18 million tests.
+  const importsByFile = new Map();
+  const importsByComponent = new Map();
+  const importsByPackage = new Map();
+  const names = new Map();
+  for (const edge of imports) {
+    if (!importsByFile.has(edge.from)) importsByFile.set(edge.from, []);
+    importsByFile.get(edge.from).push(edge);
+    if (edge.package !== null) {
+      if (!names.has(edge.package)) names.set(edge.package, packageNames(edge.package));
+      for (const name of names.get(edge.package)) {
+        if (!importsByPackage.has(name)) importsByPackage.set(name, []);
+        importsByPackage.get(name).push(edge);
+      }
+    }
+    if (edge.fromComponent === null) continue;
+    if (!importsByComponent.has(edge.fromComponent)) importsByComponent.set(edge.fromComponent, []);
+    importsByComponent.get(edge.fromComponent).push(edge);
+  }
+  const byPlace = (a, b) => byText(a.path, b.path) || (a.line ?? 0) - (b.line ?? 0);
+  for (const list of routes.values()) list.sort((a, b) => byPlace(a, b) || byText(a.method, b.method) || byText(a.route, b.route));
+  for (const list of services.values()) list.sort(byPlace);
+
+  const gapList = asArray(gaps).map((gap) => {
+    const path = gap?.path ?? gap?.location?.path ?? null;
+    return {
+      path,
+      reason: String(gap?.reason ?? gap?.message ?? 'unanalysable'),
+      adapter: gap?.adapter ?? null,
+      component: path ? componentOf(path) : null,
+    };
+  });
+  for (const gap of gapList) if (gap.path) named.add(gap.path);
+
+  // Each component's distinct successors, sorted, so every walk is the same.
+  const successors = new Map();
+  for (const [id, relationships] of modelIndex.outgoing) {
+    successors.set(String(id), [...new Set(relationships.map((r) => String(r.to)))].sort(byText));
+  }
+
+  const filesKnown = files !== null && files !== undefined;
+  const universe = filesKnown ? [...files].map((file) => String(file).replace(/\\/g, '/')) : [...named];
+  return { model: sortedModel, modelIndex, componentOf, imports, importsByFile, importsByComponent, importsByPackage,
+    routes, services, declaringFiles, successors, gaps: gapList, files: [...new Set(universe)].sort(byText), filesKnown,
+    cache: new Map() };
+}
