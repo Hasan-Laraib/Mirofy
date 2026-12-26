@@ -2026,6 +2026,28 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    // A claim is a statement about the architecture -- "ui does not reach
+    // db", "app imports lib", "no cycle in core" -- answered from the scan
+    // with assert's three outcomes. A claim about a component or file that
+    // does not exist rejects the whole set: `no-path payments -> db` with no
+    // `payments` would hold forever. `calls` is accepted and always
+    // unproven, because there is no call graph to check it against.
+    id: '6.99',
+    name: 'structured claims: imports, dependencies, paths and cycles answered pass, fail or unproven with citations, and a claim about nothing is an error',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'claims.test.mjs',
+    testTitle: [
+      '[6.99] a claims file is read strictly: nine kinds, unknown fields and kinds refused, ids derived and unique',
+      '[6.99] imports passes with every import line cited, at file and component level, and a glob endpoint goes through compileGlob',
+      '[6.99] a claim naming a component or file that does not exist is an error, never a pass or a fail',
+      '[6.99] a negative claim with an unread file in reach is unproven and names the gap, and passes only when the gap is acknowledged with a reason',
+      '[6.99] path-exists and no-path answer with the cited chain, depends-on reads one relationship, and no-cycle is restricted to a selector',
+      '[6.99] calls is always unproven and says Mirofy has no call graph, whatever the code holds',
+      '[6.99] the claims report is deterministic and never counts unproven as passing',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is
