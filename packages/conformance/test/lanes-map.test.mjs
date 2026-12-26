@@ -12,6 +12,7 @@ import { SUPPORTED_LOCALES, catalogKeys, escapeHtml, translateMessage } from '..
 import { resolveTokens } from '../../viewer/src/tokens/tokens.mjs';
 import { contrastRatio, compositeOver } from '../src/color-science.mjs';
 import { PRESETS, THEMES, canvasSamples } from '../src/palette-audit.mjs';
+import * as mcpServer from '../../mcp/src/server.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-lanes-map-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 3 }));
@@ -522,7 +523,6 @@ test('[6.97] a verdict with no translation is shown as written, a lane named __p
 
 // ---- Task 5: MCP lanes and lanes_plan ----
 
-const mcpServer = await import('../../mcp/src/server.mjs');
 const CMD_FLAGS = ['prove', 'setup', 'share', 'timeout', 'command'];
 const mcpCall = async (name, args, context = {}) => {
   const response = await mcpServer.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
