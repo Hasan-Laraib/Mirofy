@@ -308,8 +308,9 @@ too, as `same-component`, `no-relationship`, `no-component` or `budget`. If no
 lane changes a component, the page still holds every table and says why there
 is no diagram.
 
-A signal (Ctrl-C, SIGTERM) during the render removes the scratch directory and
-exits as an interruption (130 or 143). `--out` naming a directory is refused.
+A signal (Ctrl-C, SIGTERM) that arrives while the page is built, the diagram
+render included, removes the scratch directory, writes no page and exits as an
+interruption (130 or 143). `--out` naming a directory is refused.
 
 ## Over MCP
 

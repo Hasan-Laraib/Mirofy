@@ -3390,10 +3390,14 @@ async function lanesPage({ analysed, given, flags, target, headline }) {
   let css = '';
   let preset = 'classic';
   let scratch = null;
-  const interrupted = (signal) => {
-    if (scratch) removeDeltaScratch(scratch, 'lanes');
-    process.exit(signal === 'SIGINT' ? 130 : 143);
-  };
+  // Everything below runs synchronously, the render included (spawnSync), so a
+  // signal sent to this process waits until the event loop turns; a handler
+  // that exits can never run, and `finally` removed it, so the page was
+  // written and the run exited 0. The handler records the signal instead, and
+  // the page is written only after the loop has turned with none recorded.
+  /** @type {NodeJS.Signals | null} */
+  let caught = null;
+  const interrupted = (/** @type {NodeJS.Signals} */ signal) => { caught = signal; };
   process.once('SIGINT', interrupted);
   process.once('SIGTERM', interrupted);
   try {
@@ -3419,6 +3423,10 @@ async function lanesPage({ analysed, given, flags, target, headline }) {
     const page = view.renderLanesHtml({
       report, drawn, keys, svg, css, title, locale, theme: flags.theme ?? 'light', preset, repository, warnings,
     });
+    // Two turns: the first may run before this turn's poll has read the
+    // signal; the second runs only after a whole poll phase.
+    for (let turn = 0; turn < 2; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    if (caught) throw deltaInterruption({ signal: caught, status: null }, 'building the lanes page', 'lanes');
     fs.mkdirSync(path.dirname(outFile), { recursive: true });
     fs.writeFileSync(outFile, page);
     console.log(`mirofy lanes: ${headline(report)} -> ${outFile}`);

@@ -452,7 +452,7 @@ test('[6.96] the page states which Proof commands ran where, with each exit code
 
 // ---- Task 4: mirofy lanes --format html ----
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const CLI = fileURLToPath(new URL('../../core/bin/mirofy.mjs', import.meta.url));
 const runLanes = (args, cwd) => spawnSync(process.execPath, [CLI, 'lanes', '--repo', dir, ...args], { encoding: 'utf8', cwd });
@@ -548,6 +548,27 @@ test('[6.97] html-only flags are refused without --format html, and a bad --budg
   assert.equal(fs.existsSync(out), false);
   assert.equal(fs.existsSync(path.join(process.cwd(), 'lanes.html')), false);
   assert.equal(repoState(), stateBefore);
+});
+
+test('[6.97] a signal sent to mirofy lanes while the diagram renders exits as interrupted, with no page written and no scratch left', { skip: process.platform === 'win32' && 'POSIX signals' }, () => {
+  // The renderer child signals its parent and then renders to the end, so the
+  // parent's handler can only run after the synchronous render returns.
+  const signalDir = fs.mkdtempSync(path.join(tmp, 'signal-'));
+  const preload = path.join(signalDir, 'signal-parent.mjs');
+  fs.writeFileSync(preload, "if (process.argv.some((arg) => arg.endsWith('lanes.architecture.json'))) process.kill(process.ppid, process.env.MIROFY_TEST_SIGNAL);\n");
+  const scratchRoot = path.join(signalDir, 'tmp');
+  fs.mkdirSync(scratchRoot);
+  for (const { signal, code } of [{ signal: 'SIGTERM', code: 143 }, { signal: 'SIGINT', code: 130 }]) {
+    const out = path.join(signalDir, `${signal}.html`);
+    const ran = spawnSync(process.execPath, [CLI, 'lanes', '--repo', dir, 'report', 'rename', '--base', 'main', '--format', 'html', '--out', out], {
+      encoding: 'utf8',
+      env: { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(preload).href}`, MIROFY_TEST_SIGNAL: signal, TMPDIR: scratchRoot },
+    });
+    assert.equal(ran.status, code, `${signal}: ${ran.stderr}${ran.stdout}`);
+    assert.match(ran.stderr, new RegExp(`lanes: interrupted \\(${signal}\\)`));
+    assert.equal(fs.existsSync(out), false, 'no page is written');
+    assert.deepEqual(fs.readdirSync(scratchRoot), [], 'no scratch is left');
+  }
 });
 
 test('[6.97] --lang renders the lanes page in that locale, right to left for Arabic, with the diagram kept left to right', () => {
