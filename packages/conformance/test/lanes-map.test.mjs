@@ -519,3 +519,91 @@ test('[6.97] a verdict with no translation is shown as written, a lane named __p
   const head = html.slice(html.indexOf('<header'), html.indexOf('</header>'));
   assert.equal(head.split(sha).length - 1, 1, head);
 });
+
+// ---- Task 5: MCP lanes and lanes_plan ----
+
+const mcpServer = await import('../../mcp/src/server.mjs');
+const CMD_FLAGS = ['prove', 'setup', 'share', 'timeout', 'command'];
+const mcpCall = async (name, args, context = {}) => {
+  const response = await mcpServer.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+    { model: { components: [], relationships: [] }, graph: null, ...context });
+  return response.result;
+};
+const realLanes = (recorded = []) => (options) => {
+  recorded.push(options);
+  return lanesForRepository(dir, { ...options, base: options.base ?? 'main' });
+};
+
+test('[6.98] lanes and lanes_plan are advertised, structural only, and say they never run a command', async () => {
+  for (const name of ['lanes', 'lanes_plan']) {
+    const tool = mcpServer.TOOLS.find((entry) => entry.name === name);
+    assert.ok(tool, `${name} is not advertised`);
+    assert.match(tool.description, /never runs a command/);
+    assert.match(tool.description, /--prove/);
+    for (const flag of CMD_FLAGS) assert.equal(flag in tool.inputSchema.properties, false, `${name} offers ${flag}`);
+    assert.equal(tool.inputSchema.additionalProperties, false);
+    const refused = await mcpCall(name, name === 'lanes' ? { refs: ['body', 'report'] } : { scopes: { a: ['x'], b: ['y'] } });
+    assert.equal(refused.isError, true);
+    assert.match(refused.content[0].text, /no access to the repository/);
+  }
+  const lanes = mcpServer.TOOLS.find((entry) => entry.name === 'lanes');
+  assert.equal(lanes.inputSchema.properties.refs.maxItems, MAX_LANES);
+  assert.equal(lanes.inputSchema.properties.refs.minItems, 2);
+  assert.deepEqual(lanes.inputSchema.required, ['refs']);
+  assert.deepEqual(mcpServer.TOOLS.find((entry) => entry.name === 'lanes_plan').inputSchema.required, ['scopes']);
+});
+
+test('[6.98] lanes over MCP answers from the repository with gaps and unproven pairs in the text, and refuses a command', async () => {
+  const recorded = [];
+  const lanesFor = realLanes(recorded);
+  const answer = await mcpCall('lanes', { refs: ['body', 'report'] }, { lanesFor });
+  assert.equal(answer.isError, false);
+  assert.ok(answer.content[0].text.includes('body + report: coupled'), answer.content[0].text);
+  assert.ok(answer.content[0].text.includes(mcpServer.LANES_NO_COMMANDS));
+  assert.equal(JSON.parse(answer.content[1].text).pairs.length, 1);
+  assert.equal(recorded.length, 1);
+  assert.equal('prove' in recorded[0], false);
+  assert.deepEqual(recorded[0].refs, ['body', 'report']);
+
+  const before = recorded.length;
+  for (const args of [{ refs: ['body', 'report'], prove: 'npm test' }, { refs: ['body', 'report'], command: 'x' },
+    { refs: ['rename'] }, { refs: Array.from({ length: MAX_LANES + 1 }, (_, i) => `r${i}`) }, { refs: ['a', 5] }]) {
+    const refused = await mcpCall('lanes', args, { lanesFor });
+    assert.equal(refused.isError, true, JSON.stringify(args));
+  }
+  const noCommand = await mcpCall('lanes', { refs: ['body', 'report'], prove: 'npm test' }, { lanesFor });
+  assert.match(noCommand.content[0].text, /never runs a command|LANES_NO_COMMANDS|Structural only/);
+  assert.match(noCommand.content[0].text, /--prove/);
+  assert.equal(recorded.length, before);
+
+  const real = await lanesForRepository(dir, { refs: ['body', 'report'], base: 'main' });
+  const report = JSON.parse(JSON.stringify(real.report));
+  report.pairs[0].verdict = 'unproven';
+  report.pairs[0].unproven = [{ path: 'src/x.js', reason: 'computed import specifier', cite: null }];
+  const stub = await mcpCall('lanes', { refs: ['body', 'report'] }, { lanesFor: async () => ({ report, warnings: ['w1'] }) });
+  assert.match(stub.content[0].text, /warning: w1/);
+  assert.match(stub.content[0].text, /1 pair\(s\) unproven/);
+  assert.match(stub.content[0].text, /computed import specifier/);
+
+  const thrown = await mcpCall('lanes', { refs: ['no-such-ref', 'report'] }, {
+    lanesFor: async () => { throw new Error('"no-such-ref" names no commit'); } });
+  assert.equal(thrown.isError, true);
+  assert.match(thrown.content[0].text, /no-such-ref/);
+});
+
+test('[6.98] lanes_plan turns named globs into planned scopes, keeps their order, and takes backslashes', async () => {
+  const recorded = [];
+  const answer = await mcpCall('lanes_plan', { scopes: { lib: ['src\\lib\\**'], app: ['src/app.js'] } }, { lanesFor: realLanes(recorded) });
+  assert.equal(answer.isError, false);
+  assert.deepEqual(recorded[0].scopes, [{ name: 'lib', globs: ['src\\lib\\**'] }, { name: 'app', globs: ['src/app.js'] }]);
+  assert.equal('prove' in recorded[0], false);
+  assert.ok(answer.content[0].text.includes('app + lib: coupled'), answer.content[0].text);
+  const before = recorded.length;
+  for (const scopes of [{ lib: [] }, { lib: ['src/**'] }, { a: ['x'], b: [] }, { a: ['x'], b: [3] }, ['x', 'y']]) {
+    const refused = await mcpCall('lanes_plan', { scopes }, { lanesFor: realLanes(recorded) });
+    assert.equal(refused.isError, true, JSON.stringify(scopes));
+  }
+  const withCommand = await mcpCall('lanes_plan', { scopes: { a: ['x'], b: ['y'] }, setup: 'make' }, { lanesFor: realLanes(recorded) });
+  assert.equal(withCommand.isError, true);
+  assert.equal(recorded.length, before);
+});

@@ -598,7 +598,7 @@ is the opposite of what a change to it affects. For that, ask `upstream`, or
 
 ### Your agent can ask too
 
-The same queries over MCP — 14 tools, the same engine, not a second
+The same queries over MCP — 16 tools, the same engine, not a second
 implementation that could disagree with the CLI. `assert`, `timeline`,
 `hotspots` and `change_impact` are there too, because "is this change allowed",
 "what has been moving here" and "what does my edit reach" are questions an agent
@@ -862,7 +862,7 @@ project's own README states. Where archify is ahead, it says so.
 | change impact (blast radius) | ✅ | partial | archify is ahead on granularity: its Code Analysis PR mode fingerprints changed definitions and lists their direct, bound call sites, symbol by symbol. Mirofy follows file imports and does not identify the callers of a changed function. archify's walk stops at direct callers, bounded to 32 changed files, and its usage notes call it "not complete transitive impact". Mirofy's `impact` follows imports transitively, cites every link with `file:line@revision`, lists the tests and rules it reaches, and names what it could not resolve, with no risk score. |
 | pull-request walkthrough on the diagram | ✅ | ✅ | Both mark added, removed and changed elements on the diagram with a Before / Delta / After view. Mirofy's marks cite `file:line@revision` from the side each change came from, never infer a rename, are measured for WCAG AA in both themes (conformance rows 6.40 to 6.43), and its page is translated into 12 locales. Mirofy's delta covers the architecture diagram derived from a repository; archify's covers every diagram type. archify also attaches to GitLab MRs, and its Action puts light and dark SVGs in the PR comment. Mirofy's comment draws the delta as Mermaid, which GitHub renders from text, and ships the SVGs as a workflow artifact, because showing an image in a comment needs hosting its token is not trusted with. |
 | one-page explainer answers | — | ✅ | archify answers a question as a page in four styles. |
-| MCP server | ✅ | — | 14 tools over the same engine as the CLI. |
+| MCP server | ✅ | — | 16 tools over the same engine as the CLI. |
 | UI locales | ✅ 12 | ✅ 10 | Mirofy: `en`, `zh-CN`, `ja`, `ko`, `es`, `de`, `fr`, `pt-BR`, `ar`, `zh-TW`, `ru`, `th`. archify: `en`, `zh-CN`, `zh-TW`, `es`, `ko`, `ar`, `ru`, `th`, `ja`, `pt-BR`, and any other language through `meta.translations`. archify has no locale Mirofy lacks; only Mirofy has `de` and `fr`. |
 | WCAG-audited palette | ✅ | partial | Mirofy: every preset's diagram colours meet WCAG AA in both themes, proved by conformance row 4.18, and the delta marks against every preset's canvas by row 6.41. Viewer chrome, print and static export are not covered. archify's changelog reports that some light-preset text meets 4.5:1. Its README makes no WCAG claim. |
 | right-to-left chrome | ✅ | — | archify's Arabic catalogue translates the copy. Its locale notes say full RTL support is tracked as an open issue. |

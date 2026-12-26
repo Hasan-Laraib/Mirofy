@@ -1405,6 +1405,7 @@ async function commandMcp(argv) {
   const { commitsForRepo } = await import(bundledModule('explain/src/git-log.mjs'));
   const { hotspotsForRepository } = await import(bundledModule('explain/src/hotspots-repo.mjs'));
   const { impactForRepository } = await import(bundledModule('explain/src/impact-repo.mjs'));
+  const { lanesForRepository } = await import(bundledModule('explain/src/lanes-repo.mjs'));
   const graphPath = path.resolve(flags.graph);
 
   // `assert` and `timeline` need more than the model: rules to check, and a
@@ -1438,6 +1439,7 @@ async function commandMcp(argv) {
     // history, and a session that never asks should not pay for either.
     hotspotsFor: async ({ since, maxCommits }) => (await hotspotsForRepository(process.cwd(), { since, maxCommits })).report,
     impactFor: async (options) => (await impactForRepository(process.cwd(), options)).report,
+    lanesFor: (options) => lanesForRepository(process.cwd(), { ...options, prove: null }),
   };
   if (!context.graph) {
     process.stderr.write('mirofy mcp: no evidence graph beside the model; answers will report '

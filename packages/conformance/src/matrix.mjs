@@ -2012,6 +2012,18 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.98',
+    name: 'lanes and lanes_plan over MCP: structural only, never a command, unproven stated in the text',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'lanes-map.test.mjs',
+    testTitle: [
+      '[6.98] lanes and lanes_plan are advertised, structural only, and say they never run a command',
+      '[6.98] lanes over MCP answers from the repository with gaps and unproven pairs in the text, and refuses a command',
+      '[6.98] lanes_plan turns named globs into planned scopes, keeps their order, and takes backslashes',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

@@ -31,6 +31,8 @@ import { applyBaseline, readBaseline } from '../../explain/src/baseline.mjs';
 import { buildTimeline } from '../../explain/src/timeline.mjs';
 import { renderHotspotsText } from '../../explain/src/hotspots-view.mjs';
 import { renderImpactText } from '../../explain/src/impact-view.mjs';
+import { MAX_LANES } from '../../explain/src/lanes.mjs';
+import { renderLanesText } from '../../explain/src/lanes-view.mjs';
 
 /** The MCP revision this server implements. */
 export const PROTOCOL_VERSION = '2024-11-05';
@@ -236,6 +238,44 @@ export const TOOLS = Object.freeze([
       },
     },
   },
+  {
+    name: 'lanes',
+    description: 'Which parallel branches collide, before they merge: each pair is a conflict, breaks together, '
+      + 'coupled, unproven or independent, every finding cited path:line@sha, with a merge order. This is import '
+      + 'reachability, not behaviour. An unproven pair (something either side changed could not be read) is not '
+      + 'independent. This tool never runs a command: tests run only when the user types '
+      + '`mirofy lanes <refs> --prove "<command>"` in a terminal.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        refs: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: MAX_LANES,
+          description: `Branches, tags or commits to compare, between 2 and ${MAX_LANES}.` },
+        base: { type: 'string', description: 'The ref the branches started from. Defaults to the remote default branch when known.' },
+        testPatterns: { type: 'array', items: { type: 'string' }, description: 'Globs naming test files, in place of the defaults.' },
+      },
+      required: ['refs'],
+    },
+  },
+  {
+    name: 'lanes_plan',
+    description: 'Planned work before branches exist: name each lane and the globs it will change, and see which '
+      + 'lanes would collide. No merge is built, so "independent" means only that no file is shared and no import '
+      + 'links the scopes at the base; it is import reachability, not behaviour. This tool never runs a command: '
+      + 'tests run only when the user types `mirofy lanes <refs> --prove "<command>"` in a terminal.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        scopes: { type: 'object', minProperties: 2, maxProperties: MAX_LANES,
+          additionalProperties: { type: 'array', items: { type: 'string' }, minItems: 1 },
+          description: `Lane name to the globs it will change, between 2 and ${MAX_LANES} lanes.` },
+        base: { type: 'string', description: 'The ref the work starts from. Defaults to the remote default branch when known.' },
+        testPatterns: { type: 'array', items: { type: 'string' }, description: 'Globs naming test files, in place of the defaults.' },
+      },
+      required: ['scopes'],
+    },
+  },
 ]);
 
 const result = (id, value) => ({ jsonrpc: JSONRPC, id, result: value });
@@ -437,6 +477,81 @@ function changeImpactTool(args, context) {
   }));
 }
 
+/** The line every lanes answer ends with. */
+export const LANES_NO_COMMANDS = 'Structural only: no command was run. To run the tests each side reaches on each side and '
+  + 'on the merge, run mirofy lanes <refs> --prove "<command>" yourself.';
+
+const LANES_COMMAND_ARGUMENTS = ['prove', 'setup', 'share', 'timeout', 'command'];
+
+/** The text of a lanes answer: warnings, the report, unproven count, the no-command line. */
+export function lanesToolText(report, warnings) {
+  const parts = warnings.map((warning) => `warning: ${warning}`);
+  parts.push(renderLanesText(report));
+  const unproven = report.pairs.filter((pair) => pair.verdict === 'unproven').length;
+  if (unproven) parts.push(`${unproven} pair(s) unproven: something either side changed could not be read, so they are not independent.`);
+  parts.push(LANES_NO_COMMANDS);
+  return parts.join('\n');
+}
+
+function lanesAnswer(context, options) {
+  return Promise.resolve(context.lanesFor(options)).then(({ report, warnings }) => ({
+    content: [
+      { type: 'text', text: lanesToolText(report, warnings ?? []) },
+      { type: 'text', text: JSON.stringify(report, null, 2) },
+    ],
+    isError: false,
+  }));
+}
+
+/** Shared refusals of `lanes` and `lanes_plan`: no host function, or a command among the arguments. */
+function lanesRefusal(tool, args, context) {
+  if (typeof context.lanesFor !== 'function') {
+    return unavailable(`${tool}: this session has no access to the repository. Start the server from inside the `
+      + 'repository the model was built from.');
+  }
+  const sent = LANES_COMMAND_ARGUMENTS.filter((name) => Object.hasOwn(args, name));
+  if (sent.length) {
+    return unavailable(`${tool}: ${sent.join(', ')} not accepted. ${LANES_NO_COMMANDS} A command sent over MCP is not one the user typed.`);
+  }
+  return null;
+}
+
+const optionalLanes = (args) => ({
+  base: typeof args.base === 'string' && args.base ? args.base : undefined,
+  testPatterns: Array.isArray(args.testPatterns) ? args.testPatterns.map(String) : undefined,
+});
+const definedOnly = (object) => Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined));
+
+/** `lanes` over the repository the host stands in, through `context.lanesFor`; structural only. */
+function lanesTool(args, context) {
+  const refused = lanesRefusal('lanes', args, context);
+  if (refused) return refused;
+  const { refs } = args;
+  if (!Array.isArray(refs) || refs.length < 2 || refs.length > MAX_LANES || !refs.every((ref) => typeof ref === 'string' && ref)) {
+    return unavailable(`lanes: \`refs\` must name between 2 and ${MAX_LANES} branches, tags or commits.`);
+  }
+  return lanesAnswer(context, definedOnly({ refs, ...optionalLanes(args) }));
+}
+
+/** `lanes_plan`: named globs as planned scopes, before branches exist; structural only. */
+function lanesPlanTool(args, context) {
+  const refused = lanesRefusal('lanes_plan', args, context);
+  if (refused) return refused;
+  const { scopes } = args;
+  const entries = scopes && typeof scopes === 'object' && !Array.isArray(scopes) ? Object.entries(scopes) : [];
+  if (entries.length < 2 || entries.length > MAX_LANES) {
+    return unavailable(`lanes_plan: \`scopes\` must name between 2 and ${MAX_LANES} lanes, each with the globs it will change.`);
+  }
+  for (const [name, globs] of entries) {
+    if (!name || !Array.isArray(globs) || !globs.length || !globs.every((glob) => typeof glob === 'string' && glob)) {
+      return unavailable(`lanes_plan: scope ${JSON.stringify(name)} needs a non-empty array of glob strings.`);
+    }
+  }
+  return lanesAnswer(context, definedOnly({
+    scopes: entries.map(([name, globs]) => ({ name, globs })), ...optionalLanes(args),
+  }));
+}
+
 /**
  * Run one tool and return MCP content.
  *
@@ -450,6 +565,8 @@ export function callTool(name, args, context) {
   if (name === 'timeline') return timelineTool(args, context);
   if (name === 'hotspots') return hotspotsTool(args, context);
   if (name === 'change_impact') return changeImpactTool(args, context);
+  if (name === 'lanes') return lanesTool(args, context);
+  if (name === 'lanes_plan') return lanesPlanTool(args, context);
   return toolContent(runTool(name, args, context));
 }
 
@@ -493,7 +610,9 @@ function runTool(name, args, context) {
  *          commitsFor?: (path: string) => Array<object>,
  *          hotspotsFor?: (options: {since: string, maxCommits: number}) => Promise<object>|object,
  *          impactFor?: (options: {files?: string[], base?: string, head?: string, depth: number|null,
- *            maxFiles: number}) => Promise<object>|object}} context
+ *            maxFiles: number}) => Promise<object>|object,
+ *          lanesFor?: (options: {refs?: string[], scopes?: Array<{name: string, globs: string[]}>, base?: string,
+ *            testPatterns?: string[]}) => Promise<{report: object, warnings: string[]}>}} context
  * @returns {object|null|Promise<object>} the response, null for a notification, or a
  *   promise of the response for a tool that answers asynchronously (`hotspots`)
  */
