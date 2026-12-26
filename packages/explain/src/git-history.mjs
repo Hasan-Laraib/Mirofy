@@ -683,6 +683,89 @@ export function mergeCommit(dir, tree, a, b) {
   }
 }
 
+const SNAPSHOT_PREFIX = 'mirofy-receipt-';
+
+/**
+ * The index, or the working tree, as a dangling commit on top of HEAD: the
+ * state `receipt --prove` runs the user's command on, since a command can only
+ * run in a checkout and a checkout is made from a commit.
+ *
+ * Nothing the user owns is touched. The index is COPIED to a temporary file
+ * and git is pointed at the copy (GIT_INDEX_FILE), so `git add -A` stages the
+ * working tree into the copy, never into the user's index; `write-tree` and
+ * `commit-tree` write objects and no ref. The only objects created are the
+ * commit, its tree and the blobs of files not already stored. Author,
+ * committer and both dates are fixed, as mergeCommit's are, so the same state
+ * on the same HEAD is always the same sha. Hooks point at an empty directory.
+ *
+ * An index with unmerged paths (a merge or rebase in progress) has no tree to
+ * write: that is a ChangeSetError, which the receipt reports as a Proof that
+ * did not run.
+ *
+ * @param {string} dir the repository, or a directory inside it
+ * @param {{staged?: boolean}} [options] staged: the index alone; otherwise the working tree, untracked files included
+ * @param {string[]} [warnings] what cleanup could not do is appended here
+ * @returns {{sha: string, tree: string, of: 'index'|'working-tree'}}
+ */
+export function snapshotCommit(dir, { staged = false } = {}, warnings = []) {
+  const head = resolveCommit(dir, 'HEAD');
+  const git = gitRunner(dir);
+  const indexFile = path.resolve(dir, git(['rev-parse', '--git-path', 'index']).trim());
+  const scratch = fs.mkdtempSync(path.join(scratchRoot(), `${SNAPSHOT_PREFIX}${process.pid}-`));
+  let removed = false;
+  const cleanup = () => {
+    if (removed) return;
+    removed = true;
+    try {
+      fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (error) {
+      warnings.push(`could not remove the temporary index ${scratch} (${/** @type {any} */ (error).code ?? error}); it is safe to delete`);
+    }
+  };
+  /** @param {NodeJS.Signals} signal */
+  const onSignal = (signal) => {
+    cleanup();
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+    if (process.listenerCount(signal) === 0) process.exit(signal === 'SIGINT' ? 130 : 143);
+  };
+  process.on('SIGINT', onSignal);
+  process.on('SIGTERM', onSignal);
+  try {
+    const hooks = path.join(scratch, 'no-hooks');
+    fs.mkdirSync(hooks);
+    const copy = path.join(scratch, 'index');
+    // No index file is an empty index; git makes one in the copy's place.
+    if (fs.existsSync(indexFile)) fs.copyFileSync(indexFile, copy);
+    const withCopy = gitRunner(dir, {
+      GIT_INDEX_FILE: copy, GIT_LFS_SKIP_SMUDGE: '1',
+      GIT_AUTHOR_NAME: 'Mirofy Receipt', GIT_AUTHOR_EMAIL: 'receipt@mirofy.invalid', GIT_AUTHOR_DATE: '1970-01-01T00:00:00Z',
+      GIT_COMMITTER_NAME: 'Mirofy Receipt', GIT_COMMITTER_EMAIL: 'receipt@mirofy.invalid', GIT_COMMITTER_DATE: '1970-01-01T00:00:00Z',
+    });
+    const config = ['-c', `core.hooksPath=${hooks}`, '-c', 'i18n.commitEncoding=UTF-8'];
+    const unmerged = withCopy(['ls-files', '-z', '--unmerged']).split(NUL).filter(Boolean);
+    if (unmerged.length) {
+      const paths = [...new Set(unmerged.map((entry) => entry.split(TAB).slice(1).join(TAB)))].sort();
+      throw new ChangeSetError(`the index has unmerged paths (${paths.slice(0, 5).join(', ')}${paths.length > 5 ? `, and ${paths.length - 5} more` : ''}): `
+        + 'a merge or rebase is in progress, so there is no state to snapshot');
+    }
+    const of = staged ? 'index' : 'working-tree';
+    try {
+      // `:/` is the whole working tree, whichever directory inside it was given.
+      if (!staged) withCopy([...config, 'add', '-A', '--', ':/']);
+      const tree = withCopy([...config, 'write-tree']).trim();
+      const sha = withCopy([...config, 'commit-tree', tree, '-p', head, '-m', `mirofy receipt: the ${of} on ${head.slice(0, 12)}`]).trim();
+      return { sha, tree, of };
+    } catch (error) {
+      throw new ChangeSetError(`could not snapshot the ${of}: ${String(/** @type {any} */ (error).stderr || /** @type {any} */ (error).message).trim()}`);
+    }
+  } finally {
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+    cleanup();
+  }
+}
+
 /**
  * Parse `git diff --name-status -z` output.
  *

@@ -2091,6 +2091,29 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    // The change receipt: one artefact for one change, built from the two
+    // scans `impact` already makes (one per side). The delta, the reach, the
+    // rules crossed (the head's rule file on both sides, the baseline beside
+    // it applied and named) and the claims at the head, each cited. Proof runs
+    // the user's own command on the base and on the head; the index or the
+    // working tree becomes a dangling commit through a temporary index, so
+    // the user's index, tree, refs and worktree list are as they were.
+    id: '6.102',
+    name: 'the change receipt: delta, reach, rules crossed and claims for the working tree, the index or a range, and Proof on a dangling snapshot, the checkout untouched',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'receipt.test.mjs',
+    testTitle: [
+      '[6.102] a receipt of a range carries the delta, the reach, the rules crossed and the claims, each cited at the head commit',
+      '[6.102] the default receipt reads the working tree with untracked files and leaves the index, the tree and the refs untouched',
+      '[6.102] --staged reads only the index, and a staged edit and an unstaged one to the same file are told apart',
+      '[6.102] a baseline beside the rules marks a crossed rule\'s violation as known, and the receipt names the file it applied',
+      '[6.102] Proof runs the user\'s command on the base and on a snapshot of the working tree, never in the checkout, and the snapshot is a dangling commit',
+      '[6.102] a range is base..head or base...head, and a bad range, staged with a range, or an unusable Proof setting is refused before anything is scanned',
+      '[6.102] a working tree with nothing changed is a receipt that says so, not an error',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

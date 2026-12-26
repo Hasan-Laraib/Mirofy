@@ -26,6 +26,31 @@ import { ruleIds } from './assert.mjs';
 export { ChangeSetError };
 
 const RULE_FILE = 'architecture-rules.json';
+const BASELINE_FILE = 'architecture-baseline.json';
+
+/**
+ * The known-violation baseline beside a rule file, read while the checkout
+ * exists, or null when there is none. `path` is as the rule file's is named:
+ * relative to the scanned state, '/' separated. A file that is not JSON is
+ * kept as `{path, document: null, error}` rather than thrown here: `impact`
+ * never reads a baseline and must not fail on one, and the receipt, which
+ * applies it, refuses it by name.
+ *
+ * @param {string} rulesFull the rule file's absolute path
+ * @param {string|undefined} rulesPath the rule file as given
+ * @returns {{path: string, document: object|null, error?: string}|null}
+ */
+function readBaselineBeside(rulesFull, rulesPath) {
+  const full = path.join(path.dirname(rulesFull), BASELINE_FILE);
+  if (!fs.existsSync(full)) return null;
+  const given = rulesPath ? String(rulesPath).split('\\').join('/') : RULE_FILE;
+  const at = given.includes('/') ? `${given.slice(0, given.lastIndexOf('/') + 1)}${BASELINE_FILE}` : BASELINE_FILE;
+  try {
+    return { path: at, document: JSON.parse(fs.readFileSync(full, 'utf8')) };
+  } catch (error) {
+    return { path: at, document: null, error: String(/** @type {any} */ (error).message ?? error) };
+  }
+}
 
 /**
  * A Go file's package clause, and its line, or null when none can be read.
@@ -81,6 +106,7 @@ function sideFrom({ graph, inventories }, { root, state, files, rulesPath, withR
     clauses.set(file, text === null ? null : goPackageClause(text));
   }
 
+  /** @type {{rules: any, acknowledgedGaps: any, path: string, baseline?: {path: string, document: object|null, error?: string}|null}|null} */
   let ruleFile = null;
   const rulesFull = rulesPath ? path.resolve(root, rulesPath) : path.join(root, RULE_FILE);
   // Only the head's rules judge the change, so only the head's file is read:
@@ -97,6 +123,8 @@ function sideFrom({ graph, inventories }, { root, state, files, rulesPath, withR
     // one id is refused here as it is there.
     if (!Array.isArray(ruleFile.rules)) throw new ChangeSetError(`the rule file ${ruleFile.path} has no "rules" array`);
     try { ruleIds(ruleFile.rules); } catch (error) { throw new ChangeSetError(String(/** @type {any} */ (error).message ?? error)); }
+    // Read now, while the checkout exists; only the receipt applies it.
+    ruleFile.baseline = readBaselineBeside(rulesFull, rulesPath);
   }
 
   return {
@@ -111,6 +139,8 @@ function sideFrom({ graph, inventories }, { root, state, files, rulesPath, withR
       componentOf: (file) => ownerOf(file, packages)?.name ?? null,
       goPackageClause: (file) => clauses.get(file) ?? null,
       model: { components: derived.components, relationships: derived.relationships },
+      // Every fact of this scan, for claims checked against this state.
+      facts,
       manifests: new Map(packages.map((entry) => [entry.name, entry.manifest])),
     },
     ruleFile,
@@ -259,5 +289,7 @@ export async function impactForRepository(dir, {
   });
   report.scannedAt = { head: headRead.scannedAt, base: baseRead?.scannedAt ?? null };
   report.warnings = warnings;
-  return { report, head: headRead.side, base: baseRead?.side ?? null };
+  // The head's rule file (with its baseline, if one lies beside it): the
+  // receipt judges the change by it on both sides.
+  return { report, head: headRead.side, base: baseRead?.side ?? null, ruleFile: headRead.ruleFile };
 }
