@@ -125,7 +125,12 @@ export function selectLanesDrawn(drawing, report, { budget = DEFAULT_BUDGET } = 
     const b = files[slash(l.imported)];
     const ca = a?.where === 'base' ? a.component : null;
     const cb = b?.where === 'base' ? b.component : null;
-    if (!ca || !cb) { unplaced.push({ link: l, reason: 'no-component' }); continue; }
+    if (!ca || !cb) {
+      // A file no component owns is the plainer reason; otherwise an endpoint's component exists only on a lane.
+      const owner = (f) => Boolean(f?.component);
+      unplaced.push({ link: l, reason: owner(a) && owner(b) ? 'not-in-base' : 'no-component' });
+      continue;
+    }
     if (ca === cb) { unplaced.push({ link: l, reason: 'same-component', component: ca }); continue; }
     const rel = relationships.find((r) => r.from === ca && r.to === cb);
     if (!rel) { unplaced.push({ link: l, reason: 'no-relationship' }); continue; }

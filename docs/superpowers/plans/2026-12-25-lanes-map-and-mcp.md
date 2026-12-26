@@ -27,7 +27,7 @@ Not in this plan: static SVG for a lanes map, a browser accessibility run (row 6
 - Zero runtime dependencies; Node 20.12 or later; ESM; deterministic: same inputs and same lane order give the same bytes. Every list is sorted; no wall-clock values or scratch paths in the page.
 - No language model. No network: the page loads nothing, links only to the repository host's blob URLs when `origin` names a known forge, and holds one inline script (the theme toggle).
 - No score. A verdict is the report's verdict; the page adds no ranking.
-- Nothing dropped: every changed file not on the diagram is listed with its reason (`no-component`, `not-in-base`, `budget`); every coupling link that cannot be placed on a relationship is listed with its reason (`same-component`, `no-relationship`, `no-component`, `budget`).
+- Nothing dropped: every changed file not on the diagram is listed with its reason (`no-component`, `not-in-base`, `budget`); every coupling link that cannot be placed on a relationship is listed with its reason (`same-component`, `no-relationship`, `no-component`, `not-in-base`, `budget`).
 - Never colour alone: each lane is a letter, an outline style and a badge shape; a collision is a × glyph plus a dash-dot outline plus words in the accessible name; a link is a lettered midpoint badge plus a dotted path.
 - MCP never runs a command and never passes `prove` to the host.
 - The report JSON is unchanged. Existing lanes tests keep their expectations, except one 6.84 case that used `--format html` as the example of a bad format; it moves to `--format pdf`.
@@ -73,7 +73,7 @@ export function selectLanesDrawn(drawing: LanesDrawing, report: LanesReport, { b
  *   nodes: Array<{id, label, kind, lanes: string[], collision: boolean}>,   // lanes in key order
  *   edges: Array<{id, from, to, label, links: Link[]}>,
  *   offMap: Array<{lane: string, path: string, reason: 'no-component'|'not-in-base'|'budget'}>,
- *   unplaced: Array<{link: Link, reason: 'same-component'|'no-relationship'|'no-component'|'budget', component?: string}> }
+ *   unplaced: Array<{link: Link, reason: 'same-component'|'no-relationship'|'no-component'|'not-in-base'|'budget', component?: string}> }
  */
 
 // packages/explain/src/lanes-repo.mjs

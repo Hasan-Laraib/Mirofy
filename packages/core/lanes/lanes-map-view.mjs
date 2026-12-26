@@ -447,7 +447,7 @@ export function renderLanesHtml({
   const offMap = list([
     ...asArray(drawn?.offMap).map((entry) => `${lane(entry.lane)} ${code(entry.path)} — ${offReason(entry.reason)}`),
     ...asArray(drawn?.unplaced).map((entry) => `${letters(entry.link.from, entry.link.to)} <span dir="ltr">${code(entry.link.importer)} ${LINK_ARROW} ${code(entry.link.imported)}</span> `
-      + `${cite(entry.link.cite)} — ${offReason(entry.reason, entry)}`),
+      + `${cite(entry.link.cite)} — ${entry.reason === 'not-in-base' ? esc(t('lanes.offMap.linkNotInBase')) : offReason(entry.reason, entry)}`),
   ]);
 
   // ---- gaps and unproven, warnings, commits ----

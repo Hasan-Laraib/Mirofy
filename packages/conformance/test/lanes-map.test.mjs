@@ -82,9 +82,12 @@ test('[6.95] a coupling link is placed on the base relationship it runs along, a
     link('y', 'x', 'b/1.js', 'c/1.js'),
     link('x', 'y', 'a/1.js', 'README.md'),
     link('x', 'y', 'a/1.js', 'c/1.js'),
+    link('y', 'x', 'new/x.js', 'a/1.js'),
+    link('y', 'x', 'new/x.js', 'README.md'),
   ];
   const drawing = mkDrawing(['x', 'y'], [comp('a'), comp('b'), comp('c'), comp('d')], [rel('a', 'b'), rel('a', 'd')], {
     'a/1.js': owned('a'), 'a/2.js': owned('a'), 'b/1.js': owned('b'), 'c/1.js': owned('c'), 'README.md': { component: null, where: null },
+    'new/x.js': { component: 'newc', where: 'lane' },
   });
   const drawn = selectLanesDrawn(drawing, mkReport({ x: ['a/1.js'], y: ['b/1.js'] }, links));
   assert.deepEqual(drawn.edges.find((e) => e.id === 'a->b').links.map((l) => l.importer), ['a/1.js']);
@@ -94,6 +97,9 @@ test('[6.95] a coupling link is placed on the base relationship it runs along, a
     'b/1.js>c/1.js': 'no-relationship',
     'a/1.js>README.md': 'no-component',
     'a/1.js>c/1.js': 'no-relationship',
+    // A component only a lane has is not in the base; a file no component owns at all is the plainer reason.
+    'new/x.js>a/1.js': 'not-in-base',
+    'new/x.js>README.md': 'no-component',
   });
   const tight = selectLanesDrawn(mkDrawing(['x', 'y'], [comp('a'), comp('b')], [rel('a', 'b')], { 'a/1.js': owned('a'), 'b/1.js': owned('b') }),
     mkReport({ x: ['a/1.js'], y: ['b/1.js'] }, [link('x', 'y', 'a/1.js', 'b/1.js')]), { budget: 1 });
@@ -359,9 +365,12 @@ test('[6.96] a page with nothing to draw still holds the pairs table and says wh
   const { renderLanesHtml } = await viewMarks();
   const keys = laneKeys(['docs', 'hub']);
   const drawn = { budget: 24, nodes: [], edges: [], offMap: [
-    { lane: 'docs', path: 'README.md', reason: 'no-component' }, { lane: 'hub', path: 'CHANGELOG.md', reason: 'no-component' }], unplaced: [] };
+    { lane: 'docs', path: 'README.md', reason: 'no-component' }, { lane: 'hub', path: 'CHANGELOG.md', reason: 'no-component' }],
+  unplaced: [{ link: link('hub', 'docs', 'new/x.js', 'README.md'), reason: 'not-in-base' }] };
   const html = renderLanesHtml({ report: fullReport(['docs', 'hub'], [mkPair('docs', 'hub')]), drawn, keys, svg: null, css: '',
     title: 'repo', locale: 'en', theme: 'light', preset: 'classic', repository: null, warnings: [] });
+  assert.match(html, new RegExp(`new/x\\.js[\\s\\S]*?— ${escapeHtml(translateMessage('en', 'lanes.offMap.linkNotInBase'))}</li>`),
+    'a link to a component only a lane has says so as a sentence');
   assert.doesNotMatch(html, /<figure/);
   assert.ok(html.includes(`<p class="lanes-empty">${escapeHtml(translateMessage('en', 'lanes.empty'))}</p>`));
   assert.match(html, /<table class="lanes-pairs">[\s\S]*<tbody>\s*<tr/);
