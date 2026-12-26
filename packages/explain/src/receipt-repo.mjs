@@ -20,57 +20,92 @@ import { ChangeSetError, snapshotCommit } from './git-history.mjs';
 import { impactForRepository } from './impact-repo.mjs';
 import { DEFAULT_TEST_PATTERNS, compileGlob } from './impact.mjs';
 import { repositoryDelta } from './repo-delta.mjs';
-import { assertRules, evaluateRule, partitionGaps, ruleIds } from './assert.mjs';
+import { evaluateRule, partitionGaps, ruleIds } from './assert.mjs';
 import { indexModel, incompletenessFor } from './query.mjs';
 import { applyBaseline, readBaseline } from './baseline.mjs';
 import { checkClaims, readClaims } from './claims.mjs';
 import { assertTestsUnquoted, checkedTimeoutSeconds, resolveShares, runProof, usesTests } from './proof.mjs';
-import { assembleReceipt, parseRange, proofVerdict, rulesCrossed } from './receipt.mjs';
+import { assembleReceipt, parseRange, proofNotRunReason, proofVerdict, rulesCrossed } from './receipt.mjs';
 
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const asArray = (value) => (Array.isArray(value) ? value : []);
 const message = (error) => String(/** @type {any} */ (error)?.message ?? error);
 
+// assert's own refusal of a selector that matches nothing; the selector is JSON-quoted in it.
+const SELECTOR_MATCHES_NOTHING = /^assert: selector ("(?:[^"\\]|\\.)*") matches no component/;
+
+/** One side's results in the shape assertRules reports, `not-evaluable` counted apart. */
+function sideReport(results, input) {
+  const counted = (outcome) => results.filter((result) => result.outcome === outcome).length;
+  const failed = counted('fail');
+  const unproven = counted('unproven');
+  const notEvaluable = counted('not-evaluable');
+  return {
+    schemaVersion: 1,
+    total: results.length,
+    passed: counted('pass'),
+    failed,
+    unproven,
+    notEvaluable,
+    ok: failed === 0 && unproven === 0 && notEvaluable === 0,
+    allowUnproven: false,
+    outstandingGaps: input.incompleteness.complete ? 0
+      : partitionGaps(input.incompleteness.gaps, input.acknowledgements).outstanding.length,
+    acknowledged: results.filter((result) => (result.restsOnAcknowledgements ?? 0) > 0).length,
+    incompleteness: input.incompleteness,
+    results,
+  };
+}
+
 /**
- * Every rule on one side, as `assert` reports it. A rule whose selector names
- * a component this side does not have (a rule the change adds about a
- * component it adds, read at the base) cannot be evaluated there: that rule
- * is `not-evaluable` with the reason, and the others are still evaluated.
+ * Every rule of the head's rule file on both sides, as `assert` evaluates it
+ * (evaluateRule with the ids ruleIds gives, which is what assertRules does).
+ *
+ * `assert` refuses a rule it cannot evaluate, and so does the receipt, with
+ * one exception: a selector that matches nothing on ONE side, while the same
+ * rule evaluates on the other. That is a change adding or removing the
+ * component the rule names, and the rule is `not-evaluable` on that side only
+ * (rulesCrossed says what that means). An unknown kind, a missing limit, an
+ * internal error, a selector that matches nothing on either side, and a file
+ * with no rules are refused, naming the rule: a rule that evaluates nowhere
+ * protects nothing and must not read as unchanged.
  */
-function rulesReport(side, ruleFile) {
-  const input = {
+function rulesReports(baseSide, headSide, ruleFile) {
+  const rules = asArray(ruleFile.rules);
+  const where = ruleFile.path ?? 'the rule file';
+  if (!rules.length) throw new ChangeSetError(`${where} has no rules; a rule file with no rules asserts nothing`);
+  const ids = ruleIds(rules);
+  const inputOf = (side) => ({
     index: indexModel(side.model),
     incompleteness: incompletenessFor({ gaps: asArray(side.scanGaps) }),
-    rules: ruleFile.rules,
     acknowledgements: asArray(ruleFile.acknowledgedGaps),
-  };
-  try {
-    return assertRules(input);
-  } catch (whole) {
-    if (!(whole instanceof TypeError)) throw whole;
-    const ids = ruleIds(ruleFile.rules);
-    const results = ruleFile.rules.map((rule, position) => {
+  });
+  const inputs = { base: inputOf(baseSide), head: inputOf(headSide) };
+  const results = { base: [], head: [] };
+  rules.forEach((rule, position) => {
+    const id = ids[position];
+    /** @type {Record<string, any>} */
+    const answers = {};
+    for (const side of ['base', 'head']) {
+      const input = inputs[side];
       try {
-        return evaluateRule({ ...rule, id: ids[position] }, input.index, input.incompleteness, input.acknowledgements);
+        answers[side] = evaluateRule({ ...rule, id }, input.index, input.incompleteness, input.acknowledgements);
       } catch (error) {
-        return { id: ids[position], kind: rule?.kind ?? null, outcome: 'not-evaluable', violations: [], reason: message(error) };
+        const missing = error instanceof TypeError ? SELECTOR_MATCHES_NOTHING.exec(message(error)) : null;
+        if (!missing) throw new ChangeSetError(`rule ${JSON.stringify(id)} in ${where} cannot be evaluated: ${message(error)}`);
+        const selector = JSON.parse(missing[1]);
+        answers[side] = { id, kind: rule?.kind ?? null, outcome: 'not-evaluable', selector, violations: [],
+          reason: `${selector} matches no component at the ${side}` };
       }
-    });
-    const counted = (outcome) => results.filter((result) => result.outcome === outcome).length;
-    return {
-      schemaVersion: 1,
-      total: results.length,
-      passed: counted('pass'),
-      failed: counted('fail'),
-      unproven: counted('unproven'),
-      ok: false,
-      allowUnproven: false,
-      outstandingGaps: input.incompleteness.complete ? 0 : partitionGaps(input.incompleteness.gaps, input.acknowledgements).outstanding.length,
-      acknowledged: results.filter((result) => (result.restsOnAcknowledgements ?? 0) > 0).length,
-      incompleteness: input.incompleteness,
-      results,
-    };
-  }
+    }
+    if (answers.base.outcome === 'not-evaluable' && answers.head.outcome === 'not-evaluable') {
+      throw new ChangeSetError(`rule ${JSON.stringify(id)} in ${where}: selector ${JSON.stringify(answers.head.selector)} matches no component `
+        + 'at the base or at the head. A rule about something that does not exist passes forever and protects nothing.');
+    }
+    results.base.push(answers.base);
+    results.head.push(answers.head);
+  });
+  return { base: sideReport(results.base, inputs.base), head: sideReport(results.head, inputs.head) };
 }
 
 /** A baseline document as readBaseline takes it, or a ChangeSetError naming the file. */
@@ -101,7 +136,7 @@ function checkedProve(dir, prove) {
  * is first made a dangling commit. When that cannot be made (an index with
  * unmerged paths), nothing runs and the verdict is not-run, with the reason.
  */
-async function proveChange(dir, { prove, baseSha, headSha, staged, report, baseSide, testPatterns }, warnings) {
+async function proveChange(dir, { prove, baseSha, headSha, staged, report, baseSide, testPatterns, ownOutputs }, warnings) {
   const wantsTests = usesTests(prove.command);
   const headTests = [...new Set(report.tests.filter((entry) => entry.side === 'head').map((entry) => entry.path))].sort(byText);
   const baseFiles = new Set(baseSide.files);
@@ -113,7 +148,7 @@ async function proveChange(dir, { prove, baseSha, headSha, staged, report, baseS
   let snapshot = false;
   if (!head) {
     try {
-      head = snapshotCommit(dir, { staged }, warnings).sha;
+      head = snapshotCommit(dir, { staged, exclude: ownOutputs }, warnings).sha;
       snapshot = true;
     } catch (error) {
       if (!(error instanceof ChangeSetError)) throw error;
@@ -129,6 +164,8 @@ async function proveChange(dir, { prove, baseSha, headSha, staged, report, baseS
   };
   const baseRun = await run('base', baseSha, false, baseTests);
   const headRun = await run('head', head, snapshot, headTests);
+  const notRun = proofNotRunReason(baseRun, headRun);
+  if (notRun) warnings.push(`${notRun}, so no verdict is given.`);
   return { ...section, verdict: proofVerdict(baseRun, headRun), runs: [baseRun, headRun] };
 }
 
@@ -208,8 +245,9 @@ export async function receiptForRepository(dir, {
   // 4. Rules, judged by the head's rule file on both sides; the baseline on the head.
   let rules = null;
   if (ruleFile) {
-    const baseReport = rulesReport(base, ruleFile);
-    let headReport = rulesReport(head, ruleFile);
+    const reports = rulesReports(base, head, ruleFile);
+    const baseReport = reports.base;
+    let headReport = reports.head;
     /** @type {{path: string, source: 'default'|'given'}|null} */
     let applied = null;
     let parsedBaseline = null;
@@ -228,9 +266,6 @@ export async function receiptForRepository(dir, {
       for (const warning of headReport.baseline.warnings) warnings.push(`baseline ${applied.path}: ${warning}`);
     }
     rules = rulesCrossed({ base: baseReport, head: headReport, path: ruleFile.path ?? null, baseline: applied });
-    for (const result of headReport.results) {
-      if (result.outcome === 'not-evaluable') warnings.push(`rule ${result.id} cannot be evaluated at the head: ${result.reason}`);
-    }
   }
 
   // 5. Claims, at the head.
@@ -246,7 +281,7 @@ export async function receiptForRepository(dir, {
 
   // 6. Proof, only when the caller passed a command.
   const proof = proving ? await proveChange(dir, {
-    prove: proving, baseSha, headSha: parsed ? report.range.headSha : null, staged, report, baseSide: base, testPatterns: patterns,
+    prove: proving, baseSha, headSha: parsed ? report.range.headSha : null, staged, report, baseSide: base, testPatterns: patterns, ownOutputs,
   }, warnings) : null;
 
   const changed = asArray(report.changed);

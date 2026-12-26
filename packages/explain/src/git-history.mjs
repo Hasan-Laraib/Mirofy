@@ -685,6 +685,34 @@ export function mergeCommit(dir, tree, a, b) {
 
 const SNAPSHOT_PREFIX = 'mirofy-receipt-';
 
+/** A path by its canonical name (8.3 short names and symlinks resolved), even when the file itself is gone. */
+function canonicalPath(file) {
+  const full = path.resolve(file);
+  try { return fs.realpathSync.native(full); } catch { /* not there: resolve its directory */ }
+  try { return path.join(fs.realpathSync.native(path.dirname(full)), path.basename(full)); } catch { return full; }
+}
+
+/**
+ * `:(top,literal,exclude)` pathspecs for the files given, relative to the
+ * repository's top; a file outside the repository is dropped, since `add`
+ * cannot reach it anyway.
+ *
+ * @param {string} dir
+ * @param {string[]} files absolute, or relative to `dir`
+ * @returns {string[]}
+ */
+function excludedPathspecs(dir, files) {
+  if (!files.length) return [];
+  const top = canonicalPath(gitRunner(dir)(['rev-parse', '--show-toplevel']).trim());
+  const specs = new Set();
+  for (const file of files) {
+    const relative = path.relative(top, canonicalPath(path.resolve(dir, String(file))));
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) continue;
+    specs.add(`:(top,literal,exclude)${relative.split(path.sep).join('/')}`);
+  }
+  return [...specs].sort();
+}
+
 /**
  * The index, or the working tree, as a dangling commit on top of HEAD: the
  * state `receipt --prove` runs the user's command on, since a command can only
@@ -697,17 +725,25 @@ const SNAPSHOT_PREFIX = 'mirofy-receipt-';
  * commit, its tree and the blobs of files not already stored. Author,
  * committer and both dates are fixed, as mergeCommit's are, so the same state
  * on the same HEAD is always the same sha. Hooks point at an empty directory.
+ * The copy is never split and no file-system monitor or untracked cache is
+ * consulted, so nothing (a `sharedindex.*` file, a daemon) appears beside the
+ * user's index, and no automatic gc or maintenance runs.
+ *
+ * `exclude` names files the caller writes itself (the receipt's own output):
+ * they are left out of a working-tree snapshot, each as a literal path, so a
+ * name with glob characters in it excludes that file and nothing else.
  *
  * An index with unmerged paths (a merge or rebase in progress) has no tree to
  * write: that is a ChangeSetError, which the receipt reports as a Proof that
  * did not run.
  *
  * @param {string} dir the repository, or a directory inside it
- * @param {{staged?: boolean}} [options] staged: the index alone; otherwise the working tree, untracked files included
+ * @param {{staged?: boolean, exclude?: string[]}} [options] staged: the index alone; otherwise the working tree,
+ *   untracked files included, minus `exclude` (paths absolute or relative to `dir`)
  * @param {string[]} [warnings] what cleanup could not do is appended here
  * @returns {{sha: string, tree: string, of: 'index'|'working-tree'}}
  */
-export function snapshotCommit(dir, { staged = false } = {}, warnings = []) {
+export function snapshotCommit(dir, { staged = false, exclude = [] } = {}, warnings = []) {
   const head = resolveCommit(dir, 'HEAD');
   const git = gitRunner(dir);
   const indexFile = path.resolve(dir, git(['rev-parse', '--git-path', 'index']).trim());
@@ -719,7 +755,9 @@ export function snapshotCommit(dir, { staged = false } = {}, warnings = []) {
     try {
       fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch (error) {
-      warnings.push(`could not remove the temporary index ${scratch} (${/** @type {any} */ (error).code ?? error}); it is safe to delete`);
+      // Never the path: no scratch path appears in any output.
+      warnings.push(`could not remove the temporary copy of the index made for the Proof snapshot (${/** @type {any} */ (error).code ?? 'unknown error'}); `
+        + `it is a ${SNAPSHOT_PREFIX}* directory in the system temp directory, safe to delete`);
     }
   };
   /** @param {NodeJS.Signals} signal */
@@ -742,8 +780,9 @@ export function snapshotCommit(dir, { staged = false } = {}, warnings = []) {
       GIT_AUTHOR_NAME: 'Mirofy Receipt', GIT_AUTHOR_EMAIL: 'receipt@mirofy.invalid', GIT_AUTHOR_DATE: '1970-01-01T00:00:00Z',
       GIT_COMMITTER_NAME: 'Mirofy Receipt', GIT_COMMITTER_EMAIL: 'receipt@mirofy.invalid', GIT_COMMITTER_DATE: '1970-01-01T00:00:00Z',
     });
-    const config = ['-c', `core.hooksPath=${hooks}`, '-c', 'i18n.commitEncoding=UTF-8'];
-    const unmerged = withCopy(['ls-files', '-z', '--unmerged']).split(NUL).filter(Boolean);
+    const config = ['-c', `core.hooksPath=${hooks}`, '-c', 'i18n.commitEncoding=UTF-8', '-c', 'core.splitIndex=false',
+      '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false'];
+    const unmerged = withCopy([...config, 'ls-files', '-z', '--unmerged']).split(NUL).filter(Boolean);
     if (unmerged.length) {
       const paths = [...new Set(unmerged.map((entry) => entry.split(TAB).slice(1).join(TAB)))].sort();
       throw new ChangeSetError(`the index has unmerged paths (${paths.slice(0, 5).join(', ')}${paths.length > 5 ? `, and ${paths.length - 5} more` : ''}): `
@@ -752,7 +791,7 @@ export function snapshotCommit(dir, { staged = false } = {}, warnings = []) {
     const of = staged ? 'index' : 'working-tree';
     try {
       // `:/` is the whole working tree, whichever directory inside it was given.
-      if (!staged) withCopy([...config, 'add', '-A', '--', ':/']);
+      if (!staged) withCopy([...config, 'add', '-A', '--', ':/', ...excludedPathspecs(dir, exclude)]);
       const tree = withCopy([...config, 'write-tree']).trim();
       const sha = withCopy([...config, 'commit-tree', tree, '-p', head, '-m', `mirofy receipt: the ${of} on ${head.slice(0, 12)}`]).trim();
       return { sha, tree, of };

@@ -53,23 +53,34 @@ export function parseRange(text) {
 }
 
 const RANK = { pass: 0, unproven: 1, fail: 2 };
-const counts = (report) => ({ passed: report.passed, failed: report.failed, unproven: report.unproven });
+const NOT_EVALUABLE = 'not-evaluable';
+const tally = (report) => {
+  const results = report.results ?? [];
+  const count = (outcome) => results.filter((result) => result.outcome === outcome).length;
+  return { passed: count('pass'), failed: count('fail'), unproven: count('unproven'), notEvaluable: count(NOT_EVALUABLE) };
+};
 
 /**
  * Which rules the change crossed, and which it improved.
  *
- * Crossed: the outcome got worse (pass to fail, pass to unproven, unproven to
- * fail), or the head has a violation whose fingerprint the base lacks -- those
- * violations listed, as the head reports them (with `baselineState` when a
- * baseline was applied). Improved: the outcome got better. A rule that cannot
- * be evaluated on one side (`not-evaluable`: its selector names a component
- * that side does not have) is crossed when the head is the side that cannot,
- * and otherwise judged by the head's outcome alone. Rules keep the rule
- * file's order.
+ * Ordered pass < unproven < fail. Crossed: the outcome got worse (pass to
+ * unproven, pass to fail, unproven to fail), or the head has a violation whose
+ * fingerprint the base lacks -- those violations listed, as the head reports
+ * them (with `baselineState` when a baseline was applied). Improved: the
+ * outcome got better.
+ *
+ * A rule is `not-evaluable` on one side only when its selector matches no
+ * component there and does at the other side (receipt-repo refuses anything
+ * else, as `assert` does). At the head, after a result at the base, the rule
+ * no longer applies: crossed, with that reason, so a gate stops on it unless
+ * someone accepts it. At the base only, the rule is about something the change
+ * adds: it is judged at the head alone -- crossed when the head has
+ * violations, else unchanged with a note -- and never counted as improved.
+ * Rules keep the rule file's order.
  *
  * @param {object} input
- * @param {{results: object[], passed: number, failed: number, unproven: number, total: number}} input.base an assertRules report
- * @param {{results: object[], passed: number, failed: number, unproven: number, total: number}} input.head the same, baseline applied
+ * @param {{results: object[], total: number}} input.base an assertRules report
+ * @param {{results: object[], total: number}} input.head the same, baseline applied
  * @param {string|null} [input.path] the rule file
  * @param {{path: string, source: 'default'|'given'}|null} [input.baseline] the baseline applied to the head
  */
@@ -78,64 +89,88 @@ export function rulesCrossed({ base, head, path = null, baseline = null }) {
   const crossed = [];
   const improved = [];
   const unchanged = [];
+  const notes = [];
   for (const now of head.results) {
-    const was = before.get(now.id) ?? { id: now.id, kind: now.kind, outcome: 'not-evaluable', violations: [] };
+    const was = before.get(now.id) ?? { id: now.id, kind: now.kind, outcome: NOT_EVALUABLE, selector: null, violations: [] };
     const known = new Set((was.violations ?? []).map((violation) => violation.fingerprint));
     const fresh = (now.violations ?? []).filter((violation) => !known.has(violation.fingerprint));
+    const entry = (reason) => ({ id: now.id, kind: now.kind, base: was.outcome, head: now.outcome, reason, violations: fresh });
+    if (now.outcome === NOT_EVALUABLE && was.outcome !== NOT_EVALUABLE) {
+      crossed.push(entry(`the rule no longer applies at the head: ${now.selector ?? 'its selector'} matches nothing`));
+      continue;
+    }
+    if (was.outcome === NOT_EVALUABLE && now.outcome !== NOT_EVALUABLE) {
+      const at = `${was.selector ?? 'its selector'} matches nothing at the base, so this rule is judged at the head only`;
+      if (fresh.length) crossed.push(entry(`${at}, where it has ${fresh.length} violation(s). ${now.reason}`));
+      else {
+        unchanged.push(now.id);
+        notes.push({ id: now.id, note: `${at}: ${now.outcome}. ${now.reason}` });
+      }
+      continue;
+    }
     const from = RANK[was.outcome];
     const to = RANK[now.outcome];
-    let direction = 'same';
-    if (from === undefined && to === undefined) direction = 'same';
-    else if (to === undefined) direction = 'worse';
-    else if (from === undefined) direction = to === 0 ? 'better' : 'worse';
-    else if (to > from) direction = 'worse';
-    else if (to < from) direction = 'better';
-    if (direction === 'worse' || (direction === 'same' && fresh.length)) {
-      const reason = was.outcome === now.outcome
-        ? `${fresh.length} violation(s) the base does not have. ${now.reason}`
-        : `${was.outcome} at the base, ${now.outcome} at the head. ${now.reason}`;
-      crossed.push({ id: now.id, kind: now.kind, base: was.outcome, head: now.outcome, reason, violations: fresh });
-    } else if (direction === 'better') {
-      improved.push({ id: now.id, kind: now.kind, base: was.outcome, head: now.outcome });
-    } else {
-      unchanged.push(now.id);
-    }
+    if (to > from) crossed.push(entry(`${was.outcome} at the base, ${now.outcome} at the head. ${now.reason}`));
+    else if (fresh.length) crossed.push(entry(`${fresh.length} violation(s) the base does not have. ${now.reason}`));
+    else if (to < from) improved.push({ id: now.id, kind: now.kind, base: was.outcome, head: now.outcome });
+    else unchanged.push(now.id);
   }
   return {
     path,
     baseline,
     total: head.total,
-    base: counts(base),
-    head: counts(head),
+    base: tally(base),
+    head: tally(head),
     crossed,
     improved,
     unchanged,
+    notes,
   };
 }
 
-const BAD = new Set(['fail', 'timeout', 'setup-failed']);
-const ran = (run) => Boolean(run) && (run.outcome === 'pass' || BAD.has(run.outcome));
+// A run completed when the command ran to an exit code.
+const COMPLETED = new Set(['pass', 'fail']);
 
 /**
- * One word for two runs of the user's command.
+ * Why two runs cannot be compared, or null when they can: a side that did not
+ * complete (skipped, setup failed, timed out, or never made), named.
  *
- *   pass                      the head passes, and the base did not fail
- *   fixed                     the head passes, and the base failed
- *   broken-by-change          the head fails, and the base passed (or had nothing to run)
+ * @param {{outcome: string}|null} baseRun
+ * @param {{outcome: string}|null} headRun
+ * @returns {string|null}
+ */
+export function proofNotRunReason(baseRun, headRun) {
+  /** @type {Array<{side: string, run: {outcome: string}|null}>} */
+  const sides = [{ side: 'head', run: headRun }, { side: 'base', run: baseRun }];
+  const missing = sides
+    .filter(({ run }) => !run || !COMPLETED.has(run.outcome))
+    .map(({ side, run }) => `the ${side} ${run ? `did not complete (${run.outcome})` : 'was not run'}`);
+  return missing.length ? `Proof compares two completed runs, and ${missing.join(' and ')}` : null;
+}
+
+/**
+ * One word for two runs of the user's command, given only when both ran to an
+ * exit code:
+ *
+ *   pass                      both pass
+ *   fixed                     the base fails, the head passes
+ *   broken-by-change          the base passes, the head fails
  *   failing-before-and-after  both fail
- *   not-run                   the head did not run: skipped, or no snapshot could be made
+ *   not-run                   either side did not complete: skipped, setup failed, timed out, or
+ *                             no snapshot could be made (proofNotRunReason says which)
  *
- * A timeout and a setup that failed count as failing: the command did not show the state works.
+ * A timeout or a failed setup shows nothing about the code, so it is never
+ * read as a failure to compare: "broken-by-change" over a base that never ran
+ * would claim what nobody saw.
  *
  * @param {{outcome: string}|null} baseRun
  * @param {{outcome: string}|null} headRun
  * @returns {string}
  */
 export function proofVerdict(baseRun, headRun) {
-  if (!ran(headRun)) return 'not-run';
-  const baseBad = ran(baseRun) && BAD.has(baseRun.outcome);
-  if (headRun.outcome === 'pass') return baseBad ? 'fixed' : 'pass';
-  return baseBad ? 'failing-before-and-after' : 'broken-by-change';
+  if (proofNotRunReason(baseRun, headRun)) return 'not-run';
+  if (headRun.outcome === 'pass') return baseRun.outcome === 'pass' ? 'pass' : 'fixed';
+  return baseRun.outcome === 'pass' ? 'broken-by-change' : 'failing-before-and-after';
 }
 
 /**

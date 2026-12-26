@@ -12,7 +12,8 @@ import { execFileSync } from 'node:child_process';
 import { fixtureEnv, makeReceiptFixture, MATH, MATH_IMPORTING_APP } from './helpers/receipt-fixture.mjs';
 import { impactForRepository } from '../../explain/src/impact-repo.mjs';
 import { ChangeSetError } from '../../explain/src/git-history.mjs';
-import { parseRange } from '../../explain/src/receipt.mjs';
+import { parseRange, proofNotRunReason, proofVerdict, rulesCrossed } from '../../explain/src/receipt.mjs';
+import { snapshotCommit } from '../../explain/src/git-history.mjs';
 import { receiptForRepository } from '../../explain/src/receipt-repo.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-receipt-test-'));
@@ -95,8 +96,9 @@ test('[6.102] a receipt of a range carries the delta, the reach, the rules cross
   }
   assert.equal(receipt.rules.path, 'architecture-rules.json');
   assert.equal(receipt.rules.baseline, null);
-  assert.deepEqual(receipt.rules.base, { passed: 2, failed: 0, unproven: 0 });
-  assert.deepEqual(receipt.rules.head, { passed: 0, failed: 2, unproven: 0 });
+  assert.deepEqual(receipt.rules.base, { passed: 2, failed: 0, unproven: 0, notEvaluable: 0 });
+  assert.deepEqual(receipt.rules.head, { passed: 0, failed: 2, unproven: 0, notEvaluable: 0 });
+  assert.deepEqual(receipt.rules.notes, []);
 
   assert.deepEqual(receipt.claims.results.map((result) => result.outcome), ['pass', 'fail']);
   assert.ok(receipt.claims.results[0].citations.some((citation) => citation.cite === `src/lib/math.js:1@${refs.feature}`),
@@ -240,4 +242,162 @@ test('[6.102] a working tree with nothing changed is a receipt that says so, not
   assert.ok(receipt.delta.components.length > 0);
   assert.deepEqual(receipt.rules.crossed, []);
   assert.deepEqual(receipt.rules.improved, []);
+});
+
+const RULES_WITH = (extra) => `${JSON.stringify({ rules: [
+  { id: 'lib-is-a-leaf', kind: 'forbid-dependency', from: 'src/lib', to: 'src/app' },
+  { kind: 'no-cycles' },
+  ...extra,
+] }, null, 2)}\n`;
+
+test('[6.102] a rule about a component the change adds is judged at the head only, and one about a component it removes is crossed because it no longer applies', async () => {
+  const clone = cloneAtMain();
+  write(clone, 'architecture-rules.json', RULES_WITH([
+    { id: 'plugins-not-app', kind: 'forbid-dependency', from: 'src/plugins', to: 'src/app' },
+    { id: 'server-not-app', kind: 'forbid-dependency', from: 'src/server', to: 'src/app' },
+  ]));
+  write(clone, 'src/plugins/p.js', "import { add } from '../lib/math.js';\nexport const p = add(1, 1);\n");
+  fs.rmSync(path.join(clone, 'src/server/routes.js'));
+  settle(clone);
+
+  const { rules } = (await receiptForRepository(clone, {})).receipt;
+  assert.equal(rules.total, 4);
+  assert.deepEqual(rules.base, { passed: 3, failed: 0, unproven: 0, notEvaluable: 1 });
+  assert.deepEqual(rules.head, { passed: 3, failed: 0, unproven: 0, notEvaluable: 1 });
+  // Added: judged at the head, unchanged with a note, never improved.
+  assert.ok(rules.unchanged.includes('plugins-not-app'));
+  assert.ok(!rules.improved.some((entry) => entry.id === 'plugins-not-app'));
+  const note = rules.notes.find((entry) => entry.id === 'plugins-not-app');
+  assert.match(note?.note ?? '', /^src\/plugins matches nothing at the base, so this rule is judged at the head only: pass/);
+  // Removed: crossed, so a gate stops on it.
+  const removed = rules.crossed.find((entry) => entry.id === 'server-not-app');
+  assert.deepEqual({ base: removed?.base, head: removed?.head, reason: removed?.reason, violations: removed?.violations },
+    { base: 'pass', head: 'not-evaluable', reason: 'the rule no longer applies at the head: src/server matches nothing', violations: [] });
+
+  // An added component that breaks the rule it is named in is crossed, with its violation.
+  write(clone, 'src/plugins/p.js', "import { total } from '../app/main.js';\nexport const p = total;\n");
+  const broken = (await receiptForRepository(clone, {})).receipt.rules;
+  const added = broken.crossed.find((entry) => entry.id === 'plugins-not-app');
+  assert.equal(added?.base, 'not-evaluable');
+  assert.equal(added?.head, 'fail');
+  assert.equal(added?.violations.length, 1);
+  assert.match(added?.reason ?? '', /^src\/plugins matches nothing at the base, so this rule is judged at the head only, where it has 1 violation/);
+});
+
+test('[6.102] a rule the receipt cannot evaluate is refused naming it: an unknown kind, a missing limit, or a selector that matches nothing on either side', async () => {
+  const clone = cloneAtMain();
+  const refused = async (rule, pattern) => {
+    write(clone, 'architecture-rules.json', RULES_WITH([rule]));
+    await assert.rejects(receiptForRepository(clone, {}), (error) => error instanceof ChangeSetError && pattern.test(error.message), JSON.stringify(rule));
+  };
+  await refused({ id: 'typo', kind: 'forbid-dependency', from: 'src/lbi', to: 'src/app' }, /rule "typo".*"src\/lbi" matches no component at the base or at the head/);
+  await refused({ id: 'misspelt', kind: 'forbid-dependancy', from: 'src/lib', to: 'src/app' }, /rule "misspelt" in architecture-rules\.json cannot be evaluated: .*unknown rule kind/);
+  await refused({ id: 'fan', kind: 'max-fan-in', select: '*' }, /rule "fan" in architecture-rules\.json cannot be evaluated: .*numeric limit/);
+  write(clone, 'architecture-rules.json', '{"rules": []}\n');
+  await assert.rejects(receiptForRepository(clone, {}), (error) => error instanceof ChangeSetError && /has no rules/.test(error.message));
+});
+
+/** Every file under .git except the object store, by path. */
+function gitDirFiles(cwd) {
+  const out = [];
+  const walk = (at, rel) => {
+    for (const entry of fs.readdirSync(at, { withFileTypes: true })) {
+      const next = rel ? `${rel}/${entry.name}` : entry.name;
+      if (next === 'objects') continue;
+      if (entry.isDirectory()) walk(path.join(at, entry.name), next);
+      else out.push(next);
+    }
+  };
+  walk(path.join(cwd, '.git'), '');
+  return out.sort();
+}
+
+test('[6.102] the Proof snapshot writes nothing beside the index with core.splitIndex on, leaves the receipt\'s own outputs out as literal paths, and names no scratch path when cleanup fails', async () => {
+  const clone = cloneAtMain();
+  git(clone, ['config', 'core.splitIndex', 'true']);
+  git(clone, ['update-index', '--split-index']);
+  write(clone, 'src/app/extra.js', 'export const extra = 1;\n');
+  write(clone, 'receipt.html', '<!doctype html><title>an earlier receipt</title>\n');
+  write(clone, 'r[ab].html', 'own output with glob characters in its name\n');
+  write(clone, 'ra.html', 'a file the glob r[ab].html would match, and a literal path does not\n');
+  settle(clone);
+  const before = checkoutState(clone);
+  const gitFiles = gitDirFiles(clone);
+  assert.ok(gitFiles.some((file) => file.startsWith('sharedindex.')), 'the clone\'s index is split');
+
+  const ownOutputs = [path.join(clone, 'receipt.html'), path.join(clone, 'r[ab].html')];
+  const { receipt } = await receiptForRepository(clone, { prove: { command: 'node check-extra.mjs' }, ownOutputs });
+  const head = receipt.proof.runs[1];
+  assert.equal(head.snapshot, true);
+  const tree = git(clone, ['ls-tree', '-r', '--name-only', head.sha]).split('\n');
+  assert.ok(tree.includes('src/app/extra.js'));
+  assert.ok(tree.includes('ra.html'), 'a literal exclusion does not widen to what its glob would match');
+  assert.ok(!tree.includes('receipt.html') && !tree.includes('r[ab].html'), 'the receipt\'s own outputs are not in the snapshot');
+  assert.deepEqual(gitDirFiles(clone), gitFiles, 'no sharedindex or other file appeared under .git');
+  assert.deepEqual(checkoutState(clone), before);
+
+  // A scratch directory that cannot be removed is a warning that names no path.
+  const remove = fs.rmSync;
+  const warnings = [];
+  fs.rmSync = (target, options) => {
+    if (String(target).includes(`mirofy-receipt-${process.pid}-`)) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+    return remove(target, options);
+  };
+  try {
+    snapshotCommit(clone, {}, warnings);
+  } finally {
+    fs.rmSync = remove;
+  }
+  for (const name of scratchEntries().filter((entry) => entry.startsWith(`mirofy-receipt-${process.pid}-`))) {
+    fs.rmSync(path.join(os.tmpdir(), name), { recursive: true, force: true });
+  }
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /EBUSY/);
+  assert.ok(!warnings[0].includes(os.tmpdir()) && !warnings[0].includes(fs.realpathSync.native(os.tmpdir())), warnings[0]);
+  assert.doesNotMatch(warnings[0], /mirofy-receipt-\d+-/);
+});
+
+test('[6.102] the Proof verdict compares two completed runs only, and rules cross and improve in the order pass, unproven, fail', () => {
+  const outcomes = ['pass', 'fail', 'timeout', 'setup-failed', 'skipped'];
+  const completed = { 'pass/pass': 'pass', 'fail/pass': 'fixed', 'pass/fail': 'broken-by-change', 'fail/fail': 'failing-before-and-after' };
+  for (const base of outcomes) {
+    for (const head of outcomes) {
+      const expected = completed[`${base}/${head}`] ?? 'not-run';
+      assert.equal(proofVerdict({ outcome: base }, { outcome: head }), expected, `base ${base}, head ${head}`);
+      const reason = proofNotRunReason({ outcome: base }, { outcome: head });
+      if (expected === 'not-run') {
+        for (const [side, outcome] of [['base', base], ['head', head]]) {
+          if (outcome !== 'pass' && outcome !== 'fail') assert.match(reason, new RegExp(`the ${side} did not complete \\(${outcome}\\)`));
+        }
+      } else {
+        assert.equal(reason, null);
+      }
+    }
+  }
+  assert.equal(proofVerdict({ outcome: 'pass' }, null), 'not-run');
+  assert.match(proofNotRunReason({ outcome: 'pass' }, null), /the head was not run/);
+
+  const violation = (fingerprint) => ({ fingerprint });
+  const result = (id, outcome, fingerprints = []) => ({ id, kind: 'forbid-dependency', outcome, reason: outcome, violations: fingerprints.map(violation) });
+  const pairs = [
+    ['pass-pass', 'pass', [], 'pass', []],
+    ['pass-unproven', 'pass', [], 'unproven', []],
+    ['pass-fail', 'pass', [], 'fail', ['a']],
+    ['unproven-fail', 'unproven', [], 'fail', ['b']],
+    ['fail-unproven', 'fail', ['c'], 'unproven', []],
+    ['unproven-pass', 'unproven', [], 'pass', []],
+    ['fail-pass', 'fail', ['d'], 'pass', []],
+    ['fail-same', 'fail', ['e'], 'fail', ['e']],
+    ['fail-grown', 'fail', ['f'], 'fail', ['f', 'g']],
+  ];
+  const report = (side) => ({ total: pairs.length, results: pairs.map((pair) => (side === 'base'
+    ? result(String(pair[0]), String(pair[1]), /** @type {string[]} */ (pair[2]))
+    : result(String(pair[0]), String(pair[3]), /** @type {string[]} */ (pair[4])))) });
+  const rules = rulesCrossed({ base: report('base'), head: report('head') });
+  assert.deepEqual(rules.crossed.map((entry) => [entry.id, entry.violations.map((v) => v.fingerprint)]),
+    [['pass-unproven', []], ['pass-fail', ['a']], ['unproven-fail', ['b']], ['fail-grown', ['g']]]);
+  assert.deepEqual(rules.improved.map((entry) => entry.id), ['fail-unproven', 'unproven-pass', 'fail-pass']);
+  assert.deepEqual(rules.unchanged, ['pass-pass', 'fail-same']);
+  assert.deepEqual(rules.base, { passed: 3, failed: 4, unproven: 2, notEvaluable: 0 });
+  assert.deepEqual(rules.head, { passed: 3, failed: 4, unproven: 2, notEvaluable: 0 });
 });

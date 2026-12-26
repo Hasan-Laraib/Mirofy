@@ -2111,6 +2111,10 @@ export const IMPORTED_ROWS = [
       '[6.102] Proof runs the user\'s command on the base and on a snapshot of the working tree, never in the checkout, and the snapshot is a dangling commit',
       '[6.102] a range is base..head or base...head, and a bad range, staged with a range, or an unusable Proof setting is refused before anything is scanned',
       '[6.102] a working tree with nothing changed is a receipt that says so, not an error',
+      '[6.102] a rule about a component the change adds is judged at the head only, and one about a component it removes is crossed because it no longer applies',
+      '[6.102] a rule the receipt cannot evaluate is refused naming it: an unknown kind, a missing limit, or a selector that matches nothing on either side',
+      '[6.102] the Proof snapshot writes nothing beside the index with core.splitIndex on, leaves the receipt\'s own outputs out as literal paths, and names no scratch path when cleanup fails',
+      '[6.102] the Proof verdict compares two completed runs only, and rules cross and improve in the order pass, unproven, fail',
     ],
   },
   {
