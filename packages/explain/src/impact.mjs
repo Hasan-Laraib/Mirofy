@@ -57,36 +57,129 @@ export const DEFAULT_TEST_PATTERNS = Object.freeze([
 /** The longest glob compiled; agents send globs over MCP, and a longer one is refused. */
 export const MAX_GLOB_LENGTH = 512;
 
+// What each glob token matches. A glob is read left to right: `**` followed
+// by `/` (DIRS) is any run of directories, or none; any other `**` (ANY) is
+// any text at all, across directories; `*` (STAR) is any text within one
+// directory; `?` (ONE) is one character other than `/`; anything else
+// (LITERAL) is itself. So `***/` is `**` then `*/`, and needs a slash.
+const LITERAL = 0;
+const ONE = 1;
+const STAR = 2;
+const ANY = 3;
+const DIRS = 4;
+
 /**
- * A glob as a regular expression over repository-relative paths: `**` spans
- * directories (and `**` followed by a slash may match none), `*` and `?` stay
- * within one. Nothing else is special, so a pattern means what it says.
+ * A glob as a matcher over repository-relative paths: `**` spans directories
+ * (and `**` followed by a slash may match none), `*` and `?` stay within one.
+ * Nothing else is special, so a pattern means what it says.
+ *
+ * It used to compile to a regular expression, and globs now come from agents
+ * over MCP: a regex backtracks, and a 72-character glob took 105 s against a
+ * path 30 directories deep. The matcher runs the glob's tokens as a set of
+ * live positions, one step per character of the path, so a match costs at
+ * most (glob length x path length) and never backtracks. It matches exactly
+ * what the regex matched.
  *
  * Throws a TypeError for a glob longer than MAX_GLOB_LENGTH characters.
  *
  * @param {string} glob
- * @returns {RegExp}
+ * @returns {{glob: string, test: (path: string) => boolean}}
  */
-export function globToRegExp(glob) {
-  let out = '';
-  const given = String(glob);
-  if (given.length > MAX_GLOB_LENGTH) {
-    throw new TypeError(`a glob is at most ${MAX_GLOB_LENGTH} characters; this one has ${given.length}: ${JSON.stringify(given.slice(0, 40))}...`);
+export function compileGlob(glob) {
+  const text = String(glob);
+  if (text.length > MAX_GLOB_LENGTH) {
+    throw new TypeError(`a glob is at most ${MAX_GLOB_LENGTH} characters; this one has ${text.length}: ${JSON.stringify(text.slice(0, 40))}...`);
   }
-  // Each `**/` compiles to `(?:.*/)?`, and N of them in a row try every way of
-  // splitting a path's directories among them: twelve against a path 24 deep
-  // did not finish in 20 s. `**/**/` means what `**/` means, and `**/**` what
-  // `**` means, so runs collapse before compiling.
-  const text = given.replace(/(?:\*\*\/)+/g, '**/').replace(/\*\*\/\*\*(?!\/)/g, '**');
+  /** @type {number[]} */
+  const kinds = [];
+  /** @type {string[]} */
+  const literals = [];
   for (let index = 0; index < text.length; index += 1) {
     const ch = text[index];
+    let kind = LITERAL;
     if (ch === '*' && text[index + 1] === '*') {
-      if (text[index + 2] === '/') { out += '(?:.*/)?'; index += 2; } else { out += '.*'; index += 1; }
-    } else if (ch === '*') out += '[^/]*';
-    else if (ch === '?') out += '[^/]';
-    else out += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+      if (text[index + 2] === '/') { kind = DIRS; index += 2; } else { kind = ANY; index += 1; }
+    } else if (ch === '*') kind = STAR;
+    else if (ch === '?') kind = ONE;
+    // Neighbours that mean one token become it: ANY next to ANY or DIRS is
+    // ANY, and DIRS next to DIRS is DIRS. Neither matches a line break, so
+    // nothing changes. (STAR does match one, so it never merges.)
+    const last = kinds.length - 1;
+    const loose = (k) => k === ANY || k === DIRS;
+    if (last >= 0 && loose(kind) && loose(kinds[last])) {
+      kinds[last] = kind === DIRS && kinds[last] === DIRS ? DIRS : ANY;
+      continue;
+    }
+    kinds.push(kind);
+    literals.push(kind === LITERAL ? ch : '');
   }
-  return new RegExp(`^${out}$`);
+  const end = kinds.length;
+  // A live position is either "before token at" (0..end) or, for DIRS,
+  // "inside token at" (INSIDE + at): its directories have begun, so it ends
+  // only at a slash. STAR, ANY and DIRS may match nothing, so reaching the
+  // position before one also reaches the next. Each position is live at most
+  // once per step, so a step costs at most 2 x (tokens + 1).
+  const INSIDE = end + 1;
+  const size = 2 * (end + 1);
+  const optional = (at) => at < end && kinds[at] !== LITERAL && kinds[at] !== ONE;
+  const seen = new Float64Array(size);
+  let stamp = 0;
+  let live = new Int32Array(size);
+  let after = new Int32Array(size);
+  let count = 0;
+  /** Add the position before token `at`, and every one it reaches by matching nothing. */
+  const reach = (at) => {
+    for (let next = at; next <= end && seen[next] !== stamp; next += 1) {
+      seen[next] = stamp;
+      after[count] = next;
+      count += 1;
+      if (!optional(next)) break;
+    }
+  };
+  /** Add the position inside DIRS token `at`. */
+  const enter = (at) => {
+    if (seen[INSIDE + at] === stamp) return;
+    seen[INSIDE + at] = stamp;
+    after[count] = INSIDE + at;
+    count += 1;
+  };
+  return {
+    glob: text,
+    test(path) {
+      const value = String(path);
+      stamp += 1;
+      count = 0;
+      reach(0);
+      for (let index = 0; index < value.length && count; index += 1) {
+        const swap = live;
+        live = after;
+        after = swap;
+        const liveCount = count;
+        const ch = value[index];
+        const code = value.charCodeAt(index);
+        const lineBreak = code === 10 || code === 13 || code === 0x2028 || code === 0x2029;
+        stamp += 1;
+        count = 0;
+        for (let n = 0; n < liveCount; n += 1) {
+          const position = live[n];
+          if (position === end) continue;
+          const at = position > end ? position - INSIDE : position;
+          const kind = kinds[at];
+          if (kind === LITERAL) { if (ch === literals[at]) reach(at + 1); }
+          else if (kind === ONE) { if (ch !== '/') reach(at + 1); }
+          else if (kind === STAR) { if (ch !== '/') reach(at); }
+          else if (kind === ANY) { if (!lineBreak) reach(at); }
+          else if (!lineBreak) {
+            // DIRS: any text up to and including a slash, then what follows.
+            enter(at);
+            if (ch === '/') reach(at + 1);
+          }
+        }
+      }
+      for (let n = 0; n < count; n += 1) if (after[n] === end) return true;
+      return false;
+    },
+  };
 }
 
 /**
@@ -513,7 +606,7 @@ export function analyseImpact({ changes, head, base = null, ruleFile = null, tes
   if (depth !== null && (!Number.isInteger(depth) || depth < 1)) throw new TypeError('impact: depth must be a whole number of at least 1');
   const maxFiles = options.maxFiles === undefined || options.maxFiles === null ? DEFAULT_MAX_FILES : Number(options.maxFiles);
   if (!Number.isInteger(maxFiles) || maxFiles < 1) throw new TypeError('impact: maxFiles must be a whole number of at least 1');
-  const testMatchers = asArray(testPatterns).map(globToRegExp);
+  const testMatchers = asArray(testPatterns).map(compileGlob);
   const isTest = (file) => testMatchers.some((pattern) => pattern.test(file));
 
   const headFiles = new Set(head.files);

@@ -18,7 +18,7 @@ import {
   ChangeSetError, defaultBranchRef, diffChanges, mergeBase, mergeCommit, mergeTrees, readChangeHistory, resolveCommit,
 } from './git-history.mjs';
 import { readRevisionSide } from './impact-repo.mjs';
-import { DEFAULT_TEST_PATTERNS, analyseImpact, globToRegExp } from './impact.mjs';
+import { DEFAULT_TEST_PATTERNS, analyseImpact, compileGlob } from './impact.mjs';
 import { analyseLanes, MAX_LANES } from './lanes.mjs';
 import { lanesDrawing } from './lanes-map.mjs';
 import { assertTestsUnquoted, checkedTimeoutSeconds, resolveShares, runProof, usesTests } from './proof.mjs';
@@ -241,7 +241,7 @@ async function scopesMode(dir, { scopes, base, testPatterns }, warnings) {
   const lanes = scopes.map((scope) => {
     const globs = (Array.isArray(scope.globs) ? scope.globs : []).map((glob) => String(glob).replaceAll('\\', '/'));
     if (!globs.length) throw new ChangeSetError(`scope ${JSON.stringify(String(scope.name))} has no globs`);
-    const patterns = globs.map(globToRegExp);
+    const patterns = globs.map(compileGlob);
     const owned = files.filter((file) => patterns.some((pattern) => pattern.test(file)));
     if (!owned.length) throw new ChangeSetError(`scope ${JSON.stringify(String(scope.name))} matches no file at ${baseRef} (globs: ${globs.join(', ')})`);
     return { name: String(scope.name), sha: baseSha, changes: owned.map((file) => ({ status: 'given', path: file })),
@@ -271,7 +271,7 @@ async function scopesMode(dir, { scopes, base, testPatterns }, warnings) {
  * @throws {TypeError} for a glob longer than MAX_GLOB_LENGTH characters
  */
 export function checkLaneGlobs(globs) {
-  for (const glob of globs) globToRegExp(String(glob).replaceAll('\\', '/'));
+  for (const glob of globs) compileGlob(String(glob).replaceAll('\\', '/'));
 }
 
 /**

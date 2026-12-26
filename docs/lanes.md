@@ -335,9 +335,9 @@ The MCP server offers two tools, `lanes` (`refs`, optional `base` and
 `base` and `testPatterns`). Both are structural only: they never run a
 command, and they have no `prove`, `setup` or `share` argument. A command an
 agent sends is not one you typed, and `--prove` runs a command with your shell
-and environment. A glob
-longer than 512 characters, in `scopes` or `testPatterns`, is refused, as it
-is by `mirofy lanes` (exit 2).
+and environment. A glob longer than 512 characters, in `scopes` or
+`testPatterns`, is refused, as it is by `mirofy lanes` (exit 2). Globs are
+matched without backtracking, so no glob an agent sends can stall the server.
 
 The answer is text (the report as `mirofy lanes` prints it, plus warnings, a
 count of unproven pairs and a line saying no command was run), followed by the

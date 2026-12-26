@@ -8,7 +8,7 @@ import { makeLanesFixture } from './helpers/lanes-fixture.mjs';
 import { lanesForRepository } from '../../explain/src/lanes-repo.mjs';
 import { LANE_LETTERS, laneKeys, lanesDrawing, selectLanesDrawn } from '../../explain/src/lanes-map.mjs';
 import { MAX_LANES } from '../../explain/src/lanes.mjs';
-import { MAX_GLOB_LENGTH, globToRegExp } from '../../explain/src/impact.mjs';
+import { DEFAULT_TEST_PATTERNS, MAX_GLOB_LENGTH, compileGlob } from '../../explain/src/impact.mjs';
 import { SUPPORTED_LOCALES, catalogKeys, escapeHtml, translateMessage } from '../../core/renderers/shared/i18n.mjs';
 import { resolveTokens } from '../../viewer/src/tokens/tokens.mjs';
 import { contrastRatio, compositeOver } from '../src/color-science.mjs';
@@ -690,32 +690,96 @@ test('[6.98] lanes_plan turns named globs into planned scopes, keeps their order
   assert.equal(recorded.length, before);
 });
 
-test('[6.98] an agent-sent glob cannot stall the server: repeated **/ collapse to one, and a glob over 512 characters is refused', async () => {
-  // In a child with a deadline, so a regression fails here instead of hanging the run.
+/** The regex compilation globs had before the matcher replaced it, kept here as the reference for what a glob means. */
+function regexGlob(glob) {
+  let out = '';
+  const text = String(glob);
+  for (let index = 0; index < text.length; index += 1) {
+    const ch = text[index];
+    if (ch === '*' && text[index + 1] === '*') {
+      if (text[index + 2] === '/') { out += '(?:.*/)?'; index += 2; } else { out += '.*'; index += 1; }
+    } else if (ch === '*') out += '[^/]*';
+    else if (ch === '?') out += '[^/]';
+    else out += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`^${out}$`);
+}
+
+test('[6.98] an agent-sent glob cannot stall the server: globs match without backtracking, meaning what they meant, and a glob over 512 characters is refused', async () => {
+  // Each case runs in a child with a deadline, so a regression fails here
+  // instead of hanging the run. With regex matching, each took from 8 s to
+  // more than 100 s.
   const impactUrl = new URL('../../explain/src/impact.mjs', import.meta.url).href;
+  const dirs = (n) => `${'a/'.repeat(n)}b`;
+  /** @type {Array<[string, string, boolean]>} */
+  const cases = [
+    ['**/'.repeat(12) + 'zz', dirs(24), false],
+    ['**/'.repeat(12) + 'zz', `${'a/'.repeat(24)}zz`, true],
+    ['**/a**/'.repeat(10) + 'zz', dirs(30), false],
+    ['**/a/'.repeat(12) + 'zz', dirs(30), false],
+    ['*a'.repeat(20) + '*b', 'a'.repeat(60), false],
+    ['*a'.repeat(20) + '*b', `${'a'.repeat(60)}b`, true],
+    ['*?'.repeat(30) + 'b', 'a'.repeat(60), false],
+    ['**a'.repeat(15) + 'b', 'a'.repeat(60), false],
+    ['**/*/'.repeat(10) + 'zz', dirs(30), false],
+    ['***/'.repeat(12) + 'zz', dirs(30), false],
+    ['**/?/'.repeat(10) + 'zz', dirs(30), false],
+  ];
   const timed = spawnSync(process.execPath, ['--input-type=module', '-e', `
-import { globToRegExp } from ${JSON.stringify(impactUrl)};
-const started = performance.now();
-const results = [
-  globToRegExp('**/'.repeat(12) + 'zz').test('a/'.repeat(24) + 'b'),
-  globToRegExp('**/'.repeat(12) + 'zz').test('a/'.repeat(24) + 'zz'),
-  globToRegExp('**/**/'.repeat(6) + '**').test('a/'.repeat(24) + 'b'),
-];
-console.log(JSON.stringify({ results, ms: performance.now() - started }));`], { encoding: 'utf8', timeout: 20000 });
-  assert.equal(timed.status, 0, `the match did not finish: ${timed.signal ?? ''} ${timed.stderr}`);
-  const { results, ms } = JSON.parse(timed.stdout);
-  assert.deepEqual(results, [false, true, true]);
-  assert.ok(ms < 1000, `${ms} ms`);
-  // Collapsing changes nothing a glob means.
-  assert.equal(globToRegExp('**/**/x.js').source, globToRegExp('**/x.js').source);
-  assert.equal(globToRegExp('src/**/**').source, globToRegExp('src/**').source);
-  assert.ok(globToRegExp('**/**/x.js').test('x.js') && globToRegExp('**/**/x.js').test('a/b/x.js'));
+import { compileGlob } from ${JSON.stringify(impactUrl)};
+const out = [];
+for (const [glob, path] of ${JSON.stringify(cases)}) {
+  const started = performance.now();
+  const matched = compileGlob(glob).test(path);
+  out.push({ matched, ms: performance.now() - started });
+}
+console.log(JSON.stringify(out));`], { encoding: 'utf8', timeout: 60000 });
+  assert.equal(timed.status, 0, `the matches did not finish: ${timed.signal ?? ''} ${timed.stderr}`);
+  const results = JSON.parse(timed.stdout);
+  for (const [index, [glob, , expected]] of cases.entries()) {
+    assert.equal(results[index].matched, expected, glob);
+    assert.ok(results[index].ms < 2000, `${glob}: ${results[index].ms} ms`);
+  }
+
+  // The matcher means what the regex meant, for the globs in use and for any small glob at all.
+  const globs = [...DEFAULT_TEST_PATTERNS, 'src/**', '**/*.test.js', 'test/**/*.mjs', '*.md', 'src/lib/**', '**/__tests__/**', '?',
+    'src/app.js', 'src/**.js', 'a**/b', 'src/*/x?.js', 'README.md', '**', '*', '**/', 'docs/**/*.md', '(a)+[b].js', 'a\\b',
+    '***/**', '****/x', 'a***b', 'x/**/**/y', '**/**/x.js', 'src/**/**', '*a*/b?', ''];
+  const paths = ['README.md', 'src/app.js', 'src/lib/arith.js', 'src/lib/deep/x.test.js', 'test/engine.test.js', 'test/a/b.mjs',
+    'pkg/a_test.go', 'a/__tests__/b.js', 'src/contest.js', 'a', 'ab', 'abc', 'a/b', 'a//b', 'a/bc', 'x/y', 'x/a/b/y', 'x.js', 'a/b/x.js',
+    'docs/a.md', 'docs/x/y/a.md', '(a)+[b].js', 'a\\b', 'a\nb', 'src/x\n/y.js', 'src/q/x1.js', '', '/', '\u00e9/\u00fc.md', 'srcb/x1.js'];
+  const differ = [];
+  for (const glob of globs) {
+    const matcher = compileGlob(glob);
+    const reference = regexGlob(glob);
+    for (const file of paths) if (matcher.test(file) !== reference.test(file)) differ.push(`${JSON.stringify(glob)} ~ ${JSON.stringify(file)}`);
+  }
+  let seed = 7;
+  const pick = (alphabet, most) => {
+    let text = '';
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    const length = seed % (most + 1);
+    for (let n = 0; n < length; n += 1) {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      text += alphabet[seed % alphabet.length];
+    }
+    return text;
+  };
+  for (let n = 0; n < 4000; n += 1) {
+    const glob = pick(['a', 'b', '/', '*', '?', '.'], 7);
+    const file = pick(['a', 'b', '/', '.', '\n'], 8);
+    if (compileGlob(glob).test(file) !== regexGlob(glob).test(file)) differ.push(`${JSON.stringify(glob)} ~ ${JSON.stringify(file)}`);
+  }
+  assert.deepEqual(differ, []);
+  // A run of three stars before a slash needs a slash, as it did: it is `**` then `*/`.
+  assert.equal(compileGlob('***/**').test('abc'), false);
+  assert.equal(compileGlob('***/**').test('a/bc'), true);
 
   assert.equal(MAX_GLOB_LENGTH, 512);
   const long = `src/${'x'.repeat(MAX_GLOB_LENGTH - 3)}`;
   assert.equal(long.length, MAX_GLOB_LENGTH + 1);
-  assert.throws(() => globToRegExp(long), TypeError);
-  assert.doesNotThrow(() => globToRegExp(long.slice(1)));
+  assert.throws(() => compileGlob(long), TypeError);
+  assert.doesNotThrow(() => compileGlob(long.slice(1)));
   const recorded = [];
   for (const [name, args] of [
     ['lanes_plan', { scopes: { a: [long], b: ['src/app.js'] } }],

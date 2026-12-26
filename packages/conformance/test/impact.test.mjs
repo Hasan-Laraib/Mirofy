@@ -37,7 +37,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { coreRoot } from '../src/render.mjs';
-import { analyseImpact, globToRegExp, DEFAULT_TEST_PATTERNS } from '../../explain/src/impact.mjs';
+import { analyseImpact, compileGlob, DEFAULT_TEST_PATTERNS } from '../../explain/src/impact.mjs';
 import { impactForRepository } from '../../explain/src/impact-repo.mjs';
 import { parseNameStatus } from '../../explain/src/git-history.mjs';
 import { renderImpactMarkdown, renderImpactText } from '../../explain/src/impact-view.mjs';
@@ -179,10 +179,10 @@ test('[6.50] a deleted file is walked at the base, and an import still naming it
 test('[6.51] tests are the files matching the test patterns that import a changed file, stated as reachability, not coverage', () => {
   assert.deepEqual(report.tests.map((entry) => `${entry.depth} ${entry.path}`), ['2 test/engine.test.js']);
   assert.match(report.claim, /not coverage/);
-  assert.ok(globToRegExp('**/*.test.*').test('test/engine.test.js'));
-  assert.ok(globToRegExp('**/test/**').test('test/engine.test.js'));
-  assert.ok(globToRegExp('**/*_test.go').test('pkg/a_test.go'));
-  assert.ok(!globToRegExp('**/*.test.*').test('src/contest.js'));
+  assert.ok(compileGlob('**/*.test.*').test('test/engine.test.js'));
+  assert.ok(compileGlob('**/test/**').test('test/engine.test.js'));
+  assert.ok(compileGlob('**/*_test.go').test('pkg/a_test.go'));
+  assert.ok(!compileGlob('**/*.test.*').test('src/contest.js'));
   assert.deepEqual(report.testPatterns, [...DEFAULT_TEST_PATTERNS]);
 });
 
