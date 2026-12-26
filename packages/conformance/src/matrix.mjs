@@ -2070,6 +2070,27 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    // `mirofy claims <file|->` and the MCP tool `check_claims` are one engine
+    // behind two doors. Without --ci the command reports and exits 0; with
+    // --ci a failed claim, and an unproven one unless --allow-unproven, exits
+    // 1, and input it cannot read exits 2. A claim file or an agent supplies
+    // every string it reads, so each is refused (control characters, length,
+    // unknown field, count, a command argument) or rendered inert in text,
+    // Markdown and JSON.
+    id: '6.101',
+    name: 'mirofy claims and check_claims over MCP: one engine, cited outcomes, --ci gating, hostile input refused or inert',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'claims.test.mjs',
+    testTitle: [
+      '[6.101] mirofy claims reads a file or stdin, prints each outcome with its citations, and exits 0 without --ci',
+      '[6.101] --ci exits 1 on a failed claim and on an unproven one unless --allow-unproven, and 2 on claims it cannot read',
+      '[6.101] --format json and markdown carry the same results, and hostile strings stay inert',
+      '[6.101] check_claims over MCP answers from the session model with the unproven line in the text, and refuses an unknown component',
+      '[6.101] an agent-sent glob in a claim is bounded: 512 characters at most, matched without backtracking',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

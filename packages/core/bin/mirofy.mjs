@@ -80,6 +80,7 @@ function usage() {
   ${SELF} mcp [--model scan/model.json] [--graph scan/evidence-graph.json]
   ${SELF} explain <verb> [args] [--json] [--depth N]   callers, dependencies, downstream, upstream, path, find, orphans, gaps, summary (impact: deprecated alias of downstream)
   ${SELF} assert [--rules architecture-rules.json] [--json | --format text|json|sarif] [--allow-unproven] [--baseline file] [--update-baseline [--reason text]]   check rules; a baseline fails only new violations
+  ${SELF} claims <file.json|-> [--model scan/model.json] [--graph scan/evidence-graph.json] [--rules architecture-rules.json] [--format text|json|markdown] [--ci] [--allow-unproven]   check structured claims (imports, depends-on, path-exists, no-path, no-cycle, route-exists, uses-package, service-exists, calls) against the scan: pass, fail or unproven, each cited
   ${SELF} timeline [--limit 5] [--top 15] [--since <git-date>] [--json]
   ${SELF} hotspots [directory] [output.html] [--repo path] [--since 12.months] [--max-commits N] [--top 10] [--format text|json|html] [--json] [--out dir] [--min-revs 2] [--min-coupling-revs 5] [--min-shared 5] [--min-coupling 30] [--max-changeset 30]   churn × complexity × fan-in, and change coupling, from git history
   ${SELF} lanes [ref...] [--repo path] [--base ref] [--scope name=glob,glob]... [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]] [--test-pattern glob]... [--format text|json|markdown|html] [--out file] [--budget 24] [--theme light|dark] [--lang en] [--json] [--ci]   (html: one offline page of the base architecture with each lane lettered) which parallel branches (or planned scopes) collide, break together or must merge in order, every finding cited; --prove runs your command on each side and on the merge in temporary checkouts ({tests} expands to the tests each side reaches, by impact's test patterns unless --test-pattern names others; --share links a directory such as node_modules into each; --timeout default 600); --ci exits 1 on a conflict or a pair that breaks together
@@ -1387,6 +1388,100 @@ function commandExplainTool(name, argv, options = {}) {
   process.exit(step.status ?? 1);
 }
 
+/**
+ * `mirofy claims <file.json|-> ...`: structured claims against the scan, in this
+ * process. Without --ci it reports and exits 0; with --ci it exits 1 on a failed
+ * claim and on an unproven one unless --allow-unproven. 2: input it cannot read.
+ */
+async function commandClaims(argv) {
+  const flags = {};
+  const positional = [];
+  const VALUED = new Set(['--model', '--graph', '--rules', '--format']);
+  let json = false;
+  let ci = false;
+  let allowUnproven = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const value = argv[i];
+    if (value === '--json') { json = true; continue; }
+    if (value === '--ci') { ci = true; continue; }
+    if (value === '--allow-unproven') { allowUnproven = true; continue; }
+    if (VALUED.has(value)) {
+      const next = argv[i + 1];
+      if (next === undefined || next.startsWith('--')) fail(`claims: ${value} needs a value.`);
+      flags[value.slice(2)] = next;
+      i += 1;
+      continue;
+    }
+    if (value.startsWith('--')) fail(`claims: unknown flag ${value}.${NEWLINE}${NEWLINE}${usage()}`);
+    positional.push(value);
+  }
+  if (!positional.length) fail('claims: name a claims file, or - to read one from stdin.');
+  if (positional.length > 1) fail(`claims: one claims file at a time, not ${positional.length}.`);
+  let format = flags.format ?? 'text';
+  if (!['text', 'json', 'markdown'].includes(format)) {
+    fail(`claims: --format must be text, json or markdown, not ${JSON.stringify(format)}.`);
+  }
+  if (json) {
+    if (flags.format !== undefined && flags.format !== 'json') {
+      fail(`claims: --json and --format ${flags.format} ask for two outputs; give one (--json is --format json).`);
+    }
+    format = 'json';
+  }
+
+  const cwd = process.cwd();
+  const modelPath = path.resolve(flags.model ?? path.join(cwd, 'scan', 'model.json'));
+  const graphPath = path.resolve(flags.graph ?? path.join(cwd, 'scan', 'evidence-graph.json'));
+  const rulesPath = path.resolve(flags.rules ?? path.join(cwd, 'architecture-rules.json'));
+  const readJson = (file, what, hint) => {
+    if (!fs.existsSync(file)) fail(`claims: no ${what} at ${file}.${hint ? ` ${hint}` : ''}`);
+    try {
+      return JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (error) {
+      return fail(`claims: could not read the ${what} at ${file}: ${error.message}`);
+    }
+  };
+  const model = readJson(modelPath, 'system model', 'Run `mirofy map .` to produce one.');
+  const graph = readJson(graphPath, 'evidence graph',
+    'Claims are checked against its facts and gaps; run `mirofy map .` to produce one.');
+  let acknowledgements = [];
+  if (fs.existsSync(rulesPath)) acknowledgements = readJson(rulesPath, 'rule file').acknowledgedGaps ?? [];
+
+  let document;
+  try {
+    document = JSON.parse(positional[0] === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(positional[0], 'utf8'));
+  } catch (error) {
+    fail(`claims: could not read ${positional[0] === '-' ? 'the claims on stdin' : `the claims at ${positional[0]}`}: ${error.message}`);
+  }
+
+  // One loop, so the scan's record of computed import specifiers grows by one site, not five.
+  const [{ checkClaims, ClaimError }, { renderClaimsAnswer, renderClaimsMarkdown, claimsFootnote },
+    { revisionOfGraph }, { filesOfState }] = await Promise.all(['claims', 'claims-view', 'sarif', 'git-history']
+    .map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
+  let files = null;
+  try { files = filesOfState(cwd, { worktree: true }); } catch { files = null; }
+
+  let report;
+  try {
+    report = checkClaims({
+      claims: document, model, facts: graph.facts ?? [], gaps: graph.gaps ?? [], revision: revisionOfGraph(graph),
+      files, acknowledgements, allowUnproven,
+    });
+  } catch (error) {
+    if (!(error instanceof ClaimError)) throw error;
+    fail(String(error.message).startsWith('claims: ') ? error.message : `claims: ${error.message}`);
+  }
+
+  if (format === 'json') {
+    console.log(JSON.stringify(report, null, 2));
+  } else if (format === 'markdown') {
+    const { lines, summary } = renderClaimsMarkdown(report);
+    console.log([...lines, '', summary, '', claimsFootnote(report)].join(NEWLINE));
+  } else {
+    console.log(renderClaimsAnswer(report));
+  }
+  process.exitCode = ci && !report.ok ? 1 : 0;
+}
+
 async function commandMcp(argv) {
   const flags = { model: path.join(process.cwd(), 'scan', 'model.json'),
     graph: path.join(process.cwd(), 'scan', 'evidence-graph.json') };
@@ -1428,6 +1523,9 @@ async function commandMcp(argv) {
     }
   }
 
+  let files = null;
+  try { files = (await import(bundledModule('explain/src/git-history.mjs'))).filesOfState(process.cwd(), { worktree: true }); } catch { files = null; }
+
   const context = {
     model: JSON.parse(fs.readFileSync(modelPath, 'utf8')),
     graph: fs.existsSync(graphPath) ? JSON.parse(fs.readFileSync(graphPath, 'utf8')) : null,
@@ -1440,6 +1538,8 @@ async function commandMcp(argv) {
     hotspotsFor: async ({ since, maxCommits }) => (await hotspotsForRepository(process.cwd(), { since, maxCommits })).report,
     impactFor: async (options) => (await impactForRepository(process.cwd(), options)).report,
     lanesFor: (options) => lanesForRepository(process.cwd(), { ...options, prove: null }),
+    // The repository's file list, read once: `check_claims` needs it to say a service is absent.
+    files,
   };
   if (!context.graph) {
     process.stderr.write('mirofy mcp: no evidence graph beside the model; answers will report '
@@ -3485,6 +3585,9 @@ switch (command) {
     break;
   case 'assert':
     commandExplainTool('assert', args);
+    break;
+  case 'claims':
+    await commandClaims(args);
     break;
   case 'timeline':
     commandExplainTool('timeline', args);

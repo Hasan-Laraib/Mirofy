@@ -17,12 +17,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { deriveFromGraph } from '../../model/src/derive.mjs';
 import { composeAdapter, parseComposeSubset } from '../../scanner/src/adapters/compose.mjs';
 import {
   CALLS_REASON, CLAIM_KINDS, CLAIMS_CLAIM, ClaimError, MAX_CLAIMS, checkClaims, readClaims,
 } from '../../explain/src/claims.mjs';
+import { CLAIMS_UNPROVEN_LINE } from '../../explain/src/claims-view.mjs';
+import { TOOLS, handleMessage } from '../../mcp/src/server.mjs';
 
 const rev = 'r'.repeat(40);
 
@@ -647,4 +651,197 @@ test('[6.100] uses-package answers unproven, not fail, where a reader shortens t
   const npm = syntheticScan({ extra: [{ ...imports('src/app/main.js', 'package:lodash.debounce', 7), adapter: 'imports' }] });
   assert.equal(uses({ package: 'lodash.debounce' }, npm).outcome, 'pass');
   assert.deepEqual(uses({ package: 'lodash' }, npm).citations.map((c) => c.cite), ['src/app/main.js:2@' + rev]);
+});
+
+// ---------------------------------------------------------------------------
+// Row 6.101: `mirofy claims` and the MCP tool `check_claims`.
+
+const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../core/bin/mirofy.mjs');
+
+/** A scratch directory holding the fixture's model and graph as the CLI reads them. */
+function scanDirectory(scan = syntheticScan()) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-claims-cli-'));
+  fs.mkdirSync(path.join(dir, 'scan'));
+  fs.writeFileSync(path.join(dir, 'scan/model.json'), JSON.stringify(scan.model));
+  fs.writeFileSync(path.join(dir, 'scan/evidence-graph.json'), JSON.stringify({ schemaVersion: 1, facts: scan.facts, gaps: scan.gaps }));
+  return dir;
+}
+
+/** Run `mirofy claims` in a scan directory; `input` is stdin. */
+function runClaims(dir, args, input = '') {
+  const ran = spawnSync(process.execPath, [cli, 'claims', ...args], { cwd: dir, encoding: 'utf8', input });
+  return { status: ran.status, stdout: ran.stdout, stderr: ran.stderr };
+}
+
+const writeClaims = (dir, name, claims) => {
+  const file = path.join(dir, name);
+  fs.writeFileSync(file, typeof claims === 'string' ? claims : JSON.stringify(claims));
+  return file;
+};
+
+const PASSING = { kind: 'imports', from: 'src/app', to: 'src/lib' };
+const FAILING = { kind: 'imports', from: 'src/ui', to: 'src/util' };
+const CALLS = { kind: 'calls', from: 'api', to: 'store' };
+
+test('[6.101] mirofy claims reads a file or stdin, prints each outcome with its citations, and exits 0 without --ci', () => {
+  const dir = scanDirectory();
+  try {
+    const claims = [PASSING, FAILING, CALLS];
+    const file = writeClaims(dir, 'claims.json', claims);
+    const ran = runClaims(dir, [file]);
+    assert.equal(ran.status, 0, ran.stderr);
+    assert.match(ran.stdout, /\[pass\] imports:src\/app->src\/lib/);
+    assert.ok(ran.stdout.includes('src/app/main.js:1@'), 'the import line is cited at its revision');
+    assert.match(ran.stdout, /\[FAIL\] imports:src\/ui->src\/util/);
+    assert.match(ran.stdout, /\[UNPROVEN\] calls:/);
+    assert.match(ran.stdout, /1 passed, 1 failed, 1 unproven of 3/);
+    assert.ok(ran.stdout.includes(CLAIMS_UNPROVEN_LINE), 'an unproven claim is followed by the line saying it is not true');
+
+    const piped = runClaims(dir, ['-'], JSON.stringify({ schemaVersion: 1, claims }));
+    assert.equal(piped.status, 0, piped.stderr);
+    assert.equal(piped.stdout, ran.stdout);
+    // Nothing unproven, nothing said about it.
+    const clean = runClaims(dir, [writeClaims(dir, 'clean.json', [PASSING])]);
+    assert.ok(!clean.stdout.includes(CLAIMS_UNPROVEN_LINE));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+test('[6.101] --ci exits 1 on a failed claim and on an unproven one unless --allow-unproven, and 2 on claims it cannot read', () => {
+  const dir = scanDirectory();
+  try {
+    const at = (name, claims) => writeClaims(dir, name, claims);
+    assert.equal(runClaims(dir, [at('pass.json', [PASSING]), '--ci']).status, 0);
+    assert.equal(runClaims(dir, [at('fail.json', [PASSING, FAILING]), '--ci']).status, 1);
+    const calls = at('calls.json', [CALLS]);
+    assert.equal(runClaims(dir, [calls, '--ci']).status, 1);
+    assert.equal(runClaims(dir, [calls, '--ci', '--allow-unproven']).status, 0);
+    // A failure is not forgiven by --allow-unproven.
+    assert.equal(runClaims(dir, [at('both.json', [FAILING, CALLS]), '--ci', '--allow-unproven']).status, 1);
+
+    /** @type {Array<[string[], RegExp]>} */
+    const refusals = [
+      [[at('bad.json', '{ not json')], /^claims: could not read the claims at /],
+      [[at('kind.json', [{ kind: 'teleports' }])], /^claims: .*kind/],
+      [[at('ghost.json', [{ kind: 'imports', from: 'src/nope', to: 'src/lib' }]), '--ci'], /^claims: claims\[0\] .*src\/nope/],
+      [[], /^claims: name a claims file, or - to read one from stdin\./],
+      [[at('ok.json', [PASSING]), '--nonsense'], /^claims: unknown flag --nonsense/],
+      [[at('ok.json', [PASSING]), '--model', path.join(dir, 'missing.json')], /^claims: no system model at /],
+    ];
+    for (const [args, message] of refusals) {
+      const ran = runClaims(dir, args);
+      assert.equal(ran.status, 2, `${JSON.stringify(args)}: ${ran.stdout}${ran.stderr}`);
+      assert.match(ran.stderr, message);
+      assert.equal(ran.stdout, '');
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+test('[6.101] --format json and markdown carry the same results, and hostile strings stay inert', () => {
+  const dir = scanDirectory();
+  try {
+    const hostile = '<img src=x onerror=alert(1)>`|@org/team';
+    const claims = [{ ...PASSING, id: hostile }, FAILING, CALLS];
+    const file = writeClaims(dir, 'claims.json', claims);
+
+    const scan = syntheticScan();
+    const expected = checkClaims({ claims, model: scan.model, facts: scan.facts, gaps: scan.gaps, revision: rev });
+    const json = runClaims(dir, [file, '--format', 'json']);
+    assert.equal(json.status, 0, json.stderr);
+    assert.deepEqual(JSON.parse(json.stdout), expected);
+    assert.deepEqual(JSON.parse(runClaims(dir, [file, '--json']).stdout), expected);
+
+    const markdown = runClaims(dir, [file, '--format', 'markdown']);
+    assert.equal(markdown.status, 0, markdown.stderr);
+    assert.ok(!markdown.stdout.includes('<img'), 'no raw HTML from a claim id');
+    assert.ok(markdown.stdout.includes('&lt;img'));
+    assert.ok(markdown.stdout.includes('@\u200Dorg'), 'a mention is broken');
+    assert.ok(!markdown.stdout.includes('@org/team'));
+    const row = markdown.stdout.split('\n').find((line) => line.includes('&lt;img'));
+    assert.ok(row.includes('\\|@'), 'the pipe in the id is escaped inside the table cell');
+    assert.equal(row.split(/(?<!\\)\|/).length, 6, 'the row still has its four cells');
+    for (const result of expected.results) {
+      assert.ok(markdown.stdout.includes(result.outcome === 'pass' ? '✓ pass' : result.outcome === 'fail' ? '✗ FAIL' : '? UNPROVEN'));
+    }
+    assert.match(markdown.stdout, /1 passed, 1 failed, 1 unproven of 3/);
+
+    const plain = runClaims(dir, [file]);
+    assert.ok(plain.stdout.includes(JSON.stringify(hostile)), 'text prints the id JSON-quoted');
+    assert.ok(!plain.stdout.includes(`] ${hostile}`));
+
+    // Control characters and unknown fields never reach an output.
+    const control = runClaims(dir, [writeClaims(dir, 'c.json', [{ ...PASSING, id: 'a\u001b[31mb' }])]);
+    assert.equal(control.status, 2);
+    const proto = runClaims(dir, [writeClaims(dir, 'p.json', '[{"kind":"imports","from":"src/app","to":"src/lib","__proto__":{"x":1}}]')]);
+    assert.equal(proto.status, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+/** A tools/call against a session holding the fixture. */
+function mcpCall(args, scan = syntheticScan(), extra = {}) {
+  const context = {
+    model: scan.model, graph: { schemaVersion: 1, facts: scan.facts, gaps: scan.gaps }, acknowledgedGaps: [], ...extra,
+  };
+  return handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'check_claims', arguments: args } }, context).result;
+}
+
+test('[6.101] check_claims over MCP answers from the session model with the unproven line in the text, and refuses an unknown component', () => {
+  const scan = syntheticScan();
+  const tool = TOOLS.find((entry) => entry.name === 'check_claims');
+  assert.ok(tool, 'check_claims is advertised');
+  assert.equal(tool.inputSchema.additionalProperties, false);
+  assert.equal(tool.inputSchema.properties.claims.maxItems, MAX_CLAIMS);
+  assert.equal(tool.inputSchema.properties.claims.minItems, 1);
+  assert.deepEqual(tool.inputSchema.required, ['claims']);
+  assert.match(tool.description, /unproven/i);
+  assert.match(tool.description, /calls/);
+
+  const claims = [PASSING, FAILING, CALLS];
+  const answer = mcpCall({ claims }, scan);
+  assert.equal(answer.isError, false);
+  assert.match(answer.content[0].text, /\[UNPROVEN\]/);
+  assert.ok(answer.content[0].text.includes(CLAIMS_UNPROVEN_LINE));
+  const expected = checkClaims({ claims, model: scan.model, facts: scan.facts, gaps: scan.gaps, revision: rev });
+  assert.deepEqual(JSON.parse(answer.content[1].text), expected);
+  // Unproven is never tolerated here.
+  assert.equal(JSON.parse(answer.content[1].text).allowUnproven, false);
+
+  const refused = (args, pattern) => {
+    const out = mcpCall(args, scan);
+    assert.equal(out.isError, true, JSON.stringify(args).slice(0, 80));
+    if (pattern) assert.match(out.content[0].text, pattern);
+  };
+  refused({ claims: [{ kind: 'imports', from: 'src/nope', to: 'src/lib' }] }, /claims\[0\].*src\/nope/);
+  refused({ claims: Array.from({ length: MAX_CLAIMS + 1 }, () => ({ kind: 'calls', from: 'a', to: 'b' })) }, /200/);
+  refused({}, /claims/);
+  refused({ claims: [] }, /claims/);
+  refused({ claims: [PASSING], command: 'rm -rf /' }, /command not accepted/);
+  refused({ claims: [PASSING], prove: 'npm test' }, /prove not accepted/);
+  // No scan, no answer: a session without a graph cannot tell a missing import from an unread one.
+  const bare = handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'check_claims', arguments: { claims } } },
+    { model: scan.model, graph: null }).result;
+  assert.equal(bare.isError, true);
+});
+
+test('[6.101] an agent-sent glob in a claim is bounded: 512 characters at most, matched without backtracking', () => {
+  const long = mcpCall({ claims: [{ kind: 'imports', from: `file:${'a'.repeat(513)}`, to: '*' }] });
+  assert.equal(long.isError, true);
+  assert.match(long.content[0].text, /at most 512/);
+
+  const deep = `src/${'aaaaaaaaaa/'.repeat(30)}`;
+  const scan = syntheticScan({ extra: [imports(`${deep}x.js`, `${deep}y.js`, 1), imports(`${deep}y.js`, 'src/lib/math.js', 2)] });
+  for (const glob of ['*a'.repeat(200), `**/${'a*'.repeat(100)}x.js`, `**/${'*a'.repeat(15)}*b`]) {
+    const started = performance.now();
+    const answer = mcpCall({ claims: [{ kind: 'imports', from: `file:${glob}`, to: '*' }] }, scan);
+    const elapsed = performance.now() - started;
+    assert.ok(elapsed < 2000, `a ${glob.length}-character glob took ${Math.round(elapsed)} ms`);
+    // Nothing in the tree ends so: a claim about nothing is the error, answered at once, never a hang.
+    assert.equal(answer.isError, true);
+    assert.match(answer.content[0].text, /^claims: claims\[0\]/);
+  }
 });

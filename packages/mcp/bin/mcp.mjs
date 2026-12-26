@@ -19,6 +19,7 @@ import { commitsForRepo } from '../../explain/src/git-log.mjs';
 import { hotspotsForRepository } from '../../explain/src/hotspots-repo.mjs';
 import { impactForRepository } from '../../explain/src/impact-repo.mjs';
 import { lanesForRepository } from '../../explain/src/lanes-repo.mjs';
+import { filesOfState } from '../../explain/src/git-history.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -51,6 +52,8 @@ const context = {
   hotspotsFor: async ({ since, maxCommits }) => (await hotspotsForRepository(repoRoot, { since, maxCommits })).report,
   impactFor: async (options) => (await impactForRepository(repoRoot, options)).report,
   lanesFor: (options) => lanesForRepository(repoRoot, { ...options, prove: null }),
+  // The repository's file list, for claims that need to know a file was never there.
+  files: (() => { try { return filesOfState(repoRoot, { worktree: true }); } catch { return null; } })(),
 };
 
 if (!context.graph) {

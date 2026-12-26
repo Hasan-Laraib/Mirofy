@@ -34,6 +34,9 @@ import { renderImpactText } from '../../explain/src/impact-view.mjs';
 import { MAX_LANES } from '../../explain/src/lanes.mjs';
 import { MAX_GLOB_LENGTH } from '../../explain/src/impact.mjs';
 import { renderLanesText } from '../../explain/src/lanes-view.mjs';
+import { CLAIM_KINDS, MAX_CLAIMS, checkClaims } from '../../explain/src/claims.mjs';
+import { renderClaimsAnswer } from '../../explain/src/claims-view.mjs';
+import { revisionOfGraph } from '../../explain/src/sarif.mjs';
 
 /** The MCP revision this server implements. */
 export const PROTOCOL_VERSION = '2024-11-05';
@@ -256,6 +259,25 @@ export const TOOLS = Object.freeze([
         testPatterns: { type: 'array', items: { type: 'string', maxLength: MAX_GLOB_LENGTH }, description: 'Globs naming test files, in place of the defaults.' },
       },
       required: ['refs'],
+    },
+  },
+  {
+    name: 'check_claims',
+    description: 'Check structured claims about the architecture against the scan: ' + CLAIM_KINDS.join(', ')
+      + '. Each claim is answered pass, fail or unproven, every answer cited path:line@sha. Unproven is not true: '
+      + 'the scan could not show the claim either way (an unread file, a route the reader cannot see), so do not '
+      + 'act on it as if it held. `calls` is never checked: Mirofy has no call graph, so it is always unproven. '
+      + 'A claim naming a component or file that does not exist is an error, not a pass. This is import '
+      + 'reachability, not behaviour. No claim runs a command.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        claims: { type: 'array', minItems: 1, maxItems: MAX_CLAIMS, items: { type: 'object' },
+          description: `Between 1 and ${MAX_CLAIMS} claims, each {kind, ...}: ${CLAIM_KINDS.join(', ')}. `
+            + 'Endpoints are a component id, kind:<kind>, label:<label>, * or file:<path-or-glob>.' },
+      },
+      required: ['claims'],
     },
   },
   {
@@ -482,7 +504,7 @@ function changeImpactTool(args, context) {
 export const LANES_NO_COMMANDS = 'Structural only: no command was run. To run the tests each side reaches on each side and '
   + 'on the merge, run mirofy lanes <refs> --prove "<command>" yourself.';
 
-const LANES_COMMAND_ARGUMENTS = ['prove', 'setup', 'share', 'timeout', 'command'];
+const COMMAND_ARGUMENTS = ['prove', 'setup', 'share', 'timeout', 'command'];
 
 /** The text of a lanes answer: warnings, the report, unproven count, the no-command line. */
 export function lanesToolText(report, warnings) {
@@ -510,7 +532,7 @@ function lanesRefusal(tool, args, context) {
     return unavailable(`${tool}: this session has no access to the repository. Start the server from inside the `
       + 'repository the model was built from.');
   }
-  const sent = LANES_COMMAND_ARGUMENTS.filter((name) => Object.hasOwn(args, name));
+  const sent = COMMAND_ARGUMENTS.filter((name) => Object.hasOwn(args, name));
   if (sent.length) {
     return unavailable(`${tool}: ${sent.join(', ')} not accepted. ${LANES_NO_COMMANDS} A command sent over MCP is not one the user typed.`);
   }
@@ -562,6 +584,41 @@ function lanesPlanTool(args, context) {
   }));
 }
 
+/** `check_claims` over the session's model and graph; unproven is never tolerated here. */
+function checkClaimsTool(args, context) {
+  const sent = COMMAND_ARGUMENTS.filter((name) => Object.hasOwn(args, name));
+  if (sent.length) {
+    return unavailable(`check_claims: ${sent.join(', ')} not accepted. No claim runs a command, and a command sent over `
+      + 'MCP is not one the user typed.');
+  }
+  if (!context.graph) {
+    return unavailable('check_claims: this session has no evidence graph, and claims are checked against its facts and '
+      + 'gaps. Start the server beside a scan that has an evidence-graph.json.');
+  }
+  if (!Array.isArray(args.claims) || args.claims.length === 0) {
+    return unavailable(`check_claims: \`claims\` must be an array of between 1 and ${MAX_CLAIMS} claims.`);
+  }
+  // A ClaimError (unknown field, unknown component, an overlong glob) is a TypeError:
+  // handleMessage turns it into isError content naming the claim.
+  const report = checkClaims({
+    claims: args.claims,
+    model: context.model,
+    facts: context.graph.facts ?? [],
+    gaps: context.graph.gaps ?? [],
+    revision: revisionOfGraph(context.graph),
+    files: Array.isArray(context.files) ? context.files : null,
+    acknowledgements: context.acknowledgedGaps ?? [],
+    allowUnproven: false,
+  });
+  return {
+    content: [
+      { type: 'text', text: renderClaimsAnswer(report) },
+      { type: 'text', text: JSON.stringify(report, null, 2) },
+    ],
+    isError: false,
+  };
+}
+
 /**
  * Run one tool and return MCP content.
  *
@@ -577,6 +634,7 @@ export function callTool(name, args, context) {
   if (name === 'change_impact') return changeImpactTool(args, context);
   if (name === 'lanes') return lanesTool(args, context);
   if (name === 'lanes_plan') return lanesPlanTool(args, context);
+  if (name === 'check_claims') return checkClaimsTool(args, context);
   return toolContent(runTool(name, args, context));
 }
 
@@ -622,7 +680,8 @@ function runTool(name, args, context) {
  *          impactFor?: (options: {files?: string[], base?: string, head?: string, depth: number|null,
  *            maxFiles: number}) => Promise<object>|object,
  *          lanesFor?: (options: {refs?: string[], scopes?: Array<{name: string, globs: string[]}>, base?: string,
- *            testPatterns?: string[]}) => Promise<{report: object, warnings: string[]}>}} context
+ *            testPatterns?: string[]}) => Promise<{report: object, warnings: string[]}>,
+ *          files?: string[]|null}} context
  * @returns {object|null|Promise<object>} the response, null for a notification, or a
  *   promise of the response for a tool that answers asynchronously (`hotspots`)
  */
