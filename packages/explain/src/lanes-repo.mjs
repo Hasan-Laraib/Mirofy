@@ -18,8 +18,9 @@ import {
   ChangeSetError, defaultBranchRef, diffChanges, mergeBase, mergeCommit, mergeTrees, readChangeHistory, resolveCommit,
 } from './git-history.mjs';
 import { readRevisionSide } from './impact-repo.mjs';
-import { DEFAULT_TEST_PATTERNS, analyseImpact, globToRegExp } from './impact.mjs';
+import { DEFAULT_TEST_PATTERNS, analyseImpact, compileGlob } from './impact.mjs';
 import { analyseLanes, MAX_LANES } from './lanes.mjs';
+import { lanesDrawing } from './lanes-map.mjs';
 import { assertTestsUnquoted, checkedTimeoutSeconds, resolveShares, runProof, usesTests } from './proof.mjs';
 
 const HISTORY_COMMITS = 200;
@@ -161,8 +162,11 @@ async function refsMode(dir, { refs, base, prove, testPatterns }, warnings) {
   // Only a lane that forked before the base's tip and is not already in it was merged onto the base.
   const mergedOnto = lanes.some((lane) => lane.landed && lane.landed !== lane.sha && lane.fork !== lane.sha);
   const mergeChecks = mergedOnto ? `${MERGE_CHECKS.refs} ${MERGE_CHECKS.landed}` : MERGE_CHECKS.refs;
-  return { ...report, mode: 'refs', baseRef, mergeChecks, notes, pairs,
+  const full = { ...report, mode: 'refs', baseRef, mergeChecks, notes, pairs,
     ...(testPatterns.length ? { testPatterns } : {}), ...(proof ? { proof } : {}) };
+  const drawing = lanesDrawing({ base: { sha: baseSha, ref: baseRef }, given: refs, baseSide: baseScan.side,
+    laneSides: new Map(lanes.map((lane) => [lane.name, lane.side])), report: full });
+  return { report: full, drawing };
 }
 
 /** Test files a state reaches from the given changes (import reachability, never coverage). */
@@ -237,7 +241,7 @@ async function scopesMode(dir, { scopes, base, testPatterns }, warnings) {
   const lanes = scopes.map((scope) => {
     const globs = (Array.isArray(scope.globs) ? scope.globs : []).map((glob) => String(glob).replaceAll('\\', '/'));
     if (!globs.length) throw new ChangeSetError(`scope ${JSON.stringify(String(scope.name))} has no globs`);
-    const patterns = globs.map(globToRegExp);
+    const patterns = globs.map(compileGlob);
     const owned = files.filter((file) => patterns.some((pattern) => pattern.test(file)));
     if (!owned.length) throw new ChangeSetError(`scope ${JSON.stringify(String(scope.name))} matches no file at ${baseRef} (globs: ${globs.join(', ')})`);
     return { name: String(scope.name), sha: baseSha, changes: owned.map((file) => ({ status: 'given', path: file })),
@@ -253,7 +257,21 @@ async function scopesMode(dir, { scopes, base, testPatterns }, warnings) {
     if (!pair.overlap.length) return owned;
     return { ...owned, verdict: 'conflict', conflicts: pair.overlap, reason: 'both scopes own this file' };
   });
-  return { ...report, mode: 'scopes', baseRef, mergeChecks: MERGE_CHECKS.scopes, pairs, ...(testPatterns.length ? { testPatterns } : {}) };
+  const full = { ...report, mode: 'scopes', baseRef, mergeChecks: MERGE_CHECKS.scopes, pairs, ...(testPatterns.length ? { testPatterns } : {}) };
+  const drawing = lanesDrawing({ base: { sha: baseSha, ref: baseRef }, given: names, baseSide: baseScan.side,
+    laneSides: new Map(lanes.map((lane) => [lane.name, lane.side])), report: full });
+  return { report: full, drawing };
+}
+
+/**
+ * Compile every glob a lanes run is given, as the run would ('\' read as '/'),
+ * so a glob that cannot be compiled is refused before any scan.
+ *
+ * @param {string[]} globs scope globs and test patterns
+ * @throws {TypeError} for a glob longer than MAX_GLOB_LENGTH characters
+ */
+export function checkLaneGlobs(globs) {
+  for (const glob of globs) compileGlob(String(glob).replaceAll('\\', '/'));
 }
 
 /**
@@ -263,7 +281,9 @@ async function scopesMode(dir, { scopes, base, testPatterns }, warnings) {
  * @param {{refs?: string[], base?: string, scopes?: Array<{name: string, globs: string[]}>, prove?: object|null, testPatterns?: string[]}} settings
  *   `testPatterns` are globs for the files that count as tests (default: impact's); they are reported when given.
  *   `prove` is {command, setup?, share?, timeoutSeconds?}: run that command on each lane and each clean merge.
- * @returns {Promise<{report: object, warnings: string[]}>}
+ * @returns {Promise<{report: object, warnings: string[], drawing: object}>}
+ *   `drawing` is the base model, the lane letters in the order given and the component of every changed file,
+ *   for the map; the report does not hold it.
  */
 export async function lanesForRepository(dir, { refs = [], base, scopes = [], prove = null, testPatterns: givenPatterns = [] } = {}) {
   const testPatterns = givenPatterns.map(String);
@@ -278,8 +298,8 @@ export async function lanesForRepository(dir, { refs = [], base, scopes = [], pr
     checkedTimeoutSeconds(prove.timeoutSeconds);
     if (usesTests(prove.command)) assertTestsUnquoted(prove.command);
   }
-  const report = refs.length
+  const { report, drawing } = refs.length
     ? await refsMode(dir, { refs, base, prove, testPatterns }, warnings)
     : await scopesMode(dir, { scopes, base, testPatterns }, warnings);
-  return { report, warnings };
+  return { report, warnings, drawing };
 }
