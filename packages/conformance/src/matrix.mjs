@@ -2044,6 +2044,7 @@ export const IMPORTED_ROWS = [
       '[6.99] a negative claim with an unread file in reach is unproven and names the gap, and passes only when the gap is acknowledged with a reason',
       '[6.99] path-exists and no-path answer with the cited chain, depends-on reads one relationship, and no-cycle is restricted to a selector',
       '[6.99] calls is always unproven and says Mirofy has no call graph, whatever the code holds',
+      '[6.99] two hundred claims over a scan of 90,000 imports answer in under two seconds, each claim reading only its own edges',
       '[6.99] the claims report is deterministic and never counts unproven as passing',
     ],
   },

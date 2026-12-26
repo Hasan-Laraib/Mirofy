@@ -27,7 +27,7 @@
 import { evaluateRule, partitionGaps, resolveSelector } from './assert.mjs';
 import { compileGlob, hidesImports, lineOfReason, MAX_GLOB_LENGTH } from './impact.mjs';
 import { indexModel } from './query.mjs';
-import { componentIndex, ownerOf } from '../../model/src/derive.mjs';
+import { classifyTarget, componentIndex, ownerOf } from '../../model/src/derive.mjs';
 
 /** Claim kinds, in the order the specification lists them. */
 export const CLAIM_KINDS = Object.freeze(['imports', 'depends-on', 'no-path', 'path-exists', 'no-cycle', 'route-exists',
@@ -308,12 +308,28 @@ function indexScan({ model, facts, gaps, files }) {
   };
   const modelIndex = indexModel(sortedModel);
   const { packages } = componentIndex(asArray(facts));
-  const componentOf = (file) => ownerOf(file, packages)?.name ?? null;
+  // ownerOf walks every package; a scan names the same file thousands of times.
+  const owners = new Map();
+  const componentOf = (file) => {
+    if (!owners.has(file)) owners.set(file, ownerOf(file, packages)?.name ?? null);
+    return owners.get(file);
+  };
 
-  // A package specifier lands on the model component it names: the id itself,
-  // or the longest id that prefixes it at a `/` (`lodash` for `lodash/fp`).
+  // A package import lands where the model's own derivation puts it:
+  // classifyTarget reads every ecosystem prefix (`gem:rails` is `rails`) and
+  // names builtins, which are no component even beside a directory called
+  // `fs`. Then the component with that id, or the longest id that prefixes it
+  // at a `/` (`lodash` for `lodash/fp`).
   const componentIds = [...modelIndex.components.keys()].map(String).sort((a, b) => b.length - a.length || byText(a, b));
-  const packageComponent = (spec) => componentIds.find((id) => spec === id || spec.startsWith(`${id}/`)) ?? null;
+  const targets = new Map();
+  const packageComponent = (object) => {
+    if (!targets.has(object)) {
+      const target = classifyTarget(object);
+      targets.set(object, target.kind !== 'external-package' ? null
+        : componentIds.find((id) => target.name === id || target.name.startsWith(`${id}/`)) ?? null);
+    }
+    return targets.get(object);
+  };
 
   const imports = [];
   const named = new Set();
@@ -326,7 +342,7 @@ function indexScan({ model, facts, gaps, files }) {
     const object = String(fact.object ?? '');
     const lines = asArray(fact.location?.lines);
     const edge = { from, fromComponent: componentOf(from), line: lines[0], endLine: lines[1], to: null, toComponent: null };
-    if (object.startsWith('package:')) edge.toComponent = packageComponent(object.slice('package:'.length));
+    if (object.startsWith('package:')) edge.toComponent = packageComponent(object);
     else {
       edge.to = object;
       edge.toComponent = componentOf(object);
@@ -336,18 +352,40 @@ function indexScan({ model, facts, gaps, files }) {
   }
   imports.sort((a, b) => byText(a.from, b.from) || (a.line ?? 0) - (b.line ?? 0) || byText(a.to ?? '', b.to ?? '')
     || byText(a.toComponent ?? '', b.toComponent ?? ''));
+  // Indexed once, so a claim reads only the edges of the files or components it
+  // names: 200 claims over 90,000 imports is 200 short lists, not 18 million tests.
+  const importsByFile = new Map();
+  const importsByComponent = new Map();
+  for (const edge of imports) {
+    if (!importsByFile.has(edge.from)) importsByFile.set(edge.from, []);
+    importsByFile.get(edge.from).push(edge);
+    if (edge.fromComponent === null) continue;
+    if (!importsByComponent.has(edge.fromComponent)) importsByComponent.set(edge.fromComponent, []);
+    importsByComponent.get(edge.fromComponent).push(edge);
+  }
 
-  const gapList = asArray(gaps).map((gap) => ({
-    path: gap?.path ?? gap?.location?.path ?? null,
-    reason: String(gap?.reason ?? gap?.message ?? 'unanalysable'),
-    adapter: gap?.adapter ?? null,
-  }));
+  const gapList = asArray(gaps).map((gap) => {
+    const path = gap?.path ?? gap?.location?.path ?? null;
+    return {
+      path,
+      reason: String(gap?.reason ?? gap?.message ?? 'unanalysable'),
+      adapter: gap?.adapter ?? null,
+      component: path ? componentOf(path) : null,
+    };
+  });
   for (const gap of gapList) if (gap.path) named.add(gap.path);
+
+  // Each component's distinct successors, sorted, so every walk is the same.
+  const successors = new Map();
+  for (const [id, relationships] of modelIndex.outgoing) {
+    successors.set(String(id), [...new Set(relationships.map((r) => String(r.to)))].sort(byText));
+  }
 
   const universe = files === null || files === undefined
     ? [...named]
     : [...files].map((file) => String(file).replace(/\\/g, '/'));
-  return { model: sortedModel, modelIndex, componentOf, imports, gaps: gapList, files: [...new Set(universe)].sort(byText) };
+  return { model: sortedModel, modelIndex, componentOf, imports, importsByFile, importsByComponent, successors,
+    gaps: gapList, files: [...new Set(universe)].sort(byText), cache: new Map() };
 }
 
 /**
@@ -389,17 +427,31 @@ function componentsOf(endpoint, index, scan, label) {
   return owners;
 }
 
-/** Whether a file is inside an endpoint: matched by its glob, or owned by one of its components. */
-const inside = (endpoint, file, scan) => (endpoint.matcher ? endpoint.matcher.test(file)
-  : endpoint.components.has(scan.componentOf(file) ?? '\u0000'));
+/**
+ * The import edges from an endpoint's files, read off the index built once per
+ * call: a component's own list, or the lists of the files its glob matches.
+ */
+function edgesFrom(endpoint, scan) {
+  if (endpoint.components) return [...endpoint.components].flatMap((id) => scan.importsByComponent.get(id) ?? []);
+  const key = `edges\u0000${endpoint.text}`;
+  if (!scan.cache.has(key)) {
+    scan.cache.set(key, [...scan.importsByFile.keys()].filter((file) => endpoint.matcher.test(file))
+      .flatMap((file) => scan.importsByFile.get(file)));
+  }
+  return scan.cache.get(key);
+}
+
+/** Whether a gap sits inside an endpoint: in a file its glob matches, or one its components own. */
+const gapInside = (endpoint, gap) => (endpoint.matcher ? endpoint.matcher.test(gap.path)
+  : gap.component !== null && endpoint.components.has(gap.component));
 
 /**
  * The gaps that could change an answer: outstanding or acknowledged, among the
- * gaps that may hide an import, in a file `relevant` accepts. A gap with no
- * path could be anywhere, so it is always relevant.
+ * gaps that may hide an import, that `relevant` accepts. A gap with no path
+ * could be anywhere, so it is always relevant.
  */
 function gapsFor(scan, acknowledgements, relevant) {
-  const candidates = scan.gaps.filter((gap) => hidesImports(gap.reason) && (gap.path === null || relevant(gap.path)));
+  const candidates = scan.gaps.filter((gap) => hidesImports(gap.reason) && (gap.path === null || relevant(gap)));
   return partitionGaps(candidates, acknowledgements);
 }
 
@@ -421,41 +473,73 @@ function nothingFound({ found, missing, blocked }, relevantGaps, revision) {
   return { outcome: found, reason: `${missing} No unread file could hide one.`, blockedBy: [] };
 }
 
-/** The shortest directed path from some `from` to some `to` (never a component to itself), BFS as the `path` verb. */
+/**
+ * The shortest directed path from some `from` to some `to`, never from a
+ * component to itself: one breadth-first walk from every source at once, not
+ * one per source, so `no-path * -> x` costs one walk of the model.
+ *
+ * Each component keeps the first TWO distinct sources that reach it. One is
+ * not enough: when `x` is both a source and a target, a node reached first
+ * from `x` itself would hide that another source reaches `x` through it. With
+ * two, an edge into a target always has a source that is not that target, and
+ * the walk is still at most two visits per component.
+ */
 function shortestPath(scan, from, to) {
-  let best = null;
+  const at = (node, origin) => `${node}\u0000${origin}`;
+  const origins = new Map();
+  const previous = new Map();
+  const queue = [];
   for (const start of [...from].sort(byText)) {
-    const previous = new Map([[start, null]]);
-    let frontier = [start];
-    let found = null;
-    while (frontier.length && !found) {
-      const next = [];
-      for (const id of frontier) {
-        const targets = [...new Set((scan.modelIndex.outgoing.get(id) || []).map((r) => String(r.to)))].sort(byText);
-        for (const target of targets) {
-          if (previous.has(target)) continue;
-          previous.set(target, id);
-          if (to.has(target) && target !== start) { found = target; break; }
-          next.push(target);
-        }
-        if (found) break;
-      }
-      frontier = next;
-    }
-    if (!found) continue;
-    const chain = [];
-    for (let step = found; step !== null; step = previous.get(step)) chain.unshift(step);
-    if (!best || chain.length < best.length) best = chain;
+    origins.set(start, [start]);
+    previous.set(at(start, start), null);
+    queue.push([start, start]);
   }
-  return best;
+  for (let head = 0; head < queue.length; head += 1) {
+    const [node, origin] = queue[head];
+    for (const next of scan.successors.get(node) ?? []) {
+      if (to.has(next) && next !== origin) {
+        const chain = [next];
+        for (let step = node; step !== null; step = previous.get(at(step, origin))) chain.unshift(step);
+        return chain;
+      }
+      const held = origins.get(next) ?? [];
+      if (held.length >= 2 || held.includes(origin)) continue;
+      held.push(origin);
+      origins.set(next, held);
+      previous.set(at(next, origin), node);
+      queue.push([next, origin]);
+    }
+  }
+  return null;
 }
 
-/** One citation per hop: the first, in path and line order, of every relationship along it. */
+/**
+ * One citation per hop: the first, in path and line order, of every
+ * relationship along it. A hop whose relationships record no evidence (an
+ * authored one, say) is named in `uncited`, never silently dropped.
+ */
 function hopCitations(scan, chain, revision) {
-  return chain.slice(0, -1).map((id, i) => {
+  const citations = [];
+  const uncited = [];
+  for (const [i, id] of chain.slice(0, -1).entries()) {
     const along = (scan.modelIndex.outgoing.get(id) || []).filter((r) => String(r.to) === chain[i + 1]);
-    return sortedCitations(along.flatMap((r) => relationshipCitations(r, revision)))[0] ?? null;
-  }).filter(Boolean);
+    const first = sortedCitations(along.flatMap((r) => relationshipCitations(r, revision)))[0];
+    if (first) citations.push(first); else uncited.push(`${id} -> ${chain[i + 1]}`);
+  }
+  return { citations, note: uncited.length ? ` No evidence is recorded for ${uncited.length} hop(s): ${uncited.join(', ')}.` : '' };
+}
+
+/**
+ * Every cycle in the model, found once per call. Only the violations are read:
+ * each claim decides its own outcome over the gaps its scope makes relevant,
+ * so the rule is given no gaps and no acknowledgements to weigh.
+ */
+function cyclesOf(scan) {
+  if (!scan.cache.has('cycles')) {
+    scan.cache.set('cycles', evaluateRule({ id: 'no-cycle', kind: 'no-cycles' }, scan.modelIndex,
+      { complete: true, gaps: [] }).violations);
+  }
+  return scan.cache.get('cycles');
 }
 
 const arrow = (chain) => chain.join(' -> ');
@@ -468,15 +552,30 @@ const arrow = (chain) => chain.join(' -> ');
 function evaluate(entry, scan, { acknowledgements, revision }) {
   const { claim, ends } = entry;
   const q = (value) => quote(value);
-  const ownedGaps = () => gapsFor(scan, acknowledgements, (file) => scan.componentOf(file) !== null);
+  // Gaps in any file a component owns: the same for every claim of a call.
+  const ownedGaps = () => {
+    if (!scan.cache.has('owned')) scan.cache.set('owned', gapsFor(scan, acknowledgements, (gap) => gap.component !== null));
+    return scan.cache.get('owned');
+  };
 
   switch (claim.kind) {
     case 'imports': {
       const { from, to } = ends;
+      // Between two component selectors an import inside one component is not
+      // an edge between two. Once either end is a `file:`, the files were named
+      // on purpose, so an import within one component counts.
       const components = from.components && to.components;
-      const found = scan.imports.filter((edge) => inside(from, edge.from, scan)
-        && (to.matcher ? edge.to !== null && to.matcher.test(edge.to) : to.components.has(edge.toComponent ?? '\u0000'))
-        && edge.from !== edge.to
+      // A glob's answer per file is kept for the call: claims share endpoints.
+      const toKey = `to\u0000${to.text}`;
+      if (to.matcher && !scan.cache.has(toKey)) scan.cache.set(toKey, new Map());
+      const toFile = scan.cache.get(toKey);
+      const reachesTo = (edge) => {
+        if (to.components) return edge.toComponent !== null && to.components.has(edge.toComponent);
+        if (edge.to === null) return false;
+        if (!toFile.has(edge.to)) toFile.set(edge.to, to.matcher.test(edge.to));
+        return toFile.get(edge.to);
+      };
+      const found = edgesFrom(from, scan).filter((edge) => reachesTo(edge) && edge.from !== edge.to
         && !(components && edge.fromComponent === edge.toComponent));
       if (found.length) {
         const citations = sortedCitations(found.map((edge) => citation(edge.from, edge.line, edge.endLine, revision)));
@@ -486,12 +585,12 @@ function evaluate(entry, scan, { acknowledgements, revision }) {
       return { citations: [], ...nothingFound({ found: 'fail',
         missing: `No import from ${q(claim.from)} to ${q(claim.to)} was found.`,
         blocked: `No import from ${q(claim.from)} to ${q(claim.to)} was found, but` },
-      gapsFor(scan, acknowledgements, (file) => inside(from, file, scan)), revision) };
+      gapsFor(scan, acknowledgements, (gap) => gapInside(from, gap)), revision) };
     }
     case 'depends-on': {
       const { from, to } = ends;
-      const found = scan.model.relationships.filter((r) => from.components.has(String(r.from))
-        && to.components.has(String(r.to)) && r.from !== r.to);
+      const found = [...from.components].sort(byText).flatMap((id) => (scan.modelIndex.outgoing.get(id) || [])
+        .filter((r) => to.components.has(String(r.to)) && String(r.from) !== String(r.to)));
       if (found.length) {
         const citations = sortedCitations(found.flatMap((r) => relationshipCitations(r, revision)));
         return { outcome: 'pass', reason: `${found.length} relationship(s) from ${q(claim.from)} to ${q(claim.to)} in the model, `
@@ -500,20 +599,21 @@ function evaluate(entry, scan, { acknowledgements, revision }) {
       return { citations: [], ...nothingFound({ found: 'fail',
         missing: `No relationship from ${q(claim.from)} to ${q(claim.to)} in the model.`,
         blocked: `No relationship from ${q(claim.from)} to ${q(claim.to)} in the model, but` },
-      gapsFor(scan, acknowledgements, (file) => inside(from, file, scan)), revision) };
+      gapsFor(scan, acknowledgements, (gap) => gapInside(from, gap)), revision) };
     }
     case 'path-exists':
     case 'no-path': {
       const chain = shortestPath(scan, entry.fromComponents, entry.toComponents);
       const hops = chain ? chain.length - 1 : null;
       const limit = claim.maxHops ?? null;
-      if (claim.kind === 'path-exists' && chain && (limit === null || hops <= limit)) {
-        return { outcome: 'pass', reason: `A path from ${q(claim.from)} to ${q(claim.to)} in ${hops} hop(s): ${arrow(chain)}.`,
-          citations: hopCitations(scan, chain, revision), chain, blockedBy: [] };
-      }
-      if (claim.kind === 'no-path' && chain) {
-        return { outcome: 'fail', reason: `A path from ${q(claim.from)} to ${q(claim.to)} exists, in ${hops} hop(s): ${arrow(chain)}.`,
-          citations: hopCitations(scan, chain, revision), chain, blockedBy: [] };
+      const holds = claim.kind === 'path-exists' && chain && (limit === null || hops <= limit);
+      if (holds || (claim.kind === 'no-path' && chain)) {
+        const { citations, note } = hopCitations(scan, chain, revision);
+        return holds
+          ? { outcome: 'pass', reason: `A path from ${q(claim.from)} to ${q(claim.to)} in ${hops} hop(s): ${arrow(chain)}.${note}`,
+            citations, chain, blockedBy: [] }
+          : { outcome: 'fail', reason: `A path from ${q(claim.from)} to ${q(claim.to)} exists, in ${hops} hop(s): ${arrow(chain)}.${note}`,
+            citations, chain, blockedBy: [] };
       }
       const within = limit !== null ? ` within ${limit} hops` : '';
       const longer = chain ? ` (the shortest takes ${hops})` : '';
@@ -525,26 +625,24 @@ function evaluate(entry, scan, { acknowledgements, revision }) {
     }
     case 'no-cycle': {
       // assert's own no-cycles rule finds the cycles, one per strongly
-      // connected component; this keeps those that touch `among`.
-      const relevant = ownedGaps();
-      const narrowed = [...relevant.outstanding, ...relevant.acknowledged.map((entry2) => entry2.gap)];
-      const rule = evaluateRule({ id: entry.id, kind: 'no-cycles' }, scan.modelIndex,
-        { complete: narrowed.length === 0, gaps: narrowed }, acknowledgements);
-      const kept = rule.violations.filter((violation) => violation.members.some((member) => ends.among.components.has(String(member))));
+      // connected component; this keeps those that touch `among`. A model
+      // relationship need not be an import (Compose depends_on, an authored
+      // edge), so the reason says cycle, not import cycle.
+      const kept = cyclesOf(scan).filter((violation) => violation.members.some((member) => ends.among.components.has(String(member))));
       if (kept.length) {
         const first = kept[0];
         const sets = kept.map((violation) => `{${violation.members.join(', ')}}`).join('; ');
-        // The import lines that close the cycle, not the members' manifests:
-        // a site is where the reader goes to break it.
+        // The lines that close the cycle, not the members' manifests: a site
+        // is where the reader goes to break it.
         const sites = asArray(first.edges).flatMap((edge) => asArray(edge.sites));
-        return { outcome: 'fail', reason: `${kept.length} import cycle(s) among ${q(claim.among)}: ${sets}. First: ${arrow(first.cycle)}.`,
+        return { outcome: 'fail', reason: `${kept.length} cycle(s) among ${q(claim.among)}: ${sets}. First: ${arrow(first.cycle)}.`,
           citations: sortedCitations((sites.length ? sites : asArray(first.sites))
             .map((site) => citation(site.path, site.startLine, site.endLine, revision))),
           chain: first.cycle.map(String), members: first.members.map(String), blockedBy: [] };
       }
       return { citations: [], ...nothingFound({ found: 'pass',
-        missing: `No import cycle among ${q(claim.among)}.`,
-        blocked: `No import cycle among ${q(claim.among)} was found, but` }, relevant, revision) };
+        missing: `No cycle among ${q(claim.among)}.`,
+        blocked: `No cycle among ${q(claim.among)} was found, but` }, ownedGaps(), revision) };
     }
     case 'calls':
       return { outcome: 'unproven', reason: CALLS_REASON, citations: [], blockedBy: [] };

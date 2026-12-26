@@ -14,6 +14,7 @@
 // nothing reaches src/ui.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { performance } from 'node:perf_hooks';
 import { deriveFromGraph } from '../../model/src/derive.mjs';
 import {
   CALLS_REASON, CLAIM_KINDS, CLAIMS_CLAIM, ClaimError, MAX_CLAIMS, checkClaims, readClaims,
@@ -109,6 +110,22 @@ test('[6.99] imports passes with every import line cited, at file and component 
   const external = one({ kind: 'imports', from: 'src/app', to: 'lodash/fp' });
   assert.equal(external.outcome, 'pass');
   assert.equal(external.citations[0].cite, 'src/app/main.js:2@' + rev);
+
+  // A package import lands where the model's own derivation puts it, for every
+  // ecosystem prefix: a Ruby gem is the external component `rails`, and a Node
+  // builtin is no component at all, even beside a directory that shares its name.
+  const ecosystems = syntheticScan({ extra: [
+    imports('app/a.rb', 'package:gem:rails', 1),
+    imports('fs/read.js', 'src/util/fmt.js', 1),
+    imports('src/app/main.js', 'package:fs', 5),
+  ] });
+  assert.ok(ecosystems.model.components.some((c) => c.id === 'rails') && ecosystems.model.components.some((c) => c.id === 'fs'));
+  const gem = one({ kind: 'imports', from: 'app', to: 'rails' }, ecosystems);
+  assert.equal(gem.outcome, 'pass');
+  assert.equal(gem.citations[0].cite, 'app/a.rb:1@' + rev);
+  assert.equal(one({ kind: 'depends-on', from: 'app', to: 'rails' }, ecosystems).outcome, 'pass');
+  assert.equal(one({ kind: 'imports', from: 'src/app', to: 'fs' }, ecosystems).outcome, 'fail');
+  assert.equal(one({ kind: 'depends-on', from: 'src/app', to: 'fs' }, ecosystems).outcome, 'fail');
 });
 
 test('[6.99] a claim naming a component or file that does not exist is an error, never a pass or a fail', () => {
@@ -171,6 +188,15 @@ test('[6.99] path-exists and no-path answer with the cited chain, depends-on rea
   assert.deepEqual(forbidden.chain, ['src/ui', 'src/app', 'src/lib', 'src/util']);
   assert.deepEqual(forbidden.citations, path.citations);
 
+  // A hop whose relationship records no evidence is named, never dropped from the count.
+  const plain = syntheticScan();
+  const authored = { ...plain, model: { ...plain.model, relationships: [...plain.model.relationships,
+    { id: 'authored-util-ui', from: 'src/util', to: 'src/ui', evidenceRefs: [], sources: [] }] } };
+  const uncited = one({ kind: 'path-exists', from: 'src/lib', to: 'src/ui' }, authored);
+  assert.deepEqual(uncited.chain, ['src/lib', 'src/util', 'src/ui']);
+  assert.deepEqual(uncited.citations.map((citation) => citation.cite), ['src/lib/math.js:3@' + rev]);
+  assert.match(uncited.reason, /No evidence is recorded for 1 hop\(s\): src\/util -> src\/ui\./);
+
   const direct = one({ kind: 'depends-on', from: 'src/ui', to: 'src/app' });
   assert.equal(direct.outcome, 'pass');
   assert.equal(direct.citations[0].cite, 'src/ui/view.js:1@' + rev);
@@ -179,6 +205,7 @@ test('[6.99] path-exists and no-path answer with the cited chain, depends-on rea
   const cyclic = syntheticScan({ extra: [imports('src/util/fmt.js', 'src/lib/math.js', 1)] });
   const cycle = one({ kind: 'no-cycle', among: 'src/lib' }, cyclic);
   assert.equal(cycle.outcome, 'fail');
+  assert.match(cycle.reason, /^1 cycle\(s\) among "src\/lib"/);
   assert.deepEqual(cycle.members, ['src/lib', 'src/util']);
   assert.ok(cycle.citations.some((citation) => citation.cite === 'src/util/fmt.js:1@' + rev));
   assert.ok(cycle.citations.some((citation) => citation.cite === 'src/lib/math.js:3@' + rev));
@@ -195,6 +222,55 @@ test('[6.99] calls is always unproven and says Mirofy has no call graph, whateve
   assert.deepEqual(result.blockedBy, []);
   assert.equal(report.ok, false);
   assert.equal(check(claims, syntheticScan(), { allowUnproven: true }).ok, true);
+});
+
+// Agents send claim sets over MCP, and a slow set blocks the server for every
+// later request. 300 modules of 30 files, each file importing 10 others: 90,000
+// imports. m000-m099 import one another; m100-m299 import into m000-m099 and
+// nothing imports them, so every no-path below walks the whole model.
+test('[6.99] two hundred claims over a scan of 90,000 imports answer in under two seconds, each claim reading only its own edges', () => {
+  const pad = (n, width) => String(n).padStart(width, '0');
+  const file = (module, index) => `src/m${pad(module, 3)}/f${pad(index, 2)}.js`;
+  const facts = [];
+  for (let module = 0; module < 300; module += 1) {
+    for (let index = 0; index < 30; index += 1) {
+      for (let k = 0; k < 10; k += 1) {
+        const target = (module * 7 + index * 3 + k * 13 + 1) % 100;
+        facts.push(imports(file(module, index), file(target, (index + k) % 30), k + 1));
+      }
+    }
+  }
+  assert.equal(facts.length, 90000);
+  const scan = { facts, gaps: [], model: deriveFromGraph({ schemaVersion: 1, facts, gaps: [] }) };
+
+  // Odd claims name a module nothing imports, so they fail.
+  const importClaims = Array.from({ length: 200 }, (_, n) => ({ kind: 'imports', from: `src/m${pad(100 + n, 3)}`,
+    to: `src/m${pad(n % 2 ? 200 + (n % 100) : n % 100, 3)}` }));
+  let started = performance.now();
+  const imported = check(importClaims, scan);
+  const importMs = performance.now() - started;
+
+  // The same answers, counted the slow way: every import line from the one module into the other.
+  for (const [n, claim] of importClaims.entries()) {
+    const expected = facts.filter((fact) => fact.subject.startsWith(`${claim.from}/`) && fact.object.startsWith(`${claim.to}/`))
+      .map((fact) => `${fact.subject}:${fact.location.lines[0]}@${rev}`);
+    const result = imported.results[n];
+    assert.equal(result.outcome, expected.length ? 'pass' : 'fail', claim.from);
+    assert.deepEqual(result.citations.map((citation) => citation.cite), [...new Set(expected)].sort((a, b) => {
+      const [pa, la] = a.split(':'); const [pb, lb] = b.split(':');
+      return pa < pb ? -1 : pa > pb ? 1 : parseInt(la, 10) - parseInt(lb, 10);
+    }));
+  }
+  assert.ok(imported.passed > 0 && imported.failed > 0, 'both outcomes are exercised');
+
+  const noPathClaims = Array.from({ length: 200 }, (_, n) => ({ kind: 'no-path', from: '*', to: `src/m${pad(100 + n, 3)}` }));
+  started = performance.now();
+  const unreached = check(noPathClaims, scan);
+  const noPathMs = performance.now() - started;
+  assert.equal(unreached.passed, 200, 'nothing imports m100-m299');
+
+  assert.ok(importMs < 2000, `200 imports claims took ${Math.round(importMs)} ms`);
+  assert.ok(noPathMs < 2000, `200 no-path claims took ${Math.round(noPathMs)} ms`);
 });
 
 test('[6.99] the claims report is deterministic and never counts unproven as passing', () => {
