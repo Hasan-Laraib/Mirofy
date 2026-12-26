@@ -351,6 +351,10 @@ export function renderLanesHtml({
       ? `${code(result.outcome)}${exitOf(result.exitCode)}`
       : `${esc(t('lanes.proof.notRun'))}${reasons.length ? ` — ${reasons.map((reason) => esc(reason)).join('; ')}` : ''}`)
     + '</li>';
+  // Planned scopes are never merged, so their empty Why cell says what was
+  // read at the base instead of claiming that nothing fails together.
+  const nothingWhy = (pair) => (report.mode !== 'scopes' ? 'lanes.why.none'
+    : asArray(pair.coupling).length ? 'lanes.why.linkedScopes' : 'lanes.why.noneScopes');
   const rows = pairs.map((pair) => {
     const why = [];
     if (asArray(pair.overlap).length) why.push(`${esc(t('lanes.why.both'))}: ${pair.overlap.map(code).join(', ')}`);
@@ -380,7 +384,7 @@ export function renderLanesHtml({
       : '';
     return `<tr class="lanes-pair lanes-verdict-${esc(pair.verdict)}"><th scope="row">${pairName(pair)}</th>`
       + `<td class="lanes-verdict"><strong>${esc(verdictWord(pair.verdict))}</strong></td>`
-      + `<td class="lanes-why">${list(why.length ? why : [esc(t('lanes.why.none'))], '')}</td>`
+      + `<td class="lanes-why">${list(why.length ? why : [esc(t(nothingWhy(pair)))], '')}</td>`
       + `<td class="lanes-links">${linksCell.length ? list(linksCell, '') : '—'}</td>`
       + `<td class="lanes-conflicts">${conflicts.length ? list(conflicts, '') : '—'}</td>${proofCell}</tr>`;
   });

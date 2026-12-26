@@ -486,13 +486,22 @@ test('[6.97] mirofy lanes --format html writes one offline page: the base drawn,
   assert.equal(repoState(), stateBefore);
 });
 
-test('[6.97] mirofy lanes --format html draws planned scopes from the base, and a conflicting pair with no merge', () => {
+test('[6.97] mirofy lanes --format html draws planned scopes from the base, and a conflicting pair with no merge', async () => {
   const out = path.join(tmp, 'scopes.html');
   const run = runLanes(['--base', 'main', '--scope', 'x<y>&"z"=src/lib/**', '--scope', 'app=src/app.js', '--format', 'html', '--out', out]);
   assert.equal(run.status, 0, run.stderr);
   const html = fs.readFileSync(out, 'utf8');
   assert.ok(html.includes('x&lt;y&gt;&amp;&quot;z&quot;'));
   assert.ok(!html.includes('x<y>'));
+  // No merge is built for scopes, so no Why cell may claim a merge result.
+  const why = html.match(/<td class="lanes-why">([\s\S]*?)<\/td>/)?.[1] ?? '';
+  assert.ok(!html.includes(escapeHtml(translateMessage('en', 'lanes.why.none'))), why);
+  assert.ok(why.includes(escapeHtml(translateMessage('en', 'lanes.why.linkedScopes'))), `the coupled scopes say an import links them: ${why}`);
+  const { renderLanesHtml } = await viewMarks();
+  const planned = renderLanesHtml({ report: fullReport(['a', 'b'], [mkPair('a', 'b')], { mode: 'scopes' }),
+    drawn: { budget: 24, nodes: [], edges: [], offMap: [], unplaced: [] }, keys: laneKeys(['a', 'b']), svg: null, css: '', title: 'repo' });
+  assert.ok(planned.includes(escapeHtml(translateMessage('en', 'lanes.why.noneScopes'))));
+  assert.ok(!planned.includes(escapeHtml(translateMessage('en', 'lanes.why.none'))));
   const conflictOut = path.join(tmp, 'conflict.html');
   const conflict = runLanes(['rename', 'conflict', '--base', 'main', '--format', 'html', '--out', conflictOut]);
   assert.equal(conflict.status, 0, conflict.stderr);
