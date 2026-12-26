@@ -121,6 +121,17 @@ export function parseComposeSubset(text, relPath) {
 
     const key = unquote(body.slice(0, colon));
     const value = body.slice(colon + 1).trim();
+    // Two keys that bring in other files, which this reader does not follow.
+    // Reading past them quietly would make a file look complete when the
+    // services, or a service's settings, live elsewhere.
+    if (frame.node === root && key === 'include') {
+      gaps.push({ path: relPath, reason: `include at line ${index + 1} names other Compose files; this adapter does not `
+        + 'follow them, so the services they declare are not read' });
+    }
+    if (servicesNode !== null && frame.ownerNode === servicesNode && key === 'extends') {
+      gaps.push({ path: relPath, reason: `extends at line ${index + 1} in service ${JSON.stringify(frame.ownerKey)}; this `
+        + 'adapter does not follow it, so what the service inherits is not read' });
+    }
     if (servicesNode !== null && frame.node === servicesNode) {
       if (serviceIndent === null) serviceIndent = indent;
       if (indent === serviceIndent) serviceLines.set(key, index + 1);

@@ -26,7 +26,8 @@
 
 import { evaluateRule, partitionGaps, resolveSelector } from './assert.mjs';
 import {
-  asArray, byText, citation, COMPOSE_FILE, indexScan, relationshipCitations, routeKey, sortedCitations, sortedGapRefs,
+  asArray, byText, citation, COMPOSE_FILE, ECOSYSTEM_PREFIX, indexScan, relationshipCitations, routeKey, sortedCitations,
+  sortedGapRefs,
 } from './claims-scan.mjs';
 import { compileGlob, hidesImports, MAX_GLOB_LENGTH } from './impact.mjs';
 
@@ -58,7 +59,34 @@ export const CLAIMS_CLAIM = 'Checked against the scan named: imports, model rela
  */
 const ROUTE_LIMITS = 'The route reader reads registrations on the receivers app, router, server, api, fastify, express '
   + '(app.get(...), fastify.route({...})) and Next.js route files (pages/..., app/.../route), and does not compose '
-  + 'mount prefixes (app.use("/api", router)), so a route it did not read may still exist.';
+  + 'mount prefixes (app.use("/api", router)), so a route it did not read may still exist. An api or server receiver '
+  + 'can also be an HTTP client (api.get(url)), so a registration it did read is worth checking at its line.';
+
+/** What a route pass rests on: the receivers are names, and an `api` or `server` object can be an HTTP client. */
+const ROUTE_AS_READ = 'A registration as read: an api or server receiver can also be an HTTP client (api.get(url)), so it is '
+  + 'worth checking at the cited line.';
+
+const DOTTED = /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/;
+const IDENTIFIERS = /^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*$/;
+/**
+ * How each shortening reader spells the packages it records, and whether a
+ * claimed name could be spelled so. A Composer name (`vendor/pkg`) is not a
+ * PHP namespace (`Vendor\Pkg`), a Maven coordinate is not a Java package, a
+ * distribution name with `-` is not a Python import: when the scan holds such
+ * a reader's imports and the claim is spelled otherwise, not finding the name
+ * is not evidence. A name spelled like the reader's own is compared as one
+ * (a Python distribution named like a module, `Pillow` for `PIL`, is beyond
+ * what the spelling shows).
+ */
+const READER_SPELLING = new Map([
+  ['php', { spelled: 'namespaces (Vendor\\Pkg), not Composer names (vendor/pkg)', fits: (name) => !name.includes('/') }],
+  ['java', { spelled: 'packages (com.example.lib), not Maven coordinates (group:artifact) or artifact ids', fits: (name) => DOTTED.test(name) }],
+  ['kotlin', { spelled: 'packages (com.example.lib), not Maven coordinates (group:artifact) or artifact ids', fits: (name) => DOTTED.test(name) }],
+  ['csharp', { spelled: 'namespaces (Newtonsoft.Json), not package ids spelled otherwise', fits: (name) => DOTTED.test(name) }],
+  ['python', { spelled: 'import names (yaml), not distribution names (python-dateutil)', fits: (name) => IDENTIFIERS.test(name) }],
+  ['ruby', { spelled: 'the first segment of a require path (rspec), not gem names with "-" (rspec-core)', fits: (name) => !name.includes('-') }],
+  ['rust', { spelled: 'crate code names (serde_json), not Cargo names with "-" (serde-json)', fits: (name) => !name.includes('-') }],
+]);
 
 /** The Compose files the reader opens, as its reasons name them. */
 const COMPOSE_READS = 'it reads docker-compose.yml, docker-compose.yaml, compose.yml and compose.yaml at the repository root';
@@ -543,7 +571,7 @@ function routeExists(claim, scan, acknowledgements, revision) {
   if (found.length) {
     const citations = sortedCitations(found.map(cite));
     return { outcome: 'pass', reason: `${quote(said)} is registered, as written in ${citations.length} place(s), each cited: `
-      + `${named(found)}.`, citations, blockedBy: [] };
+      + `${named(found)}. ${ROUTE_AS_READ}`, citations, blockedBy: [] };
   }
 
   // Every tail of the claimed path that starts at a `/`, written with and
@@ -570,10 +598,15 @@ function routeExists(claim, scan, acknowledgements, revision) {
 }
 
 /**
- * uses-package: an import whose specifier is the package or a path inside it
- * (`lodash` for `lodash/fp`, never for `lodash-es`), from a file in scope
- * (`from`, or every file). Nothing found fails only when no gap that could
- * hide an import sits in scope, as `imports` decides.
+ * uses-package: an import whose specifier is the package or a part of it at
+ * the reader's separator (`lodash` for `lodash/fp`, never for `lodash-es`;
+ * `Newtonsoft.Json` for `Newtonsoft.Json.Linq`), from a file in scope
+ * (`from`, or every file). Nothing found fails only when the scan could have
+ * shown it: no gap that could hide an import sits in scope, as `imports`
+ * decides; no reader that shortens what it records recorded a name the claim
+ * extends (`com.fasterxml.jackson` for `com.fasterxml.jackson.databind`); and
+ * no reader in scope spells its packages so that the claimed name cannot be
+ * compared with them (a Composer `vendor/pkg` against PHP namespaces).
  */
 function usesPackage(claim, from, scan, acknowledgements, revision) {
   const inScope = from === null ? () => true
@@ -581,15 +614,48 @@ function usesPackage(claim, from, scan, acknowledgements, revision) {
       : (edge) => from.matcher.test(edge.from);
   const found = (scan.importsByPackage.get(claim.package) ?? []).filter(inScope);
   const where = from === null ? '' : ` from ${quote(claim.from)}`;
+  const cite = (edge) => citation(edge.from, edge.line, edge.endLine, revision);
   if (found.length) {
-    const citations = sortedCitations(found.map((edge) => citation(edge.from, edge.line, edge.endLine, revision)));
+    const citations = sortedCitations(found.map(cite));
     return { outcome: 'pass', reason: `${citations.length} import statement(s) of ${quote(claim.package)}${where}, each cited.`,
       citations, blockedBy: [] };
   }
-  return { citations: [], ...nothingFound({ found: 'fail',
-    missing: `No import of ${quote(claim.package)}${where} was found.`,
-    blocked: `No import of ${quote(claim.package)}${where} was found, but` },
-  gapsFor(scan, acknowledgements, (gap) => from === null || gapInside(from, gap)), revision) };
+
+  // The claimed name cut at each `.`, `/` or `\`, looked up among the names
+  // shortening readers recorded exactly.
+  const name = claim.package;
+  const shortened = [];
+  for (let at = 1; at < name.length; at += 1) {
+    if (!'./\\'.includes(name[at])) continue;
+    const prefix = name.slice(0, at);
+    const edges = (scan.shortenedByName.get(prefix) ?? []).filter(inScope);
+    if (edges.length) shortened.push({ prefix, edges });
+  }
+  const readers = from === null ? scan.packageReaders
+    : new Set(edgesFrom(from, scan).filter((edge) => edge.package !== null).map((edge) => edge.adapter));
+  const bare = name.replace(ECOSYSTEM_PREFIX, '');
+  const unlike = [...readers].filter((reader) => READER_SPELLING.has(reader) && !READER_SPELLING.get(reader).fits(bare))
+    .sort(byText);
+  const gaps = gapsFor(scan, acknowledgements, (gap) => from === null || gapInside(from, gap));
+  if (shortened.length === 0 && unlike.length === 0) {
+    return { citations: [], ...nothingFound({ found: 'fail',
+      missing: `No import of ${quote(name)}${where} was found.`,
+      blocked: `No import of ${quote(name)}${where} was found, but` }, gaps, revision) };
+  }
+  const reasons = [];
+  if (shortened.length) {
+    reasons.push(`the scan records ${listed(shortened.map((entry) => entry.prefix))} only that far (the reader shortens `
+      + `what it records), so whether ${quote(name)} itself is imported cannot be told; the import(s) are the candidates`);
+  }
+  for (const reader of unlike) {
+    reasons.push(`the ${reader} reader records ${READER_SPELLING.get(reader).spelled}, which cannot be compared with a name `
+      + `spelled ${quote(name)}`);
+  }
+  if (gaps.outstanding.length) reasons.push(`${gaps.outstanding.length} unread file(s) could hide one`);
+  const candidates = sortedCitations(shortened.flatMap((entry) => entry.edges).map(cite));
+  return { outcome: 'unproven', reason: `No import of ${quote(name)}${where} was found, but ${reasons.join(', and ')}, so `
+    + 'this has not been shown either way.', citations: [], ...(candidates.length ? { candidates } : {}),
+  blockedBy: sortedGapRefs(gaps.outstanding, revision) };
 }
 
 /**
@@ -623,10 +689,16 @@ function serviceExists(claim, scan, acknowledgements, revision) {
   const unread = composeFiles.filter((file) => !scan.declaringFiles.has(file) && !gapped.has(file));
   const read = composeFiles.filter((file) => !unread.includes(file));
   if (unread.length || outstanding.length) {
-    return unproven([unread.length ? `${listed(unread)} ${unread.length === 1 ? 'is a Compose file' : 'are Compose files'} `
-      + `the reader did not open (${COMPOSE_READS})` : null, hiding], read);
+    return unproven([unread.length ? `${listed(unread)} ${unread.length === 1 ? 'declares' : 'declare'} no service the `
+      + `reader recorded: the reader did not open ${unread.length === 1 ? 'it' : 'them'} (${COMPOSE_READS}), or the scan `
+      + 'predates service declarations' : null, hiding], read);
   }
   if (composeFiles.length === 0) {
+    // Services declared in files the list does not name: the list and the scan disagree.
+    if (scan.declaringFiles.size) {
+      return unproven([`the repository's file list names no Compose file, while the scan has services declared in `
+        + `${listed([...scan.declaringFiles].sort(byText))}, so the list does not describe this scan`], []);
+    }
     return { outcome: 'fail', reason: `${name} is not declared: there is no Compose file in the repository.`,
       citations: [], blockedBy: [] };
   }

@@ -19,7 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { deriveFromGraph } from '../../model/src/derive.mjs';
-import { composeAdapter } from '../../scanner/src/adapters/compose.mjs';
+import { composeAdapter, parseComposeSubset } from '../../scanner/src/adapters/compose.mjs';
 import {
   CALLS_REASON, CLAIM_KINDS, CLAIMS_CLAIM, ClaimError, MAX_CLAIMS, checkClaims, readClaims,
 } from '../../explain/src/claims.mjs';
@@ -452,6 +452,8 @@ test('[6.100] route-exists never answers fail: it passes on a registration as wr
   assert.equal(get.outcome, 'pass');
   assert.deepEqual(get.citations.map((citation) => citation.cite), ['src/server.js:5@' + rev]);
   assert.deepEqual(get.blockedBy, []);
+  // An api or server receiver can be an HTTP client: a pass is a registration as read, to check at its line.
+  assert.match(get.reason, /HTTP client/);
   // A trailing slash names the same route, and no method means any.
   const slash = route({ path: '/users/:id/' });
   assert.equal(slash.outcome, 'pass');
@@ -538,4 +540,111 @@ test('[6.100] uses-package passes on an import of the package or a subpath, cite
   assert.equal(uses({ package: 'left-pad', from: 'src/lib' }, gapped).outcome, 'fail');
   // The gap does not hold back an import that was read.
   assert.equal(uses({ package: 'lodash' }, gapped).outcome, 'pass');
+});
+
+test('[6.100] a Compose file that includes others, or a service that extends one, is a gap, so service-exists answers unproven, not fail', async () => {
+  // Compose has read `include:` since v2.20: the services of infra/db.yaml are
+  // part of the project, and that file is not named like a Compose file.
+  const included = `include:
+  - infra/db.yaml
+services:
+  web:
+    image: nginx:1.25
+    extends:
+      file: common.yml
+      service: base
+`;
+  const { gaps } = parseComposeSubset(included, 'docker-compose.yml');
+  assert.deepEqual(gaps.map((gap) => gap.reason.split(';')[0]), ['include at line 1 names other Compose files',
+    'extends at line 6 in service "web"']);
+  // A deeper `include` or `extends` key is not the construct: only the top level and a service's own keys.
+  assert.deepEqual(parseComposeSubset('services:\n  web:\n    labels:\n      include: x\n', 'c.yml').gaps, []);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-claims-include-'));
+  let result;
+  try {
+    fs.writeFileSync(path.join(dir, 'docker-compose.yml'), included);
+    result = await composeAdapter.scan({ repoRoot: dir, revision: rev });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+  const facts = result.facts.map((fact) => ({ ...fact, revision: rev, adapter: 'compose' }));
+  const scan = syntheticScan({ extra: facts, gaps: result.gaps.map((gap) => ({ ...gap, adapter: 'compose' })) });
+  const files = ['docker-compose.yml', 'infra/db.yaml', 'common.yml', 'src/app/main.js'];
+  const db = one({ kind: 'service-exists', service: 'db' }, scan, { files });
+  assert.equal(db.outcome, 'unproven');
+  assert.deepEqual(db.blockedBy.map((gap) => gap.cite), ['docker-compose.yml:1@' + rev, 'docker-compose.yml:6@' + rev]);
+  assert.equal(one({ kind: 'service-exists', service: 'web' }, scan, { files }).outcome, 'pass');
+
+  // A root Compose file with no declaration and no gap: not read, or read by a scanner older than declarations.
+  const old = syntheticScan({ extra: facts.filter((fact) => fact.predicate !== 'declares-service') });
+  const stale = one({ kind: 'service-exists', service: 'db' }, old, { files: ['docker-compose.yml'] });
+  assert.equal(stale.outcome, 'unproven');
+  assert.match(stale.reason, /declares no service the reader recorded: .*or the scan predates service declarations/);
+  // A file list that names no Compose file while the scan declares services does not describe this scan.
+  const mismatch = one({ kind: 'service-exists', service: 'db' }, scan, { files: ['src/app/main.js'] });
+  assert.equal(mismatch.outcome, 'unproven');
+  assert.doesNotMatch(mismatch.reason, /there is no Compose file/);
+});
+
+test('[6.100] uses-package answers unproven, not fail, where a reader shortens the names it records or spells them otherwise: Java, .NET and PHP', () => {
+  const read = (adapter) => (from, to, line) => ({ ...imports(from, to, line), adapter });
+  const java = read('java');
+  const csharp = read('csharp');
+  const php = read('php');
+  const go = read('go');
+  const scan = syntheticScan({ extra: [
+    // The Java reader keeps three segments: com.fasterxml.jackson.databind.ObjectMapper is recorded so.
+    java('src/jvm/App.java', 'package:com.fasterxml.jackson', 3),
+    java('src/jvm/App.java', 'package:jdk:java.util', 4),
+    // The C# reader records the namespace a using names, as written.
+    csharp('src/net/Program.cs', 'package:Newtonsoft.Json.Linq', 2),
+    // The PHP reader keeps two namespace segments.
+    php('src/web/index.php', 'package:Illuminate\\Support', 5),
+    // A Go module path is recorded whole.
+    go('src/svc/main.go', 'package:github.com/gin-gonic/gin', 6),
+  ] });
+  const uses = (claim, over = scan) => one({ kind: 'uses-package', ...claim }, over);
+
+  // Java: a recorded name and the parts before it pass; a deeper name is beyond the scan.
+  assert.equal(uses({ package: 'com.fasterxml.jackson' }).citations[0].cite, 'src/jvm/App.java:3@' + rev);
+  assert.equal(uses({ package: 'com.fasterxml' }).outcome, 'pass');
+  const databind = uses({ package: 'com.fasterxml.jackson.databind' });
+  assert.equal(databind.outcome, 'unproven');
+  assert.match(databind.reason, /"com\.fasterxml\.jackson" only that far/);
+  assert.deepEqual(databind.candidates.map((c) => c.cite), ['src/jvm/App.java:3@' + rev]);
+  assert.equal(uses({ package: 'java.util' }).outcome, 'pass');
+  assert.equal(uses({ package: 'java.util.concurrent' }).outcome, 'unproven');
+  // A Maven coordinate is not spelled like a package.
+  const maven = uses({ package: 'com.google.guava:guava' });
+  assert.equal(maven.outcome, 'unproven');
+  assert.match(maven.reason, /java reader records packages/);
+  // A package name spelled like the reader's own, with no import of it anywhere, is a fail.
+  assert.equal(uses({ package: 'org.slf4j' }).outcome, 'fail');
+
+  // C#: a namespace finds the namespaces inside it.
+  assert.equal(uses({ package: 'Newtonsoft.Json' }).citations[0].cite, 'src/net/Program.cs:2@' + rev);
+  assert.equal(uses({ package: 'Newtonsoft.Json.Linq' }).outcome, 'pass');
+  assert.equal(uses({ package: 'Serilog' }).outcome, 'fail');
+
+  // PHP: namespaces at a backslash; a Composer name cannot be compared with them.
+  assert.equal(uses({ package: 'Illuminate\\Support' }).citations[0].cite, 'src/web/index.php:5@' + rev);
+  assert.equal(uses({ package: 'Illuminate' }).outcome, 'pass');
+  const composer = uses({ package: 'laravel/framework' });
+  assert.equal(composer.outcome, 'unproven');
+  assert.match(composer.reason, /php reader records namespaces/);
+  assert.equal(uses({ package: 'Illuminate\\Support\\Str' }).outcome, 'unproven');
+  // Scoped away from the PHP files, the same spelling is compared and fails.
+  assert.equal(uses({ package: 'laravel/framework', from: 'src/app' }).outcome, 'fail');
+
+  // Go records the module path whole, so an organisation finds its modules, and a deeper path is a real fail.
+  assert.equal(uses({ package: 'github.com/gin-gonic' }).citations[0].cite, 'src/svc/main.go:6@' + rev);
+  assert.equal(uses({ package: 'github.com/gin-gonic/gin' }).outcome, 'pass');
+  assert.equal(uses({ package: 'github.com/gin-gonic/gin/binding', from: 'file:src/svc/**' }).outcome, 'fail');
+  // Over the whole repository the PHP files are in scope, and a name with a `/` could be a Composer name.
+  assert.equal(uses({ package: 'github.com/gin-gonic/gin/binding' }).outcome, 'unproven');
+  // An npm name holding a `.` is its own package, not a part of another.
+  const npm = syntheticScan({ extra: [{ ...imports('src/app/main.js', 'package:lodash.debounce', 7), adapter: 'imports' }] });
+  assert.equal(uses({ package: 'lodash.debounce' }, npm).outcome, 'pass');
+  assert.deepEqual(uses({ package: 'lodash' }, npm).citations.map((c) => c.cite), ['src/app/main.js:2@' + rev]);
 });

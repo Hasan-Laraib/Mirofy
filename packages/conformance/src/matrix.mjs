@@ -2065,6 +2065,8 @@ export const IMPORTED_ROWS = [
       '[6.100] service-exists passes with the line, fails only when every Compose file in the tree was read cleanly, and is unproven otherwise',
       '[6.100] route-exists never answers fail: it passes on a registration as written and is unproven when none is read',
       '[6.100] uses-package passes on an import of the package or a subpath, cites the line, and fails only with no gap that could hide an import',
+      '[6.100] a Compose file that includes others, or a service that extends one, is a gap, so service-exists answers unproven, not fail',
+      '[6.100] uses-package answers unproven, not fail, where a reader shortens the names it records or spells them otherwise: Java, .NET and PHP',
     ],
   },
   {

@@ -72,31 +72,61 @@ export const sortedGapRefs = (gaps, revision) => gaps.map((gap) => gapRef(gap, r
   .sort((a, b) => byText(a.path ?? '', b.path ?? '') || byText(a.cite ?? '', b.cite ?? '') || byText(a.reason, b.reason));
 
 /**
- * The names a package import answers to, each with its `/`-boundary prefixes,
- * so a claim about `lodash` finds `lodash/fp` and one about `lod` finds
- * nothing. The names: the specifier as the scanner wrote it after `package:`
- * (`gem:rails`, `node:fs`, `lodash/fp`), the name the model's derivation gives
- * it (classifyTarget: `rails` for `gem:rails`), and for a Node builtin both
- * spellings, since `fs` and `node:fs` are the same module, as derive treats
- * them. Another ecosystem's standard library keeps its prefix (`python:os`):
- * bare, `os` would be Node's. A scoped name's first prefix is the package
- * (`@scope/pkg`), never the bare scope.
+ * The prefixes the scanner writes before a standard library's or a language
+ * ecosystem's own names (`node:fs`, `python:os`, `jdk:java.util`, `gem:rails`).
  */
-function packageNames(object) {
+export const ECOSYSTEM_PREFIX = /^(node|python|go|jdk|rust|kotlin|cpp|dotnet|php|gem):/;
+
+/**
+ * The readers that write a package import's specifier as the code wrote it.
+ * Every other reader shortens it: Java and Kotlin to three dotted segments
+ * (`com.fasterxml.jackson`), PHP to two namespace segments
+ * (`Illuminate\Support`), Python, Ruby and Rust to the top-level name. So
+ * when one of those records `com.fasterxml.jackson`, whether the code imports
+ * `com.fasterxml.jackson.databind` cannot be told from the scan. A fact with
+ * no reader named is taken as shortened: the cautious reading.
+ */
+export const FULL_SPECIFIER_READERS = Object.freeze(new Set(['imports', 'go', 'cpp']));
+
+/** Where a reader's package names break into parts: Java, Kotlin, C# and Python at `.`, PHP at `\`, the rest at `/`. */
+const SEPARATORS = new Map([['java', '.'], ['kotlin', '.'], ['csharp', '.'], ['python', '.'], ['php', '\\']]);
+const separatorOf = (adapter, name) => SEPARATORS.get(adapter) ?? (adapter === null && name.includes('\\') ? '\\' : '/');
+
+/**
+ * The names a package import answers to. The specifier as the scanner wrote
+ * it after `package:` (`gem:rails`, `node:fs`, `lodash/fp`); the name the
+ * model's derivation gives it (classifyTarget: `rails` for `gem:rails`); the
+ * name without its ecosystem prefix (`fs` for `node:fs`, `System.Text.Json`
+ * for `dotnet:System.Text.Json`), since a claim names the package as its
+ * users write it; and `node:fs` for a bare `fs`, the same module, as derive
+ * treats them.
+ */
+export function packageNames(object) {
   const spec = object.slice('package:'.length);
   const target = classifyTarget(object);
   const names = new Set([spec, target.name]);
-  if (target.kind === 'node-builtin') {
-    if (spec.startsWith('node:')) names.add(spec.slice('node:'.length));
-    else if (!spec.includes(':')) names.add(`node:${spec}`);
-  }
+  const prefix = ECOSYSTEM_PREFIX.exec(spec);
+  if (prefix) names.add(spec.slice(prefix[0].length));
+  else if (target.kind === 'node-builtin') names.add(`node:${spec}`);
+  return [...names].filter(Boolean);
+}
+
+/**
+ * Every name a package import answers to, with each of its prefixes at the
+ * reader's separator, so a claim about `lodash` finds `lodash/fp`,
+ * `Newtonsoft.Json` finds `Newtonsoft.Json.Linq` and `Illuminate` finds
+ * `Illuminate\Support`, while `lod` finds nothing. Only at the reader's own
+ * separator: an npm name may hold a `.` (`lodash.debounce` is not `lodash`).
+ * A scoped npm name's first prefix is the package (`@scope/pkg`), never the
+ * bare scope.
+ */
+function packageKeys(object, adapter) {
   const keys = new Set();
-  for (const name of names) {
-    if (!name) continue;
-    const segments = name.split('/');
-    for (let i = Math.min(name.startsWith('@') ? 2 : 1, segments.length); i <= segments.length; i += 1) {
-      keys.add(segments.slice(0, i).join('/'));
-    }
+  for (const name of packageNames(object)) {
+    const separator = separatorOf(adapter, name);
+    const segments = name.split(separator);
+    const first = separator === '/' && name.startsWith('@') ? 2 : 1;
+    for (let i = Math.min(first, segments.length); i <= segments.length; i += 1) keys.add(segments.slice(0, i).join(separator));
   }
   return [...keys];
 }
@@ -185,7 +215,7 @@ export function indexScan({ model, facts, gaps, files }) {
     if (!from) continue;
     const object = String(fact.object ?? '');
     const edge = { from, fromComponent: componentOf(from), line: lines[0], endLine: lines[1], to: null, toComponent: null,
-      package: null };
+      package: null, adapter: typeof fact.adapter === 'string' ? fact.adapter : null };
     if (object.startsWith('package:')) {
       edge.toComponent = packageComponent(object);
       edge.package = object;
@@ -203,16 +233,28 @@ export function indexScan({ model, facts, gaps, files }) {
   const importsByFile = new Map();
   const importsByComponent = new Map();
   const importsByPackage = new Map();
-  const names = new Map();
+  // The names a shortening reader recorded, exactly: a claim that extends one
+  // (`com.fasterxml.jackson.databind` over `com.fasterxml.jackson`) is beyond
+  // what the scan can tell.
+  const shortenedByName = new Map();
+  const packageReaders = new Set();
+  const keyCache = new Map();
+  const push = (map, key, edge) => {
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(edge);
+  };
   for (const edge of imports) {
-    if (!importsByFile.has(edge.from)) importsByFile.set(edge.from, []);
-    importsByFile.get(edge.from).push(edge);
+    push(importsByFile, edge.from, edge);
     if (edge.package !== null) {
-      if (!names.has(edge.package)) names.set(edge.package, packageNames(edge.package));
-      for (const name of names.get(edge.package)) {
-        if (!importsByPackage.has(name)) importsByPackage.set(name, []);
-        importsByPackage.get(name).push(edge);
+      packageReaders.add(edge.adapter);
+      const cacheKey = `${edge.adapter}\u0000${edge.package}`;
+      if (!keyCache.has(cacheKey)) {
+        keyCache.set(cacheKey, { keys: packageKeys(edge.package, edge.adapter),
+          names: FULL_SPECIFIER_READERS.has(edge.adapter) ? [] : packageNames(edge.package) });
       }
+      const { keys, names } = keyCache.get(cacheKey);
+      for (const key of keys) push(importsByPackage, key, edge);
+      for (const name of names) push(shortenedByName, name, edge);
     }
     if (edge.fromComponent === null) continue;
     if (!importsByComponent.has(edge.fromComponent)) importsByComponent.set(edge.fromComponent, []);
@@ -242,6 +284,6 @@ export function indexScan({ model, facts, gaps, files }) {
   const filesKnown = files !== null && files !== undefined;
   const universe = filesKnown ? [...files].map((file) => String(file).replace(/\\/g, '/')) : [...named];
   return { model: sortedModel, modelIndex, componentOf, imports, importsByFile, importsByComponent, importsByPackage,
-    routes, services, declaringFiles, successors, gaps: gapList, files: [...new Set(universe)].sort(byText), filesKnown,
+    shortenedByName, packageReaders, routes, services, declaringFiles, successors, gaps: gapList, files: [...new Set(universe)].sort(byText), filesKnown,
     cache: new Map() };
 }
