@@ -3264,9 +3264,10 @@ async function commandLanes(argv) {
     '--out', '--budget', '--theme', '--lang']);
   const share = [];
   const testPatterns = [];
+  let json = false;
   for (let i = 0; i < argv.length; i += 1) {
     const value = argv[i];
-    if (value === '--json') { flags.format = 'json'; continue; }
+    if (value === '--json') { json = true; continue; }
     if (value === '--ci') { flags.ci = true; continue; }
     if (VALUED.has(value)) {
       const next = argv[i + 1];
@@ -3287,6 +3288,14 @@ async function commandLanes(argv) {
   }
   if (!['text', 'json', 'markdown', 'html'].includes(flags.format)) {
     fail(`lanes: --format must be text, json, markdown or html, not ${JSON.stringify(flags.format)}.`);
+  }
+  if (json) {
+    // --json is --format json; with another --format the last flag used to win
+    // silently. No flag value starts with --, so an argv '--format' is the flag.
+    if (argv.includes('--format') && flags.format !== 'json') {
+      fail(`lanes: --json and --format ${flags.format} ask for two outputs; give one (--json is --format json).`);
+    }
+    flags.format = 'json';
   }
   if (flags.format !== 'html') {
     for (const name of ['out', 'budget', 'theme', 'lang']) if (flags[name] !== undefined) fail(`lanes: --${name} only applies with --format html.`);

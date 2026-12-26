@@ -537,6 +537,8 @@ test('[6.97] html-only flags are refused without --format html, and a bad --budg
     [['rename', 'report', '--base', 'main', '--format', 'html', '--out', out, '--theme', 'blue'], /--theme/],
     [['rename', 'report', '--base', 'main', '--format', 'html', '--out', out, '--lang', 'xx'], /--lang[\s\S]*zh-CN/],
     [['rename', 'report', '--base', 'main', '--format', 'html', '--out', tmp], /lanes: --out names a directory: .*Name a file, such as lanes\.html\./],
+    [['rename', 'report', '--base', 'main', '--json', '--format', 'html', '--out', out], /^lanes: --json and --format html ask for two outputs/],
+    [['rename', 'report', '--base', 'main', '--format', 'html', '--out', out, '--json'], /^lanes: --json and --format html ask for two outputs/],
   ];
   for (const [args, pattern] of cases) {
     const result = runLanes(args);
