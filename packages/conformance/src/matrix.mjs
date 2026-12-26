@@ -2022,6 +2022,7 @@ export const IMPORTED_ROWS = [
       '[6.98] lanes and lanes_plan are advertised, structural only, and say they never run a command',
       '[6.98] lanes over MCP answers from the repository with gaps and unproven pairs in the text, and refuses a command',
       '[6.98] lanes_plan turns named globs into planned scopes, keeps their order, and takes backslashes',
+      '[6.98] an agent-sent glob cannot stall the server: repeated **/ collapse to one, and a glob over 512 characters is refused',
     ],
   },
   {

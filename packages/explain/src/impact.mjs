@@ -54,17 +54,30 @@ export const DEFAULT_TEST_PATTERNS = Object.freeze([
   '**/*Test.cs', '**/*Tests.cs', '**/*_spec.*', '**/*_test.ts', '**/*_test.js', '**/*_test.rb', '**/*Test.php',
 ]);
 
+/** The longest glob compiled; agents send globs over MCP, and a longer one is refused. */
+export const MAX_GLOB_LENGTH = 512;
+
 /**
  * A glob as a regular expression over repository-relative paths: `**` spans
  * directories (and `**` followed by a slash may match none), `*` and `?` stay
  * within one. Nothing else is special, so a pattern means what it says.
+ *
+ * Throws a TypeError for a glob longer than MAX_GLOB_LENGTH characters.
  *
  * @param {string} glob
  * @returns {RegExp}
  */
 export function globToRegExp(glob) {
   let out = '';
-  const text = String(glob);
+  const given = String(glob);
+  if (given.length > MAX_GLOB_LENGTH) {
+    throw new TypeError(`a glob is at most ${MAX_GLOB_LENGTH} characters; this one has ${given.length}: ${JSON.stringify(given.slice(0, 40))}...`);
+  }
+  // Each `**/` compiles to `(?:.*/)?`, and N of them in a row try every way of
+  // splitting a path's directories among them: twelve against a path 24 deep
+  // did not finish in 20 s. `**/**/` means what `**/` means, and `**/**` what
+  // `**` means, so runs collapse before compiling.
+  const text = given.replace(/(?:\*\*\/)+/g, '**/').replace(/\*\*\/\*\*(?!\/)/g, '**');
   for (let index = 0; index < text.length; index += 1) {
     const ch = text[index];
     if (ch === '*' && text[index + 1] === '*') {

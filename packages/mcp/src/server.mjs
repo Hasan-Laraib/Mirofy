@@ -32,6 +32,7 @@ import { buildTimeline } from '../../explain/src/timeline.mjs';
 import { renderHotspotsText } from '../../explain/src/hotspots-view.mjs';
 import { renderImpactText } from '../../explain/src/impact-view.mjs';
 import { MAX_LANES } from '../../explain/src/lanes.mjs';
+import { MAX_GLOB_LENGTH } from '../../explain/src/impact.mjs';
 import { renderLanesText } from '../../explain/src/lanes-view.mjs';
 
 /** The MCP revision this server implements. */
@@ -252,7 +253,7 @@ export const TOOLS = Object.freeze([
         refs: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: MAX_LANES,
           description: `Branches, tags or commits to compare, between 2 and ${MAX_LANES}.` },
         base: { type: 'string', description: 'The ref the branches started from. Defaults to the remote default branch when known.' },
-        testPatterns: { type: 'array', items: { type: 'string' }, description: 'Globs naming test files, in place of the defaults.' },
+        testPatterns: { type: 'array', items: { type: 'string', maxLength: MAX_GLOB_LENGTH }, description: 'Globs naming test files, in place of the defaults.' },
       },
       required: ['refs'],
     },
@@ -268,10 +269,10 @@ export const TOOLS = Object.freeze([
       additionalProperties: false,
       properties: {
         scopes: { type: 'object', minProperties: 2, maxProperties: MAX_LANES,
-          additionalProperties: { type: 'array', items: { type: 'string' }, minItems: 1 },
+          additionalProperties: { type: 'array', items: { type: 'string', maxLength: MAX_GLOB_LENGTH }, minItems: 1 },
           description: `Lane name to the globs it will change, between 2 and ${MAX_LANES} lanes.` },
         base: { type: 'string', description: 'The ref the work starts from. Defaults to the remote default branch when known.' },
-        testPatterns: { type: 'array', items: { type: 'string' }, description: 'Globs naming test files, in place of the defaults.' },
+        testPatterns: { type: 'array', items: { type: 'string', maxLength: MAX_GLOB_LENGTH }, description: 'Globs naming test files, in place of the defaults.' },
       },
       required: ['scopes'],
     },
@@ -520,6 +521,13 @@ const optionalLanes = (args) => ({
   base: typeof args.base === 'string' && args.base ? args.base : undefined,
   testPatterns: Array.isArray(args.testPatterns) ? args.testPatterns.map(String) : undefined,
 });
+
+/** A refusal when a glob an agent sent is longer than the engine compiles; null when every one fits. */
+function longGlob(tool, globs) {
+  const long = globs.map(String).find((glob) => glob.length > MAX_GLOB_LENGTH);
+  return long === undefined ? null
+    : unavailable(`${tool}: a glob is at most ${MAX_GLOB_LENGTH} characters; one has ${long.length}: ${JSON.stringify(long.slice(0, 40))}...`);
+}
 const definedOnly = (object) => Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined));
 
 /** `lanes` over the repository the host stands in, through `context.lanesFor`; structural only. */
@@ -530,7 +538,8 @@ function lanesTool(args, context) {
   if (!Array.isArray(refs) || refs.length < 2 || refs.length > MAX_LANES || !refs.every((ref) => typeof ref === 'string' && ref)) {
     return unavailable(`lanes: \`refs\` must name between 2 and ${MAX_LANES} branches, tags or commits.`);
   }
-  return lanesAnswer(context, definedOnly({ refs, ...optionalLanes(args) }));
+  const options = optionalLanes(args);
+  return longGlob('lanes', options.testPatterns ?? []) ?? lanesAnswer(context, definedOnly({ refs, ...options }));
 }
 
 /** `lanes_plan`: named globs as planned scopes, before branches exist; structural only. */
@@ -547,8 +556,9 @@ function lanesPlanTool(args, context) {
       return unavailable(`lanes_plan: scope ${JSON.stringify(name)} needs a non-empty array of glob strings.`);
     }
   }
-  return lanesAnswer(context, definedOnly({
-    scopes: entries.map(([name, globs]) => ({ name, globs })), ...optionalLanes(args),
+  const options = optionalLanes(args);
+  return longGlob('lanes_plan', [...entries.flatMap(([, globs]) => globs), ...(options.testPatterns ?? [])]) ?? lanesAnswer(context, definedOnly({
+    scopes: entries.map(([name, globs]) => ({ name, globs })), ...options,
   }));
 }
 

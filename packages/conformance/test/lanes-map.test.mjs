@@ -8,6 +8,7 @@ import { makeLanesFixture } from './helpers/lanes-fixture.mjs';
 import { lanesForRepository } from '../../explain/src/lanes-repo.mjs';
 import { LANE_LETTERS, laneKeys, lanesDrawing, selectLanesDrawn } from '../../explain/src/lanes-map.mjs';
 import { MAX_LANES } from '../../explain/src/lanes.mjs';
+import { MAX_GLOB_LENGTH, globToRegExp } from '../../explain/src/impact.mjs';
 import { SUPPORTED_LOCALES, catalogKeys, escapeHtml, translateMessage } from '../../core/renderers/shared/i18n.mjs';
 import { resolveTokens } from '../../viewer/src/tokens/tokens.mjs';
 import { contrastRatio, compositeOver } from '../src/color-science.mjs';
@@ -664,4 +665,48 @@ test('[6.98] lanes_plan turns named globs into planned scopes, keeps their order
   const withCommand = await mcpCall('lanes_plan', { scopes: { a: ['x'], b: ['y'] }, setup: 'make' }, { lanesFor: realLanes(recorded) });
   assert.equal(withCommand.isError, true);
   assert.equal(recorded.length, before);
+});
+
+test('[6.98] an agent-sent glob cannot stall the server: repeated **/ collapse to one, and a glob over 512 characters is refused', async () => {
+  // In a child with a deadline, so a regression fails here instead of hanging the run.
+  const impactUrl = new URL('../../explain/src/impact.mjs', import.meta.url).href;
+  const timed = spawnSync(process.execPath, ['--input-type=module', '-e', `
+import { globToRegExp } from ${JSON.stringify(impactUrl)};
+const started = performance.now();
+const results = [
+  globToRegExp('**/'.repeat(12) + 'zz').test('a/'.repeat(24) + 'b'),
+  globToRegExp('**/'.repeat(12) + 'zz').test('a/'.repeat(24) + 'zz'),
+  globToRegExp('**/**/'.repeat(6) + '**').test('a/'.repeat(24) + 'b'),
+];
+console.log(JSON.stringify({ results, ms: performance.now() - started }));`], { encoding: 'utf8', timeout: 20000 });
+  assert.equal(timed.status, 0, `the match did not finish: ${timed.signal ?? ''} ${timed.stderr}`);
+  const { results, ms } = JSON.parse(timed.stdout);
+  assert.deepEqual(results, [false, true, true]);
+  assert.ok(ms < 1000, `${ms} ms`);
+  // Collapsing changes nothing a glob means.
+  assert.equal(globToRegExp('**/**/x.js').source, globToRegExp('**/x.js').source);
+  assert.equal(globToRegExp('src/**/**').source, globToRegExp('src/**').source);
+  assert.ok(globToRegExp('**/**/x.js').test('x.js') && globToRegExp('**/**/x.js').test('a/b/x.js'));
+
+  assert.equal(MAX_GLOB_LENGTH, 512);
+  const long = `src/${'x'.repeat(MAX_GLOB_LENGTH - 3)}`;
+  assert.equal(long.length, MAX_GLOB_LENGTH + 1);
+  assert.throws(() => globToRegExp(long), TypeError);
+  assert.doesNotThrow(() => globToRegExp(long.slice(1)));
+  const recorded = [];
+  for (const [name, args] of [
+    ['lanes_plan', { scopes: { a: [long], b: ['src/app.js'] } }],
+    ['lanes_plan', { scopes: { a: ['src/lib/**'], b: ['src/app.js'] }, testPatterns: [long] }],
+    ['lanes', { refs: ['body', 'report'], testPatterns: [long] }],
+  ]) {
+    const refused = await mcpCall(name, args, { lanesFor: realLanes(recorded) });
+    assert.equal(refused.isError, true, `${name} ${JSON.stringify(args).slice(0, 80)}`);
+    assert.match(refused.content[0].text, /512 characters/);
+  }
+  assert.equal(recorded.length, 0, 'the host is never asked');
+  for (const args of [['--base', 'main', '--scope', `a=${long}`, '--scope', 'b=src/app.js'], ['body', 'report', '--base', 'main', '--test-pattern', long]]) {
+    const run = runLanes(args);
+    assert.equal(run.status, 2, run.stderr + run.stdout);
+    assert.match(run.stderr, /512 characters/);
+  }
 });
