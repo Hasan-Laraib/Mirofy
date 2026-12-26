@@ -256,6 +256,9 @@ svg.lanes-swatch{display:inline-block;flex:none;width:34px;min-width:0;height:10
 .lanes-page a{color:var(--text)}
 .lanes-notes dt{font-weight:600;margin-top:8px}
 .lanes-notes dd{margin:2px 0 0;padding-inline-start:18px}
+.lanes-runs li{margin:0 0 10px}
+.lanes-runs p{margin:0 0 2px}
+.lanes-page pre{margin:6px 0 0;padding:8px;overflow:auto;border:1px solid var(--panel-border);border-radius:6px;background:var(--panel);font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre}
 .lanes-claim{margin-top:22px;color:var(--text-muted)}
 .lanes-claim p{margin:8px 0 0}
 `;
@@ -342,9 +345,10 @@ export function renderLanesHtml({
   // ---- pairs table ----
   const withProof = Boolean(report.proof);
   const reasonsOf = (pair) => asArray(pair.unproven).filter((gap) => gap.path === null || gap.path === undefined).map((gap) => String(gap.reason));
+  const exitOf = (exitCode) => (exitCode === null || exitCode === undefined ? '' : ` <span class="lanes-muted">(${esc(t('lanes.proof.exit', { code: exitCode }))})</span>`);
   const proofSide = (label, result, reasons) => `<li><span class="lanes-key lanes-key-link">${esc(label)}</span> `
     + (result
-      ? `${code(result.outcome)}${result.exitCode === null || result.exitCode === undefined ? '' : ` <span class="lanes-muted">(exit ${esc(result.exitCode)})</span>`}`
+      ? `${code(result.outcome)}${exitOf(result.exitCode)}`
       : `${esc(t('lanes.proof.notRun'))}${reasons.length ? ` — ${reasons.map((reason) => esc(reason)).join('; ')}` : ''}`)
     + '</li>';
   const rows = pairs.map((pair) => {
@@ -383,6 +387,41 @@ export function renderLanesHtml({
   const head = ['lanes.col.pair', 'lanes.col.verdict', 'lanes.col.why', 'lanes.col.links', 'lanes.col.conflicts', ...(withProof ? ['lanes.col.proof'] : [])]
     .map((key) => `<th scope="col">${esc(t(key))}</th>`).join('');
   const table = `<div class="lanes-table-wrap"><table class="lanes-pairs"><thead><tr>${head}</tr></thead><tbody>\n${rows.join('\n')}\n</tbody></table></div>`;
+
+  // ---- proof: which commands ran where, and what they printed ----
+  const field = (key, html) => `<span class="lanes-muted">${esc(t(key))}:</span> ${html}`;
+  /** A run's state ("lane x", "merge of a + b") placed by looking it up among the report's own lanes and pairs. */
+  const stateMark = (state) => {
+    for (const entry of asArray(report.lanes)) if (state === `lane ${entry.name}`) return lane(entry.name);
+    for (const pair of pairs) if (state === `merge of ${pair.a} + ${pair.b}`) return `${esc(t('lanes.proof.merge'))} ${pairName(pair)}`;
+    return code(state);
+  };
+  const setupOf = (setup) => {
+    if (!setup) return [];
+    const how = !setup.ran ? ` <span class="lanes-muted">(${esc(t('lanes.proof.notRun'))})</span>`
+      : setup.exitCode === null || setup.exitCode === undefined ? ` <span class="lanes-muted">(${esc(t('lanes.proof.unfinished'))})</span>`
+      : exitOf(setup.exitCode);
+    return [field('lanes.proof.setup', `${code(setup.command)}${how}`)];
+  };
+  const runs = asArray(report.proof?.runs).map((run) => {
+    const tail = asArray(run.tail).map(String);
+    const facts = [
+      field('lanes.proof.command', `${code(run.command)}${run.ran ? '' : ` <span class="lanes-muted">(${esc(t('lanes.proof.notRun'))})</span>`}`),
+      ...setupOf(run.setup),
+      ...(run.checkout ? [field('lanes.proof.where', code(run.checkout))] : []),
+      field('lanes.proof.commit', code(run.sha ?? '?')),
+    ];
+    return `<p>${asArray(run.states).map(stateMark).join(', ')}: ${code(run.outcome)}${exitOf(run.exitCode)}</p><p>${facts.join('; ')}</p>`
+      + (tail.length ? `<details><summary>${esc(t('lanes.proof.tail', { count: tail.length }))}</summary><pre dir="ltr">${tail.map((line) => esc(line)).join('\n')}</pre></details>` : '');
+  });
+  const proofBody = report.proof
+    ? list([
+      field('lanes.proof.command', code(report.proof.command)),
+      ...(report.proof.setup ? [field('lanes.proof.setup', code(report.proof.setup))] : []),
+      ...(asArray(report.proof.share).length ? [field('lanes.proof.shared', report.proof.share.map(code).join(', '))] : []),
+      esc(t('lanes.proof.timeout', { seconds: report.proof.timeoutSeconds ?? '?' })),
+    ]) + list(runs, 'lanes-list lanes-runs')
+    : '';
 
   // ---- notes, order, hubs ----
   const notes = asArray(report.lanes).map((entry) => `<dt>${lane(entry.name)}</dt><dd>${esc(report.notes && Object.hasOwn(report.notes, entry.name) ? report.notes[entry.name] : '')}</dd>`).join('');
@@ -454,7 +493,7 @@ ${PAGE_CSS}
 </div>
 ${section('legend', t('lanes.legend.title'), list(legendItems, 'lanes-legend'))}<main>
 ${diagram}
-${section('pairs', t('lanes.pairs.title'), table)}${section('notes', t('lanes.notes.title'), notes ? `<dl class="lanes-notes">${notes}</dl>` : '')}${section('order', t('lanes.order.title'), order)}${section('hubs', t('lanes.hubs.title'), hubs)}${section('offmap', t('lanes.offMap.title'), offMap)}${section('gaps', t('lanes.gaps.title'), gaps)}${section('warnings', t('lanes.warnings.title'), list(asArray(warnings).map((warning) => esc(warning))))}${section('commits', t('lanes.commits.title'), commits)}</main>
+${section('pairs', t('lanes.pairs.title'), table)}${section('proof', t('lanes.proof.title'), proofBody)}${section('notes', t('lanes.notes.title'), notes ? `<dl class="lanes-notes">${notes}</dl>` : '')}${section('order', t('lanes.order.title'), order)}${section('hubs', t('lanes.hubs.title'), hubs)}${section('offmap', t('lanes.offMap.title'), offMap)}${section('gaps', t('lanes.gaps.title'), gaps)}${section('warnings', t('lanes.warnings.title'), list(asArray(warnings).map((warning) => esc(warning))))}${section('commits', t('lanes.commits.title'), commits)}</main>
 <details class="lanes-claim"><summary>${esc(t('lanes.claim'))}</summary><p>${esc(report.claim ?? '')}</p></details>
 </div>
 <script>${PAGE_SCRIPT}</script>

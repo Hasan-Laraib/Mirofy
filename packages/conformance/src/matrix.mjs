@@ -1994,6 +1994,7 @@ export const IMPORTED_ROWS = [
       '[6.96] names and labels with HTML specials are escaped everywhere on the page',
       '[6.96] a page with nothing to draw still holds the pairs table and says why there is no diagram',
       '[6.96] a conflicting pair is tabled with its conflicted files and no merge result, and the merge order says to rebase',
+      '[6.96] the page states which Proof commands ran where, with each exit code and the escaped tail of their output',
     ],
   },
   {

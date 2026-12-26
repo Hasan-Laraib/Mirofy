@@ -400,6 +400,46 @@ test('[6.96] a conflicting pair is tabled with its conflicted files and no merge
   assert.match(html, /data-theme="dark"/);
 });
 
+test('[6.96] the page states which Proof commands ran where, with each exit code and the escaped tail of their output', async () => {
+  const { renderLanesHtml } = await viewMarks();
+  const keys = laneKeys(['a', 'b']);
+  const runA = { sha: SHA('1'), states: ['lane a'], outcome: 'pass', ran: true, command: 'npm test -- t/a.test.js',
+    setup: { command: 'npm ci', ran: true, exitCode: 0 }, exitCode: 0, durationMs: 5, tail: ['ok 1'], checkout: 'temporary checkout of 111111111111' };
+  const runB = { sha: SHA('2'), states: ['lane b'], outcome: 'setup-failed', ran: false, command: 'npm test -- t/b.test.js',
+    setup: { command: 'npm ci', ran: true, exitCode: 2 }, exitCode: null, durationMs: 3, tail: ['npm ERR! missing'], checkout: 'temporary checkout of 222222222222' };
+  const runM = { sha: SHA('3'), states: ['merge of a + b'], outcome: 'fail', ran: true, command: 'npm test -- t/a.test.js t/b.test.js',
+    setup: { command: 'npm ci', ran: true, exitCode: 0 }, exitCode: 1, durationMs: 9, tail: ['<script>alert(1)</script>', 'a & b failed'],
+    checkout: 'temporary checkout of 333333333333' };
+  const strip = ({ sha: _sha, states: _states, checkout: _checkout, ...result }) => result;
+  const pair = mkPair('a', 'b', { verdict: 'coupled', proof: { a: strip(runA), b: strip(runB), merge: strip(runM) } });
+  const proof = { command: 'npm test', setup: 'npm ci', share: ['node_modules'], timeoutSeconds: 600, testPatterns: [], runs: [runA, runB, runM] };
+  const drawn = { budget: 24, nodes: [], edges: [], offMap: [], unplaced: [] };
+  const page = (locale, report) => renderLanesHtml({ report, drawn, keys, svg: null, css: '', title: 'repo', locale, theme: 'light',
+    preset: 'classic', repository: null, warnings: [] });
+  const html = page('en', fullReport(['a', 'b'], [pair], { proof }));
+  const section = html.match(/<section aria-labelledby="lanes-proof-title">([\s\S]*?)<\/section>/)?.[1] ?? '';
+  assert.ok(section.includes(escapeHtml(translateMessage('en', 'lanes.proof.title'))), 'a Proof section with its heading');
+  for (const text of ['npm test', 'npm ci', 'node_modules', translateMessage('en', 'lanes.proof.timeout', { seconds: 600 }),
+    ...[runA, runB, runM].flatMap((run) => [run.command, run.checkout, run.sha])]) {
+    assert.ok(section.includes(escapeHtml(text)), `the Proof section names ${text}`);
+  }
+  assert.ok(section.includes(escapeHtml(translateMessage('en', 'lanes.proof.exit', { code: 1 }))), 'the merge run\'s exit code');
+  assert.ok(section.includes(escapeHtml(translateMessage('en', 'lanes.proof.exit', { code: 2 }))), 'the failed setup\'s exit code');
+  for (const outcome of ['pass', 'setup-failed', 'fail']) assert.ok(section.includes(`>${outcome}<`), outcome);
+  assert.match(section, /lanes-key-0[\s\S]*lanes-key-1/, 'each run names its side by letter');
+  assert.ok(section.includes(escapeHtml(translateMessage('en', 'lanes.proof.merge'))), 'the merge run says it is the merge');
+  const tails = [...section.matchAll(/<details[^>]*>[\s\S]*?<pre[^>]*>([\s\S]*?)<\/pre>[\s\S]*?<\/details>/g)].map((match) => match[1]);
+  assert.equal(tails.length, 3, 'every run\'s output tail, collapsed');
+  assert.ok(tails.includes('&lt;script&gt;alert(1)&lt;/script&gt;\na &amp; b failed'), tails.join('|'));
+  assert.doesNotMatch(html, /<script>alert/);
+  assert.equal((html.match(/<script\b/g) ?? []).length, 1, 'one inline script, for the theme');
+  // The run results are not left in English on a translated page.
+  const ja = page('ja', fullReport(['a', 'b'], [pair], { proof }));
+  assert.ok(ja.includes(escapeHtml(translateMessage('ja', 'lanes.proof.exit', { code: 1 }))));
+  assert.doesNotMatch(ja, /\(exit \d/);
+  assert.doesNotMatch(page('en', fullReport(['a', 'b'], [mkPair('a', 'b')])), /lanes-proof-title/, 'no Proof section without --prove');
+});
+
 // ---- Task 4: mirofy lanes --format html ----
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
