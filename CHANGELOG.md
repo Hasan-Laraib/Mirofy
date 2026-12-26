@@ -15,6 +15,16 @@ stops being one.
 
 ---
 
+## 2026-12-26
+
+### `mirofy lanes --format html`: the lanes map
+
+`mirofy lanes a b --format html [--out file] [--budget 24] [--theme light|dark] [--lang en]` writes one offline page: the base architecture, each lane lettered A, B, C ... in the order given, a component two lanes change marked as a collision, and import links between lanes drawn on the relationship they run along, with the pairs table beneath and every changed file or link not drawn listed with a reason (`no-component`, `not-in-base`, `budget`, `same-component`, `no-relationship`), which the page shows as a sentence. Decisions: a lane is a letter, a line style and a badge shape, never colour alone, so the page reads in greyscale and for colour-blind readers; the base is drawn and not the merge, because the merge exists only for pairs that land cleanly and a diagram that disappears when two lanes conflict is useless exactly then. The JSON report is unchanged. With `--prove`, a Proof section states the command, setup, shared directories and timeout, then each run: the command as it ran, where, its exit code and the escaped tail of its output, collapsed. The text and Markdown views print the tail of failed runs only; the page keeps every run's. A scopes page, where nothing is merged, says a pair with nothing in its Why cell has "no import links them at the base" (or that one does) instead of "nothing fails only together". A signal sent while the page is built, the render included, exits as an interruption (130 or 143), removes its scratch directory and writes no page; `--out` naming a directory is refused, and so is `--json` with `--format html`. Conformance rows 6.94-6.97.
+
+### `lanes` and `lanes_plan` over MCP
+
+Two MCP tools give an agent the structural answer: `lanes` for branches and `lanes_plan` for planned scopes. They never run a command and take no `prove`, `setup` or `share` argument, because a command an agent sends is not one the user typed; the tool descriptions say so and point to `mirofy lanes --prove` in a terminal. The answer is text followed by the JSON report as a second text item. Because agents now send globs, a glob longer than 512 characters is refused (`isError` over MCP, exit 2 from `mirofy lanes` and `mirofy impact`), and globs for `impact`, `lanes` and `lanes_plan` are no longer compiled to regular expressions: a regex backtracks, and a 72-character glob took 105 seconds against a path 30 directories deep, blocking the server for every later request. A matcher that steps through the path once, tracking every glob position still live, matches exactly what the regex matched, at a cost bounded by glob length times path length. Conformance row 6.98.
+
 ## 2026-12-25
 
 ### Released as 0.12.0: Lanes, Proof and Replay

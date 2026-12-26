@@ -287,6 +287,7 @@ try {
     lanes: { mode: "runs", argv: ["lanes", "left", "right", "--base", "main", "--test-pattern", "src/**/*.test.js"], cwd: lanesRepo,
       expect: /left \+ right: coupled/, alsoCwd: repo, also: [
         ["lanes", "--base", "HEAD", "--scope", "api=src/api/**", "--scope", "store=src/store/**"],
+        ["lanes", "left", "right", "--repo", lanesRepo, "--base", "main", "--format", "html", "--out", path.join(probe, "lanes.html")],
       ] },
     // Explicit output paths: by default tree writes into <repo>/scan/, which
     // drift below reads as its evidence graph.

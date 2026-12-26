@@ -123,7 +123,7 @@ export function deltaDocument(delta, drawn, { viewToDocument, safeId, title = 'A
 const shortRev = (revision) => (revision ? String(revision).slice(0, 12) : '?');
 
 /** `<g ...>` ... matching `</g>` for every node group. */
-function nodeGroupRanges(svg) {
+export function nodeGroupRanges(svg) {
   const ranges = [];
   const opener = /<g\s+id="node-[^"]*"\s+data-node-id="([^"]+)"[^>]*>/g;
   let open;
@@ -144,7 +144,7 @@ function nodeGroupRanges(svg) {
   return ranges;
 }
 
-function addClass(tag, className) {
+export function addClass(tag, className) {
   if (/\sclass="/.test(tag)) return tag.replace(/\sclass="([^"]*)"/, (_all, existing) => ` class="${existing} ${className}"`);
   return tag.replace(/^<([a-zA-Z]+)/, `<$1 class="${className}"`);
 }
@@ -154,7 +154,7 @@ function badge(status, x, y) {
     + `<text class="delta-badge-glyph" x="${x}" y="${y + 4.5}" text-anchor="middle">${DELTA_MARKS[status]}</text></g>`;
 }
 
-function midpoint(points) {
+export function midpoint(points) {
   const coords = points.split(';').map((pair) => pair.split(',').map(Number));
   let total = 0;
   const lengths = [];

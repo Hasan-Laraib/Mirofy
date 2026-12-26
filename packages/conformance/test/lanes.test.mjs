@@ -600,7 +600,7 @@ test('[6.84] mirofy lanes refuses bad input with exit 2 and leaves nothing behin
     [['--base', 'main'], /name the refs/],
     [['rename', 'report', '--base', 'main', '--scope', 'a=src/**'], /not both/],
     [['rename', 'report', '--base', 'main', '--bogus'], /unknown flag --bogus/],
-    [['rename', 'report', '--base', 'main', '--format', 'html'], /--format/],
+    [['rename', 'report', '--base', 'main', '--format', 'pdf'], /--format/],
     [['rename', 'report'], /--base/],
     [['--base', 'main', '--scope', 'broken'], /--scope wants name=glob/],
   ];

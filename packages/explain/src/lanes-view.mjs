@@ -147,7 +147,7 @@ function pairFindings(pair, p = (value) => String(value), mark = (value) => Stri
   return lines;
 }
 
-function headline(report) {
+export function headline(report) {
   const counts = {};
   for (const pair of report.pairs) counts[pair.verdict] = (counts[pair.verdict] ?? 0) + 1;
   const parts = Object.keys(VERDICT_LABEL).filter((v) => counts[v]).map((v) => `${counts[v]} ${VERDICT_LABEL[v]}`);

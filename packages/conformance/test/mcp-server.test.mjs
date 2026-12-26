@@ -71,7 +71,7 @@ test('[6.18] a notification draws no response at all', () => {
 // `hotspots` joined them later: it reads history and scans code, both through
 // a host-supplied function, and answers asynchronously. `change_impact`
 // likewise: it reads a change set from git and scans both sides of it.
-const NON_VERB_TOOLS = new Set(['assert', 'timeline', 'hotspots', 'change_impact']);
+const NON_VERB_TOOLS = new Set(['assert', 'timeline', 'hotspots', 'change_impact', 'lanes', 'lanes_plan']);
 
 test('[6.18] every advertised tool is either a query verb or a declared extra', () => {
   assert.ok(TOOLS.length >= 8, `only ${TOOLS.length} tools advertised`);

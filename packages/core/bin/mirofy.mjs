@@ -82,7 +82,7 @@ function usage() {
   ${SELF} assert [--rules architecture-rules.json] [--json | --format text|json|sarif] [--allow-unproven] [--baseline file] [--update-baseline [--reason text]]   check rules; a baseline fails only new violations
   ${SELF} timeline [--limit 5] [--top 15] [--since <git-date>] [--json]
   ${SELF} hotspots [directory] [output.html] [--repo path] [--since 12.months] [--max-commits N] [--top 10] [--format text|json|html] [--json] [--out dir] [--min-revs 2] [--min-coupling-revs 5] [--min-shared 5] [--min-coupling 30] [--max-changeset 30]   churn × complexity × fan-in, and change coupling, from git history
-  ${SELF} lanes [ref...] [--repo path] [--base ref] [--scope name=glob,glob]... [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]] [--test-pattern glob]... [--format text|json|markdown] [--json] [--ci]   which parallel branches (or planned scopes) collide, break together or must merge in order, every finding cited; --prove runs your command on each side and on the merge in temporary checkouts ({tests} expands to the tests each side reaches, by impact's test patterns unless --test-pattern names others; --share links a directory such as node_modules into each; --timeout default 600); --ci exits 1 on a conflict or a pair that breaks together
+  ${SELF} lanes [ref...] [--repo path] [--base ref] [--scope name=glob,glob]... [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]] [--test-pattern glob]... [--format text|json|markdown|html] [--out file] [--budget 24] [--theme light|dark] [--lang en] [--json] [--ci]   (html: one offline page of the base architecture with each lane lettered) which parallel branches (or planned scopes) collide, break together or must merge in order, every finding cited; --prove runs your command on each side and on the merge in temporary checkouts ({tests} expands to the tests each side reaches, by impact's test patterns unless --test-pattern names others; --share links a directory such as node_modules into each; --timeout default 600); --ci exits 1 on a conflict or a pair that breaks together
   ${SELF} impact [directory] [output.html] [--repo path] [--base ref] [--head ref] [--files a,b | --files -] [--staged | --working-tree] [--depth N] [--max-files 5000] [--test-pattern glob] [--rules path] [--no-base-scan] [--top 40] [--format text|json|markdown|html] [--json] [--out dir]   what a change reaches by imports: files, components, tests, cycles and rules, every link cited
   ${SELF} timeline --diagram <out.timeline.json> [--title text] [--events 60]   tags and hotfix/revert/incident commits as a timeline
   ${SELF} drift --base <graph.json> --head <graph.json> [--json] [--markdown]
@@ -1405,6 +1405,7 @@ async function commandMcp(argv) {
   const { commitsForRepo } = await import(bundledModule('explain/src/git-log.mjs'));
   const { hotspotsForRepository } = await import(bundledModule('explain/src/hotspots-repo.mjs'));
   const { impactForRepository } = await import(bundledModule('explain/src/impact-repo.mjs'));
+  const { lanesForRepository } = await import(bundledModule('explain/src/lanes-repo.mjs'));
   const graphPath = path.resolve(flags.graph);
 
   // `assert` and `timeline` need more than the model: rules to check, and a
@@ -1438,6 +1439,7 @@ async function commandMcp(argv) {
     // history, and a session that never asks should not pay for either.
     hotspotsFor: async ({ since, maxCommits }) => (await hotspotsForRepository(process.cwd(), { since, maxCommits })).report,
     impactFor: async (options) => (await impactForRepository(process.cwd(), options)).report,
+    lanesFor: (options) => lanesForRepository(process.cwd(), { ...options, prove: null }),
   };
   if (!context.graph) {
     process.stderr.write('mirofy mcp: no evidence graph beside the model; answers will report '
@@ -2338,12 +2340,13 @@ const WINDOWS_CTRL_C_EXIT = 0xC000013A;
  * keypress.
  *
  * @param {{signal?: NodeJS.Signals | null, status: number | null}} result @param {string} what
+ * @param {string} [command] the command named in the message
  */
-function deltaInterruption(result, what) {
+function deltaInterruption(result, what, command = 'delta') {
   const signal = result.signal ?? (result.status === WINDOWS_CTRL_C_EXIT ? 'SIGINT' : null);
   if (!signal) return null;
   const number = os.constants.signals[signal];
-  return new DeltaFailure(`delta: interrupted (${signal}) while ${what}.`, number ? 128 + number : 1);
+  return new DeltaFailure(`${command}: interrupted (${signal}) while ${what}.`, number ? 128 + number : 1);
 }
 
 /** Run one pipeline step; a failure carries the step's own output. */
@@ -2423,11 +2426,11 @@ function removeDeltaWorktree({ repo, checkout }) {
 }
 
 /** Remove the scratch directory, retrying past Windows' transient locks. */
-function removeDeltaScratch(scratch) {
+function removeDeltaScratch(scratch, command = 'delta') {
   try {
     fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
   } catch (error) {
-    console.warn(`delta: could not remove ${scratch}: ${error.message}`);
+    console.warn(`${command}: could not remove ${scratch}: ${error.message}`);
   }
 }
 
@@ -3257,12 +3260,14 @@ async function commandLanes(argv) {
   const refs = [];
   const scopes = [];
   const flags = { format: 'text' };
-  const VALUED = new Set(['--repo', '--base', '--scope', '--format', '--prove', '--setup', '--share', '--timeout', '--test-pattern']);
+  const VALUED = new Set(['--repo', '--base', '--scope', '--format', '--prove', '--setup', '--share', '--timeout', '--test-pattern',
+    '--out', '--budget', '--theme', '--lang']);
   const share = [];
   const testPatterns = [];
+  let json = false;
   for (let i = 0; i < argv.length; i += 1) {
     const value = argv[i];
-    if (value === '--json') { flags.format = 'json'; continue; }
+    if (value === '--json') { json = true; continue; }
     if (value === '--ci') { flags.ci = true; continue; }
     if (VALUED.has(value)) {
       const next = argv[i + 1];
@@ -3281,8 +3286,30 @@ async function commandLanes(argv) {
     if (value.startsWith('--')) fail(`lanes: unknown flag ${value}.${NEWLINE}${NEWLINE}${usage()}`);
     refs.push(value);
   }
-  if (!['text', 'json', 'markdown'].includes(flags.format)) {
-    fail(`lanes: --format must be text, json or markdown, not ${JSON.stringify(flags.format)}.`);
+  if (!['text', 'json', 'markdown', 'html'].includes(flags.format)) {
+    fail(`lanes: --format must be text, json, markdown or html, not ${JSON.stringify(flags.format)}.`);
+  }
+  if (json) {
+    // --json is --format json; with another --format the last flag used to win
+    // silently. No flag value starts with --, so an argv '--format' is the flag.
+    if (argv.includes('--format') && flags.format !== 'json') {
+      fail(`lanes: --json and --format ${flags.format} ask for two outputs; give one (--json is --format json).`);
+    }
+    flags.format = 'json';
+  }
+  if (flags.format !== 'html') {
+    for (const name of ['out', 'budget', 'theme', 'lang']) if (flags[name] !== undefined) fail(`lanes: --${name} only applies with --format html.`);
+  } else {
+    if (flags.budget !== undefined) {
+      const budget = /^[0-9]+$/.test(flags.budget) ? Number(flags.budget) : NaN;
+      if (!Number.isInteger(budget) || budget < 2) fail('lanes: --budget must be a whole number of at least 2.');
+      flags.budget = budget;
+    }
+    if (flags.theme !== undefined && !['light', 'dark'].includes(flags.theme)) fail('lanes: --theme must be light or dark.');
+    if (flags.lang !== undefined) {
+      const { SUPPORTED_LOCALES } = await import('../renderers/shared/i18n.mjs');
+      if (!SUPPORTED_LOCALES.includes(flags.lang)) fail(`lanes: --lang must be one of ${SUPPORTED_LOCALES.join(', ')}.`);
+    }
   }
   if (flags.prove === undefined) {
     for (const name of ['setup', 'timeout']) if (flags[name] !== undefined) fail(`lanes: --${name} only applies with --prove.`);
@@ -3296,10 +3323,18 @@ async function commandLanes(argv) {
   const prove = flags.prove === undefined ? null : { command: flags.prove, setup: flags.setup ?? null, share, timeoutSeconds };
   const target = path.resolve(flags.repo ?? '.');
   if (!fs.existsSync(target)) fail(`No such directory: ${target}`);
+  if (flags.format === 'html') {
+    const outTarget = path.resolve(flags.out ?? 'lanes.html');
+    if (fs.existsSync(outTarget) && fs.statSync(outTarget).isDirectory()) {
+      fail(`lanes: --out names a directory: ${outTarget}. Name a file, such as lanes.html.`);
+    }
+  }
 
-  const { lanesForRepository } = await import(bundledModule('explain/src/lanes-repo.mjs'));
+  const { lanesForRepository, checkLaneGlobs } = await import(bundledModule('explain/src/lanes-repo.mjs'));
+  // Every glob is compiled once here, so an overlong one is refused before the scan.
+  try { checkLaneGlobs([...scopes.flatMap((scope) => scope.globs), ...testPatterns]); } catch (error) { fail(`lanes: ${error.message}`); }
   const { ChangeSetError } = await import(bundledModule('explain/src/git-history.mjs'));
-  const { renderLanesText, renderLanesMarkdown } = await import(bundledModule('explain/src/lanes-view.mjs'));
+  const { renderLanesText, renderLanesMarkdown, headline } = await import(bundledModule('explain/src/lanes-view.mjs'));
   let analysed;
   try {
     analysed = await lanesForRepository(target, { refs, scopes, base: flags.base, prove, testPatterns });
@@ -3313,9 +3348,89 @@ async function commandLanes(argv) {
   for (const warning of warnings) process.stderr.write(`mirofy lanes: warning: ${warning}${NEWLINE}`);
   if (flags.format === 'json') console.log(JSON.stringify(report, null, 2));
   else if (flags.format === 'markdown') console.log(renderLanesMarkdown(report));
-  else console.log(renderLanesText(report));
+  else if (flags.format === 'html') {
+    let failure = null;
+    try {
+      await lanesPage({ analysed, given: refs.length ? refs : scopes.map((scope) => scope.name), flags, target, headline });
+    } catch (error) {
+      if (!(error instanceof DeltaFailure)) throw error;
+      failure = error;
+    }
+    if (failure) fail(failure.message, failure.exitCode);
+  } else console.log(renderLanesText(report));
   if (flags.ci && report.pairs.some((pair) => pair.verdict === 'conflict' || pair.verdict === 'breaks-together')) {
     process.exitCode = 1;
+  }
+}
+
+/**
+ * `lanes --format html`: the base architecture, one offline page, each lane
+ * lettered in the order given. The diagram is rendered exactly as `delta`'s.
+ * Throws DeltaFailure (exit 1) when the render fails; no page is written then.
+ *
+ * @param {{analysed: {report: object, warnings: string[], drawing: object}, given: string[], flags: object, target: string, headline: (report: object) => string}} input
+ */
+async function lanesPage({ analysed, given, flags, target, headline }) {
+  const { report, warnings, drawing } = analysed;
+  const [{ selectLanesDrawn, laneKeys }, { viewToDocument, safeId }, view] = await Promise.all([
+    import(bundledModule('explain/src/lanes-map.mjs')),
+    import(bundledModule('layout/src/document.mjs')),
+    import('../lanes/lanes-map-view.mjs'),
+  ]);
+  const locale = flags.lang ?? 'en';
+  const drawn = selectLanesDrawn(drawing, report, { budget: flags.budget ?? 24 });
+  const keys = drawing.keys ?? laneKeys(given);
+  const repository = await originWithoutCredentials(target).catch(() => null);
+  const title = repository ? repository.replace(/\.git$/, '').split(/[/:]/).filter(Boolean).pop() : path.basename(target);
+  const outFile = path.resolve(flags.out ?? 'lanes.html');
+  let svg = null;
+  let css = '';
+  let preset = 'classic';
+  let scratch = null;
+  // Everything below runs synchronously, the render included (spawnSync), so a
+  // signal sent to this process waits until the event loop turns; a handler
+  // that exits can never run, and `finally` removed it, so the page was
+  // written and the run exited 0. The handler records the signal instead, and
+  // the page is written only after the loop has turned with none recorded.
+  /** @type {NodeJS.Signals | null} */
+  let caught = null;
+  const interrupted = (/** @type {NodeJS.Signals} */ signal) => { caught = signal; };
+  process.once('SIGINT', interrupted);
+  process.once('SIGTERM', interrupted);
+  try {
+    if (drawn.nodes.length) {
+      scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-lanes-map-')));
+      const made = view.lanesDocument(drawn, { viewToDocument, safeId, title, locale });
+      const documentFile = path.join(scratch, 'lanes.architecture.json');
+      const artifactFile = path.join(scratch, 'lanes.html');
+      fs.writeFileSync(documentFile, JSON.stringify(made.document));
+      const rendered = runNode([rendererPath('architecture'), documentFile, artifactFile], { stdio: ['ignore', 'pipe', 'pipe'] });
+      const interruption = deltaInterruption(rendered, 'rendering the lanes diagram', 'lanes');
+      if (interruption) throw interruption;
+      if (rendered.status !== 0) {
+        throw new DeltaFailure(`lanes: the lanes diagram did not render.\n${String(rendered.stderr || rendered.stdout || '').trim().slice(0, 2000)}`, 1);
+      }
+      const artifact = fs.readFileSync(artifactFile, 'utf8');
+      const drawing_ = artifact.match(/<svg viewBox="0 0 [^"]+" role="graphics-document"[\s\S]*?<\/svg>/)?.[0];
+      if (!drawing_) throw new DeltaFailure('lanes: the rendered lanes diagram holds no diagram svg.', 1);
+      css = [...artifact.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((match) => match[1]).join('\n');
+      preset = /<html[^>]*\sdata-preset="([^"]*)"/.exec(artifact)?.[1] ?? 'classic';
+      svg = view.annotateLanesSvg(drawing_, drawn, keys, made, { locale });
+    }
+    const page = view.renderLanesHtml({
+      report, drawn, keys, svg, css, title, locale, theme: flags.theme ?? 'light', preset, repository, warnings,
+    });
+    // Two turns: the first may run before this turn's poll has read the
+    // signal; the second runs only after a whole poll phase.
+    for (let turn = 0; turn < 2; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    if (caught) throw deltaInterruption({ signal: caught, status: null }, 'building the lanes page', 'lanes');
+    fs.mkdirSync(path.dirname(outFile), { recursive: true });
+    fs.writeFileSync(outFile, page);
+    console.log(`mirofy lanes: ${headline(report)} -> ${outFile}`);
+  } finally {
+    if (scratch) removeDeltaScratch(scratch, 'lanes');
+    process.removeListener('SIGINT', interrupted);
+    process.removeListener('SIGTERM', interrupted);
   }
 }
 

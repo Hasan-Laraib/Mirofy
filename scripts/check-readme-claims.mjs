@@ -26,6 +26,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IMPORTED_ROWS } from '../packages/conformance/src/matrix.mjs';
 import { TOOLS } from '../packages/mcp/src/server.mjs';
+import { VERBS } from '../packages/explain/src/query.mjs';
 import { SUPPORTED_LOCALES } from '../packages/core/renderers/shared/i18n.mjs';
 import { DIAGRAM_TYPES } from '../packages/core/renderers/shared/diagram-types.mjs';
 
@@ -138,6 +139,13 @@ assertThat(
   'MCP tool count',
   saysCount(TOOLS.length, 'tools'),
   `the server exports ${TOOLS.length} tools: ${TOOLS.map((tool) => tool.name).join(', ')}`,
+);
+
+const unnamedTools = TOOLS.filter((tool) => !VERBS.includes(tool.name)).filter((tool) => !readme.includes(`\`${tool.name}\``));
+assertThat(
+  'every MCP tool that is not a query verb is named in the README',
+  unnamedTools.length === 0,
+  unnamedTools.length ? `the README never names: ${unnamedTools.map((tool) => tool.name).join(', ')}` : 'all named',
 );
 
 const presets = JSON.parse(
