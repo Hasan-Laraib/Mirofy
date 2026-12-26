@@ -13,7 +13,8 @@ path and no score.
 mirofy lanes [ref...] [--repo path] [--base ref] [--scope name=glob,glob]...
              [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]]
              [--test-pattern glob]...
-             [--format text|json|markdown] [--json] [--ci]
+             [--format text|json|markdown|html] [--out file] [--budget 24]
+             [--theme light|dark] [--lang en] [--json] [--ci]
 ```
 
 - `ref...` are two or more branches or commits. `--base` is the ref they are
@@ -22,6 +23,9 @@ mirofy lanes [ref...] [--repo path] [--base ref] [--scope name=glob,glob]...
 - `--scope name=glob,glob` compares planned work before any branch exists. No
   merge exists then, so only hubs, overlapping files and coupling at the base
   are reported.
+- `--format html` writes one offline page (default `lanes.html`; see
+  [The map](#the-map)). `--out`, `--budget`, `--theme` and `--lang` apply only
+  with it; any of them without `--format html` exits 2.
 - `--ci` exits 1 when any pair is a `conflict` or `breaks-together`. A bad ref,
   two refs with no common history, or a bad flag exits 2 and names the problem.
   A lane identical to the base is warned about: the warning replaces its note,
@@ -269,6 +273,60 @@ supply-chain scanners flag the shell access. This is what to rely on:
   it, which is why they are quoted or refused as described above. Your own
   command is not sandboxed: it runs with your shell and environment, so run
   Proof only on code you would be willing to run.
+
+## The map
+
+`mirofy lanes feature-a feature-b --base main --format html` writes one page
+with no network access and one inline script (the theme toggle). The diagram is
+the architecture of the **base**, not of any merge. Under it are the pairs
+table (verdict, why, cited links, conflicts, the Proof matrix when `--prove`
+ran), notes, merge order, hub files, gaps, unproven reasons and warnings. The
+JSON report is unchanged.
+
+**What is drawn.** The components the lanes change, plus their direct
+neighbours, up to `--budget` (default 24, at least 2). Changed components
+come first; neighbours fill the space left; external packages are never
+neighbours. Scopes (`--scope`) are drawn from the base too.
+
+**The marks.** Never colour alone.
+
+- Each lane is a letter (A, B, C ... in the order you gave the refs), an outline
+  style and a badge shape. With more than four lanes, colours repeat, so E to H
+  reuse A to D's colours with a dashed outline and a square badge; the letter is
+  the identity.
+- A component two or more lanes change is a collision: a `×` glyph, a
+  dash-dot outline and the words "collision" in its accessible name.
+- An import link between two lanes is drawn on the base relationship it runs
+  along: a dotted path with a lettered badge at its midpoint.
+
+**Changed but not on the diagram.** Every changed file the diagram does not
+show is listed with its lane and a reason: `no-component` (no component owns
+it, such as a README at the root; it is never guessed onto one),
+`not-in-base` (the file is changed only on the lane and is not in the base scan) or `budget` (over
+`--budget`). Coupling links that cannot be placed on a relationship are listed
+too, as `same-component`, `no-relationship`, `no-component` or `budget`. If no
+lane changes a component, the page still holds every table and says why there
+is no diagram.
+
+A signal (Ctrl-C, SIGTERM) during the render removes the scratch directory and
+exits as an interruption (130 or 143). `--out` naming a directory is refused.
+
+## Over MCP
+
+The MCP server offers two tools, `lanes` (`refs`, optional `base` and
+`testPatterns`) and `lanes_plan` (`scopes`: lane name to globs, optional
+`base`). Both are structural only: they never run a command, and they have no
+`prove`, `setup` or `share` argument. A command an agent sends is not one you
+typed, and `--prove` runs a command with your shell and environment.
+
+The answer is text (the report as `mirofy lanes` prints it, plus warnings, a
+count of unproven pairs and a line saying no command was run), followed by the
+JSON report as a second text item. A host with no repository access answers
+that it has none.
+
+When an agent needs a pair proved, it should ask you to run
+`mirofy lanes <refs> --prove "<command>"` in a terminal and read the result
+afterwards.
 
 ## Limits
 

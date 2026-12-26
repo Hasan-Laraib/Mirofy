@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-142%20rows%20proved-3b82f6?style=flat-square" alt="142 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-147%20rows%20proved-3b82f6?style=flat-square" alt="147 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -421,7 +421,7 @@ node packages/core/bin/mirofy.mjs render architecture scan/diagram.json out.html
 ```
 
 Against **this repository** it records **1,785 facts** across **307 files**,
-with **36 gaps** it could not read; derives **19 components and 32
+with **39 gaps** it could not read; derives **19 components and 32
 relationships** — every one citing the file and line it came from — and draws
 **twelve**, recording what it left out and why.
 
@@ -612,6 +612,10 @@ Point any MCP client at that. It reads `./scan` — whatever `map --out ./scan`
 last wrote — relative to the directory the client starts it in; `--model` and
 `--graph` override. No clone, and nothing to install first.
 
+The `lanes` and `lanes_plan` tools answer which parallel branches, or planned
+scopes, would collide. They are structural only and never run a command: a
+command an agent sends is not one you typed, so `--prove` stays in the CLI.
+
 The incompleteness warning is in the **prose** an agent reads, not only the
 JSON. Most clients feed the text to the model and drop the rest.
 
@@ -714,12 +718,15 @@ repository has a delta; the other nine types do not.
 ```bash
 mirofy lanes feature-a feature-b --base main   # merge each pair in memory and scan the result
 mirofy lanes a b --prove "npm test"            # then run your own command on each side and on the merge
+mirofy lanes feature-a feature-b --base main --format html   # one offline page: the base architecture, each branch lettered
 ```
 
 Reports, per pair, whether the branches conflict, break only together, are
 coupled by an import or a file both change, or are independent, with every
-finding cited to a file, line and commit, plus a merge order. See
-[docs/lanes.md](docs/lanes.md).
+finding cited to a file, line and commit, plus a merge order. The HTML page draws
+the base architecture once: each lane is a letter and a line style, a component
+two lanes change is marked as a collision, and import links between lanes are
+drawn on the relationship they run along. See [docs/lanes.md](docs/lanes.md).
 On 81 concurrent pull-request pairs replayed from three real projects, a
 same-file check flagged 8 pairs and Lanes 28. Of the 8 pairs reworked
 afterwards, the same-file check flagged 5 and Lanes 8. Lanes flagged 20 pairs
@@ -1005,8 +1012,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **164 rows**. **142 are proved without a browser**;
-21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 163.
+The conformance matrix has **169 rows**. **147 are proved without a browser**;
+21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 168.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit
