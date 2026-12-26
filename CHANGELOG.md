@@ -17,6 +17,14 @@ stops being one.
 
 ## 2026-12-26
 
+### Released as 0.13.0: the lanes map and lanes over MCP
+
+`mirofy-cli` 0.13.0 ships what landed on 2026-12-26: `mirofy lanes --format
+html`, the `lanes` and `lanes_plan` MCP tools, the 512-character glob cap and
+glob matching without backtracking, all described below. The GitHub Action
+pins in the README, `docs/github-action.md` and the example workflows move to
+v0.13.0.
+
 ### `mirofy lanes --format html`: the lanes map
 
 `mirofy lanes a b --format html [--out file] [--budget 24] [--theme light|dark] [--lang en]` writes one offline page: the base architecture, each lane lettered A, B, C ... in the order given, a component two lanes change marked as a collision, and import links between lanes drawn on the relationship they run along, with the pairs table beneath and every changed file or link not drawn listed with a reason (`no-component`, `not-in-base`, `budget`, `same-component`, `no-relationship`), which the page shows as a sentence. Decisions: a lane is a letter, a line style and a badge shape, never colour alone, so the page reads in greyscale and for colour-blind readers; the base is drawn and not the merge, because the merge exists only for pairs that land cleanly and a diagram that disappears when two lanes conflict is useless exactly then. The JSON report is unchanged. With `--prove`, a Proof section states the command, setup, shared directories and timeout, then each run: the command as it ran, where, its exit code and the escaped tail of its output, collapsed. The text and Markdown views print the tail of failed runs only; the page keeps every run's. A scopes page, where nothing is merged, says a pair with nothing in its Why cell has "no import links them at the base" (or that one does) instead of "nothing fails only together". A signal sent while the page is built, the render included, exits as an interruption (130 or 143), removes its scratch directory and writes no page; `--out` naming a directory is refused, and so is `--json` with `--format html`. Conformance rows 6.94-6.97.
