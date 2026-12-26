@@ -33,7 +33,6 @@ Not in this plan: static SVG for a lanes map, a browser accessibility run (row 6
 - The report JSON is unchanged. Existing lanes tests keep their expectations, except one 6.84 case that used `--format html` as the example of a bad format; it moves to `--format pdf`.
 - Temporary directories only from `fs.mkdtempSync` on the default `fs` import (`scripts/check-scratch.mjs`), removed in `finally`, on SIGINT and on SIGTERM, with `maxRetries: 3` for Windows locks.
 - `packages/core` changes are re-baselined with `npm run check:drift -- --update`, each re-baseline explained in its commit body. `packages/core/package.json` `files` gains `"lanes"`.
-- Commits authored by Hasan-Laraib <lxh417bham@gmail.com>, no co-author trailer, no mention of AI tools. Do not push.
 - Conformance rows 6.94-6.98 (`origin: 'N'`, `phase: 'P5'`, `proof: 'lanes-map.test.mjs'`); confirm free with `grep "id: '6.9" packages/conformance/src/matrix.mjs`. Test titles carry the row id in brackets.
 
 ## Review Focus (likeliest real-world failure inputs)

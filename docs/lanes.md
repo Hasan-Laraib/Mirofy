@@ -283,6 +283,21 @@ table (verdict, why, cited links, conflicts, the Proof matrix when `--prove`
 ran), notes, merge order, hub files, gaps, unproven reasons and warnings. The
 JSON report is unchanged.
 
+When `--prove` ran, a Proof section follows the pairs table. It states the
+command, the setup, the directories shared into each checkout and the timeout.
+Then, for each run, it names the side or the merge, the command as it ran, the
+setup's exit code, the checkout and commit, the outcome and the exit code, and
+the last lines of the run's output in a collapsed block.
+
+On a scopes page, nothing is merged, so a pair with nothing in its Why cell
+says "no import links them at the base" (or that an import does, for a coupled
+pair). It never says "nothing fails only together".
+
+`--lang` translates the page's own words. Text that comes from the report
+(the merge-checks line, the claim, the notes, and the reasons given for gaps,
+unproven pairs and conflicts) is data and stays as the engine wrote it, in
+English, as delta's gap messages do.
+
 **What is drawn.** The components the lanes change, plus their direct
 neighbours, up to `--budget` (default 24, at least 2). Changed components
 come first; neighbours fill the space left; external packages are never
@@ -302,11 +317,12 @@ neighbours. Scopes (`--scope`) are drawn from the base too.
 **Changed but not on the diagram.** Every changed file the diagram does not
 show is listed with its lane and a reason: `no-component` (no component owns
 it, such as a README at the root; it is never guessed onto one),
-`not-in-base` (the file is changed only on the lane and is not in the base scan) or `budget` (over
-`--budget`). Coupling links that cannot be placed on a relationship are listed
-too, as `same-component`, `no-relationship`, `no-component` or `budget`. If no
-lane changes a component, the page still holds every table and says why there
-is no diagram.
+`not-in-base` (no component of the base owns the file; the component that does
+exists only on the lane) or `budget` (over `--budget`). Coupling links that
+cannot be placed on a relationship are listed too, as `same-component`,
+`no-relationship`, `no-component`, `not-in-base` or `budget`. The page shows
+each reason as a sentence, not as its code. If no lane changes a component,
+the page still holds every table and says why there is no diagram.
 
 A signal (Ctrl-C, SIGTERM) that arrives while the page is built, the diagram
 render included, removes the scratch directory, writes no page and exits as an
@@ -316,9 +332,12 @@ interruption (130 or 143). `--out` naming a directory is refused.
 
 The MCP server offers two tools, `lanes` (`refs`, optional `base` and
 `testPatterns`) and `lanes_plan` (`scopes`: lane name to globs, optional
-`base`). Both are structural only: they never run a command, and they have no
-`prove`, `setup` or `share` argument. A command an agent sends is not one you
-typed, and `--prove` runs a command with your shell and environment.
+`base` and `testPatterns`). Both are structural only: they never run a
+command, and they have no `prove`, `setup` or `share` argument. A command an
+agent sends is not one you typed, and `--prove` runs a command with your shell
+and environment. A glob
+longer than 512 characters, in `scopes` or `testPatterns`, is refused, as it
+is by `mirofy lanes` (exit 2).
 
 The answer is text (the report as `mirofy lanes` prints it, plus warnings, a
 count of unproven pairs and a line saying no command was run), followed by the
