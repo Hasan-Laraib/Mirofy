@@ -258,6 +258,8 @@ test('[6.106] what autorun cannot read is a gap with its line: unsupported YAML,
     '.cursor/rules': ['agent'],
   };
   for (const [dir, lanes] of Object.entries(dirLanes)) assert.deepEqual(lanesOfAutorunFile(dir), lanes, dir);
+  assert.deepEqual(lanesOfAutorunFile('.cursor/rules/team'), ['agent']);
+  assert.deepEqual(lanesOfAutorunFile('.devcontainer/web.v2'), ['open']);
   assert.deepEqual(lanesOfAutorunFile('src'), []);
 });
 
@@ -369,7 +371,7 @@ test('[6.107] a tag-character payload is decoded to the ASCII it spells, a leadi
   assert.equal(hiddenUnicodeIn('# x\uFEFF').length, 1);
 });
 
-test('[6.107] instruction files are searched wherever agents read them, plus every file the autorun reader read', async () => {
+test('[6.107] instruction files are searched wherever agents read them, plus every file the autorun reader read', async (t) => {
   const hidden = 'x\u200By\n';
   const instruction = [
     'docs/AGENTS.md', 'CLAUDE.md', 'GEMINI.md', '.cursorrules', '.windsurfrules',
@@ -393,6 +395,32 @@ test('[6.107] instruction files are searched wherever agents read them, plus eve
       ['.vscode/tasks.json', 'bidi', 'U+202E'],
       ['package.json', 'bidi', 'U+202E'],
     ]);
+  });
+  // a nested checkout or worktree under .claude is another repository
+  await withRepo({
+    '.claude/worktrees/x/.git': 'gitdir: elsewhere\n',
+    '.claude/worktrees/x/CLAUDE.md': hidden,
+    '.claude/node_modules/p/a.md': hidden,
+  }, (dir) => {
+    assert.deepEqual(readAutorun(dir).unicode, []);
+  });
+  // a linked instruction file is a gap, never read
+  await withRepo({ 'real.txt': hidden }, (dir) => {
+    let linked = false;
+    for (const type of /** @type {const} */ (['file', 'junction'])) {
+      try {
+        fs.symlinkSync(type === 'file' ? path.join(dir, 'real.txt') : dir, path.join(dir, 'CLAUDE.md'), type);
+        linked = true;
+        break;
+      } catch { /* try the next kind of link */ }
+    }
+    if (!linked) {
+      t.diagnostic('the OS refused file and directory links; the link assertion was skipped');
+      return;
+    }
+    const read = readAutorun(dir);
+    assert.deepEqual(read.unicode, []);
+    assert.match(read.gaps.find((g) => g.path === 'CLAUDE.md')?.reason ?? '', /symbolic link/);
   });
   await withRepo({ 'CLAUDE.md': `\u200B${'a'.repeat(2 * 1024 * 1024)}` }, (dir) => {
     const read = readAutorun(dir);

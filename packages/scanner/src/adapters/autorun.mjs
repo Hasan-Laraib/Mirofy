@@ -79,7 +79,10 @@ export function lanesOfAutorunFile(relPath) {
   const rel = posixPath(String(relPath));
   const base = rel.split('/').pop();
   // a gap on a linked DIRECTORY hides every file under it
-  const dirLanes = DIRECTORY_LANES[rel] ?? (/^\.devcontainer\/[^/.]+$/.test(rel) ? ['open'] : null);
+  const subdir = (re, bad) => (re.test(rel) && !bad.test(rel) ? true : false);
+  const dirLanes = DIRECTORY_LANES[rel]
+    ?? (subdir(/^\.devcontainer\/[^/]+$/, /\.json$/) ? ['open'] : null)
+    ?? (subdir(/^\.cursor\/rules\/[^/]+$/, /\.mdc$/) ? ['agent'] : null);
   if (dirLanes) return [...dirLanes];
   if (/^\.github\/workflows\/[^/]+\.ya?ml$/.test(rel)) return ['ci', 'permission'];
   if (base === 'package.json') return ['install', 'on-request'];
@@ -533,7 +536,7 @@ function readWorkflow(r, root) {
 }
 
 /**
- * Cursor rule front matter is not strict YAML (`globs: *.ts` is an alias to a
+ * `.cursor/rules` front matter is not strict YAML (`globs: *.ts` is an alias to a
  * YAML reader), so `alwaysApply` is read by a scan of the lines between the
  * opening `---` and the next one.
  */
@@ -660,12 +663,15 @@ function candidatesOf(r, walked) {
   // a directory read recursively: a link is a gap, a directory is entered
   const collect = (dir, accept, kindOf) => {
     for (const name of r.list(dir)) {
+      if (name === 'node_modules' || name === '.git') continue;
       const rel = `${dir}/${name}`;
       const st = r.linkState(rel);
       if (!st) continue;
       if (st.isSymbolicLink()) {
         if (accept(name) || fs.existsSync(r.abs(rel))) r.gap(rel, LINK_REASON);
       } else if (st.isDirectory()) {
+        // a nested checkout or worktree is another repository, not this one's instructions
+        if (fs.existsSync(r.abs(`${rel}/.git`))) continue;
         collect(rel, accept, kindOf);
       } else if (accept(name)) {
         add(rel, kindOf(name));
