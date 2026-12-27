@@ -510,7 +510,8 @@ function removeCheckout(git, scratch, tree, warnings) {
  * @template T
  * @param {string} dir the directory analysed, possibly inside the repository
  * @param {string} revision a full sha
- * @param {(checkoutDir: string) => Promise<T>} fn receives the same directory inside the checkout
+ * @param {(checkoutDir: string, checkoutRoot: string) => Promise<T>} fn receives the same directory inside the
+ *   checkout, and the checkout's root
  * @param {string[]} [warnings] what cleanup could not do is appended here
  * @returns {Promise<T>}
  */
@@ -542,7 +543,8 @@ export async function withRevisionCheckout(dir, revision, fn, warnings = []) {
   try {
     fs.mkdirSync(path.join(scratch, 'no-hooks'));
     git(['-c', `core.hooksPath=${path.join(scratch, 'no-hooks')}`, 'worktree', 'add', '--detach', '--quiet', tree, revision]);
-    return await fn(prefix ? path.join(tree, prefix) : tree);
+    // The checkout's root goes along: what runs there may print it, and only it is the scratch.
+    return await fn(prefix ? path.join(tree, prefix) : tree, tree);
   } finally {
     process.off('SIGINT', onSignal);
     process.off('SIGTERM', onSignal);
@@ -680,6 +682,190 @@ export function mergeCommit(dir, tree, a, b) {
     return git(['-c', 'i18n.commitEncoding=UTF-8', 'commit-tree', tree, '-p', a, '-p', b, '-m', `mirofy lanes: merge of ${a.slice(0, 12)} and ${b.slice(0, 12)}`]).trim();
   } catch (error) {
     throw new ChangeSetError(`could not write the merge commit: ${String(error.stderr || error.message).trim()}`);
+  }
+}
+
+const SNAPSHOT_PREFIX = 'mirofy-receipt-';
+
+/**
+ * Remove the index copies of snapshots whose process is gone. A snapshot
+ * installs no signal handler (its work is synchronous), so an interrupt ends
+ * the process before `finally` runs, and its copy is left for the next run.
+ */
+function pruneStaleSnapshots() {
+  const root = scratchRoot();
+  let names = [];
+  try { names = fs.readdirSync(root); } catch { return; }
+  const stale = new RegExp(`^${SNAPSHOT_PREFIX}(\\d+)-`);
+  for (const name of names) {
+    const match = stale.exec(name);
+    if (!match || alive(Number(match[1]))) continue;
+    try { fs.rmSync(path.join(root, name), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch { /* the next run tries again */ }
+  }
+}
+
+/** A path by its canonical name (8.3 short names and symlinks resolved), even when the file itself is gone. */
+function canonicalPath(file) {
+  const full = path.resolve(file);
+  try { return fs.realpathSync.native(full); } catch { /* not there: resolve its directory */ }
+  try { return path.join(fs.realpathSync.native(path.dirname(full)), path.basename(full)); } catch { return full; }
+}
+
+/**
+ * The repository's top directory, by its canonical name, or null when `dir`
+ * is in no repository.
+ *
+ * @param {string} dir
+ * @returns {string|null}
+ */
+export function repositoryTop(dir) {
+  try {
+    return canonicalPath(gitRunner(dir)(['rev-parse', '--show-toplevel']).trim());
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether git ignores the file at `full`: an untracked file a .gitignore,
+ * info/exclude or the global excludes match. A tracked file is never ignored.
+ * Such a file is in no commit and no change set.
+ *
+ * @param {string} dir
+ * @param {string} full an absolute path
+ */
+export function isIgnoredByGit(dir, full) {
+  try {
+    gitRunner(dir)(['check-ignore', '-q', '--', full]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A file's text as git stores it at `spec` (`<commit>:<path>` or `:<path>` for
+ * the index, the path from the repository's top), line endings as \n, or null
+ * when there is no such file.
+ *
+ * @param {string} dir
+ * @param {string} spec
+ * @returns {string|null}
+ */
+export function storedText(dir, spec) {
+  try {
+    return gitRunner(dir)(['cat-file', 'blob', spec]).replace(/\r\n/g, '\n');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * `:(top,literal,exclude)` pathspecs for the files given, relative to the
+ * repository's top; a file outside the repository is dropped, since `add`
+ * cannot reach it anyway.
+ *
+ * @param {string} dir
+ * @param {string[]} files absolute, or relative to `dir`
+ * @returns {string[]}
+ */
+function excludedPathspecs(dir, files) {
+  if (!files.length) return [];
+  const top = canonicalPath(gitRunner(dir)(['rev-parse', '--show-toplevel']).trim());
+  const specs = new Set();
+  for (const file of files) {
+    const relative = path.relative(top, canonicalPath(path.resolve(dir, String(file))));
+    // Outside the repository is `..` or `../...`; a file named `..x.html` is inside it.
+    if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) continue;
+    specs.add(`:(top,literal,exclude)${relative.split(path.sep).join('/')}`);
+  }
+  return [...specs].sort();
+}
+
+/**
+ * The index, or the working tree, as a dangling commit on top of HEAD: the
+ * state `receipt --prove` runs the user's command on, since a command can only
+ * run in a checkout and a checkout is made from a commit.
+ *
+ * Nothing the user owns is touched. The index is COPIED to a temporary file
+ * and git is pointed at the copy (GIT_INDEX_FILE), so `git add -A` stages the
+ * working tree into the copy, never into the user's index; `write-tree` and
+ * `commit-tree` write objects and no ref. The only objects created are the
+ * commit, its tree and the blobs of files not already stored. Author,
+ * committer and both dates are fixed, as mergeCommit's are, so the same state
+ * on the same HEAD is always the same sha. Hooks point at an empty directory.
+ * The copy is never split and no file-system monitor or untracked cache is
+ * consulted, so nothing (a `sharedindex.*` file, a daemon) appears beside the
+ * user's index, and no automatic gc or maintenance runs.
+ *
+ * `exclude` names files the caller writes itself (the receipt's own output):
+ * they are left out of a working-tree snapshot, each as a literal path, so a
+ * name with glob characters in it excludes that file and nothing else.
+ *
+ * An index with unmerged paths (a merge or rebase in progress) has no tree to
+ * write: that is a ChangeSetError, which the receipt reports as a Proof that
+ * did not run.
+ *
+ * @param {string} dir the repository, or a directory inside it
+ * @param {{staged?: boolean, exclude?: string[]}} [options] staged: the index alone; otherwise the working tree,
+ *   untracked files included, minus `exclude` (paths absolute or relative to `dir`)
+ * @param {string[]} [warnings] what cleanup could not do is appended here
+ * @returns {{sha: string, tree: string, of: 'index'|'working-tree'}}
+ */
+export function snapshotCommit(dir, { staged = false, exclude = [] } = {}, warnings = []) {
+  const head = resolveCommit(dir, 'HEAD');
+  const git = gitRunner(dir);
+  const indexFile = path.resolve(dir, git(['rev-parse', '--git-path', 'index']).trim());
+  pruneStaleSnapshots();
+  const scratch = fs.mkdtempSync(path.join(scratchRoot(), `${SNAPSHOT_PREFIX}${process.pid}-`));
+  let removed = false;
+  const cleanup = () => {
+    if (removed) return;
+    removed = true;
+    try {
+      fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (error) {
+      // Never the path: no scratch path appears in any output.
+      warnings.push(`could not remove the temporary copy of the index made for the Proof snapshot (${/** @type {any} */ (error).code ?? 'unknown error'}); `
+        + `it is a ${SNAPSHOT_PREFIX}* directory in the system temp directory, safe to delete`);
+    }
+  };
+  // No signal handler: every step below is synchronous (execFileSync), so a
+  // handler could only run after `finally` has removed the copy, and while
+  // installed it would swallow Ctrl-C's default exit (git dies, the snapshot
+  // fails, and the receipt went on to run the base). With none, an interrupt
+  // ends the process as it should, and the next snapshot removes the copy.
+  try {
+    const hooks = path.join(scratch, 'no-hooks');
+    fs.mkdirSync(hooks);
+    const copy = path.join(scratch, 'index');
+    // No index file is an empty index; git makes one in the copy's place.
+    if (fs.existsSync(indexFile)) fs.copyFileSync(indexFile, copy);
+    const withCopy = gitRunner(dir, {
+      GIT_INDEX_FILE: copy, GIT_LFS_SKIP_SMUDGE: '1',
+      GIT_AUTHOR_NAME: 'Mirofy Receipt', GIT_AUTHOR_EMAIL: 'receipt@mirofy.invalid', GIT_AUTHOR_DATE: '1970-01-01T00:00:00Z',
+      GIT_COMMITTER_NAME: 'Mirofy Receipt', GIT_COMMITTER_EMAIL: 'receipt@mirofy.invalid', GIT_COMMITTER_DATE: '1970-01-01T00:00:00Z',
+    });
+    const config = ['-c', `core.hooksPath=${hooks}`, '-c', 'i18n.commitEncoding=UTF-8', '-c', 'core.splitIndex=false',
+      '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false'];
+    const unmerged = withCopy([...config, 'ls-files', '-z', '--unmerged']).split(NUL).filter(Boolean);
+    if (unmerged.length) {
+      const paths = [...new Set(unmerged.map((entry) => entry.split(TAB).slice(1).join(TAB)))].sort();
+      throw new ChangeSetError(`the index has unmerged paths (${paths.slice(0, 5).join(', ')}${paths.length > 5 ? `, and ${paths.length - 5} more` : ''}): `
+        + 'a merge or rebase is in progress, so there is no state to snapshot');
+    }
+    const of = staged ? 'index' : 'working-tree';
+    try {
+      // `:/` is the whole working tree, whichever directory inside it was given.
+      if (!staged) withCopy([...config, 'add', '-A', '--', ':/', ...excludedPathspecs(dir, exclude)]);
+      const tree = withCopy([...config, 'write-tree']).trim();
+      const sha = withCopy([...config, 'commit-tree', tree, '-p', head, '-m', `mirofy receipt: the ${of} on ${head.slice(0, 12)}`]).trim();
+      return { sha, tree, of };
+    } catch (error) {
+      throw new ChangeSetError(`could not snapshot the ${of}: ${String(/** @type {any} */ (error).stderr || /** @type {any} */ (error).message).trim()}`);
+    }
+  } finally {
+    cleanup();
   }
 }
 

@@ -239,6 +239,8 @@ try {
 
   const example = (name) => path.join(installed, "examples", name);
   const ARCH = example("web-app.architecture.json");
+  // Two claims for `claims`: a cycle check the probe's model answers, and a `calls` claim, which is never checked.
+  fs.writeFileSync(path.join(probe, "claims.json"), JSON.stringify([{ kind: "no-cycle" }, { kind: "calls", from: "api", to: "store" }]));
   fs.writeFileSync(path.join(probe, "d.mmd"), "graph TD" + NEWLINE + "  a-->b" + NEWLINE);
 
   // "runs" must exit 0. "resolves" may refuse its arguments -- it wants a
@@ -271,6 +273,13 @@ try {
       ["assert", "--allow-unproven", "--baseline", path.join(probe, "baseline.json"), "--format", "sarif"],
     ] },
     timeline: { mode: "runs", argv: ["timeline"], cwd: repo },
+    // Checks claims in-process, loading the claims engine, its view, the SARIF revision
+    // helper and the git reader from the staged pipeline. `calls` is never checked, so it is unproven.
+    claims: { mode: "runs", argv: ["claims", path.join(probe, "claims.json")], cwd: repo,
+      expect: /\[UNPROVEN\] calls:api->store/, also: [
+        ["claims", path.join(probe, "claims.json"), "--format", "json"],
+        ["claims", path.join(probe, "claims.json"), "--format", "markdown"],
+      ] },
     // Reads the probe's one-commit history and scans it in-process, loading
     // the scanner, model, layout and explain modules from the staged pipeline.
     // One commit ranks nothing, which is an answer, and exits 0.
@@ -289,6 +298,17 @@ try {
         ["lanes", "--base", "HEAD", "--scope", "api=src/api/**", "--scope", "store=src/store/**"],
         ["lanes", "left", "right", "--repo", lanesRepo, "--base", "main", "--format", "html", "--out", path.join(probe, "lanes.html")],
       ] },
+    // One receipt for one change, from the installed package: a range on the
+    // two-branch repository (right adds an import, so the delta is not empty)
+    // as a pull-request description, then the probe's dirty working tree (map
+    // left its outputs there, untracked) and its index, which reach the
+    // temporary-index and in-place scan paths. Then the page, drawn through the
+    // installed renderer and written outside both repositories, and the gate's
+    // own allowance, which the installed command must know.
+    receipt: { mode: "runs", argv: ["receipt", "--range", "main..right", "--format", "markdown"], cwd: lanesRepo,
+      expect: /<!-- mirofy:receipt -->/, alsoCwd: repo, also: [["receipt"], ["receipt", "--staged", "--format", "json"],
+        ["receipt", "--allow-gate-changes", "--allow-unproven"],
+        ["receipt", "--repo", lanesRepo, "--range", "main..left", "--format", "html", "--out", path.join(probe, "receipt.html")]] },
     // Explicit output paths: by default tree writes into <repo>/scan/, which
     // drift below reads as its evidence graph.
     tree: { mode: "runs", argv: ["tree", ".", path.join(probe, "t.html"),

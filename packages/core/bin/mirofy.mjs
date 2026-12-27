@@ -80,10 +80,12 @@ function usage() {
   ${SELF} mcp [--model scan/model.json] [--graph scan/evidence-graph.json]
   ${SELF} explain <verb> [args] [--json] [--depth N]   callers, dependencies, downstream, upstream, path, find, orphans, gaps, summary (impact: deprecated alias of downstream)
   ${SELF} assert [--rules architecture-rules.json] [--json | --format text|json|sarif] [--allow-unproven] [--baseline file] [--update-baseline [--reason text]]   check rules; a baseline fails only new violations
+  ${SELF} claims <file.json|-> [--model scan/model.json] [--graph scan/evidence-graph.json] [--rules architecture-rules.json] [--json | --format text|json|markdown] [--ci] [--allow-unproven]   check structured claims (imports, depends-on, path-exists, no-path, no-cycle, route-exists, uses-package, service-exists, calls) against the scan: pass, fail or unproven, each cited
   ${SELF} timeline [--limit 5] [--top 15] [--since <git-date>] [--json]
   ${SELF} hotspots [directory] [output.html] [--repo path] [--since 12.months] [--max-commits N] [--top 10] [--format text|json|html] [--json] [--out dir] [--min-revs 2] [--min-coupling-revs 5] [--min-shared 5] [--min-coupling 30] [--max-changeset 30]   churn × complexity × fan-in, and change coupling, from git history
   ${SELF} lanes [ref...] [--repo path] [--base ref] [--scope name=glob,glob]... [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]] [--test-pattern glob]... [--format text|json|markdown|html] [--out file] [--budget 24] [--theme light|dark] [--lang en] [--json] [--ci]   (html: one offline page of the base architecture with each lane lettered) which parallel branches (or planned scopes) collide, break together or must merge in order, every finding cited; --prove runs your command on each side and on the merge in temporary checkouts ({tests} expands to the tests each side reaches, by impact's test patterns unless --test-pattern names others; --share links a directory such as node_modules into each; --timeout default 600); --ci exits 1 on a conflict or a pair that breaks together
   ${SELF} impact [directory] [output.html] [--repo path] [--base ref] [--head ref] [--files a,b | --files -] [--staged | --working-tree] [--depth N] [--max-files 5000] [--test-pattern glob] [--rules path] [--no-base-scan] [--top 40] [--format text|json|markdown|html] [--json] [--out dir]   what a change reaches by imports: files, components, tests, cycles and rules, every link cited
+  ${SELF} receipt [directory] [--repo path] [--staged | --range base..head] [--claims file|-] [--rules path] [--baseline file | --no-baseline] [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]] [--test-pattern glob]... [--max-files 5000] [--top 40] [--format text|json|markdown|html] [--out file] [--budget 24] [--theme light|dark] [--lang en] [--ci] [--allow-unproven] [--allow-gate-changes]   one receipt for a change (default: the working tree against HEAD): the architecture delta, what it reaches, the rules it crosses, the claims checked, and Proof only when you pass --prove
   ${SELF} timeline --diagram <out.timeline.json> [--title text] [--events 60]   tags and hotfix/revert/incident commits as a timeline
   ${SELF} drift --base <graph.json> --head <graph.json> [--json] [--markdown]
   ${SELF} delta --base <rev> --head <rev> [--repo path] [--format html|svg|json|markdown] [--out file | --out-dir dir] [--theme light|dark] [--lang en] [--budget 24]   draw what changed between two revisions
@@ -1387,6 +1389,107 @@ function commandExplainTool(name, argv, options = {}) {
   process.exit(step.status ?? 1);
 }
 
+/**
+ * `mirofy claims <file.json|-> ...`: structured claims against the scan, in this
+ * process. Without --ci it reports and exits 0; with --ci it exits 1 on a failed
+ * claim and on an unproven one unless --allow-unproven. 2: input it cannot read.
+ */
+async function commandClaims(argv) {
+  const flags = {};
+  const positional = [];
+  const VALUED = new Set(['--model', '--graph', '--rules', '--format']);
+  let json = false;
+  let ci = false;
+  let allowUnproven = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const value = argv[i];
+    if (value === '--json') { json = true; continue; }
+    if (value === '--ci') { ci = true; continue; }
+    if (value === '--allow-unproven') { allowUnproven = true; continue; }
+    if (VALUED.has(value)) {
+      const next = argv[i + 1];
+      if (next === undefined || next.startsWith('--')) fail(`claims: ${value} needs a value.`);
+      flags[value.slice(2)] = next;
+      i += 1;
+      continue;
+    }
+    if (value.startsWith('--')) fail(`claims: unknown flag ${value}.${NEWLINE}${NEWLINE}${usage()}`);
+    positional.push(value);
+  }
+  if (!positional.length) fail('claims: name a claims file, or - to read one from stdin.');
+  if (positional.length > 1) fail(`claims: one claims file at a time, not ${positional.length}.`);
+  let format = flags.format ?? 'text';
+  if (!['text', 'json', 'markdown'].includes(format)) {
+    fail(`claims: --format must be text, json or markdown, not ${JSON.stringify(format)}.`);
+  }
+  if (json) {
+    if (flags.format !== undefined && flags.format !== 'json') {
+      fail(`claims: --json and --format ${flags.format} ask for two outputs; give one (--json is --format json).`);
+    }
+    format = 'json';
+  }
+
+  const cwd = process.cwd();
+  const modelPath = path.resolve(flags.model ?? path.join(cwd, 'scan', 'model.json'));
+  const graphPath = path.resolve(flags.graph ?? path.join(cwd, 'scan', 'evidence-graph.json'));
+  const rulesPath = path.resolve(flags.rules ?? path.join(cwd, 'architecture-rules.json'));
+  const readJson = (file, what, hint) => {
+    if (!fs.existsSync(file)) fail(`claims: no ${what} at ${file}.${hint ? ` ${hint}` : ''}`);
+    try {
+      return JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (error) {
+      return fail(`claims: could not read the ${what} at ${file}: ${error.message}`);
+    }
+  };
+  const model = readJson(modelPath, 'system model', 'Run `mirofy map .` to produce one.');
+  const graph = readJson(graphPath, 'evidence graph',
+    'Claims are checked against its facts and gaps; run `mirofy map .` to produce one.');
+  let acknowledgements = [];
+  if (fs.existsSync(rulesPath)) {
+    const ruleDocument = readJson(rulesPath, 'rule file');
+    // `null`, a number or a string is JSON, and holds no rule file's fields.
+    if (ruleDocument === null || typeof ruleDocument !== 'object') {
+      fail(`claims: the rule file at ${rulesPath} is not a JSON object or array: it holds ${JSON.stringify(ruleDocument)}.`);
+    }
+    acknowledgements = Array.isArray(ruleDocument) ? [] : ruleDocument.acknowledgedGaps ?? [];
+  }
+
+  let document;
+  try {
+    document = JSON.parse(positional[0] === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(positional[0], 'utf8'));
+  } catch (error) {
+    fail(`claims: could not read ${positional[0] === '-' ? 'the claims on stdin' : `the claims at ${positional[0]}`}: ${error.message}`);
+  }
+
+  // One loop, so the scan's record of computed import specifiers grows by one site, not five.
+  const [{ checkClaims, ClaimError }, { renderClaimsAnswer, renderClaimsMarkdown, claimsFootnote },
+    { revisionOfGraph }, { filesOfState }] = await Promise.all(['claims', 'claims-view', 'sarif', 'git-history']
+    .map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
+  let files = null;
+  try { files = filesOfState(cwd, { worktree: true }); } catch { files = null; }
+
+  let report;
+  try {
+    report = checkClaims({
+      claims: document, model, facts: graph.facts ?? [], gaps: graph.gaps ?? [], revision: revisionOfGraph(graph),
+      files, acknowledgements, allowUnproven,
+    });
+  } catch (error) {
+    if (!(error instanceof ClaimError)) throw error;
+    fail(String(error.message).startsWith('claims: ') ? error.message : `claims: ${error.message}`);
+  }
+
+  if (format === 'json') {
+    console.log(JSON.stringify(report, null, 2));
+  } else if (format === 'markdown') {
+    const { lines, summary } = renderClaimsMarkdown(report);
+    console.log([...lines, '', summary, '', claimsFootnote(report)].join(NEWLINE));
+  } else {
+    console.log(renderClaimsAnswer(report));
+  }
+  process.exitCode = ci && !report.ok ? 1 : 0;
+}
+
 async function commandMcp(argv) {
   const flags = { model: path.join(process.cwd(), 'scan', 'model.json'),
     graph: path.join(process.cwd(), 'scan', 'evidence-graph.json') };
@@ -1401,11 +1504,12 @@ async function commandMcp(argv) {
     process.exit(2);
   }
 
-  const { handleLine } = await import(bundledModule('mcp/src/server.mjs'));
+  const { handleLine, MCP_MAX_IMPACT_FILES } = await import(bundledModule('mcp/src/server.mjs'));
   const { commitsForRepo } = await import(bundledModule('explain/src/git-log.mjs'));
   const { hotspotsForRepository } = await import(bundledModule('explain/src/hotspots-repo.mjs'));
   const { impactForRepository } = await import(bundledModule('explain/src/impact-repo.mjs'));
-  const { lanesForRepository } = await import(bundledModule('explain/src/lanes-repo.mjs'));
+  const [{ lanesForRepository }, { receiptForRepository }] = await Promise.all(['lanes-repo', 'receipt-repo']
+    .map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
   const graphPath = path.resolve(flags.graph);
 
   // `assert` and `timeline` need more than the model: rules to check, and a
@@ -1428,6 +1532,9 @@ async function commandMcp(argv) {
     }
   }
 
+  let files = null;
+  try { files = (await import(bundledModule('explain/src/git-history.mjs'))).filesOfState(process.cwd(), { worktree: true }); } catch { files = null; }
+
   const context = {
     model: JSON.parse(fs.readFileSync(modelPath, 'utf8')),
     graph: fs.existsSync(graphPath) ? JSON.parse(fs.readFileSync(graphPath, 'utf8')) : null,
@@ -1440,6 +1547,15 @@ async function commandMcp(argv) {
     hotspotsFor: async ({ since, maxCommits }) => (await hotspotsForRepository(process.cwd(), { since, maxCommits })).report,
     impactFor: async (options) => (await impactForRepository(process.cwd(), options)).report,
     lanesFor: (options) => lanesForRepository(process.cwd(), { ...options, prove: null }),
+    // Never Proof: a command an agent sends is not one the user typed. Bounded as
+    // change_impact is, and naming the repository for a range as `mirofy receipt` does,
+    // so the same change gives the same receipt from both.
+    receiptFor: async (options) => receiptForRepository(process.cwd(), {
+      ...options, prove: null, maxFiles: MCP_MAX_IMPACT_FILES,
+      repository: options.range ? await originWithoutCredentials(process.cwd()).catch(() => null) : null,
+    }),
+    // The repository's file list, read once: `check_claims` needs it to say a service is absent.
+    files,
   };
   if (!context.graph) {
     process.stderr.write('mirofy mcp: no evidence graph beside the model; answers will report '
@@ -3256,6 +3372,225 @@ async function commandImpact(argv) {
     + `${report.gaps.length} gap(s) -> ${htmlOutput}`);
 }
 
+/**
+ * `mirofy receipt`: one receipt for one change, in this process. Everything
+ * the user passed is checked before anything is scanned. Without --ci it
+ * reports and exits 0; with --ci it exits 1 when receiptFailures names a
+ * reason (printed to stderr); 2 is input it cannot read.
+ */
+async function commandReceipt(argv) {
+  const positional = [];
+  const flags = { format: 'text' };
+  const VALUED = new Set(['--repo', '--range', '--claims', '--rules', '--baseline', '--prove', '--setup', '--share', '--timeout',
+    '--test-pattern', '--max-files', '--top', '--format', '--out', '--budget', '--theme', '--lang']);
+  const share = [];
+  const testPatterns = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const value = argv[i];
+    if (value === '--staged') { flags.staged = true; continue; }
+    if (value === '--no-baseline') { flags.noBaseline = true; continue; }
+    if (value === '--ci') { flags.ci = true; continue; }
+    if (value === '--allow-unproven') { flags.allowUnproven = true; continue; }
+    if (value === '--allow-gate-changes') { flags.allowGateChanges = true; continue; }
+    if (VALUED.has(value)) {
+      const next = argv[i + 1];
+      // `--claims -` reads the claims from stdin, so a lone dash is a value here.
+      if (next === undefined || (next.startsWith('--') && next !== '-')) fail(`receipt: ${value} needs a value.`);
+      if (value === '--share') share.push(next);
+      else if (value === '--test-pattern') testPatterns.push(next);
+      else flags[value.slice(2)] = next;
+      i += 1;
+      continue;
+    }
+    if (value.startsWith('--')) fail(`receipt: unknown flag ${value}.${NEWLINE}${NEWLINE}${usage()}`);
+    positional.push(value);
+  }
+  if (positional.length > 1) fail(`receipt: one directory at a time, not ${positional.length}.`);
+  if (!['text', 'json', 'markdown', 'html'].includes(flags.format)) {
+    fail(`receipt: --format must be text, json, markdown or html, not ${JSON.stringify(flags.format)}.`);
+  }
+  if (flags.format !== 'html') {
+    for (const name of ['out', 'budget', 'theme', 'lang']) if (flags[name] !== undefined) fail(`receipt: --${name} only applies with --format html.`);
+  } else {
+    if (flags.budget !== undefined) {
+      const budget = /^[0-9]+$/.test(flags.budget) ? Number(flags.budget) : NaN;
+      if (!Number.isInteger(budget) || budget < 2) fail('receipt: --budget must be a whole number of at least 2.');
+      flags.budget = budget;
+    }
+    if (flags.theme !== undefined && !['light', 'dark'].includes(flags.theme)) fail('receipt: --theme must be light or dark.');
+    if (flags.lang !== undefined) {
+      const { SUPPORTED_LOCALES } = await import('../renderers/shared/i18n.mjs');
+      if (!SUPPORTED_LOCALES.includes(flags.lang)) fail(`receipt: --lang must be one of ${SUPPORTED_LOCALES.join(', ')}.`);
+    }
+  }
+  if (flags.staged && flags.range !== undefined) {
+    fail('receipt: --staged reads the index against HEAD and --range reads history; give one, not both.');
+  }
+  if (flags.baseline !== undefined && flags.noBaseline) {
+    fail('receipt: --baseline names a baseline and --no-baseline turns it off; give one, not both.');
+  }
+  if (flags.prove === undefined) {
+    for (const name of ['setup', 'timeout']) if (flags[name] !== undefined) fail(`receipt: --${name} only applies with --prove.`);
+    if (share.length) fail('receipt: --share only applies with --prove.');
+  } else if (!flags.prove.trim()) fail('receipt: --prove needs a command to run.');
+  let timeoutSeconds;
+  if (flags.timeout !== undefined) {
+    timeoutSeconds = /^[0-9]+$/.test(flags.timeout) ? Number(flags.timeout) : 0;
+    if (!(timeoutSeconds > 0)) fail(`receipt: --timeout wants a positive whole number of seconds, not ${JSON.stringify(flags.timeout)}.`);
+  }
+  const whole = (name, minimum) => {
+    if (flags[name] === undefined) return undefined;
+    const number = /^[0-9]+$/.test(flags[name]) ? Number(flags[name]) : NaN;
+    if (!Number.isInteger(number) || number < minimum) {
+      fail(`receipt: --${name} must be a whole number of at least ${minimum}, not ${JSON.stringify(flags[name])}.`);
+    }
+    return number;
+  };
+  const maxFiles = whole('max-files', 1);
+  const top = whole('top', 1) ?? 40;
+  // One loop, so the scan's record of computed import specifiers grows by one
+  // site, not seven. The page's drawing modules load only for the page.
+  const [{ parseRange }, { ChangeSetError }, { ClaimError }, { receiptForRepository },
+    { renderReceiptText, renderReceiptMarkdown, receiptFailures }, ...drawing] = await Promise.all(
+    ['receipt', 'git-history', 'claims', 'receipt-repo', 'receipt-view', ...(flags.format === 'html' ? ['repo-delta'] : [])]
+      .map((name) => `explain/src/${name}.mjs`)
+      .concat(flags.format === 'html' ? ['layout/src/document.mjs'] : [])
+      .map((rel) => import(bundledModule(rel))));
+  if (flags.range !== undefined) {
+    try { parseRange(flags.range); } catch (error) { fail(`receipt: ${error.message}`); }
+  }
+  const target = path.resolve(flags.repo ?? positional[0] ?? '.');
+  if (!fs.existsSync(target)) fail(`No such directory: ${target}`);
+  const outFile = flags.format === 'html' ? path.resolve(flags.out ?? 'receipt.html') : null;
+  if (outFile && fs.existsSync(outFile) && fs.statSync(outFile).isDirectory()) {
+    fail(`receipt: --out names a directory: ${outFile}. Name a file, such as receipt.html.`);
+  }
+
+  let claims = null;
+  if (flags.claims !== undefined) {
+    try {
+      claims = JSON.parse(flags.claims === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(flags.claims, 'utf8'));
+    } catch (error) {
+      fail(`receipt: could not read ${flags.claims === '-' ? 'the claims on stdin' : `the claims at ${flags.claims}`}: ${error.message}`);
+    }
+  }
+  const prove = flags.prove === undefined ? null : { command: flags.prove, setup: flags.setup ?? null, share, timeoutSeconds };
+
+  // The delta names the repository only for a range, whose head is a commit anyone can fetch.
+  const repository = flags.range !== undefined ? await originWithoutCredentials(target).catch(() => null) : null;
+  let analysed;
+  try {
+    analysed = await receiptForRepository(target, {
+      staged: Boolean(flags.staged),
+      range: flags.range ?? null,
+      claims,
+      baseline: flags.noBaseline ? false : flags.baseline,
+      prove,
+      maxFiles,
+      testPatterns,
+      rulesPath: flags.rules,
+      repository,
+      // The page this run writes is never part of the change it describes.
+      ownOutputs: outFile ? [outFile] : [],
+    });
+  } catch (error) {
+    if (error instanceof ChangeSetError || error instanceof ClaimError) fail(`receipt: ${error.message}`);
+    // Anything else that is not git failing is a fault in this command, not
+    // input it cannot read: let it surface as one (exit 1, with its stack).
+    if (error?.status === undefined && error?.stderr === undefined) throw error;
+    const detail = String(error.stderr || error.message || error).split(NEWLINE)[0];
+    fail(`receipt: could not read the change at ${target}: ${detail}${NEWLINE}`
+      + 'A change is read from git, so the directory must be a git repository with at least one commit.');
+  }
+  const { receipt, warnings } = analysed;
+  for (const warning of warnings) process.stderr.write(`mirofy receipt: warning: ${warning}${NEWLINE}`);
+  if (flags.format === 'json') console.log(JSON.stringify(receipt, null, 2));
+  else if (flags.format === 'markdown') console.log(renderReceiptMarkdown(receipt));
+  else if (flags.format === 'html') {
+    let failure = null;
+    try {
+      const [{ selectDrawn, deltaChanged }, { viewToDocument, safeId }] = drawing;
+      await receiptPage({ receipt, flags, target, outFile, selectDrawn, deltaChanged, viewToDocument, safeId });
+    } catch (error) {
+      if (!(error instanceof DeltaFailure)) throw error;
+      failure = error;
+    }
+    if (failure) fail(failure.message, failure.exitCode);
+  } else console.log(renderReceiptText(receipt, { top }));
+  if (flags.ci) {
+    const failures = receiptFailures(receipt, { allowUnproven: Boolean(flags.allowUnproven), allowGateChanges: Boolean(flags.allowGateChanges) });
+    for (const line of failures) process.stderr.write(`mirofy receipt: --ci: ${line}${NEWLINE}`);
+    process.exitCode = failures.length ? 1 : 0;
+  }
+}
+
+/**
+ * `receipt --format html`: the receipt as one offline page, its delta drawn
+ * exactly as `delta` draws it. Nothing is drawn when the architecture did
+ * not change: the page says so and still holds every table. Throws
+ * DeltaFailure (exit 1) when the render fails; no page is written then.
+ *
+ * @param {{receipt: object, flags: object, target: string, outFile: string, selectDrawn: Function, deltaChanged: Function,
+ *   viewToDocument: Function, safeId: Function}} input
+ */
+async function receiptPage({ receipt, flags, target, outFile, selectDrawn, deltaChanged, viewToDocument, safeId }) {
+  const [deltaView, view] = await Promise.all([import('../delta/repository-delta-view.mjs'), import('../receipt/receipt-view.mjs')]);
+  const { delta } = receipt;
+  const locale = flags.lang ?? 'en';
+  const budget = flags.budget ?? 24;
+  // An unchanged architecture is not drawn: a picture of it says nothing about the change.
+  const drawn = deltaChanged(delta) ? selectDrawn(delta, { budget }) : { budget, nodes: [], edges: [], omitted: [] };
+  const repository = delta.repository ?? await originWithoutCredentials(target).catch(() => null);
+  const title = repository ? repository.replace(/\.git$/, '').split(/[/:]/).filter(Boolean).pop() : path.basename(target);
+  let svg = null;
+  let css = '';
+  let preset = 'classic';
+  let ids = { nodeIds: new Map(), edgeIds: new Map() };
+  let scratch = null;
+  // As lanesPage: the render is synchronous, so a signal is recorded, and
+  // the page is written only after the loop has turned with none recorded.
+  /** @type {NodeJS.Signals | null} */
+  let caught = null;
+  const interrupted = (/** @type {NodeJS.Signals} */ signal) => { caught = signal; };
+  process.once('SIGINT', interrupted);
+  process.once('SIGTERM', interrupted);
+  try {
+    if (drawn.nodes.length) {
+      scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-receipt-')));
+      const made = deltaView.deltaDocument(delta, drawn, { viewToDocument, safeId, title, locale });
+      ids = { nodeIds: made.nodeIds, edgeIds: made.edgeIds };
+      const documentFile = path.join(scratch, 'receipt.architecture.json');
+      const artifactFile = path.join(scratch, 'receipt.html');
+      fs.writeFileSync(documentFile, JSON.stringify(made.document));
+      const rendered = runNode([rendererPath('architecture'), documentFile, artifactFile], { stdio: ['ignore', 'pipe', 'pipe'] });
+      const interruption = deltaInterruption(rendered, 'rendering the receipt diagram', 'receipt');
+      if (interruption) throw interruption;
+      if (rendered.status !== 0) {
+        throw new DeltaFailure(`receipt: the receipt diagram did not render.\n${String(rendered.stderr || rendered.stdout || '').trim().slice(0, 2000)}`, 1);
+      }
+      const artifact = fs.readFileSync(artifactFile, 'utf8');
+      const drawing = artifact.match(/<svg viewBox="0 0 [^"]+" role="graphics-document"[\s\S]*?<\/svg>/)?.[0];
+      if (!drawing) throw new DeltaFailure('receipt: the rendered receipt diagram holds no diagram svg.', 1);
+      css = [...artifact.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((match) => match[1]).join('\n');
+      preset = /<html[^>]*\sdata-preset="([^"]*)"/.exec(artifact)?.[1] ?? 'classic';
+      svg = deltaView.annotateDeltaSvg(drawing, delta, ids, { locale });
+    }
+    const page = view.renderReceiptHtml({
+      receipt, drawn, svg, css, ...ids, title, locale, theme: flags.theme ?? 'light', preset,
+    });
+    for (let turn = 0; turn < 2; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    if (caught) throw deltaInterruption({ signal: caught, status: null }, 'building the receipt page', 'receipt');
+    fs.mkdirSync(path.dirname(outFile), { recursive: true });
+    fs.writeFileSync(outFile, page);
+    const files = receipt.change?.files ?? {};
+    console.log(`mirofy receipt: ${files.changed ?? 0} changed file(s), ${drawn.nodes.length} component(s) drawn -> ${outFile}`);
+  } finally {
+    if (scratch) removeDeltaScratch(scratch, 'receipt');
+    process.removeListener('SIGINT', interrupted);
+    process.removeListener('SIGTERM', interrupted);
+  }
+}
+
 async function commandLanes(argv) {
   const refs = [];
   const scopes = [];
@@ -3486,6 +3821,9 @@ switch (command) {
   case 'assert':
     commandExplainTool('assert', args);
     break;
+  case 'claims':
+    await commandClaims(args);
+    break;
   case 'timeline':
     commandExplainTool('timeline', args);
     break;
@@ -3497,6 +3835,9 @@ switch (command) {
     break;
   case 'lanes':
     await commandLanes(args);
+    break;
+  case 'receipt':
+    await commandReceipt(args);
     break;
   case 'drift':
     // Takes two explicit graph paths and reads no scan of its own, so it has

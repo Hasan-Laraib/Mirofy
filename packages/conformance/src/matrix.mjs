@@ -2026,6 +2026,171 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    // A claim is a statement about the architecture -- "ui does not reach
+    // db", "app imports lib", "no cycle in core" -- answered from the scan
+    // with assert's three outcomes. A claim about a component or file that
+    // does not exist rejects the whole set: `no-path payments -> db` with no
+    // `payments` would hold forever. `calls` is accepted and always
+    // unproven, because there is no call graph to check it against.
+    id: '6.99',
+    name: 'structured claims: imports, dependencies, paths and cycles answered pass, fail or unproven with citations, and a claim about nothing is an error',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'claims.test.mjs',
+    testTitle: [
+      '[6.99] a claims file is read strictly: nine kinds, unknown fields and kinds refused, ids derived and unique',
+      '[6.99] imports passes with every import line cited, at file and component level, and a glob endpoint goes through compileGlob',
+      '[6.99] a claim naming a component or file that does not exist is an error, never a pass or a fail',
+      '[6.99] a negative claim with an unread file in reach is unproven and names the gap, and passes only when the gap is acknowledged with a reason',
+      '[6.99] path-exists and no-path answer with the cited chain, depends-on reads one relationship, and no-cycle is restricted to a selector',
+      '[6.99] calls is always unproven and says Mirofy has no call graph, whatever the code holds',
+      '[6.99] two hundred claims over a scan of 90,000 imports answer in under two seconds (six on CI, best of three), each claim reading only its own edges, component by component and file by file',
+      '[6.99] the claims report is deterministic and never counts unproven as passing',
+      '[6.99] path-exists and no-path with a file endpoint walk the imports file by file, in a one-package repository and through a chain that leaves its component and comes back',
+      '[6.99] a file endpoint or scope over files no import reader reads is unproven and names them, never a fail',
+      '[6.99] asset and data files count as read and importing nothing, so a file walk through an imported stylesheet answers, while a .vue file stays unread',
+      '[6.99] a file with no extension is unread unless it is a known non-code name, so a bin script that requires the code holds a walk back',
+    ],
+  },
+  {
+    // A missing route, package or service is the claim's answer, but only
+    // where the reader's silence is evidence. The route reader knows six
+    // receivers and composes no mount prefix, so route-exists never fails. A
+    // Compose service that set only `environment:` used to produce no fact,
+    // so each service is now declared with the line of its key, and a service
+    // is absent only when every Compose file in the tree was read cleanly.
+    id: '6.100',
+    name: 'claims about routes, packages and Compose services: cited when found, unproven when absence is not evidence, and a service declared with its line',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'claims.test.mjs',
+    testTitle: [
+      '[6.100] the Compose reader records each service it declares, with the line of its key',
+      '[6.100] service-exists passes with the line, fails only when every Compose file in the tree was read cleanly, and is unproven otherwise',
+      '[6.100] route-exists never answers fail: it passes on a registration as written and is unproven when none is read',
+      '[6.100] uses-package passes on an import of the package or a subpath, cites the line, and fails only with no gap that could hide an import',
+      '[6.100] a Compose file that includes others, or a service that extends one, is a gap, so service-exists answers unproven, not fail',
+      '[6.100] uses-package answers unproven, not fail, where a reader shortens the names it records or spells them otherwise: Java, .NET and PHP',
+      '[6.100] uses-package answers unproven, not fail, for a Python or Ruby name the reader did not record, since a distribution or gem name is not what the code imports',
+      '[6.100] a uses-package pass names the specifier the scan recorded, so a match in another ecosystem shows',
+      '[6.100] a Compose file holding a second YAML document is a gap, so a service in either document is never a false fail',
+      '[6.100] a claim between Compose services is held back by a gap in a Compose file, though no component owns that file',
+      '[6.100] a repository- or component-scoped uses-package is unproven when the scope holds source no reader opens, naming those files, and a definite answer otherwise',
+      '[6.100] a Python or Ruby file makes only a name that could be its distribution or gem unproven, and only when it imports a package at all',
+      '[6.100] uses-package is unproven over .mdx and notebook source and over a file: scope holding files no reader opens, and a repository-wide answer is the same in any claim order',
+    ],
+  },
+  {
+    // `mirofy claims <file|->` and the MCP tool `check_claims` are one engine
+    // behind two doors. Without --ci the command reports and exits 0; with
+    // --ci a failed claim, and an unproven one unless --allow-unproven, exits
+    // 1, and input it cannot read exits 2. A claim file or an agent supplies
+    // every string it reads, so each is refused (control characters, length,
+    // unknown field, count, a command argument) or rendered inert in text,
+    // Markdown and JSON.
+    id: '6.101',
+    name: 'mirofy claims and check_claims over MCP: one engine, cited outcomes, --ci gating, hostile input refused or inert',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'claims.test.mjs',
+    testTitle: [
+      '[6.101] mirofy claims reads a file or stdin, prints each outcome with its citations, and exits 0 without --ci',
+      '[6.101] --ci exits 1 on a failed claim and on an unproven one unless --allow-unproven, and 2 on claims it cannot read',
+      '[6.101] --format json and markdown carry the same results, and hostile strings stay inert',
+      '[6.101] check_claims over MCP answers from the session model with the unproven line in the text, and refuses an unknown component',
+      '[6.101] an agent-sent glob in a claim is bounded: 512 characters at most, matched without backtracking',
+      '[6.101] a rule file that is not a JSON object is refused with exit 2 naming it, never a crash',
+    ],
+  },
+  {
+    // The change receipt: one artefact for one change, built from the two
+    // scans `impact` already makes (one per side). The delta, the reach, the
+    // rules crossed (the head's rule file on both sides, the baseline beside
+    // it applied and named) and the claims at the head, each cited. Proof runs
+    // the user's own command on the base and on the head; the index or the
+    // working tree becomes a dangling commit through a temporary index, so
+    // the user's index, tree, refs and worktree list are as they were.
+    id: '6.102',
+    name: 'the change receipt: delta, reach, rules crossed and claims for the working tree, the index or a range, and Proof on a dangling snapshot, the checkout untouched',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'receipt.test.mjs',
+    testTitle: [
+      '[6.102] a receipt of a range carries the delta, the reach, the rules crossed and the claims, each cited at the head commit',
+      '[6.102] the default receipt reads the working tree with untracked files and leaves the index, the tree and the refs untouched',
+      '[6.102] --staged reads only the index, and a staged edit and an unstaged one to the same file are told apart',
+      '[6.102] a baseline beside the rules marks a crossed rule\'s violation as known, and the receipt names the file it applied',
+      '[6.102] Proof runs the user\'s command on the base and on a snapshot of the working tree, never in the checkout, and the snapshot is a dangling commit',
+      '[6.102] a range is base..head or base...head, and a bad range, staged with a range, or an unusable Proof setting is refused before anything is scanned',
+      '[6.102] a working tree with nothing changed is a receipt that says so, not an error',
+      '[6.102] a rule about a component the change adds is judged at the head only, and one about a component it removes is crossed because it no longer applies',
+      '[6.102] a rule the receipt cannot evaluate is refused naming it: an unknown kind, a missing limit, or a selector that matches nothing on either side',
+      '[6.102] the Proof snapshot writes nothing beside the index with core.splitIndex on, leaves the receipt\'s own outputs out as literal paths, and names no scratch path when cleanup fails',
+      '[6.102] the Proof verdict compares two completed runs only, and rules cross and improve in the order pass, unproven, fail',
+      '[6.102] a rule about a component the change adds is crossed when the head does not show it holds, and stays unchanged with a note only when it passes there',
+      '[6.102] the receipt\'s own output and a shared directory whose names start with two dots are still inside the repository',
+      '[6.102] a baseline applied at the head leaves a rule about a removed component crossed as not-evaluable, and --ci stops on it',
+      '[6.102] a violation that grows from the base to the head is crossed with its size at the base, and the gate stops on it as assert --baseline does',
+      '[6.102] a change that edits its own gate says so in every format, and the gate stops on a removed rule file, a removed rule or an edited baseline unless allowed',
+      '[6.102] a head Proof run skipped because the change reaches no test does not stop the gate, while one skipped for a path the shell cannot take still does',
+      '[6.102] the Proof snapshot installs no signal handler, so an interrupt is never swallowed while git runs',
+      '[6.102] Proof output names the temporary checkout <checkout>, never its path, and Markdown shows the output of runs that did not pass',
+      '[6.102] a --baseline inside the repository that the change touches gates as the default one does, adopting rules with their baseline only warns, and removing the applied baseline stops the gate',
+      '[6.102] a rule file or a --baseline inside the repository but outside the directory the receipt runs in is still part of the gate',
+    ],
+  },
+  {
+    // The receipt as a command and as an MCP tool. Text by default, JSON as the
+    // engine returns it, and Markdown for a pull-request description, which is
+    // re-rendered with shorter lists until it fits a body and stays inert with
+    // hostile names. --ci exits 1 on a failed claim, a new or grown rule
+    // violation, a rule that no longer applies, a change that edits its own
+    // gate (unless --allow-gate-changes) or a failing Proof run at the head. Over MCP the
+    // receipt is structural only: a command an agent sends is refused before
+    // the host is called, and the host forces Proof off.
+    id: '6.103',
+    name: 'mirofy receipt as text, JSON and a pull-request description with --ci gating, and receipt over MCP structural only',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'receipt.test.mjs',
+    testTitle: [
+      '[6.103] mirofy receipt prints the change as text by default and as a pull-request description with --format markdown',
+      '[6.103] --ci exits 1 on a failed claim, a new rule violation or a failing Proof run at the head, and 0 when every check holds',
+      '[6.103] a gate file git ignores is not part of the change: a working-tree receipt neither warns nor stops on it',
+      '[6.103] the markdown receipt fits a pull-request body however large the change, and stays inert with hostile names',
+      '[6.103] receipt flags are checked: html-only flags, --staged with --range, --setup without --prove, and unknown flags exit 2',
+      '[6.103] receipt over MCP is structural only: it refuses a command, never passes one to the host, and says how to run Proof',
+      '[6.103] the same change gives the same receipt from the CLI and over MCP',
+      '[6.103] --prove with --ci fails when the head gave no result (no snapshot could be made) unless --allow-unproven, and not when the change reaches no test or only the base did not complete',
+      '[6.103] mirofy mcp answers receipt from the repository it stands in, naming the origin without credentials as mirofy receipt does',
+      '[6.103] --ci stops on a change that edits its own gate unless --allow-gate-changes, the warning reaches every format, and receipt over MCP takes no such argument',
+      '[6.103] a rule file that is not a JSON object exits 2 naming it, an absolute --rules inside the repository is read on each side and printed relative to it, and --baseline with no rule file at the head says it was not applied',
+    ],
+  },
+  {
+    // The receipt as one offline page. The delta is drawn exactly as `delta`
+    // draws it (one union, every change a glyph and a line style), and under
+    // it the changes, the reach, the rules crossed, the claims, Proof when it
+    // ran, the gaps, the warnings and the commits, each a table or a list.
+    // An unchanged architecture is not drawn and the page says so. Outcomes
+    // are a glyph and a word, every repository- or claim-supplied string is
+    // escaped, every string is in all 12 locales, and the page's own output
+    // file is never part of the change it describes.
+    id: '6.104',
+    name: 'mirofy receipt --format html: one offline page of the change, drawn as a delta, translated, escaped, outcomes as glyph and word',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'receipt.test.mjs',
+    testTitle: [
+      '[6.104] mirofy receipt --format html writes one offline page: the delta drawn, and reach, rules, claims and gaps tabled',
+      '[6.104] a receipt page with nothing to draw still holds every table and says why',
+      '[6.104] every receipt string is translated in all 12 locales, and Arabic reads right to left with the diagram left to right',
+      '[6.104] claim ids, rule reasons, file names and Proof output on the receipt page are escaped everywhere',
+      '[6.104] a Proof run on the receipt page reads as a glyph and a translated word, and table code stays on one line',
+      '[6.104] a violation that grew since the base shows its size there on the page, in the language of the page',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is
