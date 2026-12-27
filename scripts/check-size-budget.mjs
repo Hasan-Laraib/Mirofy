@@ -34,7 +34,14 @@ import path from 'node:path';
 // the 8 -> 9 raise: growth in reviewed source, not committed build output or
 // screenshots, and the ~1 MB of headroom is what lets the gate keep catching
 // those.
-const BUDGET_MB = 10;
+//
+// Raised 10 -> 11 on 2026-12-27, with the change receipt's page. main had
+// 55 KB of room before it; the page adds about 85 KB of reviewed source:
+// 41 KB of it is the page's strings in all 12 locales (64 keys), 24 KB the
+// page's view, 10 KB its tests. It went over by 30 KB. Same reasoning as the
+// earlier raises: translated strings and reviewed source, not build output
+// or screenshots, and ~1 MB of headroom keeps the gate catching those.
+const BUDGET_MB = 11;
 // `git ls-files` lists what is ALREADY tracked, which made this check blind to
 // exactly the change most likely to break it: five new screenshots pushed the
 // tree to 6.1 MB, and the gate passed locally -- the files were still untracked
