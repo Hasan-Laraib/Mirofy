@@ -90,6 +90,14 @@ test('[6.105] anchors, aliases, merge keys, tags, a second document and a flow c
   assert.deepEqual(complex.root.entries.map((e) => [e.key, e.value.kind]), [['?', 'unsupported'], ['z', 'scalar']]);
   assert.equal(parseYamlLines('a: !!str x').root.entries[0].value.kind, 'unsupported');
 
+  // A flow collection that closes on a later line is one gap, and the rest is read.
+  const later = parseYamlLines('on:\n  push:\n    branches: [\n      main,\n      dev\n    ]\njobs:\n  a:\n    steps:\n      - run: make\n');
+  assert.deepEqual(later.gaps.map((g) => g.line), [3]);
+  assert.match(later.gaps[0].reason, /^flow collection over several lines at line 3; /);
+  assert.deepEqual(yamlGet(yamlGet(yamlGet(later.root, 'on'), 'push'), 'branches'), { kind: 'unsupported', line: 3 });
+  const laterRun = yamlGet(yamlGet(yamlGet(yamlGet(later.root, 'jobs'), 'a'), 'steps').items[0], 'run');
+  assert.deepEqual([laterRun.value, laterRun.line], ['make', 10]);
+
   // An unclosed flow collection is one gap and linear time, not a rescan per line.
   const began = Date.now();
   const unclosed = parseYamlLines('a: [\n'.repeat(20000));
