@@ -17,7 +17,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ChangeSetError, snapshotCommit } from './git-history.mjs';
-import { impactForRepository } from './impact-repo.mjs';
+import { baselineBeside, impactForRepository } from './impact-repo.mjs';
 import { DEFAULT_TEST_PATTERNS, compileGlob } from './impact.mjs';
 import { repositoryDelta } from './repo-delta.mjs';
 import { evaluateRule, partitionGaps, ruleIds } from './assert.mjs';
@@ -117,6 +117,80 @@ function readBaselineDocument(document, where) {
   }
 }
 
+/** The rule ids a rule file's bytes give, or null when they cannot be read. */
+function ruleIdsOf(file) {
+  if (!file || typeof file.text !== 'string') return null;
+  try {
+    const parsed = JSON.parse(file.text);
+    const rules = parsed?.rules ?? parsed;
+    return Array.isArray(rules) ? ruleIds(rules) : null;
+  } catch {
+    return null;
+  }
+}
+
+const sameFile = (a, b) => (a === null || b === null ? a === b
+  : typeof a.text === 'string' && typeof b.text === 'string' && a.text === b.text);
+const quoted = (items, cap = 10) => items.slice(0, cap).map((item) => JSON.stringify(String(item))).join(', ')
+  + (items.length > cap ? `, and ${items.length - cap} more` : '');
+
+/**
+ * What the change does to its own gate: the rule file and the baseline beside
+ * it, compared byte for byte between the base and the head. Each is a
+ * warning; `ci` marks the three a gate stops on unless they are allowed (a
+ * change must not pass its gate by editing what defines it): the rule file
+ * removed, a rule id present at the base gone at the head, and the baseline
+ * applied at the head added or edited. A baseline given from outside the
+ * change is not part of it, so editing the one beside the rules is then only
+ * named.
+ *
+ * @param {{head: {rules: any, baseline: any}, base: {rules: any, baseline: any}|null}|undefined} gate
+ * @param {{rulesShown: string, ruleFile: object|null, applied: {source: string}|null}} context
+ * @returns {Array<{code: string, ci: boolean, message: string}>}
+ */
+function gateChangesOf(gate, { rulesShown, ruleFile, applied }) {
+  if (!gate?.base) return [];
+  const changes = [];
+  const stops = ' (--ci stops on this unless --allow-gate-changes)';
+  const { base, head } = gate;
+  if (!sameFile(base.rules, head.rules)) {
+    if (base.rules !== null && head.rules === null) {
+      changes.push({ code: 'rule-file-removed', ci: true,
+        message: `the change removes the rule file ${rulesShown}, so no rule is checked at the head${stops}` });
+    } else if (base.rules === null) {
+      changes.push({ code: 'rule-file-added', ci: false, message: `the change adds the rule file ${rulesShown}; its rules judge both sides` });
+    } else {
+      changes.push({ code: 'rule-file-changed', ci: false,
+        message: `the change edits the rule file ${rulesShown}; both sides are judged by the head's rules` });
+      const before = ruleIdsOf(base.rules);
+      if (before === null) {
+        changes.push({ code: 'rule-file-unreadable-at-base', ci: true,
+          message: `the rule file ${rulesShown} could not be read at the base, so whether the change removes a rule cannot be told${stops}` });
+      } else {
+        const now = new Set(ruleIds(asArray(ruleFile?.rules)));
+        const removed = before.filter((id) => !now.has(id));
+        if (removed.length) {
+          changes.push({ code: 'rules-removed', ci: true,
+            message: `the change removes ${removed.length} rule(s) from ${rulesShown}: ${quoted(removed)}; a rule gone at the head is not checked${stops}` });
+        }
+      }
+    }
+  }
+  if (!sameFile(base.baseline, head.baseline)) {
+    const where = baselineBeside(rulesShown);
+    const did = base.baseline === null ? 'adds' : head.baseline === null ? 'removes' : 'edits';
+    if (applied?.source === 'default') {
+      changes.push({ code: 'baseline-changed', ci: true,
+        message: `the change ${did} the baseline ${where} that is applied at the head, so a violation it lists reads as known; `
+          + `give --baseline from outside the change to judge it by another${stops}` });
+    } else {
+      changes.push({ code: 'baseline-in-change', ci: false,
+        message: `the change ${did} the baseline ${where}; it is not applied at the head (${applied ? 'a given baseline is' : 'no baseline is'})` });
+    }
+  }
+  return changes;
+}
+
 /** The caller's Proof settings, checked as `lanes` checks them, before anything is scanned. */
 function checkedProve(dir, prove) {
   if (!prove) return null;
@@ -158,7 +232,8 @@ async function proveChange(dir, { prove, baseSha, headSha, staged, report, baseS
   }
   const run = async (state, sha, isSnapshot, tests) => {
     const result = await runProof(dir, sha, prove, { tests: wantsTests ? tests : null }, warnings);
-    return { state, sha, snapshot: isSnapshot, outcome: result.outcome, exitCode: result.exitCode, durationMs: result.durationMs,
+    return { state, sha, snapshot: isSnapshot, outcome: result.outcome, ...(result.skip ? { skip: result.skip } : {}),
+      exitCode: result.exitCode, durationMs: result.durationMs,
       ran: result.ran, command: result.command, ...(result.setup ? { setup: result.setup } : {}), tail: result.tail,
       checkout: `temporary checkout of ${isSnapshot ? `a snapshot of the ${staged ? 'index' : 'working tree'}, ` : ''}${sha.slice(0, 12)}` };
   };
@@ -228,7 +303,7 @@ export async function receiptForRepository(dir, {
     ...(rulesPath ? { rulesPath } : {}),
     ownOutputs,
   });
-  const { report, head, ruleFile } = impact;
+  const { report, head, ruleFile, rulesShown } = impact;
   // No changed file, no base scan: the base is the head, and every entry of
   // the delta reads unchanged.
   const base = impact.base ?? head;
@@ -244,12 +319,15 @@ export async function receiptForRepository(dir, {
 
   // 4. Rules, judged by the head's rule file on both sides; the baseline on the head.
   let rules = null;
+  /** @type {{path: string, source: 'default'|'given'}|null} */
+  let applied = null;
+  if (!ruleFile && givenBaseline) {
+    warnings.push(`--baseline ${givenBaselinePath} was not applied: there is no rule file at the head, so no rule is checked`);
+  }
   if (ruleFile) {
     const reports = rulesReports(base, head, ruleFile);
     const baseReport = reports.base;
     let headReport = reports.head;
-    /** @type {{path: string, source: 'default'|'given'}|null} */
-    let applied = null;
     let parsedBaseline = null;
     if (givenBaseline) {
       parsedBaseline = givenBaseline;
@@ -267,6 +345,9 @@ export async function receiptForRepository(dir, {
     }
     rules = rulesCrossed({ base: baseReport, head: headReport, path: ruleFile.path ?? null, baseline: applied });
   }
+  // The change's edits to its own gate, each a warning in every format.
+  const gateChanges = gateChangesOf(impact.gate, { rulesShown: rulesShown ?? 'architecture-rules.json', ruleFile, applied });
+  for (const change of gateChanges) warnings.push(change.message);
 
   // 5. Claims, at the head.
   const claimsReport = claims === null || claims === undefined ? null : checkClaims({
@@ -276,6 +357,8 @@ export async function receiptForRepository(dir, {
     gaps: head.scanGaps,
     revision: head.state.label,
     files: head.files,
+    // What the head's import readers analysed: a file none read is unread, whatever its name.
+    analysed: head.analysed,
     acknowledgements: asArray(ruleFile?.acknowledgedGaps),
   });
 
@@ -296,6 +379,6 @@ export async function receiptForRepository(dir, {
       deleted: changed.filter((entry) => entry.status === 'deleted').length,
     },
   };
-  const receipt = assembleReceipt({ change, delta, reach: report, rules, claims: claimsReport, proof, warnings });
+  const receipt = assembleReceipt({ change, delta, reach: report, rules, claims: claimsReport, proof, gateChanges, warnings });
   return { receipt, warnings };
 }

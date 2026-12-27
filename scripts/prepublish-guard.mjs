@@ -303,9 +303,11 @@ try {
     // as a pull-request description, then the probe's dirty working tree (map
     // left its outputs there, untracked) and its index, which reach the
     // temporary-index and in-place scan paths. Then the page, drawn through the
-    // installed renderer and written outside both repositories.
+    // installed renderer and written outside both repositories, and the gate's
+    // own allowance, which the installed command must know.
     receipt: { mode: "runs", argv: ["receipt", "--range", "main..right", "--format", "markdown"], cwd: lanesRepo,
       expect: /<!-- mirofy:receipt -->/, alsoCwd: repo, also: [["receipt"], ["receipt", "--staged", "--format", "json"],
+        ["receipt", "--allow-gate-changes", "--allow-unproven"],
         ["receipt", "--repo", lanesRepo, "--range", "main..left", "--format", "html", "--out", path.join(probe, "receipt.html")]] },
     // Explicit output paths: by default tree writes into <repo>/scan/, which
     // drift below reads as its evidence graph.

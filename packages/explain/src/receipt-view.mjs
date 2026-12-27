@@ -30,6 +30,8 @@ const OUTCOME_WORDS = Object.freeze({ pass: '\u2713 pass', fail: '\u2717 fail', 
 const STATUS_LETTER = { added: 'A', modified: 'M', deleted: 'D', renamed: 'R', copied: 'C', 'type-changed': 'T', unmerged: 'U', given: '·' };
 const STATE_WORD = { new: 'new', updated: 'grown', unchanged: 'known' };
 const FAILED_RUN = new Set(['fail', 'timeout', 'setup-failed']);
+// Why a run was skipped, as runProof records it: the state reaches no test file.
+const NO_TESTS = 'no-tests';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 const count = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0);
@@ -92,8 +94,15 @@ function violationWords(violation, name) {
     return `cycle${members.length ? ` among ${members.map(name).join(', ')}` : ''}: ${asArray(violation.cycle).map(name).join(' -> ')}`;
   }
   if (violation.missing) return `${name(violation.from)} reaches nothing matching ${name(violation.to)}`;
-  if (violation.component) return `${name(violation.component)}: ${count(violation.degree)} > ${count(violation.limit)}`;
-  const imports = Number(violation.imports) > 0 ? ` (${count(violation.imports)} import${Number(violation.imports) === 1 ? '' : 's'})` : '';
+  // A violation that grew since the base says how large it was there.
+  const was = (key) => (Number.isFinite(Number(violation[key])) && violation[key] !== undefined ? `${count(violation[key])} at the base` : null);
+  if (violation.component) {
+    const before = was('baseDegree');
+    return `${name(violation.component)}: ${count(violation.degree)} > ${count(violation.limit)}${before ? ` (${before})` : ''}`;
+  }
+  const before = was('baseImports');
+  const imports = Number(violation.imports) > 0
+    ? ` (${count(violation.imports)} import${Number(violation.imports) === 1 ? '' : 's'}${before ? `, ${before}` : ''})` : '';
   return `${name(violation.from)} -> ${name(violation.to)}${imports}`;
 }
 
@@ -110,18 +119,27 @@ function notRunReason(proof) {
  * with a violation no baseline accepts, that fails with nothing listed to
  * accept, that crossed into unproven (unless allowed), or that no longer
  * applies at the head (nothing can accept that one); a head Proof run that
- * failed, timed out or whose setup failed; and, unless allowed, Proof asked for
- * with no result at the head (skipped, or no run because no snapshot could be
- * made): the check the user asked for never ran there, and that is not a pass.
- * A base side that did not complete while the head passed does not stop it:
- * the check held at the head.
+ * failed, timed out or whose setup failed; unless allowed, Proof asked for
+ * with no result at the head (no run because no snapshot could be made, or
+ * skipped for a test path the shell cannot take): the check the user asked
+ * for never ran there, and that is not a pass; and, unless gate changes are
+ * allowed, a change that edits its own gate (removes the rule file or a rule,
+ * or edits the baseline applied at the head). A head run skipped because the
+ * change reaches no test file does not stop it: there was nothing to run, and
+ * the claims and rules still gate. Neither does a base side that did not
+ * complete while the head passed: the check held at the head.
  *
  * @param {object} receipt
- * @param {{allowUnproven?: boolean}} [options]
+ * @param {{allowUnproven?: boolean, allowGateChanges?: boolean}} [options]
  * @returns {string[]}
  */
-export function receiptFailures(receipt, { allowUnproven = false } = {}) {
+export function receiptFailures(receipt, { allowUnproven = false, allowGateChanges = false } = {}) {
   const out = [];
+  if (!allowGateChanges) {
+    for (const change of asArray(receipt?.gateChanges)) {
+      if (change?.ci) out.push(`gate: ${flat(change.message)} (--allow-gate-changes accepts it)`);
+    }
+  }
   for (const result of asArray(receipt?.claims?.results)) {
     if (result.outcome === 'fail') out.push(`claim ${shown(result.id)} fails: ${flat(result.reason)}`);
     else if (result.outcome === 'unproven' && !allowUnproven) {
@@ -152,6 +170,8 @@ export function receiptFailures(receipt, { allowUnproven = false } = {}) {
     const command = shown(proof.command);
     if (head && FAILED_RUN.has(head.outcome)) {
       out.push(`Proof: ${command} at the head: ${head.outcome}${exitText(head)}`);
+    } else if (head?.outcome === 'skipped' && head.skip === NO_TESTS) {
+      // Nothing to run: the change reaches no test file. Reported as skipped, with the reason.
     } else if (head?.outcome !== 'pass' && !allowUnproven) {
       // No result at the head: never ran, or skipped. Say why, from the run or the warning.
       const why = head
@@ -293,7 +313,8 @@ export function renderReceiptText(receipt, { top = 40 } = {}) {
     for (const run of runs) {
       const where = run.snapshot ? `  snapshot of ${stateWord(change)}` : '';
       lines.push(`  ${run.state}  ${short(run.sha)}${where}  ${flat(run.outcome)}${exitText(run)}`);
-      if (FAILED_RUN.has(run.outcome)) for (const line of asArray(run.tail)) lines.push(`      | ${flat(line)}`);
+      // The output of a run that did not pass, and why one was skipped.
+      if (FAILED_RUN.has(run.outcome) || run.outcome === 'skipped') for (const line of asArray(run.tail)) lines.push(`      | ${flat(line)}`);
     }
     const reason = notRunReason(proof);
     if (reason) lines.push(`  ${reason}.`);
@@ -424,7 +445,8 @@ function proofSection(receipt, limit) {
   const reason = notRunReason(proof);
   if (reason) lines.push('', `${text(reason)}.`);
   if (limit > 0) {
-    for (const run of runs) {
+    // The output of runs that did not pass, as the text view shows it; a pass is its verdict.
+    for (const run of runs.filter((entry) => entry.outcome !== 'pass')) {
       // The command's own output: a fenced block shows it as typed, whatever it holds.
       const tail = asArray(run.tail).slice(-limit * 2).map((line) => flat(line).replace(/\t/g, '  ').slice(0, 300));
       if (!tail.length) continue;

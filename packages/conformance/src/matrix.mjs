@@ -2125,14 +2125,20 @@ export const IMPORTED_ROWS = [
       '[6.102] a rule about a component the change adds is crossed when the head does not show it holds, and stays unchanged with a note only when it passes there',
       '[6.102] the receipt\'s own output and a shared directory whose names start with two dots are still inside the repository',
       '[6.102] a baseline applied at the head leaves a rule about a removed component crossed as not-evaluable, and --ci stops on it',
+      '[6.102] a violation that grows from the base to the head is crossed with its size at the base, and the gate stops on it as assert --baseline does',
+      '[6.102] a change that edits its own gate says so in every format, and the gate stops on a removed rule file, a removed rule or an edited baseline unless allowed',
+      '[6.102] a head Proof run skipped because the change reaches no test does not stop the gate, while one skipped for a path the shell cannot take still does',
+      '[6.102] the Proof snapshot installs no signal handler, so an interrupt is never swallowed while git runs',
+      '[6.102] Proof output names the temporary checkout <checkout>, never its path, and Markdown shows the output of runs that did not pass',
     ],
   },
   {
     // The receipt as a command and as an MCP tool. Text by default, JSON as the
     // engine returns it, and Markdown for a pull-request description, which is
     // re-rendered with shorter lists until it fits a body and stays inert with
-    // hostile names. --ci exits 1 on a failed claim, a new rule violation, a rule
-    // that no longer applies or a failing Proof run at the head. Over MCP the
+    // hostile names. --ci exits 1 on a failed claim, a new or grown rule
+    // violation, a rule that no longer applies, a change that edits its own
+    // gate (unless --allow-gate-changes) or a failing Proof run at the head. Over MCP the
     // receipt is structural only: a command an agent sends is refused before
     // the host is called, and the host forces Proof off.
     id: '6.103',
@@ -2147,8 +2153,10 @@ export const IMPORTED_ROWS = [
       '[6.103] receipt flags are checked: html-only flags, --staged with --range, --setup without --prove, and unknown flags exit 2',
       '[6.103] receipt over MCP is structural only: it refuses a command, never passes one to the host, and says how to run Proof',
       '[6.103] the same change gives the same receipt from the CLI and over MCP',
-      '[6.103] --prove with --ci fails when the head gave no result (no snapshot, or a {tests} command that reaches no test) unless --allow-unproven, and not when only the base did not complete',
+      '[6.103] --prove with --ci fails when the head gave no result (no snapshot could be made) unless --allow-unproven, and not when the change reaches no test or only the base did not complete',
       '[6.103] mirofy mcp answers receipt from the repository it stands in, naming the origin without credentials as mirofy receipt does',
+      '[6.103] --ci stops on a change that edits its own gate unless --allow-gate-changes, the warning reaches every format, and receipt over MCP takes no such argument',
+      '[6.103] a rule file that is not a JSON object exits 2 naming it, an absolute --rules prints relative to the repository, and --baseline with no rule file at the head says it was not applied',
     ],
   },
   {
@@ -2171,6 +2179,7 @@ export const IMPORTED_ROWS = [
       '[6.104] every receipt string is translated in all 12 locales, and Arabic reads right to left with the diagram left to right',
       '[6.104] claim ids, rule reasons, file names and Proof output on the receipt page are escaped everywhere',
       '[6.104] a Proof run on the receipt page reads as a glyph and a translated word, and table code stays on one line',
+      '[6.104] a violation that grew since the base shows its size there on the page, in the language of the page',
     ],
   },
   {

@@ -224,9 +224,17 @@ export function renderReceiptHtml({
         + `<span dir="ltr">${asArray(violation.cycle).map(code).join(' \u2192 ')}</span>`;
     }
     if (violation.missing) return `<span dir="ltr">${code(violation.from)} \u219b ${code(violation.to)}</span>`;
-    if (violation.component) return `${code(violation.component)} <span dir="ltr">${esc(count(violation.degree))} &gt; ${esc(count(violation.limit))}</span>`;
+    // A violation that grew since the base says how large it was there.
+    const atBase = (key) => (violation[key] !== undefined && Number.isFinite(Number(violation[key]))
+      ? esc(t('receipt.rules.atBase', { count: count(violation[key]) })) : null);
+    if (violation.component) {
+      const before = atBase('baseDegree');
+      return `${code(violation.component)} <span dir="ltr">${esc(count(violation.degree))} &gt; ${esc(count(violation.limit))}</span>`
+        + `${before ? ` ${muted(`(${before})`)}` : ''}`;
+    }
+    const before = atBase('baseImports');
     return `<span dir="ltr">${code(violation.from)} \u2192 ${code(violation.to)}</span>`
-      + `${Number(violation.imports) > 0 ? ` ${muted(`(${esc(count(violation.imports))})`)}` : ''}`;
+      + `${Number(violation.imports) > 0 ? ` ${muted(`(${esc(count(violation.imports))}${before ? `; ${before}` : ''})`)}` : ''}`;
   };
   let rulesBody;
   if (!rules) rulesBody = `<p>${esc(t('receipt.rules.noFile'))}</p>`;

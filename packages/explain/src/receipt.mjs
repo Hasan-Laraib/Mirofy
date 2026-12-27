@@ -61,13 +61,41 @@ const tally = (report) => {
 };
 
 /**
+ * The head violations the base did not have, in the head's order: a
+ * fingerprint the base lacks, or one the base has at a smaller size (more
+ * imports along a forbidden pair, a higher fan-in or fan-out), which carries
+ * its size at the base (`baseImports`, `baseDegree`). A fingerprint names the
+ * pair or the component, never its size, so growth is told by the size; a
+ * cycle that gained members has a fingerprint of its own already.
+ */
+function headOnly(was, now) {
+  const before = new Map((was.violations ?? []).map((violation) => [violation.fingerprint, violation]));
+  const larger = (key, earlier, later) => Number.isFinite(Number(earlier?.[key])) && Number.isFinite(Number(later?.[key]))
+    && earlier[key] !== undefined && later[key] !== undefined && Number(later[key]) > Number(earlier[key]);
+  const fresh = [];
+  let grown = 0;
+  for (const violation of now.violations ?? []) {
+    const earlier = before.get(violation.fingerprint);
+    if (!earlier) fresh.push(violation);
+    else if (larger('imports', earlier, violation)) {
+      grown += 1;
+      fresh.push({ ...violation, baseImports: Number(earlier.imports) });
+    } else if (larger('degree', earlier, violation)) {
+      grown += 1;
+      fresh.push({ ...violation, baseDegree: Number(earlier.degree) });
+    }
+  }
+  return { fresh, grown };
+}
+
+/**
  * Which rules the change crossed, and which it improved.
  *
  * Ordered pass < unproven < fail. Crossed: the outcome got worse (pass to
- * unproven, pass to fail, unproven to fail), or the head has a violation whose
- * fingerprint the base lacks -- those violations listed, as the head reports
- * them (with `baselineState` when a baseline was applied). Improved: the
- * outcome got better.
+ * unproven, pass to fail, unproven to fail), or the head has a violation the
+ * base lacks or has smaller (headOnly) -- those violations listed, as the head
+ * reports them (with `baselineState` when a baseline was applied). Improved:
+ * the outcome got better.
  *
  * A rule is `not-evaluable` on one side only when its selector matches no
  * component there and does at the other side (receipt-repo refuses anything
@@ -93,8 +121,7 @@ export function rulesCrossed({ base, head, path = null, baseline = null }) {
   const notes = [];
   for (const now of head.results) {
     const was = before.get(now.id) ?? { id: now.id, kind: now.kind, outcome: NOT_EVALUABLE, selector: null, violations: [] };
-    const known = new Set((was.violations ?? []).map((violation) => violation.fingerprint));
-    const fresh = (now.violations ?? []).filter((violation) => !known.has(violation.fingerprint));
+    const { fresh, grown } = headOnly(was, now);
     const entry = (reason) => ({ id: now.id, kind: now.kind, base: was.outcome, head: now.outcome, reason, violations: fresh });
     if (now.outcome === NOT_EVALUABLE && was.outcome !== NOT_EVALUABLE) {
       crossed.push(entry(`the rule no longer applies at the head: ${now.selector ?? 'its selector'} matches nothing`));
@@ -113,7 +140,11 @@ export function rulesCrossed({ base, head, path = null, baseline = null }) {
     const from = RANK[was.outcome];
     const to = RANK[now.outcome];
     if (to > from) crossed.push(entry(`${was.outcome} at the base, ${now.outcome} at the head. ${now.reason}`));
-    else if (fresh.length) crossed.push(entry(`${fresh.length} violation(s) the base does not have. ${now.reason}`));
+    else if (fresh.length) {
+      const parts = [fresh.length - grown ? `${fresh.length - grown} violation(s) the base does not have` : null,
+        grown ? `${grown} violation(s) grew since the base` : null].filter(Boolean);
+      crossed.push(entry(`${parts.join(', and ')}. ${now.reason}`));
+    }
     else if (to < from) improved.push({ id: now.id, kind: now.kind, base: was.outcome, head: now.outcome });
     else unchanged.push(now.id);
   }
@@ -185,9 +216,11 @@ export function proofVerdict(baseRun, headRun) {
  * @param {object|null} [input.rules] rulesCrossed(), or null with no rule file
  * @param {object|null} [input.claims] checkClaims(), or null with no claims
  * @param {object|null} [input.proof] the Proof section, or null when no command was given
+ * @param {Array<{code: string, ci: boolean, message: string}>} [input.gateChanges] the change's edits to its own gate:
+ *   the rule file or the baseline applied at the head; `ci` when `--ci` stops on it unless allowed
  * @param {string[]} [input.warnings]
  */
-export function assembleReceipt({ change, delta, reach, rules = null, claims = null, proof = null, warnings = [] }) {
+export function assembleReceipt({ change, delta, reach, rules = null, claims = null, proof = null, gateChanges = [], warnings = [] }) {
   if (!change || !delta || !reach) throw new TypeError('assembleReceipt: a change, a delta and a reach are required');
   if (proof && !PROOF_VERDICTS.includes(proof.verdict)) throw new TypeError(`assembleReceipt: unknown Proof verdict ${JSON.stringify(proof.verdict)}`);
   return {
@@ -199,6 +232,7 @@ export function assembleReceipt({ change, delta, reach, rules = null, claims = n
     rules,
     claims,
     proof,
+    gateChanges: gateChanges.map((entry) => ({ ...entry })),
     warnings: [...warnings],
     claim: RECEIPT_CLAIM,
   };

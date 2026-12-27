@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
+import { pathToFileURL } from 'node:url';
 import { ChangeSetError, onInterrupt, withRevisionCheckout } from './git-history.mjs';
 
 export const DEFAULT_TIMEOUT_SECONDS = 600;
@@ -25,6 +26,47 @@ const TESTS_TOKEN = '{tests}';
 const KEEP_CHARS = 64 * 1024;
 
 /** @typedef {{command: string, setup?: string|null, share?: string[], timeoutSeconds?: number}} ProveOptions */
+
+/**
+ * @typedef {{outcome: string, skip?: 'no-tests'|'unquotable', exitCode: number|null, durationMs: number, command: string,
+ *   ran: boolean, setup?: {command: string, ran: boolean, exitCode: number|null}, tail: string[]}} ProofResult
+ */
+
+/** What a run's output says in place of the temporary checkout's path. */
+export const CHECKOUT_PLACEHOLDER = '<checkout>';
+
+/** Why a run was skipped: the state reaches no test file, or a test path the shell cannot take. */
+export const SKIPPED = Object.freeze({ noTests: 'no-tests', unquotable: 'unquotable' });
+
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * The lines of a run's output with the temporary checkout's path replaced by
+ * CHECKOUT_PLACEHOLDER, in every spelling a command may print it: as made, as
+ * the file system resolves it, with '/' for the platform's separator, and as a
+ * file URL encodes it. A test runner prints absolute paths, and this one is a
+ * scratch directory under the user's home on Windows, which would otherwise go
+ * into a pull-request body. Case-insensitive on Windows, where the path is.
+ *
+ * @param {string[]} lines
+ * @param {string} tree the checkout's root
+ */
+export function withoutCheckoutPath(lines, tree) {
+  const spellings = new Set();
+  const real = (fn) => { try { return fn(tree); } catch { return null; } };
+  for (const base of [tree, real(fs.realpathSync), real(fs.realpathSync.native)]) {
+    if (!base) continue;
+    spellings.add(base);
+    spellings.add(base.split(path.sep).join('/'));
+    spellings.add(base.split('\\').join('/'));
+    const encoded = real(() => pathToFileURL(base).pathname);
+    if (encoded) spellings.add(encoded.replace(/^\/(?=[A-Za-z]:)/, ''));
+  }
+  const ordered = [...spellings].filter((spelling) => spelling.length > 1).sort((a, b) => b.length - a.length);
+  if (!ordered.length) return lines;
+  const pattern = new RegExp(ordered.map(escapeRegExp).join('|'), process.platform === 'win32' ? 'gi' : 'g');
+  return lines.map((line) => String(line).replace(pattern, CHECKOUT_PLACEHOLDER));
+}
 
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
@@ -213,6 +255,7 @@ function unlinkAll(made, warnings) {
  * @param {ProveOptions} options
  * @param {{tests: string[]|null}} given the test paths this state reaches
  * @param {string[]} [warnings]
+ * @returns {Promise<ProofResult>}
  */
 export async function runProof(dir, revision, options, { tests }, warnings = []) {
   const timeoutMs = checkedTimeoutSeconds(options.timeoutSeconds) * 1000;
@@ -220,18 +263,19 @@ export async function runProof(dir, revision, options, { tests }, warnings = [])
   if (wantsTests) assertTestsUnquoted(options.command);
   const shares = resolveShares(dir, options.share ?? []);
   if (wantsTests && !(tests ?? []).length) {
-    return { outcome: 'skipped', exitCode: null, durationMs: 0, command: options.command, ran: false,
+    return { outcome: 'skipped', skip: SKIPPED.noTests, exitCode: null, durationMs: 0, command: options.command, ran: false,
       tail: ['this state reaches no test files, so the command was not run'] };
   }
   const refused = (tests ?? []).map((file) => [file, unquotable(file)]).find(([, why]) => why);
   if (wantsTests && refused) {
-    return { outcome: 'skipped', exitCode: null, durationMs: 0, command: options.command, ran: false,
+    return { outcome: 'skipped', skip: SKIPPED.unquotable, exitCode: null, durationMs: 0, command: options.command, ran: false,
       tail: [`not run: the test path ${JSON.stringify(refused[0])} cannot be passed to the shell safely (${refused[1]}), so this state is unproven`] };
   }
   const command = wantsTests ? expandTests(options.command, tests ?? []) : String(options.command);
   const setupText = options.setup ? String(options.setup) : null;
   const setupRecord = (ran, exitCode) => (setupText ? { setup: { command: setupText, ran, exitCode } } : {});
-  return withRevisionCheckout(dir, revision, async (root) => {
+  /** The run in the checkout at `root`: shares linked, setup, the command, links removed. */
+  const runIn = async (root) => {
     const made = [];
     try {
       try {
@@ -253,5 +297,10 @@ export async function runProof(dir, revision, options, { tests }, warnings = [])
     } finally {
       unlinkAll(made, warnings);
     }
+  };
+  return withRevisionCheckout(dir, revision, async (root, tree = root) => {
+    const result = await runIn(root);
+    // The output leaves with the checkout's path replaced, while that path still resolves.
+    return { ...result, tail: withoutCheckoutPath(result.tail, tree) };
   }, warnings);
 }

@@ -37,19 +37,57 @@ const BASELINE_FILE = 'architecture-baseline.json';
  * applies it, refuses it by name.
  *
  * @param {string} rulesFull the rule file's absolute path
- * @param {string|undefined} rulesPath the rule file as given
+ * @param {string} rulesShown the rule file as printed (rulesShownAs)
  * @returns {{path: string, document: object|null, error?: string}|null}
  */
-function readBaselineBeside(rulesFull, rulesPath) {
+function readBaselineBeside(rulesFull, rulesShown) {
   const full = path.join(path.dirname(rulesFull), BASELINE_FILE);
   if (!fs.existsSync(full)) return null;
-  const given = rulesPath ? String(rulesPath).split('\\').join('/') : RULE_FILE;
-  const at = given.includes('/') ? `${given.slice(0, given.lastIndexOf('/') + 1)}${BASELINE_FILE}` : BASELINE_FILE;
+  const at = baselineBeside(rulesShown);
   try {
     return { path: at, document: JSON.parse(fs.readFileSync(full, 'utf8')) };
   } catch (error) {
     return { path: at, document: null, error: String(/** @type {any} */ (error).message ?? error) };
   }
+}
+
+/** The baseline's name beside a rule file named so. */
+export const baselineBeside = (rulesShown) => (rulesShown.includes('/')
+  ? `${rulesShown.slice(0, rulesShown.lastIndexOf('/') + 1)}${BASELINE_FILE}` : BASELINE_FILE);
+
+/**
+ * The rule file as every output names it: relative to the directory given,
+ * '/' separated, when it lies inside it (an absolute --rules into the
+ * repository would otherwise put the user's own directory into a pull-request
+ * body), and as given when it lies outside.
+ *
+ * @param {string} dir
+ * @param {string|undefined} rulesPath
+ */
+export function rulesShownAs(dir, rulesPath) {
+  if (!rulesPath) return RULE_FILE;
+  const [inside] = ownOutputPaths(dir, [String(rulesPath)]);
+  return inside ?? String(rulesPath).split('\\').join('/');
+}
+
+/**
+ * The bytes of the files that define a side's gate, the rule file and the
+ * baseline beside it, read while the checkout exists: null for a file that is
+ * not there, `{text}` (line endings as \n) or `{text: null, error}`. The
+ * receipt compares the two sides' to tell whether the change edits its own gate.
+ *
+ * @param {string} rulesFull
+ */
+function gateFilesAt(rulesFull) {
+  const read = (full) => {
+    if (!fs.existsSync(full)) return null;
+    try {
+      return { text: fs.readFileSync(full, 'utf8').replace(/\r\n/g, '\n') };
+    } catch (error) {
+      return { text: null, error: String(/** @type {any} */ (error).code ?? /** @type {any} */ (error).message ?? error) };
+    }
+  };
+  return { rules: read(rulesFull), baseline: read(path.join(path.dirname(rulesFull), BASELINE_FILE)) };
 }
 
 /**
@@ -75,7 +113,7 @@ export function goPackageClause(text) {
  * Read one scanned state into the shape analyseImpact takes. Runs while the
  * checkout exists: manifests and the rule file are read from it.
  */
-function sideFrom({ graph, inventories }, { root, state, files, rulesPath, withRules }) {
+function sideFrom({ graph, inventories }, { root, state, files, rulesPath, rulesShown = rulesPath ?? RULE_FILE, withRules }) {
   const facts = graph.facts({});
   const inTree = new Set(files);
   const analysed = new Set();
@@ -116,15 +154,19 @@ function sideFrom({ graph, inventories }, { root, state, files, rulesPath, withR
     try {
       parsed = JSON.parse(fs.readFileSync(rulesFull, 'utf8'));
     } catch (error) {
-      throw new ChangeSetError(`could not read the rule file ${rulesPath ?? RULE_FILE}: ${/** @type {any} */ (error).message}`);
+      throw new ChangeSetError(`could not read the rule file ${rulesShown}: ${/** @type {any} */ (error).message}`);
     }
-    ruleFile = { rules: parsed.rules ?? parsed, acknowledgedGaps: parsed.acknowledgedGaps ?? [], path: rulesPath ?? RULE_FILE };
+    // `null`, a number or a string parses, and has no rules to read.
+    if (parsed === null || typeof parsed !== 'object') {
+      throw new ChangeSetError(`the rule file ${rulesShown} is not a JSON object or array: it holds ${JSON.stringify(parsed)}`);
+    }
+    ruleFile = { rules: parsed.rules ?? parsed, acknowledgedGaps: parsed.acknowledgedGaps ?? [], path: rulesShown };
     // The ids assert, baselines and SARIF use; a file that gives two rules
     // one id is refused here as it is there.
     if (!Array.isArray(ruleFile.rules)) throw new ChangeSetError(`the rule file ${ruleFile.path} has no "rules" array`);
     try { ruleIds(ruleFile.rules); } catch (error) { throw new ChangeSetError(String(/** @type {any} */ (error).message ?? error)); }
     // Read now, while the checkout exists; only the receipt applies it.
-    ruleFile.baseline = readBaselineBeside(rulesFull, rulesPath);
+    ruleFile.baseline = readBaselineBeside(rulesFull, rulesShown);
   }
 
   return {
@@ -144,13 +186,14 @@ function sideFrom({ graph, inventories }, { root, state, files, rulesPath, withR
       manifests: new Map(packages.map((entry) => [entry.name, entry.manifest])),
     },
     ruleFile,
+    gateFiles: gateFilesAt(rulesFull),
   };
 }
 
 /** Scan a checkout and read it into an impact side: the one scan path every caller shares. */
-async function scanSide(root, state, files, { rulesPath, withRules }) {
+async function scanSide(root, state, files, { rulesPath, rulesShown, withRules }) {
   const scanned = await scanRepository({ repoRoot: root, revision: state.revision });
-  return sideFrom(scanned, { root, state, files, rulesPath, withRules });
+  return sideFrom(scanned, { root, state, files, rulesPath, rulesShown, withRules });
 }
 
 /**
@@ -166,7 +209,8 @@ export async function readRevisionSide(dir, revision, { rulesPath, warnings = []
   const state = { kind: /** @type {'revision'} */ ('revision'), revision: sha, label: sha };
   const files = filesOfState(dir, { revision: sha });
   return withRevisionCheckout(dir, sha, async (root) => {
-    return { ...await scanSide(root, state, files, { rulesPath, withRules: true }), scannedAt: 'a temporary checkout of the revision' };
+    return { ...await scanSide(root, state, files, { rulesPath, rulesShown: rulesShownAs(dir, rulesPath), withRules: true }),
+      scannedAt: 'a temporary checkout of the revision' };
   }, warnings);
 }
 
@@ -201,6 +245,7 @@ export async function impactForRepository(dir, {
   const warnings = [];
   const headCommit = resolveCommit(dir, 'HEAD');
   const own = ownOutputPaths(dir, ownOutputs);
+  const rulesShown = rulesShownAs(dir, rulesPath);
 
   // The head state, and the change set.
   /** @type {{kind: 'revision'|'index'|'working-tree', revision: string, label: string}} */
@@ -258,7 +303,7 @@ export async function impactForRepository(dir, {
     return withRevisionCheckout(dir, revision, (root) => fn(root, 'a temporary checkout of the revision'), warnings);
   };
   const read = (state, fileList, withRules = true) => async (root, scannedAt) => {
-    return { ...await scanSide(root, state, fileList, { rulesPath, withRules }), scannedAt };
+    return { ...await scanSide(root, state, fileList, { rulesPath, rulesShown, withRules }), scannedAt };
   };
 
   let headRead;
@@ -290,6 +335,9 @@ export async function impactForRepository(dir, {
   report.scannedAt = { head: headRead.scannedAt, base: baseRead?.scannedAt ?? null };
   report.warnings = warnings;
   // The head's rule file (with its baseline, if one lies beside it): the
-  // receipt judges the change by it on both sides.
-  return { report, head: headRead.side, base: baseRead?.side ?? null, ruleFile: headRead.ruleFile };
+  // receipt judges the change by it on both sides. And the bytes of both
+  // sides' rule file and baseline, so it can tell a change that edits its own
+  // gate (no base scan: no changed file, so nothing to compare).
+  return { report, head: headRead.side, base: baseRead?.side ?? null, ruleFile: headRead.ruleFile, rulesShown,
+    gate: { head: headRead.gateFiles, base: baseRead?.gateFiles ?? null } };
 }

@@ -510,7 +510,8 @@ function removeCheckout(git, scratch, tree, warnings) {
  * @template T
  * @param {string} dir the directory analysed, possibly inside the repository
  * @param {string} revision a full sha
- * @param {(checkoutDir: string) => Promise<T>} fn receives the same directory inside the checkout
+ * @param {(checkoutDir: string, checkoutRoot: string) => Promise<T>} fn receives the same directory inside the
+ *   checkout, and the checkout's root
  * @param {string[]} [warnings] what cleanup could not do is appended here
  * @returns {Promise<T>}
  */
@@ -542,7 +543,8 @@ export async function withRevisionCheckout(dir, revision, fn, warnings = []) {
   try {
     fs.mkdirSync(path.join(scratch, 'no-hooks'));
     git(['-c', `core.hooksPath=${path.join(scratch, 'no-hooks')}`, 'worktree', 'add', '--detach', '--quiet', tree, revision]);
-    return await fn(prefix ? path.join(tree, prefix) : tree);
+    // The checkout's root goes along: what runs there may print it, and only it is the scratch.
+    return await fn(prefix ? path.join(tree, prefix) : tree, tree);
   } finally {
     process.off('SIGINT', onSignal);
     process.off('SIGTERM', onSignal);
@@ -685,6 +687,23 @@ export function mergeCommit(dir, tree, a, b) {
 
 const SNAPSHOT_PREFIX = 'mirofy-receipt-';
 
+/**
+ * Remove the index copies of snapshots whose process is gone. A snapshot
+ * installs no signal handler (its work is synchronous), so an interrupt ends
+ * the process before `finally` runs, and its copy is left for the next run.
+ */
+function pruneStaleSnapshots() {
+  const root = scratchRoot();
+  let names = [];
+  try { names = fs.readdirSync(root); } catch { return; }
+  const stale = new RegExp(`^${SNAPSHOT_PREFIX}(\\d+)-`);
+  for (const name of names) {
+    const match = stale.exec(name);
+    if (!match || alive(Number(match[1]))) continue;
+    try { fs.rmSync(path.join(root, name), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch { /* the next run tries again */ }
+  }
+}
+
 /** A path by its canonical name (8.3 short names and symlinks resolved), even when the file itself is gone. */
 function canonicalPath(file) {
   const full = path.resolve(file);
@@ -748,6 +767,7 @@ export function snapshotCommit(dir, { staged = false, exclude = [] } = {}, warni
   const head = resolveCommit(dir, 'HEAD');
   const git = gitRunner(dir);
   const indexFile = path.resolve(dir, git(['rev-parse', '--git-path', 'index']).trim());
+  pruneStaleSnapshots();
   const scratch = fs.mkdtempSync(path.join(scratchRoot(), `${SNAPSHOT_PREFIX}${process.pid}-`));
   let removed = false;
   const cleanup = () => {
@@ -761,15 +781,11 @@ export function snapshotCommit(dir, { staged = false, exclude = [] } = {}, warni
         + `it is a ${SNAPSHOT_PREFIX}* directory in the system temp directory, safe to delete`);
     }
   };
-  /** @param {NodeJS.Signals} signal */
-  const onSignal = (signal) => {
-    cleanup();
-    process.off('SIGINT', onSignal);
-    process.off('SIGTERM', onSignal);
-    if (process.listenerCount(signal) === 0) process.exit(signal === 'SIGINT' ? 130 : 143);
-  };
-  process.on('SIGINT', onSignal);
-  process.on('SIGTERM', onSignal);
+  // No signal handler: every step below is synchronous (execFileSync), so a
+  // handler could only run after `finally` has removed the copy, and while
+  // installed it would swallow Ctrl-C's default exit (git dies, the snapshot
+  // fails, and the receipt went on to run the base). With none, an interrupt
+  // ends the process as it should, and the next snapshot removes the copy.
   try {
     const hooks = path.join(scratch, 'no-hooks');
     fs.mkdirSync(hooks);
@@ -800,8 +816,6 @@ export function snapshotCommit(dir, { staged = false, exclude = [] } = {}, warni
       throw new ChangeSetError(`could not snapshot the ${of}: ${String(/** @type {any} */ (error).stderr || /** @type {any} */ (error).message).trim()}`);
     }
   } finally {
-    process.off('SIGINT', onSignal);
-    process.off('SIGTERM', onSignal);
     cleanup();
   }
 }

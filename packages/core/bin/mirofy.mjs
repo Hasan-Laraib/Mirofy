@@ -80,12 +80,12 @@ function usage() {
   ${SELF} mcp [--model scan/model.json] [--graph scan/evidence-graph.json]
   ${SELF} explain <verb> [args] [--json] [--depth N]   callers, dependencies, downstream, upstream, path, find, orphans, gaps, summary (impact: deprecated alias of downstream)
   ${SELF} assert [--rules architecture-rules.json] [--json | --format text|json|sarif] [--allow-unproven] [--baseline file] [--update-baseline [--reason text]]   check rules; a baseline fails only new violations
-  ${SELF} claims <file.json|-> [--model scan/model.json] [--graph scan/evidence-graph.json] [--rules architecture-rules.json] [--format text|json|markdown] [--ci] [--allow-unproven]   check structured claims (imports, depends-on, path-exists, no-path, no-cycle, route-exists, uses-package, service-exists, calls) against the scan: pass, fail or unproven, each cited
+  ${SELF} claims <file.json|-> [--model scan/model.json] [--graph scan/evidence-graph.json] [--rules architecture-rules.json] [--json | --format text|json|markdown] [--ci] [--allow-unproven]   check structured claims (imports, depends-on, path-exists, no-path, no-cycle, route-exists, uses-package, service-exists, calls) against the scan: pass, fail or unproven, each cited
   ${SELF} timeline [--limit 5] [--top 15] [--since <git-date>] [--json]
   ${SELF} hotspots [directory] [output.html] [--repo path] [--since 12.months] [--max-commits N] [--top 10] [--format text|json|html] [--json] [--out dir] [--min-revs 2] [--min-coupling-revs 5] [--min-shared 5] [--min-coupling 30] [--max-changeset 30]   churn × complexity × fan-in, and change coupling, from git history
   ${SELF} lanes [ref...] [--repo path] [--base ref] [--scope name=glob,glob]... [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]] [--test-pattern glob]... [--format text|json|markdown|html] [--out file] [--budget 24] [--theme light|dark] [--lang en] [--json] [--ci]   (html: one offline page of the base architecture with each lane lettered) which parallel branches (or planned scopes) collide, break together or must merge in order, every finding cited; --prove runs your command on each side and on the merge in temporary checkouts ({tests} expands to the tests each side reaches, by impact's test patterns unless --test-pattern names others; --share links a directory such as node_modules into each; --timeout default 600); --ci exits 1 on a conflict or a pair that breaks together
   ${SELF} impact [directory] [output.html] [--repo path] [--base ref] [--head ref] [--files a,b | --files -] [--staged | --working-tree] [--depth N] [--max-files 5000] [--test-pattern glob] [--rules path] [--no-base-scan] [--top 40] [--format text|json|markdown|html] [--json] [--out dir]   what a change reaches by imports: files, components, tests, cycles and rules, every link cited
-  ${SELF} receipt [directory] [--repo path] [--staged | --range base..head] [--claims file|-] [--rules path] [--baseline file | --no-baseline] [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]] [--test-pattern glob]... [--max-files 5000] [--top 40] [--format text|json|markdown|html] [--out file] [--budget 24] [--theme light|dark] [--lang en] [--ci] [--allow-unproven]   one receipt for a change (default: the working tree against HEAD): the architecture delta, what it reaches, the rules it crosses, the claims checked, and Proof only when you pass --prove
+  ${SELF} receipt [directory] [--repo path] [--staged | --range base..head] [--claims file|-] [--rules path] [--baseline file | --no-baseline] [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]] [--test-pattern glob]... [--max-files 5000] [--top 40] [--format text|json|markdown|html] [--out file] [--budget 24] [--theme light|dark] [--lang en] [--ci] [--allow-unproven] [--allow-gate-changes]   one receipt for a change (default: the working tree against HEAD): the architecture delta, what it reaches, the rules it crosses, the claims checked, and Proof only when you pass --prove
   ${SELF} timeline --diagram <out.timeline.json> [--title text] [--events 60]   tags and hotfix/revert/incident commits as a timeline
   ${SELF} drift --base <graph.json> --head <graph.json> [--json] [--markdown]
   ${SELF} delta --base <rev> --head <rev> [--repo path] [--format html|svg|json|markdown] [--out file | --out-dir dir] [--theme light|dark] [--lang en] [--budget 24]   draw what changed between two revisions
@@ -3391,6 +3391,7 @@ async function commandReceipt(argv) {
     if (value === '--no-baseline') { flags.noBaseline = true; continue; }
     if (value === '--ci') { flags.ci = true; continue; }
     if (value === '--allow-unproven') { flags.allowUnproven = true; continue; }
+    if (value === '--allow-gate-changes') { flags.allowGateChanges = true; continue; }
     if (VALUED.has(value)) {
       const next = argv[i + 1];
       // `--claims -` reads the claims from stdin, so a lone dash is a value here.
@@ -3493,7 +3494,10 @@ async function commandReceipt(argv) {
       ownOutputs: outFile ? [outFile] : [],
     });
   } catch (error) {
-    if (error instanceof ChangeSetError || error instanceof ClaimError || error instanceof TypeError) fail(`receipt: ${error.message}`);
+    if (error instanceof ChangeSetError || error instanceof ClaimError) fail(`receipt: ${error.message}`);
+    // Anything else that is not git failing is a fault in this command, not
+    // input it cannot read: let it surface as one (exit 1, with its stack).
+    if (error?.status === undefined && error?.stderr === undefined) throw error;
     const detail = String(error.stderr || error.message || error).split(NEWLINE)[0];
     fail(`receipt: could not read the change at ${target}: ${detail}${NEWLINE}`
       + 'A change is read from git, so the directory must be a git repository with at least one commit.');
@@ -3514,7 +3518,7 @@ async function commandReceipt(argv) {
     if (failure) fail(failure.message, failure.exitCode);
   } else console.log(renderReceiptText(receipt, { top }));
   if (flags.ci) {
-    const failures = receiptFailures(receipt, { allowUnproven: Boolean(flags.allowUnproven) });
+    const failures = receiptFailures(receipt, { allowUnproven: Boolean(flags.allowUnproven), allowGateChanges: Boolean(flags.allowGateChanges) });
     for (const line of failures) process.stderr.write(`mirofy receipt: --ci: ${line}${NEWLINE}`);
     process.exitCode = failures.length ? 1 : 0;
   }

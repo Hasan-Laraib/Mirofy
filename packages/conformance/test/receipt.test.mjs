@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { fixtureEnv, makeReceiptFixture, MATH, MATH_IMPORTING_APP } from './helpers/receipt-fixture.mjs';
 import { impactForRepository } from '../../explain/src/impact-repo.mjs';
 import { ChangeSetError } from '../../explain/src/git-history.mjs';
+import { applyBaseline, buildBaseline, fingerprintViolation, readBaseline } from '../../explain/src/baseline.mjs';
 import { RECEIPT_CLAIM, assembleReceipt, parseRange, proofNotRunReason, proofVerdict, rulesCrossed } from '../../explain/src/receipt.mjs';
 import { snapshotCommit } from '../../explain/src/git-history.mjs';
 import { receiptForRepository } from '../../explain/src/receipt-repo.mjs';
@@ -477,6 +478,181 @@ test('[6.102] a baseline applied at the head leaves a rule about a removed compo
   }
 });
 
+// Review I1: a fingerprint names the pair or the component, not its size, so
+// five more forbidden imports along a pair the base already broke were never
+// "crossed", and --ci passed where `assert --baseline` fails.
+test('[6.102] a violation that grows from the base to the head is crossed with its size at the base, and the gate stops on it as assert --baseline does', () => {
+  const forbid = (imports) => {
+    const violation = { from: 'src/ui', to: 'src/db', imports, sites: [{ path: 'src/ui/a.js', startLine: 1, endLine: 1 }] };
+    return { ...violation, fingerprint: fingerprintViolation('ui-not-db', 'forbid-dependency', violation) };
+  };
+  const fan = (degree) => {
+    const violation = { component: 'src/core', degree, limit: 5, sites: [] };
+    return { ...violation, fingerprint: fingerprintViolation('core-fan', 'max-fan-out', violation) };
+  };
+  const result = (id, kind, violations) => ({ id, kind, outcome: violations.length ? 'fail' : 'pass', reason: 'as evaluated', violations });
+  const report = (results) => ({ total: results.length, outstandingGaps: 0, results });
+  // Each row: id, kind, the violations at the base, the violations at the head.
+  const rows = [
+    ['grown', 'forbid-dependency', [forbid(2)], [forbid(7)]],
+    ['same', 'forbid-dependency', [forbid(2)], [forbid(2)]],
+    ['shrunk', 'forbid-dependency', [forbid(7)], [forbid(2)]],
+    ['fan-grown', 'max-fan-out', [fan(6)], [fan(9)]],
+    ['fan-same', 'max-fan-out', [fan(6)], [fan(6)]],
+  ];
+  const base = report(rows.map(([id, kind, before]) => result(id, kind, before)));
+  const head = report(rows.map(([id, kind, , after]) => result(id, kind, after)));
+  const rules = rulesCrossed({ base, head });
+  assert.deepEqual(rules.crossed.map((entry) => entry.id), ['grown', 'fan-grown']);
+  assert.deepEqual(rules.crossed.map((entry) => entry.violations.map((v) => [v.imports ?? v.degree, v.baseImports ?? v.baseDegree])),
+    [[[7, 2]], [[9, 6]]]);
+  assert.match(rules.crossed[0].reason, /^1 violation\(s\) grew since the base/);
+  assert.deepEqual(rules.unchanged, ['same', 'shrunk', 'fan-same']);
+  assert.deepEqual(rules.improved, []);
+  const text = renderReceiptText(assembleReceipt({ change: { mode: 'staged' }, delta: {}, reach: {}, rules }));
+  assert.ok(text.includes('src/ui -> src/db (7 imports, 2 at the base)'), text);
+  assert.ok(text.includes('src/core: 9 > 5 (6 at the base)'), text);
+
+  // The review's probe: a baseline recording the base's 2 imports. assert --baseline
+  // calls the 7 grown and fails; the receipt crosses the rule and its gate stops too.
+  const probeBase = report([result('r', 'forbid-dependency', [{ ...forbid(2), fingerprint: fingerprintViolation('r', 'forbid-dependency', forbid(2)) }])]);
+  const probeHead = report([result('r', 'forbid-dependency', [{ ...forbid(7), fingerprint: fingerprintViolation('r', 'forbid-dependency', forbid(7)) }])]);
+  const baseline = readBaseline(buildBaseline(probeBase));
+  const applied = applyBaseline(probeHead, baseline);
+  assert.equal(applied.ok, false, 'assert --baseline fails on the grown violation');
+  assert.equal(applied.results[0].violations[0].baselineState, 'updated');
+  const probe = rulesCrossed({ base: probeBase, head: applied, baseline: { path: 'architecture-baseline.json', source: 'default' } });
+  assert.deepEqual(probe.crossed.map((entry) => entry.id), ['r']);
+  const failures = receiptFailures(assembleReceipt({ change: { mode: 'staged' }, delta: {}, reach: {}, rules: probe }));
+  assert.equal(failures.length, 1, JSON.stringify(failures));
+  assert.match(failures[0], /rule r crossed fail -> fail with 1 violation\(s\) no baseline accepts; first: src\/ui -> src\/db \(7 imports, 2 at the base\)/);
+});
+
+// Review I4: the change could switch off its own gate by deleting the rule
+// file, dropping a rule, or writing its violations into the baseline applied
+// at the head.
+test('[6.102] a change that edits its own gate says so in every format, and the gate stops on a removed rule file, a removed rule or an edited baseline unless allowed', async () => {
+  const gateOf = (receipt) => receipt.gateChanges.map((change) => [change.code, change.ci]);
+  const failuresOf = (receipt, options) => receiptFailures(receipt, options).filter((line) => line.startsWith('gate: '));
+
+  const deleted = cloneAtMain();
+  fs.rmSync(path.join(deleted, 'architecture-rules.json'));
+  settle(deleted);
+  const noRules = (await receiptForRepository(deleted, {})).receipt;
+  assert.equal(noRules.rules, null);
+  assert.deepEqual(gateOf(noRules), [['rule-file-removed', true]]);
+  assert.ok(noRules.warnings.some((warning) => /removes the rule file architecture-rules\.json/.test(warning)), JSON.stringify(noRules.warnings));
+  assert.equal(failuresOf(noRules).length, 1);
+  assert.match(failuresOf(noRules)[0], /--allow-gate-changes accepts it/);
+  assert.deepEqual(failuresOf(noRules, { allowGateChanges: true }), []);
+  // Every format carries it: JSON (the warnings), Markdown, and the text over MCP (warnings first).
+  assert.match(renderReceiptMarkdown(noRules), /> \*\*Warning:\*\* the change removes the rule file/);
+
+  const dropped = cloneAtMain();
+  write(dropped, 'architecture-rules.json', `${JSON.stringify({ rules: [{ kind: 'no-cycles' }] }, null, 2)}\n`);
+  settle(dropped);
+  const fewer = (await receiptForRepository(dropped, {})).receipt;
+  assert.deepEqual(gateOf(fewer), [['rule-file-changed', false], ['rules-removed', true]]);
+  assert.match(failuresOf(fewer)[0], /removes 1 rule\(s\) from architecture-rules\.json: "lib-is-a-leaf"/);
+
+  // An edit that keeps every rule is named, and does not stop the gate.
+  const edited = cloneAtMain();
+  write(edited, 'architecture-rules.json', RULES_WITH([{ id: 'server-not-lib', kind: 'forbid-dependency', from: 'src/server', to: 'src/lib' }]));
+  settle(edited);
+  const more = (await receiptForRepository(edited, {})).receipt;
+  assert.deepEqual(gateOf(more), [['rule-file-changed', false]]);
+  assert.deepEqual(failuresOf(more), []);
+  assert.ok(more.warnings.some((warning) => /edits the rule file architecture-rules\.json/.test(warning)));
+
+  // The change both breaks a rule and writes the violations into the baseline applied at the head.
+  const excused = cloneAtMain();
+  write(excused, 'src/lib/math.js', MATH_IMPORTING_APP);
+  write(excused, 'architecture-baseline.json', git(dir, ['show', 'known:architecture-baseline.json']));
+  settle(excused);
+  const known = (await receiptForRepository(excused, {})).receipt;
+  for (const entry of known.rules.crossed) for (const violation of entry.violations) assert.equal(violation.baselineState, 'unchanged');
+  assert.deepEqual(gateOf(known), [['baseline-changed', true]]);
+  assert.deepEqual(receiptFailures(known).length, 1, 'the gate change is the only reason');
+  assert.match(failuresOf(known)[0], /adds the baseline architecture-baseline\.json that is applied at the head/);
+  assert.deepEqual(receiptFailures(known, { allowGateChanges: true }), []);
+  // A baseline from outside the change judges it instead: no gate change stops it, and the edit is still named.
+  const outside = path.join(tmp, 'outside-baseline.json');
+  fs.writeFileSync(outside, git(dir, ['show', 'known:architecture-baseline.json']));
+  const judged = (await receiptForRepository(excused, { baseline: outside })).receipt;
+  assert.deepEqual(gateOf(judged), [['baseline-in-change', false]]);
+  assert.deepEqual(receiptFailures(judged), []);
+
+  // Nothing about the gate changed: nothing is said.
+  const plain = cloneAtMain();
+  write(plain, 'src/app/extra.js', 'export const extra = 1;\n');
+  settle(plain);
+  assert.deepEqual((await receiptForRepository(plain, {})).receipt.gateChanges, []);
+});
+
+// Review M1: a docs-only change with --prove "... {tests}" --ci exited 1, and
+// the only way out, --allow-unproven, also relaxed every claim and rule.
+test('[6.102] a head Proof run skipped because the change reaches no test does not stop the gate, while one skipped for a path the shell cannot take still does', () => {
+  const run = (state, outcome, extra = {}) => ({ state, sha: 'a'.repeat(40), snapshot: state === 'head', outcome, exitCode: null,
+    durationMs: 0, ran: false, command: 'node t.mjs {tests}', tail: ['why'], checkout: 'x', ...extra });
+  const receiptWith = (head) => assembleReceipt({ change: { mode: 'working-tree' }, delta: {}, reach: {},
+    proof: { command: 'node t.mjs {tests}', setup: null, share: [], timeoutSeconds: 600, testPatterns: [], verdict: 'not-run',
+      runs: [run('base', 'skipped', { skip: 'no-tests' }), head] } });
+  assert.deepEqual(receiptFailures(receiptWith(run('head', 'skipped', { skip: 'no-tests' }))), []);
+  const unquotable = receiptFailures(receiptWith(run('head', 'skipped', { skip: 'unquotable' })));
+  assert.equal(unquotable.length, 1);
+  assert.match(unquotable[0], /gave no result at the head \(--allow-unproven accepts it\)/);
+  // A receipt that does not say why a run was skipped is read as the worse case.
+  assert.equal(receiptFailures(receiptWith(run('head', 'skipped'))).length, 1);
+  const text = renderReceiptText(receiptWith(run('head', 'skipped', { skip: 'no-tests', tail: ['this state reaches no test files, so the command was not run'] })));
+  assert.match(text, /head {2}a{12} {2}snapshot of the working tree {2}skipped\n {6}\| this state reaches no test files/);
+});
+
+// Review M2: the snapshot's work is synchronous, so its signal handlers could
+// only run after `finally` removed them, and while installed they swallowed
+// Ctrl-C's default exit.
+test('[6.102] the Proof snapshot installs no signal handler, so an interrupt is never swallowed while git runs', () => {
+  const clone = cloneAtMain();
+  write(clone, 'src/app/extra.js', 'export const extra = 1;\n');
+  const installed = [];
+  const on = process.on;
+  process.on = function spy(event, listener) {
+    if (event === 'SIGINT' || event === 'SIGTERM') installed.push(event);
+    return on.call(this, event, listener);
+  };
+  try {
+    snapshotCommit(clone, {}, []);
+  } finally {
+    process.on = on;
+  }
+  assert.deepEqual(installed, []);
+});
+
+// Review M11: a test runner prints absolute paths, and the temporary checkout's
+// path (on Windows, C:\Users\<name>\AppData\Local\Temp\...) went into a
+// pull-request body.
+test('[6.102] Proof output names the temporary checkout <checkout>, never its path, and Markdown shows the output of runs that did not pass', async () => {
+  const clone = cloneAtMain();
+  write(clone, 'where.mjs', "console.log(`cwd ${process.cwd()}`);\nconsole.log(`url ${import.meta.url}`);\nprocess.exit(1);\n");
+  settle(clone);
+  const { receipt } = await receiptForRepository(clone, { prove: { command: 'node where.mjs' } });
+  const [baseRun, headRun] = receipt.proof.runs;
+  assert.equal(headRun.outcome, 'fail');
+  const scratch = [os.tmpdir(), fs.realpathSync(os.tmpdir()), fs.realpathSync.native(os.tmpdir())]
+    .flatMap((dir) => [dir, dir.split(path.sep).join('/')]);
+  for (const line of [...baseRun.tail, ...headRun.tail]) {
+    for (const spelling of scratch) assert.ok(!line.toLowerCase().includes(spelling.toLowerCase()), `${line} names ${spelling}`);
+  }
+  assert.ok(headRun.tail.includes('cwd <checkout>'), JSON.stringify(headRun.tail));
+  assert.ok(headRun.tail.some((line) => /^url file:\/\/\/?<checkout>\/where\.mjs$/.test(line)), JSON.stringify(headRun.tail));
+  const markdown = renderReceiptMarkdown(receipt);
+  assert.ok(markdown.includes('cwd &lt;checkout&gt;') || markdown.includes('cwd <checkout>'), markdown.slice(-1500));
+
+  // A run that passed shows no output in the pull-request body, as in the text.
+  const passing = { ...receipt, proof: { ...receipt.proof, runs: [{ ...baseRun, outcome: 'pass', exitCode: 0, tail: ['all 42 passed'] }, headRun] } };
+  assert.ok(!renderReceiptMarkdown(passing).includes('all 42 passed'));
+  assert.ok(!renderReceiptText(passing).includes('all 42 passed'));
+});
+
 // ---- Row 6.103: the command and the MCP tool ----
 
 const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../core/bin/mirofy.mjs');
@@ -525,7 +701,9 @@ test('[6.103] --ci exits 1 on a failed claim, a new rule violation or a failing 
   const feature = runReceipt(dir, ['--range', 'main..feature', '--ci']);
   assert.equal(feature.status, 1, feature.stderr);
   assert.match(feature.stderr, /lib-is-a-leaf/);
-  const known = runReceipt(dir, ['--range', 'main..known', '--ci']);
+  // known accepts its violations in a baseline it adds itself: a gate change, allowed here
+  // (see the --allow-gate-changes test); every other check holds.
+  const known = runReceipt(dir, ['--range', 'main..known', '--ci', '--allow-gate-changes']);
   assert.equal(known.status, 0, known.stderr);
 
   const calls = claimsFile('receipt-calls.json', [{ kind: 'calls', from: 'src/app', to: 'src/lib' }]);
@@ -688,7 +866,7 @@ test('[6.103] the same change gives the same receipt from the CLI and over MCP',
   assert.deepEqual(JSON.parse(ran.stdout), JSON.parse(answer.content[1].text));
 });
 
-test('[6.103] --prove with --ci fails when the head gave no result (no snapshot, or a {tests} command that reaches no test) unless --allow-unproven, and not when only the base did not complete', () => {
+test('[6.103] --prove with --ci fails when the head gave no result (no snapshot could be made) unless --allow-unproven, and not when the change reaches no test or only the base did not complete', () => {
   // An index mid-merge: no snapshot can be made, so the head never ran.
   const merging = cloneAtMain();
   git(merging, ['checkout', '-q', 'tidy']);
@@ -702,14 +880,17 @@ test('[6.103] --prove with --ci fails when the head gave no result (no snapshot,
   const allowed = runReceipt(merging, ['--prove', 'node check-extra.mjs', '--ci', '--allow-unproven']);
   assert.equal(allowed.status, 0, allowed.stderr);
 
-  // A {tests} command on a change that reaches no test: skipped at the head.
+  // A {tests} command on a change that reaches no test: skipped at the head, with
+  // the reason, and nothing for the gate to stop on (its claims and rules still gate).
   const untested = cloneAtMain();
   write(untested, 'src/server/routes.js', `${fs.readFileSync(path.join(untested, 'src/server/routes.js'), 'utf8')}// a comment\n`);
   settle(untested);
   const skipped = runReceipt(untested, ['--prove', 'node check-extra.mjs {tests}', '--ci']);
-  assert.equal(skipped.status, 1, skipped.stderr);
-  assert.match(skipped.stderr, /mirofy receipt: --ci: Proof: node check-extra\.mjs \{tests\} gave no result at the head \(--allow-unproven accepts it\): skipped: this state reaches no test files/);
-  assert.equal(runReceipt(untested, ['--prove', 'node check-extra.mjs {tests}', '--ci', '--allow-unproven']).status, 0);
+  assert.equal(skipped.status, 0, skipped.stderr);
+  assert.doesNotMatch(skipped.stderr, /--ci:/);
+  assert.match(skipped.stdout, /head {2}[0-9a-f]{12} {2}snapshot of the working tree {2}skipped\n {6}\| this state reaches no test files, so the command was not run/);
+  const calls = claimsFile('untested-calls.json', [{ kind: 'calls', from: 'src/app', to: 'src/lib' }]);
+  assert.equal(runReceipt(untested, ['--prove', 'node check-extra.mjs {tests}', '--claims', calls, '--ci']).status, 1, 'a claim still gates');
 
   // The base's setup fails (the setup script exists only in the change) and the head passes: the check held at the head.
   const setupOnlyAtHead = cloneAtMain();
@@ -745,6 +926,69 @@ test('[6.103] mirofy mcp answers receipt from the repository it stands in, namin
   assert.match(String(viaMcp.delta.repository), /^https:\/\/example\.invalid\/org\/fixture(\.git)?$/);
   assert.ok(!served.stdout.includes('s3cret') && !fromCli.stdout.includes('s3cret'), 'no credential in either answer');
   assert.deepEqual(JSON.parse(fromCli.stdout), viaMcp);
+});
+
+test('[6.103] --ci stops on a change that edits its own gate unless --allow-gate-changes, the warning reaches every format, and receipt over MCP takes no such argument', async () => {
+  // known adds the baseline its own violations are written in.
+  const stopped = runReceipt(dir, ['--range', 'main..known', '--ci']);
+  assert.equal(stopped.status, 1, stopped.stderr);
+  assert.match(stopped.stderr, /mirofy receipt: --ci: gate: the change adds the baseline architecture-baseline\.json that is applied at the head.*\(--allow-gate-changes accepts it\)/);
+  assert.match(stopped.stderr, /mirofy receipt: warning: the change adds the baseline architecture-baseline\.json/);
+  const allowed = runReceipt(dir, ['--range', 'main..known', '--ci', '--allow-gate-changes']);
+  assert.equal(allowed.status, 0, allowed.stderr);
+  // --allow-unproven is not --allow-gate-changes.
+  assert.equal(runReceipt(dir, ['--range', 'main..known', '--ci', '--allow-unproven']).status, 1);
+  // A baseline from outside the change: nothing to allow.
+  const outside = path.join(tmp, 'outside-known-baseline.json');
+  fs.writeFileSync(outside, git(dir, ['show', 'known:architecture-baseline.json']));
+  assert.equal(runReceipt(dir, ['--range', 'main..known', '--baseline', outside, '--ci']).status, 0);
+
+  const markdown = runReceipt(dir, ['--range', 'main..known', '--format', 'markdown']);
+  assert.match(markdown.stdout, /> \*\*Warning:\*\* the change adds the baseline/);
+  const json = JSON.parse(runReceipt(dir, ['--range', 'main..known', '--format', 'json']).stdout);
+  assert.deepEqual(json.gateChanges.map((change) => change.code), ['baseline-changed']);
+  assert.ok(json.warnings.some((warning) => warning.startsWith('the change adds the baseline')));
+
+  const { calls, call } = receiptSession();
+  const refused = await call({ range: 'main..known', allowGateChanges: true });
+  assert.equal(refused.isError, true);
+  assert.match(refused.content[0].text, /unknown argument\(s\) "allowGateChanges"/);
+  assert.deepEqual(calls, []);
+  const answered = await call({ range: 'main..known' });
+  assert.match(answered.content[0].text, /^warning: the change adds the baseline/m);
+});
+
+// Review M5 and M7: a rule file that is JSON `null` crashed with a TypeError
+// (read as "input it cannot read" only by accident), and an absolute --rules
+// put the user's own directory into a pull-request body.
+test('[6.103] a rule file that is not a JSON object exits 2 naming it, an absolute --rules prints relative to the repository, and --baseline with no rule file at the head says it was not applied', async () => {
+  const nulled = cloneAtMain();
+  write(nulled, 'architecture-rules.json', 'null\n');
+  settle(nulled);
+  const refused = runReceipt(nulled, []);
+  assert.equal(refused.status, 2, refused.stderr);
+  assert.match(refused.stderr, /^receipt: the rule file architecture-rules\.json is not a JSON object or array/);
+  assert.doesNotMatch(refused.stderr, /TypeError|at .*\.mjs:\d+/);
+
+  const clone = cloneAtMain();
+  write(clone, 'architecture-baseline.json', git(dir, ['show', 'known:architecture-baseline.json']));
+  settle(clone);
+  const absolute = (await receiptForRepository(clone, { range: 'main..origin/feature', rulesPath: path.join(clone, 'architecture-rules.json') })).receipt;
+  assert.equal(absolute.rules.path, 'architecture-rules.json');
+  assert.deepEqual(absolute.rules.baseline, { path: 'architecture-baseline.json', source: 'default' });
+  const body = renderReceiptMarkdown(absolute);
+  for (const spelling of [clone, clone.split(path.sep).join('/')]) assert.ok(!body.includes(spelling), spelling);
+  // Read from the same file on both sides, the rule file is not part of the change.
+  assert.deepEqual(absolute.gateChanges, []);
+
+  const ruleless = cloneAtMain();
+  fs.rmSync(path.join(ruleless, 'architecture-rules.json'));
+  settle(ruleless);
+  const given = path.join(tmp, 'ruleless-baseline.json');
+  fs.writeFileSync(given, git(dir, ['show', 'known:architecture-baseline.json']));
+  const unused = (await receiptForRepository(ruleless, { baseline: given })).receipt;
+  assert.ok(unused.warnings.some((warning) => /--baseline .*ruleless-baseline\.json was not applied: there is no rule file at the head/.test(warning)),
+    JSON.stringify(unused.warnings));
 });
 
 // ---- Row 6.104: the receipt as one offline page ----
@@ -882,6 +1126,23 @@ test('[6.104] claim ids, rule reasons, file names and Proof output on the receip
   assert.ok(html.includes(escapeHtml(translateMessage('en', 'receipt.untracked'))));
   assert.equal(renderReceiptHtml({ receipt, drawn: { budget: 24, nodes: [], edges: [], omitted: [] }, svg: null, css: '',
     nodeIds: new Map(), edgeIds: new Map(), title: '<b>x</b>' }), html, 'deterministic');
+});
+
+test('[6.104] a violation that grew since the base shows its size there on the page, in the language of the page', async () => {
+  const { renderReceiptHtml } = await receiptView();
+  const receipt = JSON.parse(JSON.stringify((await receiptForRepository(dir, { range: 'main..feature' })).receipt));
+  const forbidden = receipt.rules.crossed.find((entry) => entry.violations.some((violation) => violation.from));
+  const violation = forbidden.violations.find((entry) => entry.from);
+  violation.imports = 7;
+  violation.baseImports = 2;
+  receipt.rules.crossed.push({ id: 'fan', kind: 'max-fan-out', base: 'fail', head: 'fail', reason: 'grew',
+    violations: [{ component: 'src/core', degree: 9, limit: 5, baseDegree: 6 }] });
+  for (const locale of ['en', 'de', 'ar']) {
+    const html = renderReceiptHtml({ receipt, drawn: { budget: 24, nodes: [], edges: [], omitted: [] }, svg: null, css: '',
+      nodeIds: new Map(), edgeIds: new Map(), title: 't', locale });
+    assert.ok(html.includes(`(7; ${escapeHtml(translateMessage(locale, 'receipt.rules.atBase', { count: '2' }))})`), locale);
+    assert.ok(html.includes(`(${escapeHtml(translateMessage(locale, 'receipt.rules.atBase', { count: '6' }))})`), locale);
+  }
 });
 
 test('[6.104] a Proof run on the receipt page reads as a glyph and a translated word, and table code stays on one line', async () => {
