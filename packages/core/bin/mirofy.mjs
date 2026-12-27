@@ -66,7 +66,7 @@ const SELF = invokedAs();
 
 function usage() {
   return `Usage:
-  ${SELF} map [directory] [output.html] [--out dir] [--quiet]   map a repository end to end
+  ${SELF} map [directory] [output.html] [--out dir] [--quiet] [--autorun]   map a repository end to end
   ${SELF} tree [directory] [output.html] [--depth 3] [--out dir] [--repo-url url --revision sha]   draw a repository's directory tree
   ${SELF} class [directory] [output.html] [--out dir] [--revision sha [--repo-url url]] [--max-classes 200]   draw a repository's class hierarchy (a clean checkout is cited at HEAD)
   ${SELF} erd [directory] [output.html] [--out dir] [--revision sha [--repo-url url]] [--max-tables 150]   draw a database schema from SQL migrations or schema.prisma (a clean checkout is cited at HEAD)
@@ -2693,9 +2693,12 @@ function commandMap(argv) {
   let outFlag = null;
   let repoUrl = null;
   let revision = null;
+  let autorun = false;
   for (let i = 0; i < argv.length; i += 1) {
     const value = argv[i];
     if (value === '--quiet') { quiet = true; continue; }
+    // Forwarded to the scan step: read what the repository runs by itself.
+    if (value === '--autorun') { autorun = true; continue; }
     if (value === '--out') { outFlag = argv[i + 1]; i += 1; continue; }
     // Forwarded to the layout step, which is the only one that reads them.
     // Without this the layout drops every citation and prints advice --
@@ -2720,7 +2723,7 @@ function commandMap(argv) {
   // Every step is told its input and output explicitly. They used to rely on
   // each defaulting to `<root>/scan`, which is fine until the two disagree.
   const steps = [
-    ['scanner/bin/scan.mjs', ['--out', outDir]],
+    ['scanner/bin/scan.mjs', ['--out', outDir, ...(autorun ? ['--autorun'] : [])]],
     ['model/bin/model.mjs', ['--from-graph', '--graph', at('evidence-graph.json'), '--out', at('model.json')]],
     ['compile/bin/compile.mjs', ['--model', at('model.json'), '--out', at('view.json')]],
     ['layout/bin/layout.mjs', ['--view', at('view.json'), '--out', at('diagram.json'),

@@ -2250,6 +2250,27 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.108',
+    name: 'autorun attribution by git blame and the opt-in autorun scan: commit, author and date per cited line, uncommitted lines said, default scans byte-identical, the model unchanged',
+    // Each cited line is attributed by one `git blame --porcelain` call per
+    // file, dated in the author's own time zone, never carrying an e-mail
+    // address; a line not committed yet says so rather than showing the
+    // wall-clock time git fills in. The reader is opt-in for the scan
+    // (`scanRepository({autorun})`, `scan --autorun`, `map --autorun`, or a
+    // `no-new-autorun` rule in the root rule file), so every default scan,
+    // graph and coverage file is byte-identical and the derived model is
+    // unchanged.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'autorun.test.mjs',
+    testTitle: [
+      '[6.108] each cited line is attributed to its commit, author, date and summary by git blame, and an uncommitted line says not committed',
+      '[6.108] attribution is skipped with --no-blame, said once outside a git repository, and said once for an untracked file',
+      '[6.108] scanRepository adds autorun only when asked: the default scan, its graph and its coverage are byte-identical',
+      '[6.108] scan --autorun writes the facts, the gaps and the autorun inventory into the evidence graph, and the derived model is unchanged',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

@@ -1013,3 +1013,79 @@ export async function withIndexCheckout(dir, fn, warnings = []) {
     cleanup();
   }
 }
+
+const ZERO_SHA = /^0+$/;
+
+/** `YYYY-MM-DD` of an instant on the calendar of a UTC offset such as `-0500`. */
+function dateInOffset(seconds, offset) {
+  const match = /^([+-])(\d{2})(\d{2})$/.exec(offset);
+  const shift = match ? (match[1] === '-' ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3])) * 60 : 0;
+  return new Date((seconds + shift) * 1000).toISOString().slice(0, 10);
+}
+
+/**
+ * Parse `git blame --porcelain` output into one attribution per final line.
+ *
+ * A commit's header (author, time, zone, summary) appears once, before the
+ * first line it wrote; later lines of the same commit carry only the sha line.
+ * The date is the calendar day in the AUTHOR's own time zone (`author-tz`), so
+ * a commit written at 23:30 in New York is dated that day, not the next one in
+ * UTC. An all-zero sha is a line not committed yet; git fills its author and
+ * time with the wall clock, so neither is read. The author's email is never
+ * kept.
+ *
+ * @param {string} text
+ * @returns {Map<number, {commit: string, author: string, date: string, summary: string}|{commit: null, notCommitted: true}>}
+ */
+export function parseBlamePorcelain(text) {
+  const out = new Map();
+  const commits = new Map();
+  let current = null;
+  for (const line of String(text).split(NEWLINE)) {
+    if (line.startsWith(TAB)) {
+      if (current) {
+        const info = commits.get(current.sha);
+        out.set(current.line, ZERO_SHA.test(current.sha)
+          ? { commit: null, notCommitted: true }
+          : { commit: current.sha, author: info.author ?? '', date: dateInOffset(info.time ?? 0, info.tz ?? '+0000'),
+            summary: info.summary ?? '' });
+      }
+      current = null;
+      continue;
+    }
+    const header = /^([0-9a-f]{40,64}) \d+ (\d+)(?: \d+)?$/.exec(line);
+    if (header) {
+      current = { sha: header[1], line: Number(header[2]) };
+      if (!commits.has(current.sha)) commits.set(current.sha, {});
+      continue;
+    }
+    if (!current) continue;
+    const info = commits.get(current.sha);
+    if (line.startsWith('author ')) info.author = line.slice(7);
+    else if (line.startsWith('author-time ')) info.time = Number(line.slice(12));
+    else if (line.startsWith('author-tz ')) info.tz = line.slice(10).trim();
+    else if (line.startsWith('summary ')) info.summary = line.slice(8);
+  }
+  return out;
+}
+
+/**
+ * Who wrote each of `lines` of the WORKING-TREE file `relPath` (relative to
+ * `dir`): one `git blame --porcelain` call with one `-L n,n` per line. No
+ * revision is named, so the line numbers are those of the text that was read.
+ *
+ * @param {string} dir
+ * @param {string} relPath
+ * @param {number[]} lines 1-based
+ * @returns {Map<number, object>} a line git could not blame is absent
+ */
+export function blameLines(dir, relPath, lines) {
+  const wanted = [...new Set(lines)].filter((n) => Number.isInteger(n) && n > 0).sort((a, b) => a - b);
+  if (wanted.length === 0) return new Map();
+  try {
+    const text = gitRunner(dir)(['blame', '--porcelain', ...wanted.flatMap((n) => ['-L', `${n},${n}`]), '--', relPath]);
+    return parseBlamePorcelain(text);
+  } catch {
+    return new Map();
+  }
+}

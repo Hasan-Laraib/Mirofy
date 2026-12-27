@@ -249,7 +249,8 @@ try {
   // this whole section exists for.
   const WALK = {
     map: { mode: "runs", argv: ["map", ".", path.join(probe, "m.html"),
-      "--out", path.join(probe, "mscan"), "--quiet"], cwd: repo },
+      "--out", path.join(probe, "mscan"), "--quiet"], cwd: repo,
+      also: [["map", ".", path.join(probe, "ma.html"), "--out", path.join(probe, "mascan"), "--quiet", "--autorun"]] },
     // Runs AFTER map, and depends on it: the model it serves is the one map
     // just wrote into probe/mscan. spawnSync hands it a stdin that is already
     // closed, so the server reads EOF, shuts down and exits 0 -- which
