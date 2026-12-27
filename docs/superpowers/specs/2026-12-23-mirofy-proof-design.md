@@ -143,6 +143,7 @@ Commands run with the user's shell and environment, in the scratch directory, ne
 8. Verify.
 9. PR facts and collisions in the Action.
 10. README, docs, conformance, changelog entry (unreleased).
+11. Scent: fading marks from what agents did, starting with alarms from reverts and repeated failures (`2026-12-27-scent-design.md`). After steps 8 and 9; no benefit is claimed before its paired study.
 
 Each step lands as local commits on `feat/proof` after an independent review and a green `npm run check`.
 
