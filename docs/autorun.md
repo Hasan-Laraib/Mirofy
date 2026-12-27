@@ -107,11 +107,11 @@ A row is one of three predicates, all `config-derived`:
 - `contains-hidden-unicode`, with an object `unicode:U+XXXX`.
 
 The kind names the mechanism (`trigger:git-hook`, `trigger:workflow-run`,
-`permission:agent-allow`). Nothing is scored, and the words "dangerous" and
-"risky" appear nowhere in the output. A `write` scope or `Bash(git push:*)` is
+`permission:agent-allow`). No row is scored or rated, and the output carries
+no verdict word. A `write` scope or `Bash(git push:*)` is
 reported because the file says it, not because someone decided it was bad.
 
-The one qualifier that is printed concerns two events. GitHub's documentation
+The only qualifier concerns two events, and it is a link, not a label. GitHub's documentation
 says `pull_request_target` runs in the context of the base repository and
 warns against giving it write privileges or secrets together with code from
 the pull request, and that a `workflow_run` workflow can access secrets and
@@ -134,7 +134,7 @@ file is still read.
 | a repeated key | names both lines |
 | invalid JSON | `JSON syntax error at line <n>: <what>` (comments, trailing commas, a leading byte-order mark and CRLF are accepted) |
 | a known key of the wrong shape | `<what> at line <n> is not a mapping, sequence or string; autorun does not guess what it means` |
-| a workflow step with neither `run` nor `uses` | `jobs.<id>.steps item at line <n> has neither run nor uses; ...`, as when a step nests other steps |
+| a workflow step with neither `run` nor `uses` | `jobs.<id>.steps item at line <n> has neither run nor uses; ...`, as when a step nests other steps or holds anything else |
 | `.cursor/rules` front matter | never closed, or `alwaysApply` is not a boolean. The front matter is read by a line scan, not as YAML (`globs: *.ts` is not valid YAML) |
 | a link | `is a symbolic link; autorun does not follow links` |
 | a large file | `is <n> bytes, over the 1048576-byte limit autorun reads` |
@@ -166,7 +166,8 @@ that last changed that line. The date is in the author's own time zone.
 - Outside a repository, or in one with no commit, there is no revision and one
   warning says so.
 - When a tracked file with cited lines gets nothing back from git, it warns
-  `could not attribute <path>: git blame gave nothing`.
+  `could not attribute ".claude/settings.json": git blame gave nothing`. The
+  path is written as a quoted escape, as every repository path is in a warning.
 - `--no-blame` skips attribution and says so.
 
 The author is the one whose commit last touched the line. A line that moved or
@@ -200,9 +201,12 @@ run it also gives what the run spells: tag characters U+E0020–U+E007E are the
 printable ASCII characters, so a run can hold a sentence no editor shows, and
 the report prints it, quoted.
 
-Output never holds the character itself. Text and Markdown write
-`\u{XXXX}`, and the page writes each code point as boxed text. `--ci` exits 1
-when there is any finding.
+Output never holds the character itself. Text and Markdown write each invisible
+character, in a hidden-Unicode finding or anywhere else a repository string
+holds one (a command, a path, a name), as `\u{XXXX}`. In text, repository
+strings are also JSON-quoted, so a control character is an escape such as
+`\u001b`. The page writes each code point as boxed text. `--ci` exits 1 when
+there is any finding.
 
 ## The rule
 
@@ -249,8 +253,8 @@ passing, and says: "No autorun scan in this evidence: what runs automatically
 was not read, so this rule has not been shown to hold. Scan with --autorun
 (mirofy map . --autorun)." It is also unproven when nothing violates it but a
 [gap](#gaps) is outstanding in a file that can hold one of its lanes. A gap the
-rule file acknowledges, with its path and a reason, does not make it unproven, as for every other rule. An unproven
-rule is never baselined.
+rule file acknowledges, with its path and a reason, does not make it unproven,
+as for every other rule. An unproven rule is never baselined.
 
 **Receipts.** `mirofy receipt`, `mirofy impact` and `mirofy lanes` scan each
 side with autorun when the rule file holds this rule, so a receipt lists the
