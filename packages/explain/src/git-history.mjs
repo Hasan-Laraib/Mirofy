@@ -727,6 +727,23 @@ export function repositoryTop(dir) {
 }
 
 /**
+ * Whether git ignores the file at `full`: an untracked file a .gitignore,
+ * info/exclude or the global excludes match. A tracked file is never ignored.
+ * Such a file is in no commit and no change set.
+ *
+ * @param {string} dir
+ * @param {string} full an absolute path
+ */
+export function isIgnoredByGit(dir, full) {
+  try {
+    gitRunner(dir)(['check-ignore', '-q', '--', full]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * A file's text as git stores it at `spec` (`<commit>:<path>` or `:<path>` for
  * the index, the path from the repository's top), line endings as \n, or null
  * when there is no such file.

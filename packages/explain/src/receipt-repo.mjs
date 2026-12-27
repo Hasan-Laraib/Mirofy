@@ -16,7 +16,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { ChangeSetError, snapshotCommit, storedText } from './git-history.mjs';
+import { ChangeSetError, isIgnoredByGit, snapshotCommit, storedText } from './git-history.mjs';
 import { baselineBeside, impactForRepository, rulesLocation } from './impact-repo.mjs';
 import { DEFAULT_TEST_PATTERNS, compileGlob } from './impact.mjs';
 import { repositoryDelta } from './repo-delta.mjs';
@@ -357,7 +357,11 @@ export async function receiptForRepository(dir, {
     let after;
     if (parsed) after = storedText(dir, `${report.range.headSha}:${fromTop}`);
     else if (staged) after = storedText(dir, `:${fromTop}`);
-    else {
+    else if (isIgnoredByGit(dir, full)) {
+      // A file git ignores is in no commit and not in the change set: whatever
+      // the working tree holds, the change did not touch it.
+      after = before;
+    } else {
       try { after = fs.readFileSync(full, 'utf8').replace(/\r\n/g, '\n'); } catch { after = null; }
     }
     return { before, after };

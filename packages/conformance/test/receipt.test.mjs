@@ -1035,6 +1035,25 @@ test('[6.103] mirofy mcp answers receipt from the repository it stands in, namin
   assert.deepEqual(JSON.parse(fromCli.stdout), viaMcp);
 });
 
+// Re-review 3, N1: a baseline git ignores is in no commit, so a working-tree
+// receipt read it as added by the change and --ci failed on a file the
+// change never touched.
+test('[6.103] a gate file git ignores is not part of the change: a working-tree receipt neither warns nor stops on it', () => {
+  const clone = cloneAtMain();
+  const knownBaseline = git(dir, ['show', 'known:architecture-baseline.json']);
+  fs.appendFileSync(path.join(clone, '.git', 'info', 'exclude'), 'ci/\narchitecture-baseline.json\n');
+  write(clone, 'ci/accepted.json', knownBaseline);
+  write(clone, 'architecture-baseline.json', knownBaseline);
+  write(clone, 'src/app/extra.js', 'export const extra = 1;\n');
+  settle(clone);
+  for (const args of [['--baseline', 'ci/accepted.json'], ['--baseline', path.join(clone, 'ci', 'accepted.json')], []]) {
+    const ran = runReceipt(clone, [...args, '--ci', '--format', 'json']);
+    assert.equal(ran.status, 0, `${args.join(' ')}: ${ran.stderr}`);
+    assert.doesNotMatch(ran.stderr, /warning: the change/, args.join(' '));
+    assert.deepEqual(JSON.parse(ran.stdout).gateChanges, [], args.join(' '));
+  }
+});
+
 test('[6.103] --ci stops on a change that edits its own gate unless --allow-gate-changes, the warning reaches every format, and receipt over MCP takes no such argument', async () => {
   // known adds the baseline its own violations are written in.
   const stopped = runReceipt(dir, ['--range', 'main..known', '--ci']);

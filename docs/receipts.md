@@ -227,8 +227,9 @@ file at the head is said not to have been applied.
 are compared between the base and the head, as git holds them at each side
 (and the working tree for a working-tree change), for any file in the
 repository: an absolute `--rules`, or one above the directory the receipt runs
-in, included. Every format warns
-when the change adds, edits or removes either. `--ci` stops on three of them
+in, included. A file git ignores is in no commit and not in the change set,
+so it is read the same on both sides and never counts as changed. Every format
+warns when the change adds, edits or removes either. `--ci` stops on three of them
 unless `--allow-gate-changes`, since each lets a change pass the gate by
 editing what defines it:
 

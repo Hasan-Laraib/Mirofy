@@ -2156,6 +2156,7 @@ export const IMPORTED_ROWS = [
     testTitle: [
       '[6.103] mirofy receipt prints the change as text by default and as a pull-request description with --format markdown',
       '[6.103] --ci exits 1 on a failed claim, a new rule violation or a failing Proof run at the head, and 0 when every check holds',
+      '[6.103] a gate file git ignores is not part of the change: a working-tree receipt neither warns nor stops on it',
       '[6.103] the markdown receipt fits a pull-request body however large the change, and stays inert with hostile names',
       '[6.103] receipt flags are checked: html-only flags, --staged with --range, --setup without --prove, and unknown flags exit 2',
       '[6.103] receipt over MCP is structural only: it refuses a command, never passes one to the host, and says how to run Proof',
