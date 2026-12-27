@@ -419,14 +419,21 @@ function gapsFor(scan, acknowledgements, relevant, unread = []) {
 const unreadIn = (endpoint, scan) => (endpoint?.files ? scan.unreadGaps(endpoint.files) : []);
 
 /**
- * The files in a uses-package scope (`from`, or the whole repository) that are
- * source in a language no reader opens but that imports packages (a .vue, a
- * .svelte file), as gaps. Stylesheets, data, documents and shell scripts bring
- * in no package, so they hold nothing back.
+ * The unread files in a uses-package scope that could import a package, as
+ * gaps. Over the whole repository or a component: source in a language no
+ * reader opens but that imports packages (a .vue, .svelte or .mdx file, a
+ * notebook). Over a `file:` scope, which names its files: every unread file
+ * there, as `imports` counts them (a .js file under a dot directory the
+ * scanner skips, a script with no extension), but a shell script. Stylesheets,
+ * data and documents bring in no package, so they hold nothing back.
  */
 function unreadPackageSourceIn(from, scan) {
-  const key = `package-unread\u0000${from?.text ?? '*'}`;
-  if (!scan.cache.has(key)) scan.cache.set(key, scan.unreadPackageGaps(from === null ? scan.files : filesOfEndpoint(from, scan)));
+  // The whole repository has a key no selector can spell: `from: '*'` (the
+  // files components own) is another scope.
+  const key = from === null ? 'package-unread\u0001repository' : `package-unread\u0000${from.text}`;
+  if (!scan.cache.has(key)) {
+    scan.cache.set(key, scan.unreadPackageGaps(from === null ? scan.files : filesOfEndpoint(from, scan), { all: Boolean(from?.files) }));
+  }
   return scan.cache.get(key);
 }
 

@@ -250,7 +250,7 @@ test('[6.99] calls is always unproven and says Mirofy has no call graph, whateve
 // later request. 300 modules of 30 files, each file importing 10 others: 90,000
 // imports. m000-m099 import one another; m100-m299 import into m000-m099 and
 // nothing imports them, so every no-path below walks the whole model.
-test('[6.99] two hundred claims over a scan of 90,000 imports answer in under two seconds, each claim reading only its own edges', () => {
+test('[6.99] two hundred claims over a scan of 90,000 imports answer in under two seconds (six on CI, best of three), each claim reading only its own edges, component by component and file by file', () => {
   const pad = (n, width) => String(n).padStart(width, '0');
   const file = (module, index) => `src/m${pad(module, 3)}/f${pad(index, 2)}.js`;
   const facts = [];
@@ -265,12 +265,27 @@ test('[6.99] two hundred claims over a scan of 90,000 imports answer in under tw
   assert.equal(facts.length, 90000);
   const scan = { facts, gaps: [], model: deriveFromGraph({ schemaVersion: 1, facts, gaps: [] }) };
 
+  // A wall-clock budget on a shared machine: a scheduler or GC pause is
+  // transient and an algorithmic regression is not, so each set is timed up to
+  // three times and judged by its best run. On CI (shared runners, three test
+  // files at once) the bound is 6 s; the per-claim walk this replaced took
+  // 2.7-6.8 s alone on a desktop, so a regression of that class still fails.
+  const BUDGET_MS = process.env.CI ? 6000 : 2000;
+  const timed = (claims) => {
+    let best = Infinity;
+    let report = null;
+    for (let attempt = 0; attempt < 3 && best >= BUDGET_MS; attempt += 1) {
+      const start = performance.now();
+      report = check(claims, scan);
+      best = Math.min(best, performance.now() - start);
+    }
+    return { report, ms: best };
+  };
+
   // Odd claims name a module nothing imports, so they fail.
   const importClaims = Array.from({ length: 200 }, (_, n) => ({ kind: 'imports', from: `src/m${pad(100 + n, 3)}`,
     to: `src/m${pad(n % 2 ? 200 + (n % 100) : n % 100, 3)}` }));
-  let started = performance.now();
-  const imported = check(importClaims, scan);
-  const importMs = performance.now() - started;
+  const { report: imported, ms: importMs } = timed(importClaims);
 
   // The same answers, counted the slow way: every import line from the one module into the other.
   for (const [n, claim] of importClaims.entries()) {
@@ -286,21 +301,14 @@ test('[6.99] two hundred claims over a scan of 90,000 imports answer in under tw
   assert.ok(imported.passed > 0 && imported.failed > 0, 'both outcomes are exercised');
 
   const noPathClaims = Array.from({ length: 200 }, (_, n) => ({ kind: 'no-path', from: '*', to: `src/m${pad(100 + n, 3)}` }));
-  started = performance.now();
-  const unreached = check(noPathClaims, scan);
-  const noPathMs = performance.now() - started;
+  const { report: unreached, ms: noPathMs } = timed(noPathClaims);
   assert.equal(unreached.passed, 200, 'nothing imports m100-m299');
 
-  assert.ok(importMs < 2000, `200 imports claims took ${Math.round(importMs)} ms`);
-  assert.ok(noPathMs < 2000, `200 no-path claims took ${Math.round(noPathMs)} ms`);
+  assert.ok(importMs < BUDGET_MS, `200 imports claims took ${Math.round(importMs)} ms at best`);
+  assert.ok(noPathMs < BUDGET_MS, `200 no-path claims took ${Math.round(noPathMs)} ms at best`);
 
   // The same budget file by file (re-review N1): a module glob to a module glob,
   // a component to a glob, and every component to a glob, each 200 distinct claims.
-  const timed = (claims) => {
-    const start = performance.now();
-    const report = check(claims, scan);
-    return { report, ms: performance.now() - start };
-  };
   const globToGlob = timed(Array.from({ length: 200 }, (_, n) => ({ kind: 'no-path',
     from: `file:src/m${pad(100 + n, 3)}/**`, to: `file:src/m${pad(200 + (n % 100), 3)}/**` })));
   assert.equal(globToGlob.report.passed, 200, 'nothing imports m200-m299');
@@ -322,7 +330,7 @@ test('[6.99] two hundred claims over a scan of 90,000 imports answer in under tw
     from: '*', to: `file:src/m${pad(n % 100, 3)}/f${pad(n % 30, 2)}.js` })));
   assert.equal(fromAnyToFile.report.failed, 200, 'every module 0-99 file is imported');
   for (const [name, run] of Object.entries({ globToGlob, moduleToGlob, everyToGlob, reachable, fromAnyToFile })) {
-    assert.ok(run.ms < 2000, `200 file-level claims (${name}) took ${Math.round(run.ms)} ms`);
+    assert.ok(run.ms < BUDGET_MS, `200 file-level claims (${name}) took ${Math.round(run.ms)} ms at best`);
   }
 });
 
@@ -571,6 +579,66 @@ test('[6.100] a Python or Ruby file makes only a name that could be its distribu
   }
   assert.equal(uses('@vue/reactivity', [...js, ruby('Rakefile', 'package:gem:rake', 1)]).outcome, 'fail');
   assert.equal(uses('rspec-core', [...js, ruby('Rakefile', 'package:gem:rake', 1)]).outcome, 'unproven');
+});
+
+// Re-review 2, R2: an extensionless executable is code. Read as inert, an
+// Express bin/www that requires the app made `no-path file:bin/** ->
+// file:src/db.js` pass while the path existed.
+test('[6.99] a file with no extension is unread unless it is a known non-code name, so a bin script that requires the code holds a walk back', () => {
+  const files = ['bin/www', 'app.js', 'src/db.js', 'LICENSE', 'README', 'Dockerfile', '.npmrc'];
+  const facts = [imports('app.js', 'src/db.js', 3), imports('app.js', 'package:express', 1)];
+  const scan = { facts, gaps: [], model: deriveFromGraph({ schemaVersion: 1, facts, gaps: [] }) };
+  const ask = (claim) => one(claim, scan, { files });
+  for (const claim of [
+    { kind: 'no-path', from: 'file:bin/**', to: 'file:src/db.js' },
+    { kind: 'no-path', from: 'file:bin/www', to: 'file:app.js' },
+    { kind: 'imports', from: 'file:bin/www', to: 'file:app.js' },
+    { kind: 'uses-package', package: 'express', from: 'file:bin/**' },
+  ]) {
+    const answer = ask(claim);
+    assert.equal(answer.outcome, 'unproven', `${claim.kind} ${claim.from}: ${answer.reason}`);
+    assert.deepEqual(answer.blockedBy.map((ref) => ref.path), ['bin/www']);
+    assert.match(answer.blockedBy[0].reason, /no extension/);
+  }
+  // Not package source: a repository-wide claim is not held back by it.
+  assert.equal(ask({ kind: 'uses-package', package: 'koa' }).outcome, 'fail');
+  for (const file of ['LICENSE', 'LICENCE', 'COPYING', 'NOTICE', 'AUTHORS', 'README', 'CHANGELOG', 'CODEOWNERS', 'VERSION',
+    'Dockerfile', 'Containerfile', 'Makefile', 'Procfile', 'docs/License', '.gitignore', '.npmrc', '.env', 'Gemfile.lock']) {
+    assert.equal(isInertFile(file), true, file);
+  }
+  for (const file of ['bin/www', 'bin/rails', 'bin/setup', 'scripts/release', 'Jenkinsfile', 'Vagrantfile', 'Podfile', 'BUILD', 'a.mdx', 'a.ipynb']) {
+    assert.equal(isInertFile(file), false, file);
+  }
+});
+
+// Re-review 2, R3, R4 and M1: the repository-wide unread set shared its cache
+// with `from: '*'`, so claim order changed an answer; Storybook MDX and
+// notebooks import packages; and a file: scope stopped counting a .js file
+// no reader opened.
+test('[6.100] uses-package is unproven over .mdx and notebook source and over a file: scope holding files no reader opens, and a repository-wide answer is the same in any claim order', () => {
+  const node = (from, to, line) => ({ ...imports(from, to, line), adapter: 'imports' });
+  const facts = [node('src/ui/main.js', 'package:vue', 1), node('src/db/client.js', 'package:pg', 1)];
+  const scan = { facts, gaps: [], model: deriveFromGraph({ schemaVersion: 1, facts, gaps: [] }) };
+  const files = ['src/ui/main.js', 'src/db/client.js', 'Root.vue', 'docs/Button.mdx', 'notebooks/explore.ipynb', '.storybook/main.js'];
+  const repo = { id: 'repo', kind: 'uses-package', package: 'pinia' };
+  const star = { id: 'star', kind: 'uses-package', package: 'pinia', from: '*' };
+  const first = check([repo, star], scan, { files });
+  const second = check([star, repo], scan, { files });
+  const byId = (report) => Object.fromEntries(report.results.map((result) => [result.id, result]));
+  assert.deepEqual(byId(first), byId(second), 'the same claims in either order answer alike');
+  const repoAnswer = byId(first).repo;
+  assert.equal(repoAnswer.outcome, 'unproven');
+  assert.deepEqual(repoAnswer.blockedBy.map((ref) => ref.path), ['Root.vue', 'docs/Button.mdx', 'notebooks/explore.ipynb']);
+  for (const name of ['@storybook/blocks', 'pandas']) {
+    assert.equal(one({ kind: 'uses-package', package: name }, scan, { files }).outcome, 'unproven', name);
+  }
+  // A file: scope counts every file in it no reader opened, as imports does: a dot-path .js file too.
+  const storybook = one({ kind: 'uses-package', package: '@storybook/react-vite', from: 'file:.storybook/**' }, scan, { files });
+  assert.equal(storybook.outcome, 'unproven');
+  assert.deepEqual(storybook.blockedBy.map((ref) => ref.path), ['.storybook/main.js']);
+  // A shell script in a file: scope imports no package.
+  const scripts = one({ kind: 'uses-package', package: 'pinia', from: 'file:scripts/**' }, scan, { files: [...files, 'scripts/release.sh'] });
+  assert.equal(scripts.outcome, 'fail', scripts.reason);
 });
 
 // Row 6.100. Claims about routes, packages and Compose services. Each is

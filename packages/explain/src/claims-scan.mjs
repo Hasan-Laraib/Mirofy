@@ -182,7 +182,7 @@ export const INERT_EXTENSIONS = Object.freeze(['.css', '.scss', '.sass', '.less'
   '.woff', '.woff2', '.ttf', '.otf', '.eot',
   '.json', '.jsonc', '.json5', '.jsonl', '.ndjson', '.yaml', '.yml', '.toml', '.ini', '.cfg', '.conf', '.properties',
   '.csv', '.tsv', '.xml', '.xsd', '.html', '.htm', '.xhtml',
-  '.md', '.mdx', '.markdown', '.txt', '.rst', '.adoc', '.pdf', '.log',
+  '.md', '.markdown', '.txt', '.rst', '.adoc', '.pdf', '.log',
   '.mp3', '.mp4', '.m4a', '.wav', '.ogg', '.webm', '.mov', '.avi',
   '.wasm', '.map', '.lock', '.snap', '.zip', '.gz', '.tgz', '.tar', '.br', '.pem', '.crt', '.key', '.pub', '.sum', '.mod']);
 
@@ -196,11 +196,22 @@ export const PACKAGE_SOURCE_EXTENSIONS = Object.freeze(['.vue', '.svelte', '.ast
   '.elm', '.lua', '.dart', '.swift', '.m', '.mm', '.scala', '.sc', '.groovy', '.gradle', '.clj', '.cljs', '.cljc',
   '.ex', '.exs', '.erl', '.hrl', '.hs', '.lhs', '.ml', '.mli', '.fs', '.fsx', '.fsi', '.r', '.jl', '.pl', '.pm',
   '.zig', '.nim', '.cr', '.sol', '.vb', '.gleam', '.purs', '.res', '.re', '.hx', '.d', '.pas', '.tcl', '.cob', '.f90',
-  '.ps1', '.psm1']);
+  '.ps1', '.psm1', '.mdx', '.ipynb', '.qmd', '.rmd']);
+
+/**
+ * Files with no extension known to hold no code: licences, notices, readmes,
+ * and build and process descriptions that import nothing a reader models.
+ * Compared in upper case. Any other file with no extension may be code (an
+ * Express `bin/www`, a Rails `bin/rails`, a shebang script) and is unread.
+ */
+export const INERT_NAMES = Object.freeze(['LICENSE', 'LICENCE', 'COPYING', 'NOTICE', 'AUTHORS', 'CONTRIBUTORS', 'README',
+  'CHANGELOG', 'CHANGES', 'HISTORY', 'CODEOWNERS', 'OWNERS', 'VERSION', 'DOCKERFILE', 'CONTAINERFILE', 'MAKEFILE',
+  'GNUMAKEFILE', 'PROCFILE']);
 
 /**
  * Whether a file holds no import a reader models, by its name: an inert
- * extension, or no extension at all (LICENSE, Dockerfile, .gitignore).
+ * extension, a known non-code name (INERT_NAMES), or a dot-named file with no
+ * further extension (`.gitignore`, `.npmrc`, `.env`).
  *
  * @param {string} file '/'-separated
  */
@@ -208,8 +219,12 @@ export function isInertFile(file) {
   const base = String(file).split('/').pop() ?? '';
   if (IMPORT_READER_FILENAMES.includes(base)) return false;
   const extension = extensionOf(base).toLowerCase();
-  return extension === '' || INERT_EXTENSIONS.includes(extension);
+  if (extension === '') return base.startsWith('.') || INERT_NAMES.includes(base.toUpperCase());
+  return INERT_EXTENSIONS.includes(extension);
 }
+
+/** Shell and batch scripts: unread, but they import no package. */
+const SCRIPT_EXTENSIONS = Object.freeze(['.sh', '.bash', '.zsh', '.fish', '.ksh', '.bat', '.cmd']);
 
 /** Whether an unread file is source in a language that imports packages. */
 const importsPackages = (file) => PACKAGE_SOURCE_EXTENSIONS.includes(extensionOf(String(file).split('/').pop() ?? '').toLowerCase());
@@ -398,8 +413,14 @@ export function indexScan({ model, facts, gaps, files, analysed = null }) {
   const gapOf = (file) => ({ path: file, reason: unreadReason(file), adapter: null, component: componentOf(file) });
   /** Each unread file among `list`, as a gap: what it imports is not known. */
   const unreadGaps = (list) => [...new Set(list)].filter((file) => file && isUnread(file)).sort(byText).map(gapOf);
-  /** Each unread file among `list` in a language that imports packages, as a gap. */
-  const unreadPackageGaps = (list) => [...new Set(list)].filter((file) => file && importsPackages(file) && isUnread(file))
+  /**
+   * Each unread file among `list` that could import a package, as a gap: source
+   * in a language that imports packages, or, with `all` (a `file:` scope, which
+   * names its files), any unread file but a shell script.
+   */
+  const unreadPackageGaps = (list, { all = false } = {}) => [...new Set(list)]
+    .filter((file) => file && isUnread(file) && (all ? !SCRIPT_EXTENSIONS.includes(extensionOf(file.split('/').pop() ?? '').toLowerCase())
+      : importsPackages(file)))
     .sort(byText).map(gapOf);
 
   const filesKnown = files !== null && files !== undefined;
