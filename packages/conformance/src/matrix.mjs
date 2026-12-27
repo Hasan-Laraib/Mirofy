@@ -2163,6 +2163,7 @@ export const IMPORTED_ROWS = [
       '[6.104] a receipt page with nothing to draw still holds every table and says why',
       '[6.104] every receipt string is translated in all 12 locales, and Arabic reads right to left with the diagram left to right',
       '[6.104] claim ids, rule reasons, file names and Proof output on the receipt page are escaped everywhere',
+      '[6.104] a Proof run on the receipt page reads as a glyph and a translated word, and table code stays on one line',
     ],
   },
   {

@@ -883,3 +883,27 @@ test('[6.104] claim ids, rule reasons, file names and Proof output on the receip
   assert.equal(renderReceiptHtml({ receipt, drawn: { budget: 24, nodes: [], edges: [], omitted: [] }, svg: null, css: '',
     nodeIds: new Map(), edgeIds: new Map(), title: '<b>x</b>' }), html, 'deterministic');
 });
+
+test('[6.104] a Proof run on the receipt page reads as a glyph and a translated word, and table code stays on one line', async () => {
+  const { renderReceiptHtml } = await receiptView();
+  const receipt = JSON.parse(JSON.stringify((await receiptForRepository(dir, { range: 'main..feature', claims: PAGE_CLAIMS })).receipt));
+  const outcomes = ['pass', 'fail', 'timeout', 'skipped', 'setup-failed'];
+  receipt.proof = { command: 'npm test', setup: null, share: [], timeoutSeconds: 600, testPatterns: [], verdict: 'not-run',
+    runs: outcomes.map((outcome, index) => ({ state: index % 2 ? 'head' : 'base', sha: refs.main, snapshot: false, outcome,
+      exitCode: outcome === 'pass' ? 0 : outcome === 'fail' ? 1 : null, durationMs: 1, ran: outcome !== 'skipped', command: 'npm test', tail: [], checkout: 'x' })) };
+  const page = (locale) => renderReceiptHtml({ receipt, drawn: { budget: 24, nodes: [], edges: [], omitted: [] }, svg: null, css: '',
+    nodeIds: new Map(), edgeIds: new Map(), title: 't', locale });
+  for (const locale of ['en', 'de', 'ar']) {
+    const html = page(locale);
+    const proof = html.slice(html.indexOf('id="receipt-proof-title"'));
+    for (const key of ['receipt.outcome.pass', 'receipt.outcome.fail', 'receipt.proof.run.timeout', 'lanes.proof.notRun', 'receipt.proof.run.setup-failed']) {
+      assert.ok(proof.includes(escapeHtml(translateMessage(locale, key))), `${locale}: ${key}`);
+    }
+    for (const bare of ['<code>timeout</code>', '<code>setup-failed</code>', '<code>skipped</code>', '<code>pass</code>', '<code>fail</code>']) {
+      assert.ok(!proof.includes(bare), `${locale}: no bare ${bare}`);
+    }
+  }
+  const css = page('en');
+  assert.ok(/\.receipt-table code\{[^}]*white-space:nowrap/.test(css), 'a table cell keeps a citation or id in one piece');
+  assert.ok(!css.includes('overflow-wrap:anywhere'), 'nothing lets a code cell shrink to one character');
+});

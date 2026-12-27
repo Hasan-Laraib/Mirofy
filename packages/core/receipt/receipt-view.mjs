@@ -56,7 +56,8 @@ html body.receipt-page{margin:0;background:var(--bg);color:var(--text);font:14px
 .receipt-muted,.delta-kind,.delta-side{color:var(--text-muted)}
 .receipt-flag{border:1px solid var(--panel-border);border-radius:4px;padding:0 4px;font-size:12px}
 .receipt-list,.receipt-table ul,.delta-citations{margin:0;padding-inline-start:18px}
-.receipt-page code{overflow-wrap:anywhere}
+.receipt-page code{overflow-wrap:break-word}
+.receipt-table code{overflow-wrap:normal;white-space:nowrap}
 .receipt-table-wrap{overflow:auto}
 .receipt-table{border-collapse:collapse;width:100%;min-width:720px;font-size:13px}
 .receipt-table th,.receipt-table td{border-top:1px solid var(--panel-border);padding:8px;text-align:start;vertical-align:top}
@@ -278,6 +279,11 @@ export function renderReceiptHtml({
   let proofSection = '';
   if (proof) {
     const field = (key, html) => `${muted(`${esc(t(key))}:`)} ${html}`;
+    // A run's outcome: pass and fail as the glyph and word claims and rules use;
+    // the rest in words only, since a run that did not finish proved nothing.
+    const runWords = { timeout: 'receipt.proof.run.timeout', skipped: 'lanes.proof.notRun', 'setup-failed': 'receipt.proof.run.setup-failed' };
+    const runOutcome = (value) => (value === 'pass' || value === 'fail' ? outcome(value)
+      : Object.hasOwn(runWords, value) ? `<span class="receipt-outcome">${esc(t(runWords[value]))}</span>` : code(value));
     const runs = asArray(proof.runs).map((run) => {
       const stateKey = run.state === 'base' || run.state === 'head' ? `receipt.proof.state.${run.state}` : null;
       const tail = asArray(run.tail).map(String);
@@ -285,7 +291,7 @@ export function renderReceiptHtml({
         ? `<p>${field('lanes.proof.setup', `${code(run.setup.command ?? '')}${run.setup.ran ? exitOf(run.setup.exitCode) : ` ${muted(`(${esc(t('lanes.proof.notRun'))})`)}`}`)}</p>`
         : '';
       return `<p><strong>${stateKey ? esc(t(stateKey)) : code(run.state)}</strong> ${code(short(run.sha))}`
-        + `${run.snapshot ? ` ${muted(`(${esc(t('receipt.proof.snapshot'))})`)}` : ''}: ${code(run.outcome)}${exitOf(run.exitCode)}</p>${setup}`
+        + `${run.snapshot ? ` ${muted(`(${esc(t('receipt.proof.snapshot'))})`)}` : ''}: ${runOutcome(run.outcome)}${exitOf(run.exitCode)}</p>${setup}`
         + (tail.length ? `<details><summary>${esc(t('receipt.proof.output', { count: tail.length }))}</summary><pre dir="ltr">${tail.map((line) => esc(line)).join('\n')}</pre></details>` : '');
     });
     const verdict = PROOF_VERDICT_KEYS.has(proof.verdict) ? esc(t(`receipt.proof.verdict.${proof.verdict}`)) : code(proof.verdict);
