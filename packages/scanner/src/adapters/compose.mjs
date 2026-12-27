@@ -80,8 +80,27 @@ export function parseComposeSubset(text, relPath) {
   // Split without a regex: an escaped newline in this position has been
   // collapsed into a literal one by tooling twice in this file already.
   const physical = text.split(String.fromCharCode(10));
+  // A block scalar (`command: |` or `>`) open on a key: its lines, indented
+  // deeper than the key, are its text, whatever they hold (a `---`, a colon, a
+  // `#`), never structure.
+  /** @type {{node: object, key: string, indent: number, fold: boolean, lines: string[]}|null} */
+  let scalar = null;
+  const closeScalar = () => {
+    if (!scalar) return;
+    const lines = [...scalar.lines];
+    while (lines.length && lines[lines.length - 1] === '') lines.pop();
+    const margin = Math.min(...lines.filter((entry) => entry !== '').map((entry) => entry.length - entry.trimStart().length));
+    const body = lines.map((entry) => entry.slice(Number.isFinite(margin) ? margin : 0));
+    scalar.node[scalar.key] = scalar.fold ? body.join(' ').replace(/ {2,}/g, ' ').trim() : body.join(String.fromCharCode(10));
+    scalar = null;
+  };
   for (const [index, rawLine] of physical.entries()) {
     const raw = rawLine.endsWith(String.fromCharCode(13)) ? rawLine.slice(0, -1) : rawLine;
+    if (scalar) {
+      if (raw.trim() === '') { scalar.lines.push(''); continue; }
+      if (raw.length - raw.trimStart().length > scalar.indent) { scalar.lines.push(raw); continue; }
+      closeScalar();
+    }
     const line = stripComment(raw);
     if (line.trim() === '') continue;
     if (line.trim() === '---') {
@@ -155,10 +174,13 @@ export function parseComposeSubset(text, relPath) {
         serviceIndent = null;
         serviceLines.clear();
       }
+    } else if (/^[|>][0-9]?[-+]?[0-9]?$/.test(value)) {
+      scalar = { node: frame.node, key, indent, fold: value.startsWith('>'), lines: [] };
     } else {
       frame.node[key] = unquote(value);
     }
   }
+  closeScalar();
   return { tree: root, gaps, serviceLines };
 }
 

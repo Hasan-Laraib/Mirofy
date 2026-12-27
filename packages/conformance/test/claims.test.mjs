@@ -27,7 +27,7 @@ import {
 } from '../../explain/src/claims.mjs';
 import { CLAIMS_UNPROVEN_LINE } from '../../explain/src/claims-view.mjs';
 import {
-  IMPORT_READER_EXTENSIONS, IMPORT_READER_EXTENSIONS_ANY_CASE, IMPORT_READER_FILENAMES, UNWALKED_DIRS, readByName,
+  IMPORT_READER_EXTENSIONS, IMPORT_READER_EXTENSIONS_ANY_CASE, IMPORT_READER_FILENAMES, UNWALKED_DIRS, isInertFile, readByName,
 } from '../../explain/src/claims-scan.mjs';
 import { SKIP_DIRS } from '../../scanner/src/files.mjs';
 import { SOURCE_EXTENSIONS } from '../../scanner/src/adapters/imports.mjs';
@@ -293,6 +293,37 @@ test('[6.99] two hundred claims over a scan of 90,000 imports answer in under tw
 
   assert.ok(importMs < 2000, `200 imports claims took ${Math.round(importMs)} ms`);
   assert.ok(noPathMs < 2000, `200 no-path claims took ${Math.round(noPathMs)} ms`);
+
+  // The same budget file by file (re-review N1): a module glob to a module glob,
+  // a component to a glob, and every component to a glob, each 200 distinct claims.
+  const timed = (claims) => {
+    const start = performance.now();
+    const report = check(claims, scan);
+    return { report, ms: performance.now() - start };
+  };
+  const globToGlob = timed(Array.from({ length: 200 }, (_, n) => ({ kind: 'no-path',
+    from: `file:src/m${pad(100 + n, 3)}/**`, to: `file:src/m${pad(200 + (n % 100), 3)}/**` })));
+  assert.equal(globToGlob.report.passed, 200, 'nothing imports m200-m299');
+  const moduleToGlob = timed(Array.from({ length: 200 }, (_, n) => ({ kind: 'no-path',
+    from: `src/m${pad(100 + n, 3)}`, to: `file:src/m${pad(200 + (n % 100), 3)}/f${pad(n % 30, 2)}.js` })));
+  assert.equal(moduleToGlob.report.passed, 200);
+  const everyToGlob = timed(Array.from({ length: 200 }, (_, n) => ({ kind: 'no-path',
+    from: '*', to: `file:src/m${pad(100 + (n % 200), 3)}/**` })));
+  assert.equal(everyToGlob.report.passed, 200, 'nothing imports m100-m299');
+  // Paths that exist, found and cited file by file, each hop an import the scan holds.
+  const reachable = timed(Array.from({ length: 200 }, (_, n) => ({ kind: 'path-exists',
+    from: `file:src/m${pad(100 + n, 3)}/f00.js`, to: `file:src/m${pad(n % 100, 3)}/**` })));
+  const held = new Set(facts.map((fact) => `${fact.subject}->${fact.object}`));
+  for (const result of reachable.report.results) {
+    assert.equal(result.outcome, 'pass', result.reason);
+    for (let i = 0; i + 1 < result.chain.length; i += 1) assert.ok(held.has(`${result.chain[i]}->${result.chain[i + 1]}`), result.chain.join(' -> '));
+  }
+  const fromAnyToFile = timed(Array.from({ length: 200 }, (_, n) => ({ kind: 'no-path',
+    from: '*', to: `file:src/m${pad(n % 100, 3)}/f${pad(n % 30, 2)}.js` })));
+  assert.equal(fromAnyToFile.report.failed, 200, 'every module 0-99 file is imported');
+  for (const [name, run] of Object.entries({ globToGlob, moduleToGlob, everyToGlob, reachable, fromAnyToFile })) {
+    assert.ok(run.ms < 2000, `200 file-level claims (${name}) took ${Math.round(run.ms)} ms`);
+  }
 });
 
 test('[6.99] the claims report is deterministic and never counts unproven as passing', () => {
@@ -450,6 +481,96 @@ test('[6.99] a file endpoint or scope over files no import reader reads is unpro
     acknowledgements: [{ path: 'src/app.lua', reasonContains: 'no import reader', because: 'app.lua is a config table with no require at all' }] });
   assert.equal(acknowledged.outcome, 'fail');
   assert.equal(acknowledged.restsOnAcknowledgements, 1);
+});
+
+// Re-review N2: a stylesheet, an image or a README holds no import a reader
+// models, so its silence is evidence. Counted unread, they made every walk
+// from a file that imports its CSS unproven, and `no-path ui -> db` could
+// never pass the gate in a frontend repository.
+test('[6.99] asset and data files count as read and importing nothing, so a file walk through an imported stylesheet answers, while a .vue file stays unread', () => {
+  const files = ['src/ui/view.js', 'src/ui/view.css', 'src/ui/logo.svg', 'src/ui/README.md', 'src/ui/strings.json',
+    'src/ui/Card.vue', 'src/db/client.js', 'src/db/schema.sql.txt', 'Dockerfile', 'LICENSE', '.gitignore'];
+  const facts = [
+    imports('src/ui/view.js', 'src/ui/view.css', 1),
+    imports('src/ui/view.js', 'src/ui/logo.svg', 2),
+    imports('src/ui/view.js', 'src/ui/strings.json', 3),
+    imports('src/db/client.js', 'package:pg', 1),
+  ];
+  const scan = { facts, gaps: [], model: deriveFromGraph({ schemaVersion: 1, facts, gaps: [] }) };
+  const claim = (kind, from, to) => one({ kind, from, to }, scan, { files });
+  const narrow = claim('no-path', 'file:src/ui/view.js', 'file:src/db/client.js');
+  assert.equal(narrow.outcome, 'pass', narrow.reason);
+  assert.deepEqual(narrow.blockedBy, []);
+  assert.equal(claim('path-exists', 'file:src/ui/view.js', 'file:src/db/client.js').outcome, 'fail');
+  // A glob over the directory reads its README, logo and stylesheet as files that import nothing.
+  const noVue = files.filter((file) => file !== 'src/ui/Card.vue');
+  assert.equal(one({ kind: 'no-path', from: 'file:src/ui/**', to: 'file:src/db/**' }, scan, { files: noVue }).outcome, 'pass');
+  assert.equal(one({ kind: 'imports', from: 'file:src/ui/**', to: 'file:src/db/**' }, scan, { files: noVue }).outcome, 'fail');
+  assert.equal(one({ kind: 'uses-package', package: 'pg', from: 'file:src/ui/**' }, scan, { files: noVue }).outcome, 'fail');
+  // The same with the receipt's analysed set, which names only the files import readers opened.
+  const analysed = ['src/ui/view.js', 'src/db/client.js'];
+  assert.equal(one({ kind: 'no-path', from: 'file:src/ui/view.js', to: 'file:src/db/client.js' }, scan, { files, analysed }).outcome, 'pass');
+  // A .vue file is source no reader opens: a glob holding it stays unproven, and names only it.
+  const withVue = one({ kind: 'no-path', from: 'file:src/ui/**', to: 'file:src/db/**' }, scan, { files });
+  assert.equal(withVue.outcome, 'unproven');
+  assert.deepEqual(withVue.blockedBy.map((ref) => ref.path), ['src/ui/Card.vue']);
+  for (const file of ['a.css', 'a.SCSS', 'a.less', 'a.svg', 'a.PNG', 'a.woff2', 'a.json', 'a.md', 'a.yml', 'a.toml', 'a.html',
+    'a.wasm', 'a.map', 'yarn.lock', 'Dockerfile', 'LICENSE', '.gitignore']) {
+    assert.equal(isInertFile(file), true, file);
+  }
+  for (const file of ['a.vue', 'a.svelte', 'a.astro', 'a.lua', 'a.sh', 'a.unknownext', '.eslintrc.cjs']) assert.equal(isInertFile(file), false, file);
+});
+
+// Re-review I2 (the rest): a repository-wide or component-scoped negative
+// uses-package said "No unread file could hide one" in a Vue repository
+// where only .vue files import pinia.
+test('[6.100] a repository- or component-scoped uses-package is unproven when the scope holds source no reader opens, naming those files, and a definite answer otherwise', () => {
+  const read = (adapter) => (from, to, line) => ({ ...imports(from, to, line), adapter });
+  const node = read('imports');
+  const facts = [node('src/main.js', 'src/App.vue', 1), node('src/main.js', 'package:vue', 2), node('src/util.js', 'package:dayjs', 1)];
+  const scan = { facts, gaps: [], model: deriveFromGraph({ schemaVersion: 1, facts, gaps: [] }) };
+  const files = ['src/main.js', 'src/util.js', 'src/App.vue', 'src/components/Store.vue', 'src/main.css', 'README.md', 'scripts/release.sh'];
+  const repo = one({ kind: 'uses-package', package: 'pinia' }, scan, { files });
+  assert.equal(repo.outcome, 'unproven', repo.reason);
+  assert.deepEqual(repo.blockedBy.map((ref) => ref.path), ['src/App.vue', 'src/components/Store.vue']);
+  assert.doesNotMatch(repo.reason, /No unread file could hide one/);
+  const component = one({ kind: 'uses-package', package: 'pinia', from: 'src' }, scan, { files });
+  assert.equal(component.outcome, 'unproven');
+  assert.deepEqual(component.blockedBy.map((ref) => ref.path), ['src/App.vue', 'src/components/Store.vue']);
+  // Assets, docs and a shell script import no package: without the .vue files, absence is evidence.
+  const plain = one({ kind: 'uses-package', package: 'pinia' }, scan,
+    { files: files.filter((file) => !file.endsWith('.vue')) });
+  assert.equal(plain.outcome, 'fail', plain.reason);
+  assert.match(plain.reason, /No unread file could hide one/);
+  // The receipt's analysed set decides the same way: a .vue file is not in it.
+  assert.equal(one({ kind: 'uses-package', package: 'pinia' }, scan, { files, analysed: ['src/main.js', 'src/util.js'] }).outcome, 'unproven');
+  // A component-scoped imports claim still answers at the component's grain.
+  assert.equal(one({ kind: 'uses-package', package: 'dayjs' }, scan, { files }).outcome, 'pass');
+});
+
+// Re-review M-b: one Python file in a JavaScript repository made every
+// repository-wide negative uses-package unproven.
+test('[6.100] a Python or Ruby file makes only a name that could be its distribution or gem unproven, and only when it imports a package at all', () => {
+  const read = (adapter) => (from, to, line) => ({ ...imports(from, to, line), adapter });
+  const node = read('imports');
+  const python = read('python');
+  const ruby = read('ruby');
+  const js = [node('src/main.js', 'package:react', 1)];
+  const scanOf = (facts) => ({ facts, gaps: [], model: deriveFromGraph({ schemaVersion: 1, facts, gaps: [] }) });
+  const uses = (name, facts) => one({ kind: 'uses-package', package: name }, scanOf(facts));
+  // A script that imports only the standard library imports no distribution.
+  assert.equal(uses('moment', [...js, python('tools/gen.py', 'package:python:os', 1)]).outcome, 'fail');
+  // One that imports a package could import any distribution under another name...
+  const withRequests = [...js, python('tools/gen.py', 'package:requests', 1)];
+  const moment = uses('moment', withRequests);
+  assert.equal(moment.outcome, 'unproven');
+  assert.match(moment.reason, /the python reader records import names/);
+  // ...but never one spelled as no distribution can be.
+  for (const name of ['@vue/reactivity', 'lodash/fp', 'github.com/pkg/errors', 'com.example:lib']) {
+    assert.equal(uses(name, withRequests).outcome, 'fail', name);
+  }
+  assert.equal(uses('@vue/reactivity', [...js, ruby('Rakefile', 'package:gem:rake', 1)]).outcome, 'fail');
+  assert.equal(uses('rspec-core', [...js, ruby('Rakefile', 'package:gem:rake', 1)]).outcome, 'unproven');
 });
 
 // Row 6.100. Claims about routes, packages and Compose services. Each is
@@ -843,6 +964,17 @@ test('[6.100] a Compose file holding a second YAML document is a gap, so a servi
   assert.deepEqual(parsed.gaps.map((gap) => gap.reason.split(';')[0]), ['a second YAML document starts at line 4']);
   // A marker before the first document starts nothing new.
   assert.deepEqual(parseComposeSubset('---\nservices:\n  web:\n    image: nginx\n', 'c.yml').gaps, []);
+  // Nor does one inside a block scalar: it is the scalar's text (re-review M-f).
+  for (const indicator of ['|', '>', '|-', '>+']) {
+    const scalar = `services:\n  web:\n    image: nginx\n    command: ${indicator}\n      echo start\n      ---\n      echo end\n  db:\n    image: postgres\n`;
+    const read = parseComposeSubset(scalar, 'docker-compose.yml');
+    assert.deepEqual(read.gaps, [], indicator);
+    assert.deepEqual([...read.serviceLines.keys()], ['web', 'db'], indicator);
+    assert.equal(read.tree.services.web.command, indicator.startsWith('|') ? 'echo start\n---\necho end' : 'echo start --- echo end');
+  }
+  // A top-level marker after a block scalar still starts a second document.
+  const after = parseComposeSubset('services:\n  web:\n    command: |\n      echo\n---\nservices:\n  db:\n    image: postgres\n', 'c.yml');
+  assert.deepEqual(after.gaps.map((gap) => gap.reason.split(';')[0]), ['a second YAML document starts at line 5']);
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-claims-documents-'));
   let result;

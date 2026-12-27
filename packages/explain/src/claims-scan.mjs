@@ -171,6 +171,52 @@ export function readByName(file) {
     || IMPORT_READER_EXTENSIONS_ANY_CASE.includes(extension.toLowerCase());
 }
 
+/**
+ * Extensions of files that hold no import a reader models: stylesheets,
+ * images, fonts, data, documents, markup, lock files and build output. A
+ * stylesheet or an image an import pulls in cannot import application code or
+ * a package in turn, so such a file is read, and imports nothing.
+ */
+export const INERT_EXTENSIONS = Object.freeze(['.css', '.scss', '.sass', '.less', '.styl', '.stylus', '.pcss', '.postcss',
+  '.svg', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.ico', '.bmp', '.tif', '.tiff', '.heic', '.cur',
+  '.woff', '.woff2', '.ttf', '.otf', '.eot',
+  '.json', '.jsonc', '.json5', '.jsonl', '.ndjson', '.yaml', '.yml', '.toml', '.ini', '.cfg', '.conf', '.properties',
+  '.csv', '.tsv', '.xml', '.xsd', '.html', '.htm', '.xhtml',
+  '.md', '.mdx', '.markdown', '.txt', '.rst', '.adoc', '.pdf', '.log',
+  '.mp3', '.mp4', '.m4a', '.wav', '.ogg', '.webm', '.mov', '.avi',
+  '.wasm', '.map', '.lock', '.snap', '.zip', '.gz', '.tgz', '.tar', '.br', '.pem', '.crt', '.key', '.pub', '.sum', '.mod']);
+
+/**
+ * Source languages no import reader reads that do import packages: what such
+ * a file imports is unknown, so a claim that nothing in its scope uses a
+ * package cannot rest on it. A shell script or an unknown extension is unread
+ * for a claim about its own imports, but brings in no package.
+ */
+export const PACKAGE_SOURCE_EXTENSIONS = Object.freeze(['.vue', '.svelte', '.astro', '.marko', '.riot', '.coffee', '.litcoffee',
+  '.elm', '.lua', '.dart', '.swift', '.m', '.mm', '.scala', '.sc', '.groovy', '.gradle', '.clj', '.cljs', '.cljc',
+  '.ex', '.exs', '.erl', '.hrl', '.hs', '.lhs', '.ml', '.mli', '.fs', '.fsx', '.fsi', '.r', '.jl', '.pl', '.pm',
+  '.zig', '.nim', '.cr', '.sol', '.vb', '.gleam', '.purs', '.res', '.re', '.hx', '.d', '.pas', '.tcl', '.cob', '.f90',
+  '.ps1', '.psm1']);
+
+/**
+ * Whether a file holds no import a reader models, by its name: an inert
+ * extension, or no extension at all (LICENSE, Dockerfile, .gitignore).
+ *
+ * @param {string} file '/'-separated
+ */
+export function isInertFile(file) {
+  const base = String(file).split('/').pop() ?? '';
+  if (IMPORT_READER_FILENAMES.includes(base)) return false;
+  const extension = extensionOf(base).toLowerCase();
+  return extension === '' || INERT_EXTENSIONS.includes(extension);
+}
+
+/** Whether an unread file is source in a language that imports packages. */
+const importsPackages = (file) => PACKAGE_SOURCE_EXTENSIONS.includes(extensionOf(String(file).split('/').pop() ?? '').toLowerCase());
+
+/** Readers that record an import name where the claim names what is installed (pyyaml as yaml). */
+export const INSTALLED_UNDER_ANOTHER_NAME = new Set(['python', 'ruby']);
+
 /** Why a file no reader read is a gap: what it imports is not known. */
 export function unreadReason(file) {
   const extension = extensionOf(String(file).split('/').pop() ?? '');
@@ -292,13 +338,18 @@ export function indexScan({ model, facts, gaps, files, analysed = null }) {
   for (const edge of imports) {
     push(importsByFile, edge.from, edge);
     if (edge.package !== null) {
-      packageReaders.add(edge.adapter);
       const cacheKey = `${edge.adapter}\u0000${edge.package}`;
       if (!keyCache.has(cacheKey)) {
         keyCache.set(cacheKey, { keys: packageKeys(edge.package, edge.adapter),
-          names: FULL_SPECIFIER_READERS.has(edge.adapter) ? [] : packageNames(edge.package) });
+          names: FULL_SPECIFIER_READERS.has(edge.adapter) ? [] : packageNames(edge.package),
+          external: classifyTarget(edge.package).kind === 'external-package' });
       }
-      const { keys, names } = keyCache.get(cacheKey);
+      const { keys, names, external } = keyCache.get(cacheKey);
+      // A standard-library import (`package:python:os`) is no installed package.
+      edge.external = external;
+      // A reader whose packages are spelled as installed only where something is
+      // installed: Python's standard library is no distribution.
+      if (external || !INSTALLED_UNDER_ANOTHER_NAME.has(edge.adapter)) packageReaders.add(edge.adapter);
       for (const key of keys) push(importsByPackage, key, edge);
       for (const name of names) push(shortenedByName, name, edge);
     }
@@ -327,20 +378,33 @@ export function indexScan({ model, facts, gaps, files, analysed = null }) {
     successors.set(String(id), [...new Set(relationships.map((r) => String(r.to)))].sort(byText));
   }
 
-  // A file is read when it holds an import fact, when the scan's own list of
-  // analysed files names it, or, with no such list, when a reader opens files
-  // named like it. Anything else is unread: its silence is not evidence.
+  // A file is read when it holds an import fact, when it is inert (a
+  // stylesheet, an image, data: nothing a reader models), when the scan's own
+  // list of analysed files names it, or, with no such list, when a reader opens
+  // files named like it. Anything else is unread: its silence is not evidence.
   const importers = new Set(importsByFile.keys());
   const analysedSet = analysed === null || analysed === undefined ? null
     : new Set([...analysed].map((file) => String(file).replace(/\\/g, '/')));
-  const isUnread = (file) => !importers.has(file) && (analysedSet ? !analysedSet.has(file) : !readByName(file));
+  // Asked of every file a walk reaches, claim after claim: answered once each.
+  const unreadMemo = new Map();
+  const isUnread = (file) => {
+    let unread = unreadMemo.get(file);
+    if (unread === undefined) {
+      unread = !importers.has(file) && !isInertFile(file) && (analysedSet ? !analysedSet.has(file) : !readByName(file));
+      unreadMemo.set(file, unread);
+    }
+    return unread;
+  };
+  const gapOf = (file) => ({ path: file, reason: unreadReason(file), adapter: null, component: componentOf(file) });
   /** Each unread file among `list`, as a gap: what it imports is not known. */
-  const unreadGaps = (list) => [...new Set(list)].filter((file) => file && isUnread(file)).sort(byText)
-    .map((file) => ({ path: file, reason: unreadReason(file), adapter: null, component: componentOf(file) }));
+  const unreadGaps = (list) => [...new Set(list)].filter((file) => file && isUnread(file)).sort(byText).map(gapOf);
+  /** Each unread file among `list` in a language that imports packages, as a gap. */
+  const unreadPackageGaps = (list) => [...new Set(list)].filter((file) => file && importsPackages(file) && isUnread(file))
+    .sort(byText).map(gapOf);
 
   const filesKnown = files !== null && files !== undefined;
   const universe = filesKnown ? [...files].map((file) => String(file).replace(/\\/g, '/')) : [...named];
   return { model: sortedModel, modelIndex, componentOf, imports, importsByFile, importsByComponent, importsByPackage,
     shortenedByName, packageReaders, routes, services, declaringFiles, successors, gaps: gapList, files: [...new Set(universe)].sort(byText), filesKnown,
-    isUnread, unreadGaps, cache: new Map() };
+    isUnread, unreadGaps, unreadPackageGaps, cache: new Map() };
 }

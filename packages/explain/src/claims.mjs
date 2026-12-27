@@ -26,7 +26,7 @@
 
 import { evaluateRule, partitionGaps, resolveSelector } from './assert.mjs';
 import {
-  asArray, byText, citation, COMPOSE_FILE, ECOSYSTEM_PREFIX, indexScan, relationshipCitations, routeKey, sortedCitations,
+  asArray, byText, citation, COMPOSE_FILE, ECOSYSTEM_PREFIX, indexScan, INSTALLED_UNDER_ANOTHER_NAME, relationshipCitations, routeKey, sortedCitations,
   sortedGapRefs,
 } from './claims-scan.mjs';
 import { compileGlob, hidesImports, MAX_GLOB_LENGTH } from './impact.mjs';
@@ -67,6 +67,11 @@ const ROUTE_AS_READ = 'A registration as read: an api or server receiver can als
   + 'worth checking at the cited line.';
 
 const DOTTED = /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/;
+// A name a distribution (PEP 508) or a gem can have. Any other (`@vue/x`,
+// `lodash/fp`, `com.example:lib`) is installed under no such name, so a
+// Python or Ruby reader's silence about it is evidence like any reader's.
+const PYTHON_DISTRIBUTION = /^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$/;
+const GEM_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /**
  * How each shortening reader spells the packages it records, and whether a
  * claimed name could be spelled so. A Composer name (`vendor/pkg`) is not a
@@ -84,8 +89,10 @@ const READER_SPELLING = new Map([
   ['java', { spelled: 'packages (com.example.lib), not Maven coordinates (group:artifact) or artifact ids', fits: (name) => DOTTED.test(name) }],
   ['kotlin', { spelled: 'packages (com.example.lib), not Maven coordinates (group:artifact) or artifact ids', fits: (name) => DOTTED.test(name) }],
   ['csharp', { spelled: 'namespaces (Newtonsoft.Json), not package ids spelled otherwise', fits: (name) => DOTTED.test(name) }],
-  ['python', { spelled: 'import names (yaml, PIL), not the distribution names they are installed as (pyyaml, pillow), and the two often differ', fits: () => false }],
-  ['ruby', { spelled: 'the first segment of a require path (active_support), not gem names (activesupport, rspec-core), and the two often differ', fits: () => false }],
+  ['python', { spelled: 'import names (yaml, PIL), not the distribution names they are installed as (pyyaml, pillow), and the two often differ',
+    fits: (name) => !PYTHON_DISTRIBUTION.test(name) }],
+  ['ruby', { spelled: 'the first segment of a require path (active_support), not gem names (activesupport, rspec-core), and the two often differ',
+    fits: (name) => !GEM_NAME.test(name) }],
   ['rust', { spelled: 'crate code names (serde_json), not Cargo names with "-" (serde-json)', fits: (name) => !name.includes('-') }],
 ]);
 
@@ -282,23 +289,57 @@ export function readClaims(document) {
 }
 
 /**
+ * The files of a sorted list a glob matches. The glob's text before its first
+ * `*` or `?` is literal and must start every match, so only the run of the
+ * list that starts with it is tested: in code order that run is contiguous,
+ * found by two binary searches.
+ *
+ * @param {string[]} files sorted by byText
+ * @param {string} glob
+ * @param {{test: (path: string) => boolean}} matcher
+ */
+function filesMatching(files, glob, matcher) {
+  const wild = glob.search(/[*?]/);
+  const prefix = wild === -1 ? glob : glob.slice(0, wild);
+  const firstAtLeast = (value) => {
+    let low = 0;
+    let high = files.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (files[middle] < value) low = middle + 1; else high = middle;
+    }
+    return low;
+  };
+  const out = [];
+  for (let at = firstAtLeast(prefix); at < files.length && files[at].startsWith(prefix); at += 1) {
+    if (matcher.test(files[at])) out.push(files[at]);
+  }
+  return out;
+}
+
+/**
  * Resolve one endpoint: a component selector exactly as `assert` reads it, or
  * `file:<path-or-glob>`. Either must match something.
  */
 function resolveEndpoint(value, index, scan, label) {
   if (value.startsWith('file:')) {
+    // The same glob in many claims is matched against the file list once.
+    const memo = `endpoint\u0000${value}`;
+    if (scan.cache.has(memo)) return scan.cache.get(memo);
     let matcher;
     try {
       matcher = compileGlob(value.slice(5));
     } catch (error) {
       throw at(index, label, String(/** @type {any} */ (error).message ?? error));
     }
-    const matched = scan.files.filter((file) => matcher.test(file));
+    const matched = filesMatching(scan.files, value.slice(5), matcher);
     if (matched.length === 0) {
       throw at(index, label, `${quote(value)} matches no file in the scan; a claim about something that does not exist `
         + 'must never pass or fail');
     }
-    return { text: value, matcher, files: matched, components: null };
+    const endpoint = { text: value, matcher, files: matched, components: null };
+    scan.cache.set(memo, endpoint);
+    return endpoint;
   }
   let ids;
   try {
@@ -361,6 +402,18 @@ function gapsFor(scan, acknowledgements, relevant, unread = []) {
  * answers it, so it adds none.
  */
 const unreadIn = (endpoint, scan) => (endpoint?.files ? scan.unreadGaps(endpoint.files) : []);
+
+/**
+ * The files in a uses-package scope (`from`, or the whole repository) that are
+ * source in a language no reader opens but that imports packages (a .vue, a
+ * .svelte file), as gaps. Stylesheets, data, documents and shell scripts bring
+ * in no package, so they hold nothing back.
+ */
+function unreadPackageSourceIn(from, scan) {
+  const key = `package-unread\u0000${from?.text ?? '*'}`;
+  if (!scan.cache.has(key)) scan.cache.set(key, scan.unreadPackageGaps(from === null ? scan.files : filesOfEndpoint(from, scan)));
+  return scan.cache.get(key);
+}
 
 /** A gap in a Compose file, or one the Compose reader recorded. */
 const isComposeGap = (gap) => gap.adapter === 'compose' || (gap.path !== null && COMPOSE_FILE.test(gap.path));
@@ -454,60 +507,197 @@ function shortestPath(scan, from, to) {
 }
 
 /**
- * The shortest chain of imports from some source file to an import that lands
- * on the target, as shortestPath walks the model: one breadth-first walk from
- * every source at once, each file keeping the first two sources that reach it,
- * and never a file to itself. The last element is the file the import lands on,
- * or the component of a package import.
+ * The scan's file-to-file imports as numbers, built once per call: each file
+ * an index, each file's import edges with the index of the file they land on
+ * (-1 for a package or an unresolved target), and the reverse, each file's and
+ * each component's importers. Every file-level walk reads these arrays, so 200
+ * claims over 90,000 imports cost 200 walks over integers, not 200 over
+ * strings.
  */
-function shortestFilePath(scan, sources, reaches) {
-  const at = (node, origin) => `${node}\u0000${origin}`;
+function fileGraph(scan) {
+  if (scan.cache.has('file-graph')) return scan.cache.get('file-graph');
+  const ids = new Map();
+  const names = [];
+  const idOf = (file) => {
+    let id = ids.get(file);
+    if (id === undefined) {
+      id = names.length;
+      ids.set(file, id);
+      names.push(file);
+    }
+    return id;
+  };
+  for (const file of scan.files) idOf(file);
+  for (const [file, edges] of scan.importsByFile) {
+    idOf(file);
+    for (const edge of edges) if (edge.to !== null) idOf(edge.to);
+  }
+  const out = names.map(() => []);
+  const intoFile = names.map(() => []);
+  const intoComponent = new Map();
+  for (const [file, edges] of scan.importsByFile) {
+    const from = ids.get(file);
+    for (const edge of edges) {
+      const to = edge.to === null ? -1 : ids.get(edge.to);
+      out[from].push({ edge, to });
+      if (to >= 0) intoFile[to].push(from);
+      if (edge.toComponent !== null) {
+        if (!intoComponent.has(edge.toComponent)) intoComponent.set(edge.toComponent, []);
+        intoComponent.get(edge.toComponent).push(from);
+      }
+    }
+  }
+  const graph = { ids, names, out, intoFile, intoComponent };
+  scan.cache.set('file-graph', graph);
+  return graph;
+}
+
+/**
+ * Every file an import walk from `sources` can pass through, the sources
+ * included: a mark per file and the list, cached per endpoint.
+ */
+function reachableFiles(scan, sources, key) {
+  const cacheKey = `reach\u0000${key}`;
+  if (!scan.cache.has(cacheKey)) {
+    const { ids, names, out } = fileGraph(scan);
+    const mark = new Uint8Array(names.length);
+    const list = [];
+    for (const file of sources) {
+      const id = ids.get(file);
+      if (id !== undefined && !mark[id]) { mark[id] = 1; list.push(id); }
+    }
+    for (let head = 0; head < list.length; head += 1) {
+      for (const { to } of out[list[head]]) {
+        if (to >= 0 && !mark[to]) { mark[to] = 1; list.push(to); }
+      }
+    }
+    const files = list.map((id) => names[id]);
+    // The sources in name order, where every walk from them starts.
+    const starts = [...new Set(sources)].sort(byText).map((file) => ids.get(file)).filter((id) => id !== undefined);
+    const rank = new Int32Array(names.length).fill(-1);
+    starts.forEach((id, index) => { rank[id] = index; });
+    scan.cache.set(cacheKey, { mark, files, starts, rank, unread: scan.unreadGaps(files) });
+  }
+  return scan.cache.get(cacheKey);
+}
+
+/**
+ * The shortest chain of imports from some source file to an import that lands
+ * on the target, as shortestPath walks the model, never a file to itself. The
+ * last element is the file the import lands on, or the component of a package
+ * import.
+ *
+ * Most answers need no walk: when no target has an importer the walk reaches,
+ * there is no chain. When there is one and no source is a target, one
+ * breadth-first walk from every source at once finds the shortest. Only when
+ * the two sets overlap does each file keep the first two sources that reach it
+ * (as shortestPath does), so an edge into a target always has a source that is
+ * not that target.
+ */
+function shortestFilePath(scan, target, reach) {
+  const { names, out, intoFile, intoComponent } = fileGraph(scan);
+  // Is any target imported from a file the walk reaches (not by itself)?
+  let hit = false;
+  if (target.fileIds) {
+    for (const t of target.fileIds) {
+      if (intoFile[t].some((from) => from !== t && reach.mark[from])) { hit = true; break; }
+    }
+  } else {
+    for (const id of target.components) {
+      if ((intoComponent.get(id) ?? []).some((from) => reach.mark[from])) { hit = true; break; }
+    }
+  }
+  if (!hit) return null;
+  const isTarget = target.fileIds
+    ? (edge, to) => to >= 0 && target.fileSet.has(to)
+    : (edge) => edge.toComponent !== null && target.components.has(edge.toComponent);
+  const { starts } = reach;
+  const overlap = target.fileIds ? starts.some((id) => target.fileSet.has(id))
+    : starts.some((id) => target.components.has(scan.componentOf(names[id]) ?? ''));
+  const endOf = (edge) => edge.to ?? edge.toComponent;
+
+  if (!overlap) {
+    const previous = new Int32Array(names.length).fill(-2);
+    for (const id of starts) previous[id] = -1;
+    const queue = [...starts];
+    for (let head = 0; head < queue.length; head += 1) {
+      const node = queue[head];
+      for (const { edge, to } of out[node]) {
+        if (to === node) continue;
+        if (isTarget(edge, to)) {
+          const chain = [endOf(edge)];
+          for (let step = node; step >= 0; step = previous[step]) chain.unshift(names[step]);
+          return chain;
+        }
+        if (to >= 0 && previous[to] === -2) {
+          previous[to] = node;
+          queue.push(to);
+        }
+      }
+    }
+    return null;
+  }
+
+  // Sources and targets overlap. A one-hop chain is the first the walk below
+  // would find, if there is one: the first source, in name order, that imports
+  // a target other than itself, at its first such import. Read off the
+  // importers of the targets, so `no-path * -> file:x` needs no walk.
+  const candidates = new Set();
+  if (target.fileIds) {
+    for (const t of target.fileIds) for (const from of intoFile[t]) if (from !== t && reach.rank[from] >= 0) candidates.add(from);
+  } else {
+    for (const id of target.components) for (const from of intoComponent.get(id) ?? []) if (reach.rank[from] >= 0) candidates.add(from);
+  }
+  for (const node of [...candidates].sort((a, b) => reach.rank[a] - reach.rank[b])) {
+    const first = out[node].find(({ edge, to }) => to !== node && isTarget(edge, to));
+    if (first) return [names[node], endOf(first.edge)];
+  }
+
+  // Each file keeps the first two sources (by their place in `starts`) that reach it.
+  const slot = new Map(starts.map((id, index) => [id, index]));
+  const width = starts.length;
   const origins = new Map();
   const previous = new Map();
   const queue = [];
-  for (const start of [...new Set(sources)].sort(byText)) {
-    origins.set(start, [start]);
-    previous.set(at(start, start), null);
-    queue.push([start, start]);
+  for (const id of starts) {
+    origins.set(id, [id]);
+    previous.set(id * width + slot.get(id), -1);
+    queue.push([id, id]);
   }
   for (let head = 0; head < queue.length; head += 1) {
     const [node, origin] = queue[head];
-    for (const edge of scan.importsByFile.get(node) ?? []) {
-      if (edge.to === node) continue;
-      const end = edge.to ?? edge.toComponent;
-      if (end !== null && end !== origin && reaches(edge)) {
-        const chain = [end];
-        for (let step = node; step !== null; step = previous.get(at(step, origin))) chain.unshift(step);
+    const o = slot.get(origin);
+    for (const { edge, to } of out[node]) {
+      if (to === node) continue;
+      if (isTarget(edge, to) && to !== origin) {
+        const chain = [endOf(edge)];
+        for (let step = node; step >= 0; step = previous.get(step * width + o)) chain.unshift(names[step]);
         return chain;
       }
-      if (edge.to === null) continue;
-      const held = origins.get(edge.to) ?? [];
+      if (to < 0) continue;
+      const held = origins.get(to) ?? [];
       if (held.length >= 2 || held.includes(origin)) continue;
       held.push(origin);
-      origins.set(edge.to, held);
-      previous.set(at(edge.to, origin), node);
-      queue.push([edge.to, origin]);
+      origins.set(to, held);
+      previous.set(to * width + o, node);
+      queue.push([to, origin]);
     }
   }
   return null;
 }
 
-/** Every file an import walk from `sources` can pass through, the sources included. */
-function reachableFiles(scan, sources, key) {
-  const cacheKey = `reach\u0000${key}`;
-  if (!scan.cache.has(cacheKey)) {
-    const seen = new Set(sources);
-    const queue = [...seen];
-    for (let head = 0; head < queue.length; head += 1) {
-      for (const edge of scan.importsByFile.get(queue[head]) ?? []) {
-        if (edge.to === null || seen.has(edge.to)) continue;
-        seen.add(edge.to);
-        queue.push(edge.to);
-      }
-    }
-    scan.cache.set(cacheKey, seen);
+/** What a walk's target is, built once per endpoint: file indices, or components. */
+function walkTarget(to, scan) {
+  if (to.components) return { components: to.components, fileIds: null, fileSet: null };
+  const key = `target\u0000${to.text}`;
+  if (!scan.cache.has(key)) {
+    const { ids, names } = fileGraph(scan);
+    const fileIds = to.files.map((file) => ids.get(file)).filter((id) => id !== undefined);
+    // An import can land on a file the list does not hold; the glob decides those too.
+    for (let id = scan.files.length; id < names.length; id += 1) if (to.matcher.test(names[id])) fileIds.push(id);
+    scan.cache.set(key, { components: null, fileIds, fileSet: new Set(fileIds) });
   }
-  return scan.cache.get(cacheKey);
+  return scan.cache.get(key);
 }
 
 /**
@@ -520,16 +710,8 @@ function fileWalk(entry, scan, { acknowledgements, revision }) {
   const { claim, ends: { from, to } } = entry;
   const q = (value) => quote(value);
   const sources = filesOfEndpoint(from, scan);
-  const toKey = `to\u0000${to.text}`;
-  if (to.matcher && !scan.cache.has(toKey)) scan.cache.set(toKey, new Map());
-  const toFile = scan.cache.get(toKey);
-  const reaches = to.components ? (edge) => edge.toComponent !== null && to.components.has(edge.toComponent)
-    : (edge) => {
-      if (edge.to === null) return false;
-      if (!toFile.has(edge.to)) toFile.set(edge.to, to.matcher.test(edge.to));
-      return toFile.get(edge.to);
-    };
-  const chain = shortestFilePath(scan, sources, reaches);
+  const reach = reachableFiles(scan, sources, from.text);
+  const chain = shortestFilePath(scan, walkTarget(to, scan), reach);
   const hops = chain ? chain.length - 1 : null;
   const limit = claim.maxHops ?? null;
   const holds = claim.kind === 'path-exists' && chain && (limit === null || hops <= limit);
@@ -547,12 +729,16 @@ function fileWalk(entry, scan, { acknowledgements, revision }) {
   }
   const within = limit !== null ? ` within ${limit} hops` : '';
   const longer = chain ? ` (the shortest takes ${hops})` : '';
-  const reach = reachableFiles(scan, sources, from.text);
+  const { ids } = fileGraph(scan);
+  const inReach = (file) => {
+    const id = ids.get(file);
+    return id !== undefined && reach.mark[id] === 1;
+  };
   return { citations: [], ...nothingFound({
     found: claim.kind === 'no-path' ? 'pass' : 'fail',
     missing: `No path by imports from ${q(claim.from)} to ${q(claim.to)}${within}, file by file${longer}.`,
     blocked: `No path by imports from ${q(claim.from)} to ${q(claim.to)}${within} was found, file by file${longer}, but` },
-  gapsFor(scan, acknowledgements, (gap) => reach.has(gap.path), scan.unreadGaps([...reach])), revision) };
+  gapsFor(scan, acknowledgements, (gap) => inReach(gap.path), reach.unread), revision) };
 }
 
 /**
@@ -793,11 +979,12 @@ function usesPackage(claim, from, scan, acknowledgements, revision) {
     if (edges.length) shortened.push({ prefix, edges });
   }
   const readers = from === null ? scan.packageReaders
-    : new Set(edgesFrom(from, scan).filter((edge) => edge.package !== null).map((edge) => edge.adapter));
+    : new Set(edgesFrom(from, scan).filter((edge) => edge.package !== null
+      && (edge.external || !INSTALLED_UNDER_ANOTHER_NAME.has(edge.adapter))).map((edge) => edge.adapter));
   const bare = name.replace(ECOSYSTEM_PREFIX, '');
   const unlike = [...readers].filter((reader) => READER_SPELLING.has(reader) && !READER_SPELLING.get(reader).fits(bare))
     .sort(byText);
-  const gaps = gapsFor(scan, acknowledgements, (gap) => from === null || gapInside(from, gap), unreadIn(from, scan));
+  const gaps = gapsFor(scan, acknowledgements, (gap) => from === null || gapInside(from, gap), unreadPackageSourceIn(from, scan));
   if (shortened.length === 0 && unlike.length === 0) {
     return { citations: [], ...nothingFound({ found: 'fail',
       missing: `No import of ${quote(name)}${where} was found.`,

@@ -2048,6 +2048,7 @@ export const IMPORTED_ROWS = [
       '[6.99] the claims report is deterministic and never counts unproven as passing',
       '[6.99] path-exists and no-path with a file endpoint walk the imports file by file, in a one-package repository and through a chain that leaves its component and comes back',
       '[6.99] a file endpoint or scope over files no import reader reads is unproven and names them, never a fail',
+      '[6.99] asset and data files count as read and importing nothing, so a file walk through an imported stylesheet answers, while a .vue file stays unread',
     ],
   },
   {
@@ -2073,6 +2074,8 @@ export const IMPORTED_ROWS = [
       '[6.100] a uses-package pass names the specifier the scan recorded, so a match in another ecosystem shows',
       '[6.100] a Compose file holding a second YAML document is a gap, so a service in either document is never a false fail',
       '[6.100] a claim between Compose services is held back by a gap in a Compose file, though no component owns that file',
+      '[6.100] a repository- or component-scoped uses-package is unproven when the scope holds source no reader opens, naming those files, and a definite answer otherwise',
+      '[6.100] a Python or Ruby file makes only a name that could be its distribution or gem unproven, and only when it imports a package at all',
     ],
   },
   {
