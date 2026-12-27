@@ -1,22 +1,40 @@
-// Row 6.108. Autorun lines attributed to the commit that wrote them, and the
-// autorun reader opt-in for the scan.
+// Rows 6.108 and 6.109. Autorun lines attributed to the commit that wrote
+// them, the autorun reader opt-in for the scan, and the rule no-new-autorun.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { autorunForRepository } from '../../explain/src/autorun-repo.mjs';
+import {
+  AUTORUN_NOT_SCANNED, autorunFromGraph, autorunSubject, describeAutorunViolation, normaliseAutorunText,
+} from '../../explain/src/autorun.mjs';
+import { assertRules, derivedRuleId, evaluateRule } from '../../explain/src/assert.mjs';
+import { applyBaseline, buildBaseline, readBaseline } from '../../explain/src/baseline.mjs';
+import { indexModel, incompletenessFor } from '../../explain/src/query.mjs';
+import { checkClaims } from '../../explain/src/claims.mjs';
+import { impactForRepository } from '../../explain/src/impact-repo.mjs';
+import { receiptForRepository } from '../../explain/src/receipt-repo.mjs';
+import { renderReceiptText } from '../../explain/src/receipt-view.mjs';
+import { handleMessage } from '../../mcp/src/server.mjs';
+import { describeRule } from '../../explain/src/sarif.mjs';
 import { parseBlamePorcelain } from '../../explain/src/git-history.mjs';
 import { ADAPTERS, CONFIG_ADAPTERS, scanRepository } from '../../scanner/src/scan-repository.mjs';
 import { readAutorun } from '../../scanner/src/adapters/autorun.mjs';
 import { deriveFromGraph } from '../../model/src/derive.mjs';
-import { AUTORUN_FILES, isolatedGitEnv, makeAutorunFixture, writeFiles } from './helpers/autorun-fixture.mjs';
+import {
+  AUTORUN_FILES, isolatedGitEnv, makeAutorunFixture, makeAutorunRuleFixture, writeFiles,
+} from './helpers/autorun-fixture.mjs';
+import { makeReceiptFixture } from './helpers/receipt-fixture.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const SCAN = path.join(ROOT, 'packages', 'scanner', 'bin', 'scan.mjs');
 const MIROFY = path.join(ROOT, 'packages', 'core', 'bin', 'mirofy.mjs');
+const ASSERT = path.join(ROOT, 'packages', 'explain', 'bin', 'assert.mjs');
+const PR_REPORT = path.join(ROOT, 'packages', 'explain', 'bin', 'pr-report.mjs');
 
 let tmp;
 let fixture;
@@ -173,4 +191,272 @@ test('[6.108] scan --autorun writes the facts, the gaps and the autorun inventor
   assert.equal(mapped.status, 0, mapped.stderr + mapped.stdout);
   const mapGraph = JSON.parse(fs.readFileSync(path.join(tmp, 's-map', 'evidence-graph.json'), 'utf8'));
   assert.ok('autorun' in mapGraph);
+});
+
+// ---- row 6.109: the rule no-new-autorun ------------------------------------
+
+/** What the rule reads, from one readAutorun: its gaps carry the adapter, as in a graph. */
+const inputOf = (read) => ({
+  inventory: read.inventory, entries: read.entries, gaps: read.gaps.map((x) => ({ ...x, adapter: 'autorun' })),
+});
+const EMPTY_INDEX = indexModel({ components: [], relationships: [] });
+const COMPLETE = { complete: true, gaps: [] };
+const RULE = { kind: 'no-new-autorun' };
+
+/** A fresh directory under the test's temporary one, holding the autorun files plus `extra`. */
+const written = (name, extra = {}) => {
+  const dir = path.join(tmp, name);
+  fs.mkdirSync(dir, { recursive: true });
+  writeFiles(dir, { ...AUTORUN_FILES, ...extra });
+  return dir;
+};
+
+let ruleFixturePromise = null;
+/** The rule fixture, built once and only by the tests that need it. */
+const ruleFixture = () => {
+  ruleFixturePromise ??= makeAutorunRuleFixture(tmp);
+  return ruleFixturePromise;
+};
+
+test('[6.109] no-new-autorun fails on every trigger and permission grant, restricted to the lanes named, each violation cited', () => {
+  const read = readAutorun(written('rule-plain'));
+  const result = evaluateRule(RULE, EMPTY_INDEX, COMPLETE, [], inputOf(read));
+  assert.equal(result.outcome, 'fail');
+  assert.equal(result.id, 'no-new-autorun');
+  const fingerprints = result.violations.map((v) => v.fingerprint);
+  assert.equal(new Set(fingerprints).size, fingerprints.length, 'one violation per distinct fingerprint');
+  assert.equal(result.violations.reduce((sum, v) => sum + v.count, 0), read.entries.length, 'every entry counted once');
+
+  const post = result.violations.find((v) => v.event === 'postinstall');
+  const { trigger, lane, path: file, line, event, name, command, count } = post;
+  assert.deepEqual({ trigger, lane, path: file, line, event, name, command, count }, {
+    trigger: 'trigger:package-lifecycle', lane: 'install', path: 'package.json', line: 6, event: 'postinstall', name: 'shop',
+    command: 'patch-package', count: 1,
+  });
+  assert.equal(post.detail, null);
+  assert.deepEqual(post.sites, [{ path: 'package.json', startLine: 6, endLine: 6 }]);
+  assert.deepEqual(post.evidence, ['package.json']);
+  assert.equal(post.fingerprint,
+    'no-new-autorun | no-new-autorun | package.json · trigger:package-lifecycle · postinstall · shop · - · patch-package');
+  for (const violation of result.violations) {
+    assert.ok(violation.sites.length >= 1 && violation.sites.every((s) => s.path === violation.path && s.startLine >= 1),
+      `${violation.fingerprint} is cited`);
+  }
+  assert.ok(result.violations.some((v) => v.trigger === 'permission:agent-allow'), 'a permission grant is a violation');
+
+  const ci = evaluateRule({ kind: 'no-new-autorun', lanes: ['ci'] }, EMPTY_INDEX, COMPLETE, [], inputOf(read));
+  assert.equal(ci.outcome, 'fail');
+  assert.equal(ci.id, 'no-new-autorun:ci');
+  assert.ok(ci.violations.length > 0);
+  assert.deepEqual([...new Set(ci.violations.map((v) => v.lane))], ['ci']);
+  assert.equal(ci.violations.length, new Set(read.entries.filter((e) => e.lane === 'ci')
+    .map((e) => autorunSubject(e))).size);
+
+  for (const lanes of [['bogus'], []]) {
+    assert.throws(() => evaluateRule({ kind: 'no-new-autorun', lanes }, EMPTY_INDEX, COMPLETE, [], inputOf(read)), TypeError);
+  }
+  assert.throws(() => evaluateRule({ kind: 'no-new-autorun', lanes: ['bogus'] }, EMPTY_INDEX, COMPLETE, [], inputOf(read)),
+    (error) => error instanceof TypeError && error.message.includes('assert: no-new-autorun lanes must name lanes from open, install, ')
+      && error.message.endsWith('got "bogus"'));
+  assert.equal(derivedRuleId({ kind: 'no-new-autorun', lanes: ['install', 'ci'] }), 'no-new-autorun:ci,install');
+  assert.equal(derivedRuleId({ kind: 'no-new-autorun' }), 'no-new-autorun');
+  assert.equal(describeAutorunViolation(post), 'package.json:6 trigger:package-lifecycle postinstall (shop): "patch-package"');
+});
+
+test('[6.109] a baseline accepts today\'s triggers by file, kind and command, not by line, so moving or reflowing a line does not churn it and a new trigger fails', () => {
+  const check = (dir) => assertRules({ index: EMPTY_INDEX, incompleteness: COMPLETE, rules: [RULE], autorun: inputOf(readAutorun(dir)) });
+  const before = check(written('rule-before'));
+  const baseline = buildBaseline(before);
+  const post = baseline.violations.find((entry) => entry.fingerprint.includes('· postinstall ·'));
+  assert.equal(post.count, 1, 'the baseline records how many entries share the fingerprint');
+  const parsed = readBaseline(JSON.parse(JSON.stringify(baseline)));
+  assert.deepEqual(parsed.warnings, []);
+
+  // Two lines inserted above `scripts`, the postinstall reflowed, and every
+  // file checked out with CRLF, as on Windows.
+  const crlf = (text) => text.replace(/\n/g, '\r\n');
+  const moved = AUTORUN_FILES['package.json']
+    .replace('  "private": true,\n', '  "private": true,\n  "description": "A shop.",\n  "license": "MIT",\n')
+    .replace('"postinstall": "patch-package",', '"postinstall":  "patch-package  ",');
+  const movedDir = written('rule-moved', Object.fromEntries(Object.entries({ ...AUTORUN_FILES, 'package.json': moved })
+    .map(([file, text]) => [file, crlf(text)])));
+  assert.equal(readAutorun(movedDir).entries.find((e) => e.event === 'postinstall').line, 8, 'the line did move');
+  const same = applyBaseline(check(movedDir), parsed);
+  assert.ok(same.results[0].violations.length > 0);
+  assert.deepEqual([...new Set(same.results[0].violations.map((v) => v.baselineState))], ['unchanged']);
+  assert.equal(same.ok, true);
+
+  const pushed = applyBaseline(check(written('rule-pushed', { '.husky/pre-push': 'npm test\n' })), parsed);
+  const fresh = pushed.results[0].violations.filter((v) => v.baselineState !== 'unchanged');
+  assert.deepEqual(fresh.map((v) => [v.path, v.baselineState]), [['.husky/pre-push', 'new']]);
+  assert.equal(pushed.ok, false);
+
+  const hook = '          { "type": "command", "command": "npx prettier --write ." }';
+  const doubled = AUTORUN_FILES['.claude/settings.json'].replace(hook, `${hook},\n${hook}`);
+  const grown = applyBaseline(check(written('rule-doubled', { '.claude/settings.json': doubled })), parsed);
+  const changed = grown.results[0].violations.filter((v) => v.baselineState !== 'unchanged');
+  assert.equal(changed.length, 1);
+  assert.equal(changed[0].event, 'PostToolUse');
+  assert.equal(changed[0].count, 2);
+  assert.equal(changed[0].baselineState, 'updated');
+  assert.equal(changed[0].sites.length, 2);
+  assert.equal(grown.ok, false);
+
+  const long = `${'npm run build && '.repeat(18)}npm test`;
+  assert.ok(long.length >= 300);
+  const entry = { path: 'package.json', object: 'trigger:package-lifecycle', event: 'postinstall', name: 'shop', detail: null, command: long };
+  const subject = autorunSubject(entry);
+  const digest = createHash('sha256').update(long).digest('hex').slice(0, 12);
+  assert.ok(subject.endsWith(` …sha256:${digest}`), subject);
+  assert.equal(normaliseAutorunText(long), `${long.slice(0, 200)} …sha256:${digest}`);
+  assert.equal(autorunSubject({ ...entry, command: long.replace(/ && /g, '  &&\r\n  ') }), subject, 'reflowed, the same subject');
+  assert.equal(autorunSubject(entry), subject, 'stable');
+  assert.equal(normaliseAutorunText('  a\r\n\tb  '), 'a b');
+});
+
+test('[6.109] no-new-autorun is unproven without an autorun scan or with an autorun gap in its lanes, and autorun gaps never make another rule unproven', async () => {
+  const unscanned = evaluateRule(RULE, EMPTY_INDEX, COMPLETE, [], null);
+  assert.equal(unscanned.outcome, 'unproven');
+  assert.equal(unscanned.reason, AUTORUN_NOT_SCANNED);
+  assert.equal(assertRules({ index: EMPTY_INDEX, incompleteness: COMPLETE, rules: [RULE] }).results[0].reason, AUTORUN_NOT_SCANNED);
+  assert.equal(autorunFromGraph({ schemaVersion: 1, facts: [], gaps: [] }), null);
+  assert.equal(autorunFromGraph(null), null);
+  const packageGap = { path: 'package.json', reason: 'JSON syntax error at line 3: expected a value', adapter: 'autorun' };
+  const workflowGap = { path: '.github/workflows/a.yml', reason: 'an anchor at line 2; autorun reads a YAML subset and does not guess', adapter: 'autorun' };
+  assert.deepEqual(autorunFromGraph({ schemaVersion: 1, facts: [], gaps: [packageGap, { path: 'x.js', reason: 'r', adapter: 'imports' }],
+    autorun: { schemaVersion: 1, inventory: ['package.json'], entries: [], unicode: [], ignored: [] } }),
+  { inventory: ['package.json'], entries: [], gaps: [packageGap] });
+
+  const install = { kind: 'no-new-autorun', lanes: ['install'] };
+  const gapped = (gaps) => ({ inventory: [], entries: [], gaps });
+  assert.equal(evaluateRule(install, EMPTY_INDEX, COMPLETE, [], gapped([packageGap])).outcome, 'unproven');
+  const elsewhere = evaluateRule(install, EMPTY_INDEX, COMPLETE, [], gapped([workflowGap]));
+  assert.equal(elsewhere.outcome, 'pass');
+  const acknowledged = evaluateRule(install, EMPTY_INDEX, COMPLETE, [{ path: 'package.json', reasonContains: 'JSON syntax error',
+    because: 'the file is regenerated and checked by npm ci on every build' }], gapped([packageGap]));
+  assert.equal(acknowledged.outcome, 'pass');
+  assert.equal(acknowledged.restsOnAcknowledgements, 1);
+
+  // Every other rule reads past autorun gaps.
+  const index = indexModel({
+    components: [{ id: 'web', kind: 'frontend' }, { id: 'api', kind: 'backend' }, { id: 'db', kind: 'database' }],
+    relationships: [{ id: 'r1', from: 'web', to: 'api' }, { id: 'r2', from: 'api', to: 'db' }],
+  });
+  const onlyAutorun = incompletenessFor({ gaps: [packageGap, workflowGap] });
+  assert.equal(onlyAutorun.complete, false);
+  for (const rule of [{ kind: 'forbid-dependency', from: 'db', to: 'web' }, { kind: 'no-cycles' }]) {
+    const result = evaluateRule(rule, index, onlyAutorun);
+    assert.equal(result.outcome, 'pass', rule.kind);
+    assert.equal(result.reason, 'No violation, over a complete scan.');
+  }
+  const rev = 'r'.repeat(40);
+  const imports = (from, to, line) => ({ subject: from, predicate: 'depends-on', object: to, provenance: 'statically-derived',
+    location: { path: from, lines: [line, line] }, revision: rev });
+  const facts = [imports('src/app/main.js', 'src/lib/math.js', 1), imports('src/ui/view.js', 'src/app/main.js', 1)];
+  const model = deriveFromGraph({ schemaVersion: 1, facts, gaps: [] });
+  const claimGap = { path: 'src/app/package.json', reason: 'JSON syntax error at line 2: expected a value', adapter: 'autorun' };
+  const claimed = checkClaims({ claims: [{ kind: 'no-path', from: 'src/lib', to: 'src/ui' }], model, facts, gaps: [claimGap], revision: rev });
+  assert.equal(claimed.results[0].outcome, 'pass');
+  const notAutorun = checkClaims({ claims: [{ kind: 'no-path', from: 'src/lib', to: 'src/ui' }], model, facts,
+    gaps: [{ ...claimGap, adapter: 'imports' }], revision: rev });
+  assert.equal(notAutorun.results[0].outcome, 'unproven', 'the same gap from an import reader holds the claim back');
+
+  // A side keeps its autorun gaps to itself.
+  const { dir } = await ruleFixture();
+  const env = { ...process.env, GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+    GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid' };
+  const git = (args) => execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false', ...args],
+    { cwd: dir, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  git(['checkout', '-q', '-b', 'anchored', 'main']);
+  writeFiles(dir, { '.github/workflows/anchors.yml': AUTORUN_FILES['.github/workflows/anchors.yml'] });
+  git(['add', '-A']);
+  git(['commit', '-q', '-m', 'ci: anchors']);
+  git(['checkout', '-q', 'main']);
+  const impact = await impactForRepository(dir, { base: 'main', head: 'anchored' });
+  assert.ok(impact.head.autorun.gaps.some((gap) => gap.path === '.github/workflows/anchors.yml'), 'the autorun side has the gap');
+  assert.deepEqual(impact.head.scanGaps.filter((gap) => gap.adapter === 'autorun'), []);
+  assert.ok(impact.base.autorun, 'the base is scanned with autorun too');
+});
+
+test('[6.109] a receipt reports a postinstall the change adds as a crossed no-new-autorun rule, scanning autorun on both sides because the rule asks', async () => {
+  const { dir } = await ruleFixture();
+  const { receipt } = await receiptForRepository(dir, { range: 'main..hooked' });
+  assert.deepEqual(receipt.rules.crossed.map((r) => r.id), ['no-new-autorun']);
+  const crossed = receipt.rules.crossed[0];
+  assert.deepEqual(crossed.violations.map((v) => v.event), ['postinstall']);
+  assert.deepEqual(crossed.violations.map((v) => v.baselineState), ['new']);
+  assert.ok(!receipt.rules.crossed.some((r) => r.id === 'no-cycles'));
+
+  const moved = await receiptForRepository(dir, { range: 'main..moved' });
+  assert.deepEqual(moved.receipt.rules.crossed, []);
+
+  const plain = path.join(tmp, 'plain-receipt');
+  fs.mkdirSync(plain);
+  const receiptRepo = await makeReceiptFixture(plain);
+  const impact = await impactForRepository(receiptRepo.dir, { base: 'main', head: 'feature' });
+  assert.equal(impact.head.autorun, null);
+});
+
+test('[6.109] assert, SARIF, MCP assert and the pull-request report print an autorun violation as its file, line, trigger and command', async () => {
+  const root = written('printed');
+  const read = readAutorun(root);
+  const graph = {
+    schemaVersion: 1,
+    facts: [],
+    gaps: read.gaps.map((gap) => ({ ...gap, adapter: 'autorun' })),
+    autorun: { schemaVersion: 1, inventory: read.inventory, entries: read.entries, unicode: read.unicode, ignored: read.ignored },
+  };
+  const model = { components: [{ id: 'shop', kind: 'service', labels: ['Shop'] }], relationships: [] };
+  fs.mkdirSync(path.join(root, 'scan'));
+  fs.writeFileSync(path.join(root, 'scan', 'evidence-graph.json'), `${JSON.stringify(graph, null, 2)}\n`);
+  fs.writeFileSync(path.join(root, 'scan', 'model.json'), `${JSON.stringify(model, null, 2)}\n`);
+  // The install lane: four violations, so every printer shows them all.
+  const rules = [{ kind: 'no-new-autorun', lanes: ['install'] }];
+  fs.writeFileSync(path.join(root, 'architecture-rules.json'), `${JSON.stringify({ rules })}\n`);
+  const line = 'package.json:6 trigger:package-lifecycle postinstall';
+
+  const text = spawnSync(process.execPath, [ASSERT, '--root', root], { encoding: 'utf8' });
+  assert.equal(text.status, 1, text.stderr);
+  assert.ok(text.stdout.includes(line), text.stdout);
+  assert.ok(!text.stdout.includes('undefined'), text.stdout);
+
+  const sarif = spawnSync(process.execPath, [ASSERT, '--root', root, '--format', 'sarif'], { encoding: 'utf8' });
+  assert.equal(sarif.status, 1, sarif.stderr);
+  assert.ok(!sarif.stdout.includes('undefined'));
+  const log = JSON.parse(sarif.stdout);
+  const at = log.runs[0].results.find((r) => r.locations[0].physicalLocation.artifactLocation.uri === 'package.json'
+    && r.locations[0].physicalLocation.region?.startLine === 6);
+  assert.ok(at, 'a result at package.json:6');
+  assert.match(at.message.text, /postinstall/);
+  assert.equal(describeRule({ kind: 'no-new-autorun' }),
+    'No new automatic trigger or permission grant: hooks, install scripts, CI events and steps, editor and agent settings.');
+  assert.equal(log.runs[0].tool.driver.rules[0].id, 'no-new-autorun:install');
+  assert.ok(log.runs[0].tool.driver.rules[0].shortDescription.text.startsWith(
+    'No new automatic trigger or permission grant: hooks, install scripts, CI events and steps, editor and agent settings.'));
+
+  const answer = handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'assert', arguments: {} } },
+    { model, graph, rules, serverInfo: { name: 'mirofy', version: '0.1.0' } });
+  assert.equal(answer.result.isError, false);
+  assert.ok(answer.result.content[0].text.includes(line), answer.result.content[0].text);
+  assert.ok(!answer.result.content[0].text.includes('undefined'));
+
+  const out = path.join(tmp, 'printed-report.md');
+  const graphFile = path.join(root, 'scan', 'evidence-graph.json');
+  const pr = spawnSync(process.execPath, [PR_REPORT, '--base', graphFile, '--head', graphFile,
+    '--rules', path.join(root, 'architecture-rules.json'), '--out', out], { encoding: 'utf8', cwd: root });
+  assert.equal(pr.status, 0, pr.stderr);
+  const markdown = fs.readFileSync(out, 'utf8');
+  assert.ok(markdown.includes('`package.json:6`'), markdown);
+  assert.ok(!markdown.includes('undefined'), markdown);
+
+  const { dir } = await ruleFixture();
+  const { receipt } = await receiptForRepository(dir, { range: 'main..hooked' });
+  const receiptText = renderReceiptText(receipt);
+  assert.ok(receiptText.includes('package.json:4'), receiptText);
+  assert.ok(!receiptText.includes('undefined'), receiptText);
+  const { renderReceiptHtml } = await import('../../core/receipt/receipt-view.mjs');
+  const html = renderReceiptHtml({ receipt, drawn: { budget: 24, nodes: [], edges: [], omitted: [] }, svg: null, css: '',
+    nodeIds: new Map(), edgeIds: new Map(), title: 'receipt' });
+  assert.ok(html.includes('<code dir="ltr">package.json:4</code>'), 'the page cites the trigger\'s line');
+  assert.ok(!html.includes('undefined'));
 });

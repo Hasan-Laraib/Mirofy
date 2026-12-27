@@ -2271,6 +2271,29 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.109',
+    name: 'rule no-new-autorun: every trigger and grant a violation, fingerprinted by file, kind and command so a baseline adopts it, unproven without an autorun scan, and crossed in a receipt',
+    // Every automatic trigger and permission grant in the rule's lanes is a
+    // violation, one per fingerprint (file, kind, event, name, detail and
+    // command, whitespace normalised, no line), so a baseline adopts today's
+    // and a moved, reflowed or CRLF line does not churn it, while a new
+    // trigger fails and another copy of a known one grows. Without an autorun
+    // scan, or over an autorun gap that can hold one of its lanes, the rule is
+    // unproven; autorun gaps never make any other rule or claim unproven. The
+    // receipt scans autorun on both sides when the head's rule file asks, and
+    // every printer shows the violation as its file, line, trigger and command.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'autorun.test.mjs',
+    testTitle: [
+      '[6.109] no-new-autorun fails on every trigger and permission grant, restricted to the lanes named, each violation cited',
+      "[6.109] a baseline accepts today's triggers by file, kind and command, not by line, so moving or reflowing a line does not churn it and a new trigger fails",
+      '[6.109] no-new-autorun is unproven without an autorun scan or with an autorun gap in its lanes, and autorun gaps never make another rule unproven',
+      '[6.109] a receipt reports a postinstall the change adds as a crossed no-new-autorun rule, scanning autorun on both sides because the rule asks',
+      '[6.109] assert, SARIF, MCP assert and the pull-request report print an autorun violation as its file, line, trigger and command',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

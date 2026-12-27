@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-157%20rows%20proved-3b82f6?style=flat-square" alt="157 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-158%20rows%20proved-3b82f6?style=flat-square" alt="158 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -695,6 +695,17 @@ baselined: a baseline accepts violations, not missing evidence.
 `--format sarif` writes SARIF 2.1.0 for GitHub code scanning, with each
 violation located at the line its evidence cites.
 
+The rule `no-new-autorun` (`{"kind": "no-new-autorun", "lanes": ["install", "ci"]}`,
+every lane when `lanes` is left out) treats every automatic trigger and
+permission grant the autorun reader finds as a violation: install scripts, git
+hooks, workflow events and steps, editor and dev container commands, agent
+hooks and MCP servers, and what an agent or a token may do without asking.
+Adopt it with `mirofy map . --autorun` then `mirofy assert --update-baseline`:
+the baseline accepts today's triggers by file, kind and command, never by line,
+so a moved or reflowed line keeps its entry and a new trigger fails. Without an
+autorun scan the rule is unproven, not passing, and what the autorun reader
+could not read never makes another rule unproven.
+
 ### It tells you what is moving
 
 ```bash
@@ -1060,8 +1071,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **179 rows**. **157 are proved without a browser**;
-21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 178.
+The conformance matrix has **180 rows**. **158 are proved without a browser**;
+21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 179.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit

@@ -5,12 +5,17 @@
 // what it found. Nothing here scores or judges: an entry is a statement of the
 // file it cites.
 
+import { createHash } from 'node:crypto';
 import { AUTORUN_LANES } from '../../scanner/src/adapters/autorun.mjs';
 import { lineOfReason } from './impact.mjs';
 
 export const AUTORUN_CLAIM = 'What these files say runs by itself, and when, read without running anything. '
   + 'Each line is a statement of the file it cites, not a judgement of it. '
   + 'Commands those commands start, and files outside the list autorun reads, are not read.';
+
+/** Why `no-new-autorun` is unproven over evidence the autorun reader never read. */
+export const AUTORUN_NOT_SCANNED = 'No autorun scan in this evidence: what runs automatically was not read, '
+  + 'so this rule has not been shown to hold. Scan with --autorun (mirofy map . --autorun).';
 
 const text = (value) => String(value ?? '');
 const laneRank = (lane) => AUTORUN_LANES.indexOf(lane);
@@ -70,4 +75,96 @@ export function assembleAutorun({ read, revision, dirty, attribution }) {
     attribution: { status: attribution.status, untracked: [...attribution.untracked].sort() },
     claim: AUTORUN_CLAIM,
   };
+}
+
+
+/**
+ * What the rule `no-new-autorun` reads, from an evidence graph written with
+ * `--autorun`: the autorun inventory and entries, and the gaps the autorun
+ * reader left (only those). Null when the graph has no autorun section of a
+ * version this reads, so the rule says it was not scanned rather than passing.
+ *
+ * @param {any} graph
+ * @returns {{inventory: string[], entries: object[], gaps: object[]}|null}
+ */
+export function autorunFromGraph(graph) {
+  const section = graph?.autorun;
+  if (section?.schemaVersion !== 1 || !Array.isArray(section.inventory) || !Array.isArray(section.entries)) return null;
+  return {
+    inventory: section.inventory,
+    entries: section.entries,
+    gaps: (Array.isArray(graph.gaps) ? graph.gaps : []).filter((gap) => gap?.adapter === 'autorun'),
+  };
+}
+
+const MAX_SUBJECT_TEXT = 200;
+
+/**
+ * Repository text as a fingerprint holds it: line endings and runs of
+ * whitespace made one space, ends trimmed, so reflowing a command or checking
+ * it out with CRLF keeps its identity. Over 200 characters it is the first
+ * 200 and the first 12 hex digits of the SHA-256 of the whole, so a baseline
+ * stays readable and two long commands that differ after the cut stay apart.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function normaliseAutorunText(value) {
+  const flat = String(value ?? '').replace(/\r\n/g, '\n').trim().replace(/\s+/g, ' ');
+  const characters = [...flat];
+  if (characters.length <= MAX_SUBJECT_TEXT) return flat;
+  const digest = createHash('sha256').update(flat).digest('hex').slice(0, 12);
+  return `${characters.slice(0, MAX_SUBJECT_TEXT).join('')} …sha256:${digest}`;
+}
+
+/**
+ * The part of a `no-new-autorun` fingerprint that names one trigger: its file,
+ * kind, event, name, detail and command, `-` where absent. No line number, so
+ * moving the line leaves it be. Takes an autorun entry (`object`) or a
+ * violation (`trigger`).
+ *
+ * @param {Record<string, any>} entry
+ * @returns {string}
+ */
+export function autorunSubject(entry) {
+  return [entry?.path, entry?.object ?? entry?.trigger, entry?.event, entry?.name, entry?.detail, entry?.command]
+    .map((value) => normaliseAutorunText(value ?? '-'))
+    .join(' · ');
+}
+
+// Characters that change how a line is shown without showing themselves:
+// format characters (bidi controls, zero-width, tags), variation selectors,
+// and the line and paragraph separators.
+const INVISIBLE = /[\p{Cf}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}\u2028\u2029]/gu;
+
+/**
+ * Repository text made inert for a terminal: JSON-quoted (so control
+ * characters, quotes and newlines are escapes), then every invisible
+ * character written as `\u{XXXX}`, so a command cannot move the cursor,
+ * reorder a line or hide part of itself.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function inert(value) {
+  return JSON.stringify(String(value ?? ''))
+    .replace(INVISIBLE, (character) => `\\u{${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}}`);
+}
+
+/** Inert, without the quotes: for a path, a kind, an event or a name. */
+const bare = (value) => inert(value).slice(1, -1);
+
+/**
+ * One `no-new-autorun` violation on one line:
+ * `<path>:<line> <trigger>[ <event>][ (<name>)]: <command, else detail, quoted>[ ×<count>]`.
+ *
+ * @param {Record<string, any>} violation
+ * @returns {string}
+ */
+export function describeAutorunViolation(violation) {
+  const event = violation.event === null || violation.event === undefined ? '' : ` ${bare(violation.event)}`;
+  const name = violation.name === null || violation.name === undefined ? '' : ` (${bare(violation.name)})`;
+  const count = Number(violation.count) > 1 ? ` \u00D7${Number(violation.count)}` : '';
+  return `${bare(violation.path)}:${violation.line} ${bare(violation.trigger ?? violation.object)}${event}${name}: `
+    + `${inert(violation.command ?? violation.detail ?? '-')}${count}`;
 }

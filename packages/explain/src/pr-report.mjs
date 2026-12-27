@@ -93,7 +93,23 @@ export function text(value) {
 
 const number = (value) => (Number.isFinite(Number(value)) ? Number(value) : '?');
 
+/**
+ * A `no-new-autorun` violation in Markdown: its file and line, kind, event,
+ * name and command, each a code span, and `×n` for more than one copy.
+ *
+ * @param {Record<string, any>} violation
+ */
+export function autorunMarkdown(violation) {
+  const given = (value) => value !== null && value !== undefined;
+  return `${code(`${violation.path}:${violation.line}`)} ${code(violation.trigger)}`
+    + `${given(violation.event) ? ` ${code(violation.event)}` : ''}${given(violation.name) ? ` (${code(violation.name)})` : ''}`
+    + `: ${code(violation.command ?? violation.detail ?? '-')}`
+    + `${Number(violation.count) > 1 ? ` \u00D7${number(violation.count)}` : ''}`
+    + `${violation.baselineCount !== undefined ? `, baseline \u00D7${number(violation.baselineCount)}` : ''}`;
+}
+
 function describeViolation(violation) {
+  if (violation.trigger) return autorunMarkdown(violation);
   if (violation.cycle) {
     const among = Array.isArray(violation.members) ? ` among ${violation.members.map((id) => code(id)).join(', ')}` : '';
     return `cycle${among}: ${asArray(violation.cycle).map((id) => code(id)).join(' → ')}`;

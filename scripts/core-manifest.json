@@ -42,7 +42,7 @@
     "examples/web-app.architecture.json": "9f6cb1404b005bd2feff1274cee73a1e94a2ae2c",
     "lanes/lanes-map-view.mjs": "9d16499cd82a3746385002e13ef15f8c88822802",
     "package.json": "bac13ef7ba7a428d1e409df402e64f0510c08bba",
-    "receipt/receipt-view.mjs": "ec6e9461e265abc6eed1dc6742e7477d8d96b489",
+    "receipt/receipt-view.mjs": "635e61f2bb984d2befca446bc786ddd1cba2654e",
     "recipes/scenarios.mjs": "8823cd09a66fbf1f275af572d451e30805bbd10e",
     "references/authoring-contract.md": "6fa7d5fd7d8aec911452727cb3c61e12be7e4333",
     "references/brand-marks.md": "819bc5a2a5c0b6f7c9741a104cc8440e8870017f",

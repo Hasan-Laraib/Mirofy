@@ -28,6 +28,7 @@
 import { explain, VERBS, indexModel, incompletenessFor } from '../../explain/src/query.mjs';
 import { assertRules, OUTCOMES } from '../../explain/src/assert.mjs';
 import { applyBaseline, readBaseline } from '../../explain/src/baseline.mjs';
+import { autorunFromGraph, describeAutorunViolation } from '../../explain/src/autorun.mjs';
 import { buildTimeline } from '../../explain/src/timeline.mjs';
 import { renderHotspotsText } from '../../explain/src/hotspots-view.mjs';
 import { renderImpactText } from '../../explain/src/impact-view.mjs';
@@ -176,7 +177,9 @@ export const TOOLS = Object.freeze([
           type: 'array',
           description: 'Rules to check. Omit to use the repository\'s architecture-rules.json. '
             + 'Each is {id, kind, ...}; kind is one of forbid-dependency, require-dependency, '
-            + 'no-cycles, max-fan-in, max-fan-out.',
+            + 'no-cycles, max-fan-in, max-fan-out, no-new-autorun (every automatic trigger or permission grant '
+            + 'is a violation, optionally only in `lanes` from open, install, commit-push, ci, agent, on-request, '
+            + 'permission; unproven unless the scan read them with --autorun).',
         },
         baseline: {
           type: 'object',
@@ -385,6 +388,8 @@ function assertTool(args, context) {
     incompleteness: incompletenessFor(context.graph),
     rules,
     acknowledgements: context.acknowledgedGaps ?? [],
+    // What runs automatically, when the session's scan read it.
+    autorun: autorunFromGraph(context.graph),
     // Never silently tolerated over MCP. The caller sees `unproven` in the
     // result and decides; a server that quietly accepted it would be handing
     // an agent a green light it did not earn.
@@ -412,7 +417,8 @@ function assertTool(args, context) {
     lines.push(`[${mark}] ${outcome.id} — ${outcome.reason}`);
     for (const violation of outcome.violations.slice(0, 5)) {
       const state = violation.baselineState ? `(${violation.baselineState}) ` : '';
-      if (violation.cycle) lines.push(`    ${state}cycle: ${violation.cycle.join(' -> ')}`);
+      if (violation.trigger) lines.push(`    ${state}${describeAutorunViolation(violation)}`);
+      else if (violation.cycle) lines.push(`    ${state}cycle: ${violation.cycle.join(' -> ')}`);
       else if (violation.missing) lines.push(`    ${state}${violation.from} reaches nothing matching ${violation.to}`);
       else if (violation.component) lines.push(`    ${state}${violation.component}: ${violation.degree} > ${violation.limit}`);
       else lines.push(`    ${state}${violation.from} -> ${violation.to}`);

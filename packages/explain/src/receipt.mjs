@@ -63,8 +63,9 @@ const tally = (report) => {
 /**
  * The head violations the base did not have, in the head's order: a
  * fingerprint the base lacks, or one the base has at a smaller size (more
- * imports along a forbidden pair, a higher fan-in or fan-out), which carries
- * its size at the base (`baseImports`, `baseDegree`). A fingerprint names the
+ * imports along a forbidden pair, a higher fan-in or fan-out, more copies of
+ * an autorun trigger), which carries its size at the base (`baseImports`,
+ * `baseDegree`, `baseCount`). A fingerprint names the
  * pair or the component, never its size, so growth is told by the size; a
  * cycle that gained members has a fingerprint of its own already.
  */
@@ -83,6 +84,10 @@ function headOnly(was, now) {
     } else if (larger('degree', earlier, violation)) {
       grown += 1;
       fresh.push({ ...violation, baseDegree: Number(earlier.degree) });
+    } else if (larger('count', earlier, violation)) {
+      // One more copy of an autorun trigger the base already had.
+      grown += 1;
+      fresh.push({ ...violation, baseCount: Number(earlier.count) });
     }
   }
   return { fresh, grown };

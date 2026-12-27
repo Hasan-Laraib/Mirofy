@@ -218,7 +218,22 @@ export function renderReceiptHtml({
     }
     return out;
   };
+  // Characters that change how text is shown without showing themselves
+  // (format characters, variation selectors, line and paragraph separators),
+  // written as visible `\u{XXXX}` escapes.
+  const visible = (value) => String(value ?? '').replace(/[\p{Cf}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}\u2028\u2029]/gu,
+    (character) => `\\u{${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}}`);
   const violationHtml = (violation) => {
+    if (violation.trigger) {
+      // An automatic trigger: where it is, what kind, on which event, and what it runs.
+      const given = (value) => value !== null && value !== undefined && value !== '';
+      const words = [violation.trigger, violation.event, violation.command ?? violation.detail].filter(given);
+      const before = violation.baseCount !== undefined && Number.isFinite(Number(violation.baseCount))
+        ? esc(t('receipt.rules.atBase', { count: count(violation.baseCount) })) : null;
+      return `${code(visible(`${violation.path}:${violation.line}`))} ${words.map((word) => code(visible(word))).join(', ')}`
+        + `${Number(violation.count) > 1 ? ` ${muted(`\u00D7${esc(count(violation.count))}${before ? `; ${before}` : ''}`)}`
+          : before ? ` ${muted(`(${before})`)}` : ''}`;
+    }
     if (violation.cycle) {
       return `${asArray(violation.members).length ? `${asArray(violation.members).map(code).join(', ')}: ` : ''}`
         + `<span dir="ltr">${asArray(violation.cycle).map(code).join(' \u2192 ')}</span>`;

@@ -11,7 +11,8 @@
 // mention, and the body is re-rendered with shorter lists until it fits a
 // pull-request description, as the pull-request report is.
 
-import { MAX_BODY, code, deltaSection, text } from './pr-report.mjs';
+import { MAX_BODY, autorunMarkdown, code, deltaSection, text } from './pr-report.mjs';
+import { describeAutorunViolation } from './autorun.mjs';
 import { STATUS_MARK, deltaChanged } from './repo-delta.mjs';
 import { CLAIMS_UNPROVEN_LINE, claimsSummary, renderClaimsMarkdown, renderClaimsText } from './claims-view.mjs';
 import { proofNotRunReason } from './receipt.mjs';
@@ -87,8 +88,17 @@ function siteCites(violation, revision) {
   return cites;
 }
 
-/** What a violation is, its names passed through `name` (plain or quoted in text, code in Markdown). */
-function violationWords(violation, name) {
+/**
+ * What a violation is, its names passed through `name` (plain or quoted in
+ * text, code in Markdown). An autorun violation is written by `autorun`:
+ * describeAutorunViolation in text (inert), autorunMarkdown in Markdown.
+ */
+function violationWords(violation, name, autorun = describeAutorunViolation) {
+  if (violation.trigger) {
+    const before = Number.isFinite(Number(violation.baseCount)) && violation.baseCount !== undefined
+      ? ` (${count(violation.baseCount)} at the base)` : '';
+    return `${autorun(violation)}${before}`;
+  }
   if (violation.cycle) {
     const members = asArray(violation.members);
     return `cycle${members.length ? ` among ${members.map(name).join(', ')}` : ''}: ${asArray(violation.cycle).map(name).join(' -> ')}`;
@@ -413,7 +423,7 @@ function rulesSection(receipt, limit) {
         const word = STATE_WORD[violation.baselineState] ?? text(violation.baselineState);
         const state = violation.baselineState ? `${violation.baselineState === 'unchanged' ? word : `**${word}**`} ` : '';
         const cites = siteCites(violation, headRevision(change)).slice(0, 3).map((cite) => code(cite));
-        lines.push(`- ${state}${violationWords(violation, (value) => code(value))}${cites.length ? ` — ${cites.join(', ')}` : ''}`);
+        lines.push(`- ${state}${violationWords(violation, (value) => code(value), autorunMarkdown)}${cites.length ? ` — ${cites.join(', ')}` : ''}`);
       }
       const rest = more(violations.length, Math.min(violations.length, room));
       if (rest) lines.push(`- ${rest}`);

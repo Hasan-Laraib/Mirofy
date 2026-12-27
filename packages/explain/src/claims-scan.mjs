@@ -376,7 +376,9 @@ export function indexScan({ model, facts, gaps, files, analysed = null }) {
   for (const list of routes.values()) list.sort((a, b) => byPlace(a, b) || byText(a.method, b.method) || byText(a.route, b.route));
   for (const list of services.values()) list.sort(byPlace);
 
-  const gapList = asArray(gaps).map((gap) => {
+  // The autorun reader's gaps are about what runs automatically, never about
+  // an import, so no claim reads them.
+  const gapList = asArray(gaps).filter((gap) => gap?.adapter !== 'autorun').map((gap) => {
     const path = gap?.path ?? gap?.location?.path ?? null;
     return {
       path,

@@ -34,6 +34,7 @@
 
 import { BASELINE_STATES, fingerprintHash } from './baseline.mjs';
 import { ruleIds } from './assert.mjs';
+import { describeAutorunViolation } from './autorun.mjs';
 
 export const SARIF_SCHEMA = 'https://json.schemastore.org/sarif-2.1.0.json';
 export const FINGERPRINT_KEY = 'mirofyViolation/v1';
@@ -107,11 +108,15 @@ export function describeRule(rule) {
     case 'no-cycles': return 'No dependency cycles between components.';
     case 'max-fan-in': return `No component matching ${rule.select ?? '*'} may have more than ${rule.limit} incoming dependencies.`;
     case 'max-fan-out': return `No component matching ${rule.select ?? '*'} may have more than ${rule.limit} outgoing dependencies.`;
+    case 'no-new-autorun':
+      return 'No new automatic trigger or permission grant: hooks, install scripts, CI events and steps, editor and agent settings.'
+        + `${asArray(rule.lanes).length ? ` Lanes: ${asArray(rule.lanes).join(', ')}.` : ''}`;
     default: return `Architecture rule of kind ${rule.kind}.`;
   }
 }
 
 function violationText(ruleId, violation) {
+  if (violation.trigger) return `${describeAutorunViolation(violation)} is an automatic trigger or grant rule ${ruleId} does not accept.`;
   if (violation.cycle) {
     const among = violation.members ? ` among {${violation.members.join(', ')}}` : '';
     return `Dependency cycle${among} violates rule ${ruleId}: ${asArray(violation.cycle).join(' -> ')}.`;
@@ -187,7 +192,8 @@ export function toSarif(report, {
         if (violation.baselineState === BASELINE_STATES.UPDATED) {
           const recorded = violation.baselineMembers ? `{${violation.baselineMembers.join(', ')}}`
             : violation.baselineImports !== undefined ? importsWord(violation.baselineImports)
-              : violation.baselineDegree;
+              : violation.baselineCount !== undefined ? `${violation.baselineCount} ${violation.baselineCount === 1 ? 'copy' : 'copies'}`
+                : violation.baselineDegree;
           text += ` Listed in the baseline at ${recorded}; it has grown, so it counts as new.`;
         }
         const entry = withRule(result.id, {
