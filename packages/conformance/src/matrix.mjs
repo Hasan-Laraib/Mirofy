@@ -2210,6 +2210,28 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.106',
+    name: 'the autorun reader: hooks, MCP servers, tasks, devcontainer commands, install scripts, git hooks, workflow events and steps, and permission grants as cited facts, anything unread a gap with its line',
+    // A checkout starts things nobody typed. Each is a statement in a file with
+    // a line, so each is one config-derived fact; what the reader cannot read
+    // (a YAML construct outside its subset, broken JSON, an oversized file, a
+    // link) is a gap naming its line, and the rest of the file is still read.
+    // The adapter is not in ADAPTERS: autorun is asked for, so every default
+    // scan and digest stays byte-identical.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'autorun-adapter.test.mjs',
+    testTitle: [
+      '[6.106] agent settings: hooks by event with matcher and command, allow-lists, modes and MCP servers, each on its own line',
+      '[6.106] workflows: pull_request_target, schedule crons, write permissions, every run step and every action reference',
+      '[6.106] devcontainer string, array and object commands, initializeCommand marked as running on the host, folder-open tasks and automatic-task settings',
+      '[6.106] git hooks from husky, .githooks, lefthook and pre-commit, and package lifecycle scripts at every package the walk finds',
+      '[6.106] what autorun cannot read is a gap with its line: unsupported YAML, broken JSON, an oversized file, a symbolic link',
+      '[6.106] facts are config-derived runs-automatically and grants-permission statements with the file and line, nothing else, in a stable order',
+      '[6.106] files git ignores are not read and are listed as ignored, and node_modules is never walked',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

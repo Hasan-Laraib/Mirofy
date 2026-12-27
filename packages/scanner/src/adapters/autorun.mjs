@@ -1,0 +1,748 @@
+// The autorun reader (row 6.106): what a repository says runs by itself, and
+// what it allows without asking, as cited facts.
+//
+// A checkout starts things nobody typed: a dev container's commands, an editor
+// task set to run on folder open, an install script, a git hook, a CI event, a
+// coding agent's hook or MCP server. Each is a statement in a file with a
+// line, so each becomes one fact: `runs-automatically` (a trigger) or
+// `grants-permission` (an allow-list, a mode, a token scope). Facts are
+// statements of the file they cite, never a score and never a judgement.
+//
+// The reader opens files and nothing else: no command it finds is run, no
+// network is touched. A file it cannot read (a YAML construct outside the
+// subset, broken JSON, a file over MAX_AUTORUN_BYTES, a symbolic link) is a
+// gap naming its line, and whatever else the file holds is still read.
+//
+// This adapter is deliberately NOT in ADAPTERS. It obeys the adapter contract
+// and runs through `runAdapter`, but the default scan, its coverage file and
+// every digest stay byte-identical; autorun is asked for explicitly.
+import fs from 'node:fs';
+import path from 'node:path';
+import { posixPath } from '../adapter.mjs';
+import { gitIgnored, repositoryFiles } from '../files.mjs';
+import { parseYamlLines } from '../yaml-lines.mjs';
+import { parseJsoncLines } from '../jsonc-lines.mjs';
+
+export const AUTORUN_ADAPTER_ID = 'autorun';
+export const AUTORUN_LANES = Object.freeze(['open', 'install', 'commit-push', 'ci', 'agent', 'on-request', 'permission']);
+export const AUTORUN_KINDS = Object.freeze({
+  'trigger:editor-folder-open': 'open',
+  'trigger:devcontainer-host': 'open',
+  'trigger:devcontainer': 'open',
+  'trigger:package-lifecycle': 'install',
+  'trigger:package-test': 'on-request',
+  'trigger:git-hook': 'commit-push',
+  'trigger:workflow-event': 'ci',
+  'trigger:workflow-run': 'ci',
+  'trigger:workflow-uses': 'ci',
+  'trigger:agent-hook': 'agent',
+  'trigger:mcp-server': 'agent',
+  'trigger:always-applied-rule': 'agent',
+  'permission:agent-allow': 'permission',
+  'permission:agent-mode': 'permission',
+  'permission:mcp-auto-enable': 'permission',
+  'permission:editor-automatic-tasks': 'permission',
+  'permission:workflow-token': 'permission',
+});
+export const MAX_AUTORUN_BYTES = 1048576;
+export const GIT_HOOK_NAMES = Object.freeze([
+  'applypatch-msg', 'pre-applypatch', 'post-applypatch', 'pre-commit', 'pre-merge-commit',
+  'prepare-commit-msg', 'commit-msg', 'post-commit', 'pre-rebase', 'post-checkout', 'post-merge',
+  'pre-push', 'pre-receive', 'update', 'proc-receive', 'post-receive', 'post-update',
+  'reference-transaction', 'push-to-checkout', 'pre-auto-gc', 'post-rewrite', 'sendemail-validate',
+  'fsmonitor-watchman', 'p4-changelist', 'p4-prepare-changelist', 'p4-post-changelist',
+  'p4-pre-submit', 'post-index-change',
+]);
+
+const LINK_REASON = 'is a symbolic link; autorun does not follow links';
+const LIFECYCLE_SCRIPTS = ['preinstall', 'install', 'postinstall', 'prepare'];
+const DEVCONTAINER_COMMANDS = ['onCreateCommand', 'updateContentCommand', 'postCreateCommand', 'postStartCommand', 'postAttachCommand'];
+const LEFTHOOK_FILES = ['lefthook.yml', 'lefthook.yaml', '.lefthook.yml', '.lefthook.yaml'];
+const CLAUDE_SETTINGS = ['.claude/settings.json', '.claude/settings.local.json'];
+
+/** Which lanes a file can hold entries of (a gap in it may hide one of these). */
+export function lanesOfAutorunFile(relPath) {
+  const rel = posixPath(String(relPath));
+  const base = rel.split('/').pop();
+  if (/^\.github\/workflows\/[^/]+\.ya?ml$/.test(rel)) return ['ci', 'permission'];
+  if (base === 'package.json') return ['install', 'on-request'];
+  if (/^\.claude\/settings[^/]*\.json$/.test(rel) || rel === '.gemini/settings.json') return ['agent', 'permission'];
+  if (rel === '.mcp.json' || /^\.cursor\/rules\/.+\.mdc$/.test(rel)) return ['agent'];
+  if (rel === '.vscode/tasks.json' || /^\.devcontainer\/(?:[^/]+\/)?devcontainer\.json$/.test(rel)) return ['open'];
+  if (rel === '.vscode/settings.json') return ['permission'];
+  if (/^\.(?:husky|githooks)\/[^/]+$/.test(rel) || LEFTHOOK_FILES.includes(rel) || rel === '.pre-commit-config.yaml') {
+    return ['commit-push'];
+  }
+  return [];
+}
+
+// ---- small helpers over both readers' nodes ---------------------------------
+
+const isMap = (n) => n?.kind === 'map' || n?.kind === 'object';
+const isSeq = (n) => n?.kind === 'seq' || n?.kind === 'array';
+const isStr = (n) => n?.kind === 'scalar' || n?.kind === 'string';
+const itemsOf = (n) => n.items;
+/** The last entry of a mapping with this key (a repeated key: the last wins). */
+const ent = (node, key) => (isMap(node) ? node.entries.findLast((e) => e.key === key) : undefined);
+const get = (node, key) => ent(node, key)?.value;
+const str = (node) => (isStr(node) ? String(node.value) : null);
+const trimEnd = (text) => text.replace(/\n+$/, '');
+const quoteArg = (value) => (value === '' || /[\s"'\\]/.test(value) ? JSON.stringify(value) : value);
+const WORD = { map: 'mapping', seq: 'sequence', str: 'string' };
+
+const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const orEmpty = (v) => v ?? '';
+const lineOfReason = (reason) => {
+  const m = /at line (\d+)/.exec(reason);
+  return m ? Number(m[1]) : 0;
+};
+
+class Reading {
+  constructor(root) {
+    this.root = root;
+    this.entries = [];
+    this.gaps = [];
+    this.inventory = new Set();
+    this.ignored = [];
+    this.linkGapped = new Set();
+    this.dirStates = new Map();
+    this.file = '';
+  }
+
+  abs(rel) {
+    return path.join(this.root, ...rel.split('/'));
+  }
+
+  gap(rel, reason) {
+    this.gaps.push({ path: rel, reason });
+  }
+
+  push(predicate, object, line, fields = {}) {
+    this.entries.push({
+      predicate,
+      object,
+      lane: AUTORUN_KINDS[object],
+      path: this.file,
+      line,
+      event: fields.event ?? null,
+      name: fields.name ?? null,
+      detail: fields.detail ?? null,
+      command: fields.command ?? null,
+    });
+  }
+
+  trigger(kind, line, fields) {
+    this.push('runs-automatically', `trigger:${kind}`, line, fields);
+  }
+
+  permission(kind, line, fields) {
+    this.push('grants-permission', `permission:${kind}`, line, fields);
+  }
+
+  /** A known key must hold this shape; anything else is a gap and the file read goes on. */
+  expect(node, type, what) {
+    if (!node) return null;
+    const kind = node.kind;
+    if (kind === 'empty' || kind === 'unsupported' || kind === 'null') return null;
+    const ok = type === 'map' ? isMap(node) : type === 'seq' ? isSeq(node) : isStr(node);
+    if (ok) return node;
+    this.gap(this.file, `${what} at line ${node.line} is not a ${WORD[type]}; autorun does not guess what it means`);
+    return null;
+  }
+
+  /** The string a node holds, or a gap when it is something else. */
+  text(node, what) {
+    const ok = this.expect(node, 'str', what);
+    return ok ? String(ok.value) : null;
+  }
+
+  /** Is `rel` a symbolic link, or is some directory above it inside the repository? */
+  linkState(rel) {
+    let st;
+    try {
+      st = fs.lstatSync(this.abs(rel));
+    } catch {
+      return null;
+    }
+    return st;
+  }
+
+  /** Every parent directory of `rel` inside the repository exists, is a directory, and is not a link. */
+  ancestorsOk(rel) {
+    const parts = rel.split('/');
+    for (let i = 1; i < parts.length; i += 1) {
+      const dir = parts.slice(0, i).join('/');
+      if (!this.dirStates.has(dir)) {
+        const st = this.linkState(dir);
+        let state = 'ok';
+        if (!st) state = 'missing';
+        else if (st.isSymbolicLink()) state = 'link';
+        else if (!st.isDirectory()) state = 'missing';
+        this.dirStates.set(dir, state);
+        if (state === 'link') this.gap(dir, LINK_REASON);
+      }
+      if (this.dirStates.get(dir) !== 'ok') return false;
+    }
+    return true;
+  }
+
+  /** Names inside a directory, or [] when it is absent, a link, or its parents are. */
+  list(rel) {
+    if (!this.ancestorsOk(`${rel}/x`)) return [];
+    try {
+      return fs.readdirSync(this.abs(rel)).sort();
+    } catch {
+      return [];
+    }
+  }
+}
+
+// ---- readers per file -------------------------------------------------------
+
+function parseJsonFile(r, text) {
+  const { root, error } = parseJsoncLines(text);
+  if (error) {
+    r.gap(r.file, error.reason);
+    return null;
+  }
+  if (!root) return null;
+  if (!isMap(root)) {
+    r.gap(r.file, `the file at line ${root.line} is not a mapping; autorun does not guess what it means`);
+    return null;
+  }
+  return root;
+}
+
+function parseYamlFile(r, text) {
+  const { root, gaps } = parseYamlLines(text.replace(/^\uFEFF/, ''));
+  for (const g of gaps) r.gap(r.file, g.reason);
+  if (!root || root.kind === 'empty' || root.kind === 'unsupported') return null;
+  if (!isMap(root)) {
+    r.gap(r.file, `the file at line ${root.line} is not a mapping; autorun does not guess what it means`);
+    return null;
+  }
+  return root;
+}
+
+function joinCommand(command, args) {
+  if (command == null) return null;
+  return [command, ...args.map(quoteArg)].join(' ');
+}
+
+function stringItems(r, node, what) {
+  const seq = r.expect(node, 'seq', what);
+  if (!seq) return [];
+  const out = [];
+  for (const item of itemsOf(seq)) {
+    const value = r.text(item, `${what} item`);
+    if (value !== null) out.push({ value, line: item.line });
+  }
+  return out;
+}
+
+function readAgentSettings(r, root, { claude }) {
+  if (claude) {
+    const perms = r.expect(get(root, 'permissions'), 'map', 'permissions');
+    if (perms) {
+      for (const item of stringItems(r, get(perms, 'allow'), 'permissions.allow')) {
+        r.permission('agent-allow', item.line, { detail: item.value });
+      }
+      const mode = ent(perms, 'defaultMode');
+      const modeText = mode ? r.text(mode.value, 'permissions.defaultMode') : null;
+      if (modeText !== null && modeText !== 'default' && modeText !== 'plan') {
+        r.permission('agent-mode', mode.line, { detail: modeText });
+      }
+    }
+    const all = ent(root, 'enableAllProjectMcpServers');
+    if (all && all.value.kind === 'boolean' && all.value.value === true) {
+      r.permission('mcp-auto-enable', all.line, { detail: 'enableAllProjectMcpServers' });
+    }
+    for (const item of stringItems(r, get(root, 'enabledMcpjsonServers'), 'enabledMcpjsonServers')) {
+      r.permission('mcp-auto-enable', item.line, { detail: item.value });
+    }
+  }
+  const hooks = r.expect(get(root, 'hooks'), 'map', 'hooks');
+  if (!hooks) return;
+  for (const event of hooks.entries) {
+    const groups = r.expect(event.value, 'seq', `hooks.${event.key}`);
+    if (!groups) continue;
+    for (const groupNode of itemsOf(groups)) {
+      const group = r.expect(groupNode, 'map', `hooks.${event.key} item`);
+      if (!group) continue;
+      const matcher = str(get(group, 'matcher'));
+      const inner = r.expect(get(group, 'hooks'), 'seq', `hooks.${event.key} hooks`);
+      if (!inner) continue;
+      for (const hookNode of itemsOf(inner)) {
+        const hook = r.expect(hookNode, 'map', `hooks.${event.key} hook`);
+        if (!hook) continue;
+        const type = str(get(hook, 'type')) ?? 'command';
+        const body = ent(hook, 'command') ?? ent(hook, 'prompt');
+        if (!body) continue;
+        const command = r.text(body.value, `hook ${body.key}`);
+        if (command === null || command === '') continue;
+        r.trigger('agent-hook', body.line, { event: event.key, name: type, detail: matcher, command });
+      }
+    }
+  }
+}
+
+function readMcpServers(r, root) {
+  const servers = r.expect(get(root, 'mcpServers'), 'map', 'mcpServers');
+  if (!servers) return;
+  for (const server of servers.entries) {
+    const body = r.expect(server.value, 'map', `mcpServers.${server.key}`);
+    if (!body) continue;
+    const command = str(get(body, 'command'));
+    const args = isSeq(get(body, 'args')) ? itemsOf(get(body, 'args')).map(str).filter((a) => a !== null) : [];
+    r.trigger('mcp-server', server.line, {
+      name: server.key,
+      detail: str(get(body, 'url')) ?? str(get(body, 'httpUrl')),
+      command: joinCommand(command, args),
+    });
+  }
+}
+
+function readTasks(r, root) {
+  const tasks = r.expect(get(root, 'tasks'), 'seq', 'tasks');
+  if (!tasks) return;
+  for (const taskNode of itemsOf(tasks)) {
+    const task = r.expect(taskNode, 'map', 'tasks item');
+    if (!task) continue;
+    const options = r.expect(get(task, 'runOptions'), 'map', 'runOptions');
+    const runOn = options ? ent(options, 'runOn') : null;
+    if (!runOn || str(runOn.value) !== 'folderOpen') continue;
+    let command;
+    if (str(get(task, 'type')) === 'npm') {
+      const script = str(get(task, 'script'));
+      command = script === null ? null : `npm run ${script}`;
+    } else {
+      const args = isSeq(get(task, 'args'))
+        ? itemsOf(get(task, 'args')).map((a) => (isMap(a) ? str(get(a, 'value')) : str(a))).filter((a) => a !== null)
+        : [];
+      command = joinCommand(str(get(task, 'command')), args);
+    }
+    r.trigger('editor-folder-open', runOn.line, { event: 'folderOpen', name: str(get(task, 'label')), command });
+  }
+}
+
+function devcontainerCommand(r, node, what) {
+  if (isStr(node)) return String(node.value);
+  if (isSeq(node)) {
+    const parts = [];
+    for (const item of itemsOf(node)) {
+      const value = r.text(item, `${what} item`);
+      if (value !== null) parts.push(quoteArg(value));
+    }
+    return parts.join(' ');
+  }
+  r.expect(node, 'str', what);
+  return null;
+}
+
+function readDevcontainer(r, root) {
+  const readProperty = (property, kind) => {
+    const entry = ent(root, property);
+    if (!entry) return;
+    const value = entry.value;
+    if (isMap(value)) {
+      for (const sub of value.entries) {
+        const command = devcontainerCommand(r, sub.value, `${property}.${sub.key}`);
+        if (command) r.trigger(kind, sub.line, { event: property, name: sub.key, command });
+      }
+      return;
+    }
+    if (value.kind === 'empty' || value.kind === 'unsupported' || value.kind === 'null') return;
+    const command = devcontainerCommand(r, value, property);
+    if (command) r.trigger(kind, value.line, { event: property, command });
+  };
+  readProperty('initializeCommand', 'devcontainer-host');
+  for (const property of DEVCONTAINER_COMMANDS) readProperty(property, 'devcontainer');
+}
+
+function readPackage(r, root) {
+  const name = str(get(root, 'name')) || null;
+  const scripts = r.expect(get(root, 'scripts'), 'map', 'scripts');
+  if (!scripts) return;
+  for (const key of [...LIFECYCLE_SCRIPTS, 'test']) {
+    const entry = ent(scripts, key);
+    if (!entry) continue;
+    const command = r.text(entry.value, `scripts.${key}`);
+    if (command === null) continue;
+    r.trigger(key === 'test' ? 'package-test' : 'package-lifecycle', entry.line, { event: key, name, command });
+  }
+}
+
+function readHookFile(r, text, hook) {
+  const kept = [];
+  text.split('\n').forEach((raw, index) => {
+    const line = raw.replace(/\r/g, '').trimEnd();
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) return;
+    if (/^(?:\.|source)\s+.*_\/husky\.sh/.test(trimmed)) return;
+    kept.push({ line: index + 1, text: line });
+  });
+  if (!kept.length) return;
+  r.trigger('git-hook', kept[0].line, { event: hook, command: kept.map((k) => k.text).join('\n') });
+}
+
+function readLefthook(r, root) {
+  for (const hook of GIT_HOOK_NAMES) {
+    const node = r.expect(get(root, hook), 'map', hook);
+    if (!node) continue;
+    const commands = r.expect(get(node, 'commands'), 'map', `${hook}.commands`);
+    if (commands) {
+      for (const cmd of commands.entries) {
+        const body = r.expect(cmd.value, 'map', `${hook}.commands.${cmd.key}`);
+        const run = body ? ent(body, 'run') : null;
+        const command = run ? r.text(run.value, `${hook}.commands.${cmd.key}.run`) : null;
+        if (command) r.trigger('git-hook', run.line, { event: hook, name: cmd.key, command: trimEnd(command) });
+      }
+    }
+    const jobs = r.expect(get(node, 'jobs'), 'seq', `${hook}.jobs`);
+    if (jobs) {
+      for (const jobNode of itemsOf(jobs)) {
+        const job = r.expect(jobNode, 'map', `${hook}.jobs item`);
+        const run = job ? ent(job, 'run') : null;
+        const command = run ? r.text(run.value, `${hook}.jobs run`) : null;
+        if (command) r.trigger('git-hook', run.line, { event: hook, name: str(get(job, 'name')), command: trimEnd(command) });
+      }
+    }
+  }
+}
+
+function readPreCommit(r, root) {
+  const defaults = stringItems(r, get(root, 'default_stages'), 'default_stages').map((s) => s.value);
+  const repos = r.expect(get(root, 'repos'), 'seq', 'repos');
+  if (!repos) return;
+  for (const repoNode of itemsOf(repos)) {
+    const repo = r.expect(repoNode, 'map', 'repos item');
+    if (!repo) continue;
+    const url = str(get(repo, 'repo'));
+    const rev = str(get(repo, 'rev'));
+    const local = url === 'local';
+    const hooks = r.expect(get(repo, 'hooks'), 'seq', 'repos hooks');
+    if (!hooks) continue;
+    for (const hookNode of itemsOf(hooks)) {
+      const hook = r.expect(hookNode, 'map', 'repos hooks item');
+      const idEntry = hook ? ent(hook, 'id') : null;
+      const id = idEntry ? str(idEntry.value) : null;
+      if (!id) continue;
+      const own = isSeq(get(hook, 'stages')) ? stringItems(r, get(hook, 'stages'), 'stages').map((s) => s.value) : [];
+      const stages = own.length ? own : defaults.length ? defaults : ['pre-commit'];
+      const entry = local ? ent(hook, 'entry') : null;
+      const entryText = entry ? str(entry.value) : null;
+      r.trigger('git-hook', entryText ? entry.line : idEntry.line, {
+        event: stages.join(','),
+        name: id,
+        detail: local || !url ? null : rev ? `${url}@${rev}` : url,
+        command: entryText ? trimEnd(entryText) : null,
+      });
+    }
+  }
+}
+
+function readPermissions(r, node, job) {
+  const entry = ent(node, 'permissions');
+  if (!entry) return;
+  const value = entry.value;
+  if (isStr(value)) {
+    if (String(value.value) === 'write-all') r.permission('workflow-token', entry.line, { name: job, detail: 'write-all' });
+    return;
+  }
+  const scopes = r.expect(value, 'map', 'permissions');
+  if (!scopes) return;
+  for (const scope of scopes.entries) {
+    if (str(scope.value) === 'write') r.permission('workflow-token', scope.line, { name: job, detail: `${scope.key}: write` });
+  }
+}
+
+function readWorkflow(r, root) {
+  const on = ent(root, 'on');
+  if (on) {
+    const value = on.value;
+    if (isStr(value)) {
+      r.trigger('workflow-event', value.line, { event: String(value.value) });
+    } else if (isSeq(value)) {
+      for (const item of itemsOf(value)) {
+        const name = r.text(item, 'on item');
+        if (name) r.trigger('workflow-event', item.line, { event: name });
+      }
+    } else if (isMap(value)) {
+      for (const event of value.entries) {
+        if (event.key === 'schedule') {
+          const crons = isSeq(event.value) ? itemsOf(event.value) : [];
+          let any = false;
+          for (const item of crons) {
+            const cron = isMap(item) ? ent(item, 'cron') : null;
+            const text = cron ? str(cron.value) : null;
+            if (text === null) continue;
+            any = true;
+            r.trigger('workflow-event', cron.line, { event: 'schedule', detail: text });
+          }
+          if (!any) r.trigger('workflow-event', event.line, { event: 'schedule' });
+        } else {
+          r.trigger('workflow-event', event.line, { event: event.key });
+        }
+      }
+    } else {
+      r.expect(value, 'map', 'on');
+    }
+  }
+  readPermissions(r, root, null);
+  const jobs = r.expect(get(root, 'jobs'), 'map', 'jobs');
+  if (!jobs) return;
+  for (const job of jobs.entries) {
+    const body = r.expect(job.value, 'map', `jobs.${job.key}`);
+    if (!body) continue;
+    readPermissions(r, body, job.key);
+    const uses = ent(body, 'uses');
+    const jobUses = uses ? r.text(uses.value, `jobs.${job.key}.uses`) : null;
+    if (jobUses) r.trigger('workflow-uses', uses.line, { name: job.key, detail: jobUses });
+    const steps = r.expect(get(body, 'steps'), 'seq', `jobs.${job.key}.steps`);
+    if (!steps) continue;
+    for (const stepNode of itemsOf(steps)) {
+      const step = r.expect(stepNode, 'map', `jobs.${job.key}.steps item`);
+      if (!step) continue;
+      const stepUses = ent(step, 'uses');
+      const action = stepUses ? r.text(stepUses.value, 'uses') : null;
+      if (action) r.trigger('workflow-uses', stepUses.line, { name: job.key, detail: action });
+      const run = ent(step, 'run');
+      const text = run ? r.text(run.value, 'run') : null;
+      if (text !== null && trimEnd(text) !== '') {
+        r.trigger('workflow-run', run.line, { name: job.key, detail: str(get(step, 'name')), command: trimEnd(text) });
+      }
+    }
+  }
+}
+
+function readCursorRule(r, text) {
+  const lines = text.replace(/^\uFEFF/, '').split('\n').map((l) => l.replace(/\r$/, ''));
+  if (lines[0]?.trim() !== '---') return;
+  const close = lines.findIndex((l, i) => i > 0 && l.trim() === '---');
+  if (close < 0) {
+    r.gap(r.file, 'front matter at line 1 is not closed; autorun does not guess what it means');
+    return;
+  }
+  const { root, gaps } = parseYamlLines(lines.slice(1, close).join('\n'));
+  for (const g of gaps) {
+    r.gap(r.file, g.reason.replace(/at line (\d+)/, (_, n) => `at line ${Number(n) + 1}`));
+  }
+  const flag = isMap(root) ? ent(root, 'alwaysApply') : null;
+  if (flag && str(flag.value) === 'true') r.trigger('always-applied-rule', flag.line + 1);
+}
+
+// ---- the read -----------------------------------------------------------------
+
+function dispatch(r, kind, rel, text) {
+  r.file = rel;
+  switch (kind) {
+    case 'claude': {
+      const root = parseJsonFile(r, text);
+      if (root) readAgentSettings(r, root, { claude: true });
+      break;
+    }
+    case 'gemini': {
+      const root = parseJsonFile(r, text);
+      if (root) {
+        readAgentSettings(r, root, { claude: false });
+        readMcpServers(r, root);
+      }
+      break;
+    }
+    case 'mcp': {
+      const root = parseJsonFile(r, text);
+      if (root) readMcpServers(r, root);
+      break;
+    }
+    case 'tasks': {
+      const root = parseJsonFile(r, text);
+      if (root) readTasks(r, root);
+      break;
+    }
+    case 'editor-settings': {
+      const root = parseJsonFile(r, text);
+      const entry = root ? ent(root, 'task.allowAutomaticTasks') : null;
+      const value = entry ? r.text(entry.value, 'task.allowAutomaticTasks') : null;
+      if (value !== null && value !== 'off') r.permission('editor-automatic-tasks', entry.line, { detail: value });
+      break;
+    }
+    case 'devcontainer': {
+      const root = parseJsonFile(r, text);
+      if (root) readDevcontainer(r, root);
+      break;
+    }
+    case 'package': {
+      const root = parseJsonFile(r, text);
+      if (root) readPackage(r, root);
+      break;
+    }
+    case 'workflow': {
+      const root = parseYamlFile(r, text);
+      if (root) readWorkflow(r, root);
+      break;
+    }
+    case 'lefthook': {
+      const root = parseYamlFile(r, text);
+      if (root) readLefthook(r, root);
+      break;
+    }
+    case 'pre-commit': {
+      const root = parseYamlFile(r, text);
+      if (root) readPreCommit(r, root);
+      break;
+    }
+    case 'cursor':
+      readCursorRule(r, text);
+      break;
+    default: {
+      // a git hook file: the kind is `hook:<name>`
+      readHookFile(r, text, kind.slice('hook:'.length));
+    }
+  }
+}
+
+/** The files autorun reads: known paths, then every package.json the walk finds. */
+function candidatesOf(r, walked) {
+  const found = new Map();
+  const add = (rel, kind, { ancestors = true } = {}) => {
+    if (found.has(rel)) return;
+    if (ancestors && !r.ancestorsOk(rel)) return;
+    found.set(rel, kind);
+  };
+  for (const rel of CLAUDE_SETTINGS) add(rel, 'claude');
+  add('.gemini/settings.json', 'gemini');
+  add('.mcp.json', 'mcp');
+  add('.vscode/tasks.json', 'tasks');
+  add('.vscode/settings.json', 'editor-settings');
+  add('.devcontainer/devcontainer.json', 'devcontainer');
+  for (const name of r.list('.devcontainer')) {
+    const dir = `.devcontainer/${name}`;
+    const st = r.linkState(dir);
+    if (!st) continue;
+    if (st.isSymbolicLink()) {
+      if (!r.linkGapped.has(dir)) {
+        r.linkGapped.add(dir);
+        r.gap(dir, LINK_REASON);
+      }
+      continue;
+    }
+    if (st.isDirectory()) add(`${dir}/devcontainer.json`, 'devcontainer');
+  }
+  const cursor = (dir) => {
+    for (const name of r.list(dir)) {
+      const rel = `${dir}/${name}`;
+      const st = r.linkState(rel);
+      if (!st) continue;
+      if (st.isSymbolicLink()) {
+        if (name.endsWith('.mdc') || fs.existsSync(r.abs(rel))) {
+          r.gap(rel, LINK_REASON);
+        }
+      } else if (st.isDirectory()) {
+        cursor(rel);
+      } else if (name.endsWith('.mdc')) {
+        add(rel, 'cursor');
+      }
+    }
+  };
+  cursor('.cursor/rules');
+  for (const name of r.list('.github/workflows')) {
+    if (/\.ya?ml$/.test(name)) add(`.github/workflows/${name}`, 'workflow');
+  }
+  for (const dir of ['.husky', '.githooks']) {
+    const names = new Set(r.list(dir));
+    for (const hook of GIT_HOOK_NAMES) if (names.has(hook)) add(`${dir}/${hook}`, `hook:${hook}`);
+  }
+  for (const rel of LEFTHOOK_FILES) add(rel, 'lefthook');
+  add('.pre-commit-config.yaml', 'pre-commit');
+  for (const rel of walked) {
+    if (rel === 'package.json' || rel.endsWith('/package.json')) add(rel, 'package', { ancestors: false });
+  }
+  return found;
+}
+
+/**
+ * Read everything autorun reads under `repoRoot`.
+ *
+ * @param {string} repoRoot
+ * @returns {{entries: object[], unicode: object[], gaps: Array<{path: string, reason: string}>,
+ *            inventory: string[], ignored: string[]}}
+ */
+export function readAutorun(repoRoot) {
+  const r = new Reading(repoRoot);
+  const walked = repositoryFiles(repoRoot);
+  const candidates = candidatesOf(r, walked);
+
+  const present = [];
+  for (const [rel, kind] of candidates) {
+    const st = r.linkState(rel);
+    if (!st) continue;
+    if (st.isSymbolicLink()) {
+      r.inventory.add(rel);
+      r.gap(rel, LINK_REASON);
+      continue;
+    }
+    if (st.isFile()) present.push({ rel, kind, size: st.size });
+  }
+
+  // A known-path file git ignores is the user's machine, not the repository:
+  // it is listed, not read. (Walked package.json files are never ignored.)
+  const ignoredSet = gitIgnored(repoRoot, present.map((p) => p.rel));
+  for (const { rel, kind, size } of present) {
+    if (ignoredSet.has(rel)) {
+      r.ignored.push(rel);
+      continue;
+    }
+    r.inventory.add(rel);
+    if (size > MAX_AUTORUN_BYTES) {
+      r.gap(rel, `is ${size} bytes, over the ${MAX_AUTORUN_BYTES}-byte limit autorun reads`);
+      continue;
+    }
+    let text;
+    try {
+      text = fs.readFileSync(r.abs(rel), 'utf8');
+    } catch (error) {
+      r.gap(rel, `could not read: ${error.message}`);
+      continue;
+    }
+    dispatch(r, kind, rel, text);
+  }
+
+  const entries = r.entries.sort((a, b) => compare(a.path, b.path) || a.line - b.line
+    || compare(a.object, b.object) || compare(orEmpty(a.event), orEmpty(b.event))
+    || compare(orEmpty(a.name), orEmpty(b.name)) || compare(orEmpty(a.detail), orEmpty(b.detail))
+    || compare(orEmpty(a.command), orEmpty(b.command)));
+  const seen = new Set();
+  const gaps = r.gaps.filter((g) => {
+    const key = `${g.path}\0${g.reason}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).sort((a, b) => compare(a.path, b.path) || lineOfReason(a.reason) - lineOfReason(b.reason) || compare(a.reason, b.reason));
+  return {
+    entries,
+    unicode: [],
+    gaps,
+    inventory: [...r.inventory].sort(),
+    ignored: r.ignored.sort(),
+  };
+}
+
+/** One config-derived fact per entry, in the entries' order. */
+export function autorunFacts(read) {
+  return {
+    facts: read.entries.map((e) => ({
+      subject: e.path,
+      predicate: e.predicate,
+      object: e.object,
+      provenance: 'config-derived',
+      location: { path: e.path, lines: [e.line, e.line] },
+    })),
+    gaps: read.gaps.map((g) => ({ path: g.path, reason: g.reason })),
+    inventory: [...read.inventory],
+  };
+}
+
+export const autorunAdapter = Object.freeze({
+  id: AUTORUN_ADAPTER_ID,
+  scan: async ({ repoRoot }) => autorunFacts(readAutorun(repoRoot)),
+});
