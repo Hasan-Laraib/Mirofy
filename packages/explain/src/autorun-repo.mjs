@@ -5,7 +5,7 @@
 
 import path from 'node:path';
 import { readAutorun } from '../../scanner/src/adapters/autorun.mjs';
-import { assembleAutorun } from './autorun.mjs';
+import { assembleAutorun, inert } from './autorun.mjs';
 import { blameLines, diffChanges, filesOfState, repositoryTop, resolveCommit } from './git-history.mjs';
 
 /**
@@ -53,7 +53,7 @@ export async function autorunForRepository(dir, { blame = true, blameOf = blameL
         const lines = [...cited.get(file)];
         const blamed = blameOf(root, file, lines);
         // blameLines swallows a failure, so nothing back for cited lines is the only sign of one.
-        if (lines.length && blamed.size === 0) warnings.push(`could not attribute ${file}: git blame gave nothing`);
+        if (lines.length && blamed.size === 0) warnings.push(`could not attribute ${inert(file)}: git blame gave nothing`);
         byPath.set(file, blamed);
       }
     }

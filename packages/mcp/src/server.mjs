@@ -39,6 +39,7 @@ import { CLAIM_KINDS, MAX_CLAIMS, checkClaims } from '../../explain/src/claims.m
 import { renderClaimsAnswer } from '../../explain/src/claims-view.mjs';
 import { revisionOfGraph } from '../../explain/src/sarif.mjs';
 import { RECEIPT_NO_COMMANDS, renderReceiptMarkdown, renderReceiptText } from '../../explain/src/receipt-view.mjs';
+import { text as markdownText } from '../../explain/src/pr-report.mjs';
 import { renderAutorunMarkdown, renderAutorunText } from '../../explain/src/autorun-view.mjs';
 
 /** The MCP revision this server implements. */
@@ -747,7 +748,8 @@ function autorunTool(args, context) {
   }
   return Promise.resolve(context.autorunFor()).then(({ report, warnings }) => ({
     content: [
-      { type: 'text', text: args.format === 'markdown' ? renderAutorunMarkdown(report)
+      { type: 'text', text: args.format === 'markdown'
+        ? [renderAutorunMarkdown(report), ...(warnings ?? []).map((warning) => `> warning: ${markdownText(warning)}`)].join('\n')
         : [...(warnings ?? []).map((warning) => `warning: ${warning}`), renderAutorunText(report)].join('\n') },
       { type: 'text', text: JSON.stringify(report, null, 2) },
     ],
