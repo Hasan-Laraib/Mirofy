@@ -37,7 +37,7 @@ const MAX_LISTED_CODE_POINTS = 64;
 // The same pattern lives in packages/explain/src/autorun.mjs (INVISIBLE) and
 // in packages/core/receipt/receipt-view.mjs (visible); core imports nothing
 // from explain, so change all three together.
-const INVISIBLE = /[\p{Cf}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}\u2028\u2029]/gu;
+export const INVISIBLE = /[\p{Cf}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}\u2028\u2029]/gu;
 const escapeCodePoint = (character) => `\\u{${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}}`;
 const FULL_SHA = /^[0-9a-f]{40,64}$/;
 const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -94,7 +94,7 @@ html body.autorun-page{margin:0;background:var(--bg);color:var(--text);font:14px
 .autorun-page details{margin:0}
 .autorun-page summary{cursor:pointer}
 .autorun-page details pre{margin-top:6px}
-.autorun-date{white-space:nowrap}
+.autorun-date,.autorun-nowrap{white-space:nowrap}
 .autorun-claim{margin-top:22px;color:var(--text-muted)}
 .autorun-claim p{margin:0}
 `;
@@ -128,6 +128,14 @@ export function renderAutorunHtml({ report, css = '', title = 'repository', loca
     return name && Object.hasOwn(html, name) ? html[name] : esc(part);
   }).join('');
   const code = (value) => `<code dir="ltr">${h(value)}</code>`;
+  /** A cite that can break before the `@` or inside the path, never inside the revision; its text is unchanged. */
+  const citeCode = (value) => {
+    const text = shortCite(value);
+    const at = text.lastIndexOf('@');
+    return at < 1 ? code(text) : `<code dir="ltr">${h(text.slice(0, at))}<wbr>@<span class="autorun-nowrap">${h(text.slice(at + 1))}</span></code>`;
+  };
+  /** Repository text inside a right-to-left cell: isolated so its own order is kept. */
+  const bdi = (value) => `<bdi>${h(value)}</bdi>`;
   const muted = (html) => `<span class="autorun-muted">${html}</span>`;
   const glyph = (character) => `<span class="autorun-glyph" aria-hidden="true">${character}</span>`;
   const laneName = (lane) => t(`autorun.lane.${lane}`);
@@ -156,7 +164,7 @@ export function renderAutorunHtml({ report, css = '', title = 'repository', loca
   const byCell = (entry) => {
     const who = entry.attribution;
     if (who?.notCommitted) return `${glyph('\u25CB')}${esc(t('autorun.notCommitted'))}`;
-    if (who) return `${code(String(who.commit ?? '').slice(0, 12))} ${h(who.author)} <span class="autorun-muted autorun-date">${h(who.date)}</span><br>${muted(h(who.summary))}`;
+    if (who) return `${code(String(who.commit ?? '').slice(0, 12))} ${bdi(who.author)} <span class="autorun-muted autorun-date">${h(who.date)}</span><br>${muted(bdi(who.summary))}`;
     if (untracked.has(entry.path)) return `${glyph('\u2205')}${esc(t('autorun.untracked'))}`;
     return '\u2014';
   };
@@ -174,10 +182,10 @@ export function renderAutorunHtml({ report, css = '', title = 'repository', loca
       if (given(finding.decoded)) {
         const text = Array.from(String(finding.decoded));
         const shown = text.slice(0, COLLAPSE_CHARACTERS).join('');
-        decoded = `<br>${tHtml('autorun.hidden.spells', { text: `<q dir="ltr">${h(shown)}</q>${text.length > COLLAPSE_CHARACTERS ? ' \u2026' : ''}` })}`;
+        decoded = `<br>${tHtml('autorun.hidden.spells', { text: `<span dir="ltr">\u201C${h(shown)}\u201D${text.length > COLLAPSE_CHARACTERS ? ' \u2026' : ''}</span>` })}`;
       }
       const by = finding.attribution ? `<br>${muted(byCell(finding))}` : '';
-      return `<li>${code(shortCite(finding.cite ?? `${finding.path}:${finding.line}`))} <strong>${kind}</strong> `
+      return `<li>${citeCode(finding.cite ?? `${finding.path}:${finding.line}`)} <strong>${kind}</strong> `
         + `${muted(`${count(finding.line)}:${count(finding.column)}`)} <span dir="ltr">${listed}</span>${more} (${points.length})${decoded}${by}</li>`;
     });
     hiddenSection = `<section class="autorun-hidden" aria-labelledby="autorun-hidden-title"><h2 id="autorun-hidden-title">${glyph('\u25C6')}${esc(t('autorun.hidden.title'))}</h2>\n`
@@ -211,7 +219,7 @@ export function renderAutorunHtml({ report, css = '', title = 'repository', loca
   const whatCell = (entry) => [
     code(entry.object),
     given(entry.event) ? code(entry.event) : '',
-    given(entry.name) ? `(${h(entry.name)})` : '',
+    given(entry.name) ? `<code dir="ltr">(${h(entry.name)})</code>` : '',
     given(entry.detail) ? code(entry.detail) : '',
     entry.object === 'trigger:devcontainer-host' ? `<br>${glyph('\u2302')}${esc(t('autorun.host'))}` : '',
   ].filter(Boolean).join(' ');
@@ -219,7 +227,7 @@ export function renderAutorunHtml({ report, css = '', title = 'repository', loca
     const mine = entries.filter((entry) => entry.lane === lane);
     const body = mine.length
       ? `<div class="autorun-table-wrap"><table class="autorun-table"><colgroup><col style="width:26%"><col style="width:24%"><col style="width:28%"><col style="width:22%"></colgroup><thead><tr>${['where', 'what', 'command', 'by'].map((key) => `<th scope="col">${esc(t(`autorun.col.${key}`))}</th>`).join('')}</tr></thead><tbody>\n`
-        + mine.map((entry) => `<tr><td>${code(shortCite(entry.cite ?? `${entry.path}:${entry.line}`))}</td><td>${whatCell(entry)}</td>`
+        + mine.map((entry) => `<tr><td>${citeCode(entry.cite ?? `${entry.path}:${entry.line}`)}</td><td>${whatCell(entry)}</td>`
           + `<td>${commandCell(entry.command)}</td><td>${byCell(entry)}</td></tr>`).join('\n')
         + '\n</tbody></table></div>'
       : `<p class="autorun-muted">${esc(t('autorun.lane.none'))}</p>`;
@@ -229,7 +237,7 @@ export function renderAutorunHtml({ report, css = '', title = 'repository', loca
   };
 
   // ---- gaps, ignored, claim ----
-  const gapItems = gaps.map((gap) => `<li>${code(shortCite(gap.cite ?? gap.path))} ${h(gap.reason)}</li>`);
+  const gapItems = gaps.map((gap) => `<li>${citeCode(gap.cite ?? gap.path)} ${bdi(gap.reason)}</li>`);
   const gapsSection = `<section aria-labelledby="autorun-gaps-title"><h2 id="autorun-gaps-title">${esc(t('autorun.gaps.title'))}</h2>\n`
     + `${gapItems.length ? `<ul>${gapItems.join('\n')}</ul>` : `<p class="autorun-muted">${esc(t('autorun.gaps.none'))}</p>`}\n`
     + `${ignored.length ? `<p>${tHtml('autorun.ignored', { paths: ignored.map(code).join(', ') })}</p>\n` : ''}</section>\n`;

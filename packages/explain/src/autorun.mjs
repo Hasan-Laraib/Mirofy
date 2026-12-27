@@ -137,7 +137,7 @@ export function autorunSubject(entry) {
 // and the line and paragraph separators. packages/core/receipt/receipt-view.mjs
 // keeps its own copy of this pattern (core imports nothing from explain); change
 // both together.
-const INVISIBLE = /[\p{Cf}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}\u2028\u2029]/gu;
+export const INVISIBLE = /[\p{Cf}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}\u2028\u2029]/gu;
 
 /**
  * Every invisible character written as `\u{XXXX}`, nothing else changed: for

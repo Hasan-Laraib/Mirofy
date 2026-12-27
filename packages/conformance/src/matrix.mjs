@@ -2332,6 +2332,7 @@ export const IMPORTED_ROWS = [
       '[6.111] hidden Unicode leads the page and shows each code point as text, never the character',
       '[6.111] every autorun string is translated in all 12 locales, and Arabic reads right to left with code left to right',
       '[6.111] commands, paths and names on the autorun page are escaped everywhere, and long commands are collapsed',
+      '[6.111] repository names stay left to right in Arabic cells, cites break only before the revision, and the three invisible-character patterns agree',
     ],
   },
   {

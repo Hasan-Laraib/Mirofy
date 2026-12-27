@@ -22,6 +22,8 @@ import { DELTA_MARKS, DELTA_MARK_CSS, MARKED_STATUSES, changeList, deltaTokenCss
 /** An outcome's glyph; the page always writes the word beside it. */
 export const OUTCOME_GLYPHS = Object.freeze({ pass: '\u2713', fail: '\u2717', unproven: '?' });
 
+/** Format characters, variation selectors, line and paragraph separators; a test pins that every copy of this pattern is the same. */
+export const INVISIBLE_CHARACTERS = /[\p{Cf}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}\u2028\u2029]/gu;
 const asArray = (value) => (Array.isArray(value) ? value : []);
 const count = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0);
 const FULL_SHA = /^[0-9a-f]{40,64}$/;
@@ -223,7 +225,7 @@ export function renderReceiptHtml({
   // written as visible `\u{XXXX}` escapes. The same pattern lives in
   // packages/explain/src/autorun.mjs (INVISIBLE); core imports nothing from
   // explain, so change both together.
-  const visible = (value) => String(value ?? '').replace(/[\p{Cf}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}\u2028\u2029]/gu,
+  const visible = (value) => String(value ?? '').replace(INVISIBLE_CHARACTERS,
     (character) => `\\u{${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}}`);
   const violationHtml = (violation) => {
     if (violation.trigger) {

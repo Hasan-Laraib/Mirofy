@@ -711,7 +711,7 @@ test('[6.111] mirofy autorun --format html writes one offline page: lanes in ord
   assert.ok(at.every((n) => n > 0), `every lane has a section: ${at}`);
   assert.deepEqual([...at].sort((a, b) => a - b), at, 'lanes ascend in order');
   assert.equal((html.match(/<rect/g) ?? []).length, 7, 'one bar per lane');
-  assert.ok(html.includes(`pr.yml:3@${refs.ci.slice(0, 12)}<`), 'a cite with the 12-character revision');
+  assert.ok(html.includes(`pr.yml:3<wbr>@<span class="autorun-nowrap">${refs.ci.slice(0, 12)}</span>`), 'a cite with the 12-character revision');
   assert.ok(html.includes('Grace Hopper'), 'attribution');
   const hostRow = html.split('<tr').find((row) => row.includes('initializeCommand'));
   assert.ok(hostRow && hostRow.includes('Runs on your own computer (the host)'), 'the host note on initializeCommand');
@@ -807,4 +807,31 @@ test('[6.111] commands, paths and names on the autorun page are escaped everywhe
     for (const token of ['--bg', '--text-muted', '--panel-border']) assert.ok(block[1].includes(token), `${theme} ${token}`);
   }
   assert.ok(!css.includes('data-preset'), 'the classic theme only');
+});
+
+test('[6.111] repository names stay left to right in Arabic cells, cites break only before the revision, and the three invisible-character patterns agree', async () => {
+  const { renderAutorunHtml } = await import('../../core/autorun/autorun-view.mjs');
+  const { INVISIBLE: autorunPattern } = await import('../../core/autorun/autorun-view.mjs');
+  const { INVISIBLE_CHARACTERS: receiptPattern } = await import('../../core/receipt/receipt-view.mjs');
+  const { INVISIBLE: explainPattern } = await import('../../explain/src/autorun.mjs');
+  assert.equal(autorunPattern.source, explainPattern.source);
+  assert.equal(receiptPattern.source, explainPattern.source);
+  assert.equal(autorunPattern.flags, explainPattern.flags);
+  const sha = 'b'.repeat(40);
+  const report = {
+    schemaVersion: 1, kind: 'autorun-map', revision: sha, lanes: AUTORUN_LANES,
+    counts: { lanes: Object.fromEntries(AUTORUN_LANES.map((lane) => [lane, lane === 'install' ? 1 : 0])), hiddenUnicode: 0, gaps: 1 },
+    entries: [{ predicate: 'runs-automatically', object: 'trigger:package-lifecycle', lane: 'install', path: 'packages/web/package.json', line: 1,
+      event: 'install', name: '@shop/web', detail: null, command: 'node-gyp rebuild', cite: `packages/web/package.json:1@${sha}`,
+      attribution: { commit: sha, author: 'Ada @org', date: '2026-01-01', summary: 'fix (a/b)' } }],
+    unicode: [{ path: 'AGENTS.md', line: 3, column: 1, codePoints: ['U+E0072'], class: 'tag', decoded: 'run', cite: `AGENTS.md:3@${sha}`, attribution: null }],
+    gaps: [{ path: 'x.yml', reason: 'anchor at line 2; autorun does not guess', line: 2, cite: `x.yml:2@${sha}` }],
+    inventory: [], ignored: [], attribution: { status: 'blamed', untracked: [] }, claim: 'claim',
+  };
+  const html = renderAutorunHtml({ report, css: '', title: 't', locale: 'ar' });
+  assert.ok(html.includes('<code dir="ltr">(@shop/web)</code>'), 'the name is its own left-to-right element');
+  assert.ok(html.includes('<bdi>Ada @org</bdi>') && html.includes('<bdi>fix (a/b)</bdi>'), 'attribution text is isolated');
+  assert.ok(html.includes('<bdi>anchor at line 2; autorun does not guess</bdi>'), 'a gap reason is isolated');
+  assert.ok(html.includes(`packages/web/package.json:1<wbr>@<span class="autorun-nowrap">${sha.slice(0, 12)}</span>`), 'a cite breaks before the revision only');
+  assert.ok(html.includes('\u201Crun\u201D') && !html.includes('<q'), 'decoded text keeps literal quotes');
 });
