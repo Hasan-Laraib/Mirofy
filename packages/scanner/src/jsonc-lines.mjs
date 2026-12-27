@@ -13,9 +13,10 @@
 export const JSONC_MAX_DEPTH = 256;
 
 class JsoncError extends Error {
-  constructor(line, what) {
+  constructor(line, what, empty = false) {
     super(what);
     this.line = line;
+    this.empty = empty;
   }
 }
 
@@ -154,7 +155,9 @@ function read(source) {
     skipSpace();
     if (i >= s.length) {
       if (done) break;
-      throw new JsoncError(line, 'unexpected end of input');
+      // Nothing but whitespace and comments: no value at all, which a settings
+      // file an editor created and never filled in is.
+      throw new JsoncError(line, 'unexpected end of input', root === undefined && stack.length === 0);
     }
     const c = s[i];
     if (done) throw new JsoncError(line, 'unexpected content after the JSON value');
@@ -198,7 +201,8 @@ function read(source) {
 /**
  * Read JSON that may hold comments, trailing commas and a leading byte-order
  * mark. Returns `{root, error}`: `root` is null exactly when `error` is set.
- * Never throws.
+ * `error.empty` is true when the text holds no value at all (empty, blank, or
+ * comments only). Never throws.
  */
 export function parseJsoncLines(text) {
   try {
@@ -206,7 +210,8 @@ export function parseJsoncLines(text) {
   } catch (error) {
     const line = error instanceof JsoncError ? error.line : 1;
     const what = error instanceof JsoncError ? error.message : 'could not be read';
-    return { root: null, error: { line, reason: `JSON syntax error at line ${line}: ${what}` } };
+    const reason = `JSON syntax error at line ${line}: ${what}`;
+    return { root: null, error: error instanceof JsoncError && error.empty ? { line, reason, empty: true } : { line, reason } };
   }
 }
 

@@ -39,6 +39,7 @@ export const AUTORUN_KINDS = Object.freeze({
   'trigger:agent-hook': 'agent',
   'trigger:mcp-server': 'agent',
   'trigger:always-applied-rule': 'agent',
+  'trigger:agent-session-command': 'agent',
   'permission:agent-allow': 'permission',
   'permission:agent-mode': 'permission',
   'permission:mcp-auto-enable': 'permission',
@@ -56,7 +57,10 @@ export const GIT_HOOK_NAMES = Object.freeze([
 ]);
 
 const LINK_REASON = 'is a symbolic link; autorun does not follow links';
-const LIFECYCLE_SCRIPTS = ['preinstall', 'install', 'postinstall', 'prepare'];
+// What a bare `npm install` runs in the package root, in the order it runs them.
+const LIFECYCLE_SCRIPTS = ['preinstall', 'install', 'postinstall', 'prepublish', 'preprepare', 'prepare', 'postprepare'];
+// `npm test` runs `pretest`, `test` and `posttest`.
+const TEST_SCRIPTS = ['pretest', 'test', 'posttest'];
 const DEVCONTAINER_COMMANDS = ['onCreateCommand', 'updateContentCommand', 'postCreateCommand', 'postStartCommand', 'postAttachCommand'];
 const LEFTHOOK_FILES = ['lefthook.yml', 'lefthook.yaml', '.lefthook.yml', '.lefthook.yaml'];
 const CLAUDE_SETTINGS = ['.claude/settings.json', '.claude/settings.local.json'];
@@ -228,6 +232,8 @@ class Reading {
 
 function parseJsonFile(r, text) {
   const { root, error } = parseJsoncLines(text);
+  // Empty, blank or comments only: an empty object, so nothing runs and nothing is unread.
+  if (error?.empty) return null;
   if (error) {
     r.gap(r.file, error.reason);
     return null;
@@ -287,6 +293,14 @@ function readAgentSettings(r, root, { claude }) {
     for (const item of stringItems(r, get(root, 'enabledMcpjsonServers'), 'enabledMcpjsonServers')) {
       r.permission('mcp-auto-enable', item.line, { detail: item.value });
     }
+    // Commands a session runs while it is open: the status line, and the helper that prints an API key.
+    const statusLine = r.expect(get(root, 'statusLine'), 'map', 'statusLine');
+    const statusCommand = statusLine ? ent(statusLine, 'command') : null;
+    const status = statusCommand ? r.text(statusCommand.value, 'statusLine.command') : null;
+    if (status) r.trigger('agent-session-command', statusCommand.line, { event: 'statusLine', command: status });
+    const helper = ent(root, 'apiKeyHelper');
+    const helperCommand = helper ? r.text(helper.value, 'apiKeyHelper') : null;
+    if (helperCommand) r.trigger('agent-session-command', helper.line, { event: 'apiKeyHelper', command: helperCommand });
   }
   const hooks = r.expect(get(root, 'hooks'), 'map', 'hooks');
   if (!hooks) return;
@@ -304,7 +318,11 @@ function readAgentSettings(r, root, { claude }) {
         if (!hook) continue;
         const type = str(get(hook, 'type')) ?? 'command';
         const body = ent(hook, 'command') ?? ent(hook, 'prompt');
-        if (!body) continue;
+        if (!body) {
+          r.gap(r.file, `hooks.${keyText(event.key)} hook at line ${hook.line} has neither command nor prompt; `
+            + 'autorun does not guess what it means');
+          continue;
+        }
         const command = r.text(body.value, `hook ${body.key}`);
         if (command === null || command === '') continue;
         r.trigger('agent-hook', body.line, { event: event.key, name: type, detail: matcher, command });
@@ -390,12 +408,12 @@ function readPackage(r, root) {
   const name = str(get(root, 'name')) || null;
   const scripts = r.expect(get(root, 'scripts'), 'map', 'scripts');
   if (!scripts) return;
-  for (const key of [...LIFECYCLE_SCRIPTS, 'test']) {
+  for (const key of [...LIFECYCLE_SCRIPTS, ...TEST_SCRIPTS]) {
     const entry = ent(scripts, key);
     if (!entry) continue;
     const command = r.text(entry.value, `scripts.${key}`);
     if (command === null) continue;
-    r.trigger(key === 'test' ? 'package-test' : 'package-lifecycle', entry.line, { event: key, name, command });
+    r.trigger(TEST_SCRIPTS.includes(key) ? 'package-test' : 'package-lifecycle', entry.line, { event: key, name, command });
   }
 }
 
@@ -412,6 +430,12 @@ function readHookFile(r, text, hook) {
   r.trigger('git-hook', kept[0].line, { event: hook, command: kept.map((k) => k.text).join('\n') });
 }
 
+/** What lefthook runs for a script: `[<runner> ].lefthook/<hook>/<file>`. */
+function scriptCommand(hook, file, body) {
+  const runner = body ? str(get(body, 'runner')) : null;
+  return `${runner ? `${runner} ` : ''}.lefthook/${hook}/${file}`;
+}
+
 function readLefthook(r, root) {
   for (const hook of GIT_HOOK_NAMES) {
     const node = r.expect(get(root, hook), 'map', hook);
@@ -425,13 +449,33 @@ function readLefthook(r, root) {
         if (command) r.trigger('git-hook', run.line, { event: hook, name: cmd.key, command: trimEnd(command) });
       }
     }
+    // `<hook>.scripts.<file>`: lefthook runs .lefthook/<hook>/<file>, through `runner` when one is named.
+    const scripts = r.expect(get(node, 'scripts'), 'map', `${hook}.scripts`);
+    if (scripts) {
+      for (const script of scripts.entries) {
+        const empty = ['empty', 'null'].includes(script.value.kind);
+        const body = empty ? null : r.expect(script.value, 'map', `${hook}.scripts.${keyText(script.key)}`);
+        if (!empty && !body) continue;
+        r.trigger('git-hook', script.line, { event: hook, name: script.key, command: scriptCommand(hook, script.key, body) });
+      }
+    }
     const jobs = r.expect(get(node, 'jobs'), 'seq', `${hook}.jobs`);
     if (jobs) {
       for (const jobNode of itemsOf(jobs)) {
         const job = r.expect(jobNode, 'map', `${hook}.jobs item`);
-        const run = job ? ent(job, 'run') : null;
+        if (!job) continue;
+        const run = ent(job, 'run');
+        const script = ent(job, 'script');
+        if (!run && !script) {
+          // a group of jobs (or anything else) can hold commands autorun does not read
+          r.gap(r.file, `${hook}.jobs item at line ${job.line} has neither run nor script; autorun does not guess what it means`);
+          continue;
+        }
+        const name = str(get(job, 'name'));
         const command = run ? r.text(run.value, `${hook}.jobs run`) : null;
-        if (command) r.trigger('git-hook', run.line, { event: hook, name: str(get(job, 'name')), command: trimEnd(command) });
+        if (command) r.trigger('git-hook', run.line, { event: hook, name, command: trimEnd(command) });
+        const file = script ? r.text(script.value, `${hook}.jobs script`) : null;
+        if (file) r.trigger('git-hook', script.line, { event: hook, name, command: scriptCommand(hook, file, job) });
       }
     }
   }

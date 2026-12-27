@@ -33,13 +33,14 @@ These files, and only these. A path outside the table is not read.
 | --- | --- | --- | --- |
 | `.vscode/tasks.json` | tasks with `runOptions.runOn: "folderOpen"` | open | the `runOn` value |
 | `.devcontainer/devcontainer.json`, `.devcontainer/*/devcontainer.json` | `initializeCommand`, `onCreateCommand`, `updateContentCommand`, `postCreateCommand`, `postStartCommand`, `postAttachCommand` (string, array or object form) | open | the command, or its key in object form |
-| every `package.json` | `scripts.preinstall`, `install`, `postinstall`, `prepare` | install | the script's key |
-| every `package.json` | `scripts.test` | on-request | the script's key |
+| every `package.json` | `scripts.preinstall`, `install`, `postinstall`, `prepublish`, `preprepare`, `prepare`, `postprepare` (what a bare `npm install` runs in the package root) | install | the script's key |
+| every `package.json` | `scripts.pretest`, `test`, `posttest` | on-request | the script's key |
 | `.husky/<hook>`, `.githooks/<hook>` | files named after a git hook; `.husky/_/` is skipped, other names are neither read nor listed | commit-push | the first command line |
-| `lefthook.yml`, `lefthook.yaml`, `.lefthook.yml`, `.lefthook.yaml` | `<hook>.commands.<name>.run`, `<hook>.jobs[].run` | commit-push | the `run` key |
+| `lefthook.yml`, `lefthook.yaml`, `.lefthook.yml`, `.lefthook.yaml` | `<hook>.commands.<name>.run`; `<hook>.scripts.<file>` and `<hook>.jobs[].script`, whose command is `[<runner> ].lefthook/<hook>/<file>`; `<hook>.jobs[].run` | commit-push | the `run` key, the script's key, or the `script` key |
 | `.pre-commit-config.yaml` | `repos[].hooks[]`, with the stages they run at | commit-push | `entry` for a local hook, else the `id` |
 | `.github/workflows/*.yml`, `*.yaml` | the `on` events (each cron on its own line), every `run` step, every `uses` (step and job) | ci | the key |
 | `.claude/settings.json`, `.claude/settings.local.json`, `.gemini/settings.json` | `hooks.<Event>[].hooks[]` with their matcher | agent | the `command` (or `prompt`) key |
+| `.claude/settings.json`, `.claude/settings.local.json` | `statusLine.command` and `apiKeyHelper`, commands a session runs while it is open (`trigger:agent-session-command`) | agent | the `command` key, or `apiKeyHelper` |
 | `.mcp.json`, `.gemini/settings.json` | `mcpServers.<name>` with its command or URL | agent | the server's key |
 | `.cursor/rules/**/*.mdc` | front matter `alwaysApply: true` | agent | the `alwaysApply` line |
 | `.claude/settings*.json` | `permissions.allow[]`, `permissions.defaultMode` other than `default` and `plan`, `enableAllProjectMcpServers: true`, `enabledMcpjsonServers[]` | permission | the item or key |
@@ -93,9 +94,10 @@ exists, not inside it. It is in the `open` lane as `trigger:devcontainer-host`,
 and the page marks it with a note that it runs on the host. The other
 dev-container commands are `trigger:devcontainer`.
 
-`on-request` holds `scripts.test` only. It runs when someone asks, not by
-itself, but it is the command CI and contributors reach for, so it is shown
-next to what does run.
+`on-request` holds `scripts.test` and the `pretest` and `posttest` that `npm test`
+runs around it, and nothing else. They run when someone asks, not by
+themselves, but `npm test` is the command CI and contributors reach for, so
+they are shown next to what does run.
 
 ## Facts, not judgements
 
@@ -129,12 +131,14 @@ file is still read.
 
 | Gap | Reason (shape) |
 | --- | --- |
-| YAML outside the subset | an anchor, alias, merge key, tag, second document, `?` key, tab indentation or nesting past 256, each `<construct> at line <n>; autorun reads a YAML subset and does not guess` |
+| YAML outside the subset | an anchor, alias, merge key, tag, second document (after a second `---`, or anything after a `...`), `?` key, tab indentation or nesting past 256, each `<construct> at line <n>; autorun reads a YAML subset and does not guess` |
 | a multi-line flow collection | one gap at its opening line; reading resumes after it. One that never closes ends the read of that file |
 | a repeated key | names both lines |
-| invalid JSON | `JSON syntax error at line <n>: <what>` (comments, trailing commas, a leading byte-order mark and CRLF are accepted) |
+| invalid JSON | `JSON syntax error at line <n>: <what>` (comments, trailing commas, a leading byte-order mark and CRLF are accepted; an empty file, or one of only comments, is an empty object and no gap) |
 | a known key of the wrong shape | `<what> at line <n> is not a mapping, sequence or string; autorun does not guess what it means` |
 | a workflow step with neither `run` nor `uses` | `jobs.<id>.steps item at line <n> has neither run nor uses; ...`, as when a step nests other steps or holds anything else |
+| an agent hook with neither `command` nor `prompt` | `hooks.<Event> hook at line <n> has neither command nor prompt; ...` |
+| a lefthook job with neither `run` nor `script` | `<hook>.jobs item at line <n> has neither run nor script; ...`, as when a job holds a `group` of other jobs |
 | `.cursor/rules` front matter | never closed, or `alwaysApply` is not a boolean. The front matter is read by a line scan, not as YAML (`globs: *.ts` is not valid YAML) |
 | a link | `is a symbolic link; autorun does not follow links` |
 | a large file | `is <n> bytes, over the 1048576-byte limit autorun reads` |

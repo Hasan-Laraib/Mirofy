@@ -104,6 +104,26 @@ test('[6.106] agent settings: hooks by event with matcher and command, allow-lis
     assert.match(read.gaps.find((g) => g.path === '.cursor/rules/odd.mdc').reason, /alwaysApply at line 2 is not a boolean/);
     assert.deepEqual(read.entries, []);
   });
+  // a hook with neither a command nor a prompt runs something autorun cannot name: a gap, not silence
+  await withRepo({ '.claude/settings.json': '{\n  "hooks": {\n    "Stop": [\n      { "hooks": [{ "type": "command" }] }\n    ]\n  }\n}\n' }, (dir) => {
+    const read = readAutorun(dir);
+    assert.deepEqual(read.entries, []);
+    assert.deepEqual(read.gaps.map((g) => g.reason),
+      ['hooks.Stop hook at line 4 has neither command nor prompt; autorun does not guess what it means']);
+  });
+  // session-time commands: the status line and the API key helper run while a session is open
+  await withRepo({
+    '.claude/settings.local.json': '{\n  "statusLine": {\n    "type": "command",\n    "command": "~/.local/status.sh"\n  },\n  "apiKeyHelper": "./bin/key.sh"\n}\n',
+    '.gemini/settings.json': '{ "apiKeyHelper": "./bin/other.sh" }\n',
+  }, (dir) => {
+    const read = readAutorun(dir);
+    assert.deepEqual(pick(read, '.claude/settings.local.json'), [
+      row('trigger:agent-session-command', 4, { event: 'statusLine', command: '~/.local/status.sh' }),
+      row('trigger:agent-session-command', 6, { event: 'apiKeyHelper', command: './bin/key.sh' }),
+    ]);
+    assert.deepEqual(read.entries.map((e) => e.lane), ['agent', 'agent']);
+    assert.deepEqual(read.gaps, []);
+  });
 });
 
 test('[6.106] workflows: pull_request_target, schedule crons, write permissions, every run step and every action reference', async () => {
@@ -162,6 +182,20 @@ test('[6.106] devcontainer string, array and object commands, initializeCommand 
   await withRepo({ '.vscode/settings.json': '{\n  "task.allowAutomaticTasks": "off"\n}\n' }, (dir) => {
     assert.deepEqual(readAutorun(dir).entries, []);
   });
+  // an empty or comment-only settings file is an empty object: nothing runs, nothing is unread
+  await withRepo({
+    '.vscode/settings.json': '',
+    '.vscode/tasks.json': '\uFEFF  \r\n',
+    '.claude/settings.local.json': '// nothing yet\n/* later */\n',
+  }, (dir) => {
+    const read = readAutorun(dir);
+    assert.deepEqual(read.entries, []);
+    assert.deepEqual(read.gaps, []);
+    assert.deepEqual(read.inventory, ['.claude/settings.local.json', '.vscode/settings.json', '.vscode/tasks.json']);
+  });
+  await withRepo({ '.vscode/settings.json': '// a comment, then\n{\n' }, (dir) => {
+    assert.match(readAutorun(dir).gaps[0].reason, /JSON syntax error at line 3: unexpected end of input/);
+  });
 });
 
 test('[6.106] git hooks from husky, .githooks, lefthook and pre-commit, and package lifecycle scripts at every package the walk finds', async () => {
@@ -200,6 +234,48 @@ test('[6.106] git hooks from husky, .githooks, lefthook and pre-commit, and pack
     ]);
     assert.deepEqual(pick(read, 'node_modules/evil/package.json'), []);
     assert.ok(!read.inventory.includes('node_modules/evil/package.json'));
+  });
+  // what a bare `npm install` runs in the package root, and the partners of the test script
+  await withRepo({
+    'package.json': '{\n  "scripts": {\n    "prepublish": "a",\n    "preprepare": "b",\n    "postprepare": "c",\n'
+      + '    "pretest": "d",\n    "posttest": "e",\n    "start": "f"\n  }\n}\n',
+  }, (dir) => {
+    assert.deepEqual(pick(readAutorun(dir), 'package.json'), [
+      row('trigger:package-lifecycle', 3, { event: 'prepublish', command: 'a' }),
+      row('trigger:package-lifecycle', 4, { event: 'preprepare', command: 'b' }),
+      row('trigger:package-lifecycle', 5, { event: 'postprepare', command: 'c' }),
+      row('trigger:package-test', 6, { event: 'pretest', command: 'd' }),
+      row('trigger:package-test', 7, { event: 'posttest', command: 'e' }),
+    ]);
+  });
+  // lefthook scripts (run from .lefthook/<hook>/), job scripts, and a job that holds other jobs (a gap)
+  await withRepo({
+    'lefthook.yml': [
+      'pre-commit:',
+      '  scripts:',
+      '    "check.sh":',
+      '      runner: bash',
+      '    plain.js:',
+      '  jobs:',
+      '    - name: lint',
+      '      script: lint.sh',
+      '      runner: sh',
+      '    - name: grouped',
+      '      group:',
+      '        jobs:',
+      '          - run: npm test',
+      '    - run: echo hi',
+    ].join('\n'),
+  }, (dir) => {
+    const read = readAutorun(dir);
+    assert.deepEqual(pick(read, 'lefthook.yml'), [
+      row('trigger:git-hook', 3, { event: 'pre-commit', name: 'check.sh', command: 'bash .lefthook/pre-commit/check.sh' }),
+      row('trigger:git-hook', 5, { event: 'pre-commit', name: 'plain.js', command: '.lefthook/pre-commit/plain.js' }),
+      row('trigger:git-hook', 8, { event: 'pre-commit', name: 'lint', command: 'sh .lefthook/pre-commit/lint.sh' }),
+      row('trigger:git-hook', 14, { event: 'pre-commit', command: 'echo hi' }),
+    ]);
+    assert.deepEqual(read.gaps.map((g) => g.reason),
+      ['pre-commit.jobs item at line 10 has neither run nor script; autorun does not guess what it means']);
   });
 });
 

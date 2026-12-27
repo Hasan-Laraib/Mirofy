@@ -78,6 +78,11 @@ test('[6.105] anchors, aliases, merge keys, tags, a second document and a flow c
   const second = parseYamlLines('---\na: 1\n---\nb: 2\n');
   assert.ok(second.gaps.some((g) => /second document at line 3/.test(g.reason)));
   assert.equal(yamlScalar(yamlGet(second.root, 'a')), '1');
+  // content after a document-end marker is another document too, never dropped in silence
+  const ended = parseYamlLines('a: 1\n...\n\nb: 2\n');
+  assert.deepEqual(ended.gaps.map((g) => g.reason), [`second document at line 4; ${SUFFIX}`]);
+  assert.equal(yamlScalar(yamlGet(ended.root, 'a')), '1');
+  assert.deepEqual(parseYamlLines('a: 1\n...\n# done\n').gaps, []);
   assert.ok(reasonsOf('a: [1,\n  2]\n').some((r) => /flow collection over several lines at line 1/.test(r)));
   assert.ok(reasonsOf('? k\n: v\n').some((r) => /complex key at line 1/.test(r)));
   assert.ok(reasonsOf('a:\n\tb: 1\n').some((r) => /tab at line 2/.test(r)));
@@ -178,6 +183,9 @@ test('[6.105] malformed JSON, CRLF files, a byte-order mark and 10,000 levels of
   assert.equal(parseJsoncLines('{\n"a": "abc').error.line, 2);
   assert.equal(parseJsoncLines('{\n"a": 1,\n/* never closed\n').error.line, 3);
   assert.equal(parseJsoncLines('').error.line, 1);
+  // no value at all (empty, blank or comments only) says so, for a reader that takes it as an empty object
+  for (const blank of ['', '  \r\n', '\uFEFF', '// x\n/* y */\n']) assert.equal(parseJsoncLines(blank).error.empty, true, JSON.stringify(blank));
+  for (const broken of ['{', '// x\n[1,', '/* never closed']) assert.equal(parseJsoncLines(broken).error.empty, undefined, broken);
 
   for (const text of ['', '{', '[1,', '{"a":', '"\\u12', '1e', '-', '/', '{"a" 1}', '\u0000', '{}{}', 'nul', '[1 2]', '\uD800']) {
     assert.doesNotThrow(() => parseJsoncLines(text), JSON.stringify(text));

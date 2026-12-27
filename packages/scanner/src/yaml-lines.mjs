@@ -166,7 +166,13 @@ function run(text, gaps) {
       const l = L[pos];
       if (l.blank) { pos += 1; continue; }
       if (l.indent === 0 && !l.tab && isMarker(l.text)) {
-        if (l.text.startsWith('...')) { end = pos; return -1; }
+        if (l.text.startsWith('...')) {
+          // A document-end marker: anything after it is another document.
+          const next = L.findIndex((later, k) => k > pos && k < end && !later.blank);
+          if (next >= 0) gap(L[next].n, 'second document');
+          end = pos;
+          return -1;
+        }
         if (!sawContent && !sawMarker) { sawMarker = true; pos += 1; continue; }
         gap(l.n, 'second document');
         end = pos;
