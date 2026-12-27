@@ -2140,6 +2140,8 @@ export const IMPORTED_ROWS = [
       '[6.103] receipt flags are checked: html-only flags, --staged with --range, --setup without --prove, and unknown flags exit 2',
       '[6.103] receipt over MCP is structural only: it refuses a command, never passes one to the host, and says how to run Proof',
       '[6.103] the same change gives the same receipt from the CLI and over MCP',
+      '[6.103] --prove with --ci fails when the head gave no result (no snapshot, or a {tests} command that reaches no test) unless --allow-unproven, and not when only the base did not complete',
+      '[6.103] mirofy mcp answers receipt from the repository it stands in, naming the origin without credentials as mirofy receipt does',
     ],
   },
   {

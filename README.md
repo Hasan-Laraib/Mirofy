@@ -635,7 +635,10 @@ it is structural only: it never runs a command, and `prove` is refused. In a
 terminal, `mirofy receipt --prove "npm test"` runs your command on both sides in
 temporary checkouts, `--format markdown` writes a pull-request description that
 fits GitHub's limit, and `--ci` exits 1 on a failed claim, a rule violation no
-baseline accepts, a rule that no longer applies, or a failing run at the head.
+baseline accepts, a rule that no longer applies, a failing run at the head, or
+`--prove` with no result at the head (no run, or skipped) unless
+`--allow-unproven`; a base that did not complete does not stop it when the head
+passed.
 
 The incompleteness warning is in the **prose** an agent reads, not only the
 JSON. Most clients feed the text to the model and drop the rest.

@@ -538,7 +538,7 @@ test('[6.103] --ci exits 1 on a failed claim, a new rule violation or a failing 
   settle(clone);
   const proved = runReceipt(clone, ['--prove', 'node check-extra.mjs', '--ci']);
   assert.equal(proved.status, 1, proved.stderr);
-  assert.match(proved.stderr, /Proof/);
+  assert.ok(proved.stderr.includes('mirofy receipt: --ci: Proof: node check-extra.mjs at the head: fail, exit code 1\n'), proved.stderr);
 
   // Without --ci the command reports and exits 0.
   assert.equal(runReceipt(dir, ['--range', 'main..feature']).status, 0);
@@ -564,6 +564,21 @@ async function hugeReceipt() {
   })));
   big.delta.summary.components.added += 300;
   big.claims.results[1].id = '`<script>x</script>`@org/team|';
+  // What grows with the Markdown limit: crossed rules with long reasons, Proof's
+  // output, warnings. At the first limit these alone are far over a body.
+  const violation = (at) => ({ from: `src/generated/module-${at}`, to: 'src/app', imports: 1, fingerprint: `rule-${at} | forbid-dependency`,
+    sites: [{ path: `src/generated/module-${at}/index.js`, startLine: 1, endLine: 1 }] });
+  big.rules.crossed = Array.from({ length: 2000 }, (_, at) => ({ id: `rule-${String(at).padStart(4, '0')}`, kind: 'forbid-dependency',
+    base: 'pass', head: 'fail', reason: `pass at the base, fail at the head. ${'a reason that goes on '.repeat(20)}`,
+    violations: Array.from({ length: 12 }, () => violation(at)) }));
+  big.rules.notes = Array.from({ length: 60 }, (_, at) => ({ id: `note-${at}`, note: 'judged at the head only' }));
+  big.reach.gaps = Array.from({ length: 60 }, (_, at) => ({ kind: 'not-analysed', reason: `gap ${at}` }));
+  big.delta.gaps = Array.from({ length: 60 }, (_, at) => ({ code: 'delta-gap', message: `delta gap ${at}` }));
+  const tail = Array.from({ length: 40 }, (_, at) => `line ${at} ${'`'.repeat(5)} ${'x'.repeat(280)}`);
+  big.proof = { command: 'npm test', setup: null, share: [], timeoutSeconds: 600, testPatterns: [], verdict: 'broken-by-change',
+    runs: [{ state: 'base', sha: refs.main, snapshot: false, outcome: 'pass', exitCode: 0, durationMs: 1, ran: true, command: 'npm test', tail, checkout: 'x' },
+      { state: 'head', sha: refs.feature, snapshot: false, outcome: 'fail', exitCode: 1, durationMs: 1, ran: true, command: 'npm test', tail, checkout: 'x' }] };
+  big.warnings = Array.from({ length: 50 }, (_, at) => `warning ${at}: ${'w'.repeat(400)}`);
   return big;
 }
 
@@ -582,6 +597,13 @@ test('[6.103] the markdown receipt fits a pull-request body however large the ch
   assert.ok(text.includes(`…and ${5000 - 40} more`), 'the changed files stop at top');
   assert.ok(!text.includes('src/generated/module-0040/index.js'));
   assert.ok(text.includes(JSON.stringify(big.claims.results[1].id)), 'a hostile id prints JSON-quoted');
+  // The rule table was cut to fit, and says how many rules it left out.
+  assert.match(markdown, /\| …and \d+ more rule\(s\) \| \| \|/);
+  assert.ok(markdown.includes('### Proof'));
+  // Every text list stops at top: the reach gaps, the delta gaps and the notes too.
+  for (const what of ['  not-analysed: gap 39', '  delta-gap: delta gap 39', 'note: note-39']) assert.ok(text.includes(what), what);
+  for (const what of ['gap 40\n', 'delta gap 40\n', 'note-40:']) assert.ok(!text.includes(what), what);
+  assert.ok(text.split('…and 20 more (all in the JSON)').length - 1 >= 3, 'each of the three lists says how many more');
 });
 
 test('[6.103] receipt flags are checked: html-only flags, --staged with --range, --setup without --prove, and unknown flags exit 2', () => {
@@ -663,4 +685,63 @@ test('[6.103] the same change gives the same receipt from the CLI and over MCP',
   const answer = await call({ range: 'main..feature' });
   assert.equal(answer.isError, false, answer.content[0].text);
   assert.deepEqual(JSON.parse(ran.stdout), JSON.parse(answer.content[1].text));
+});
+
+test('[6.103] --prove with --ci fails when the head gave no result (no snapshot, or a {tests} command that reaches no test) unless --allow-unproven, and not when only the base did not complete', () => {
+  // An index mid-merge: no snapshot can be made, so the head never ran.
+  const merging = cloneAtMain();
+  git(merging, ['checkout', '-q', 'tidy']);
+  assert.throws(() => git(merging, ['merge', '-q', '--no-edit', 'origin/feature']));
+  // The file is resolved in the working tree but not in the index, so only Proof is held back.
+  write(merging, 'src/lib/math.js', MATH);
+  settle(merging);
+  const stopped = runReceipt(merging, ['--prove', 'node check-extra.mjs', '--ci']);
+  assert.equal(stopped.status, 1, stopped.stderr);
+  assert.match(stopped.stderr, /mirofy receipt: --ci: Proof: node check-extra\.mjs gave no result at the head \(--allow-unproven accepts it\): Proof did not run: .*unmerged paths/);
+  const allowed = runReceipt(merging, ['--prove', 'node check-extra.mjs', '--ci', '--allow-unproven']);
+  assert.equal(allowed.status, 0, allowed.stderr);
+
+  // A {tests} command on a change that reaches no test: skipped at the head.
+  const untested = cloneAtMain();
+  write(untested, 'src/server/routes.js', `${fs.readFileSync(path.join(untested, 'src/server/routes.js'), 'utf8')}// a comment\n`);
+  settle(untested);
+  const skipped = runReceipt(untested, ['--prove', 'node check-extra.mjs {tests}', '--ci']);
+  assert.equal(skipped.status, 1, skipped.stderr);
+  assert.match(skipped.stderr, /mirofy receipt: --ci: Proof: node check-extra\.mjs \{tests\} gave no result at the head \(--allow-unproven accepts it\): skipped: this state reaches no test files/);
+  assert.equal(runReceipt(untested, ['--prove', 'node check-extra.mjs {tests}', '--ci', '--allow-unproven']).status, 0);
+
+  // The base's setup fails (the setup script exists only in the change) and the head passes: the check held at the head.
+  const setupOnlyAtHead = cloneAtMain();
+  write(setupOnlyAtHead, 'setup.mjs', 'process.exit(0);\n');
+  settle(setupOnlyAtHead);
+  const held = runReceipt(setupOnlyAtHead, ['--prove', 'node check-extra.mjs', '--setup', 'node setup.mjs', '--ci']);
+  assert.equal(held.status, 0, held.stderr);
+  assert.match(held.stdout, /Proof: not-run/);
+  assert.match(held.stdout, /base {2}[0-9a-f]{12} {2}setup-failed/);
+  assert.match(held.stdout, /head {2}[0-9a-f]{12} {2}snapshot of the working tree {2}pass/);
+  assert.doesNotMatch(held.stderr, /--ci:/);
+});
+
+test('[6.103] mirofy mcp answers receipt from the repository it stands in, naming the origin without credentials as mirofy receipt does', () => {
+  const clone = cloneAtMain();
+  git(clone, ['remote', 'set-url', 'origin', 'https://reader:s3cret@example.invalid/org/fixture.git']);
+  const model = path.join(tmp, 'mcp-model.json');
+  fs.writeFileSync(model, JSON.stringify({ components: [], relationships: [] }));
+  const fromCli = runReceipt(clone, ['--range', 'main..origin/feature', '--max-files', String(MCP_MAX_IMPACT_FILES), '--format', 'json']);
+  assert.equal(fromCli.status, 0, fromCli.stderr);
+
+  const requests = [
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'receipt', arguments: { range: 'main..origin/feature' } } },
+  ].map((message) => JSON.stringify(message)).join('\n');
+  const served = spawnSync(process.execPath, [cli, 'mcp', '--model', model, '--graph', path.join(tmp, 'no-graph.json')],
+    { cwd: clone, env, encoding: 'utf8', input: `${requests}\n` });
+  assert.equal(served.status, 0, served.stderr);
+  const answer = served.stdout.trim().split('\n').map((line) => JSON.parse(line)).find((message) => message.id === 2)?.result;
+  assert.equal(answer?.isError, false, answer?.content?.[0]?.text);
+  assert.ok(answer.content[0].text.endsWith(RECEIPT_NO_COMMANDS));
+  const viaMcp = JSON.parse(answer.content[1].text);
+  assert.match(String(viaMcp.delta.repository), /^https:\/\/example\.invalid\/org\/fixture(\.git)?$/);
+  assert.ok(!served.stdout.includes('s3cret') && !fromCli.stdout.includes('s3cret'), 'no credential in either answer');
+  assert.deepEqual(JSON.parse(fromCli.stdout), viaMcp);
 });

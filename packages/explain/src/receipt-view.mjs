@@ -43,6 +43,7 @@ const shown = (value) => (PLAIN.test(String(value ?? '')) ? String(value ?? '') 
 const short = (value) => (/^[0-9a-f]{40,64}$/.test(String(value)) ? String(value).slice(0, 12) : String(value ?? ''));
 const shortCite = (cite) => String(cite ?? '').replace(/@([0-9a-f]{40,64})$/, (match, sha) => `@${sha.slice(0, 12)}`);
 const more = (total, shownCount) => (total > shownCount ? `…and ${total - shownCount} more` : null);
+const IN_JSON = ' (all in the JSON)';
 const exitText = (run) => (run.exitCode === null || run.exitCode === undefined ? '' : `, exit code ${run.exitCode}`);
 const headRevision = (change) => change?.head?.sha ?? change?.head?.label ?? null;
 const stateWord = (change) => (change?.mode === 'staged' ? 'the index' : 'the working tree');
@@ -108,8 +109,12 @@ function notRunReason(proof) {
  * check holds. A failed claim; an unproven one unless allowed; a crossed rule
  * with a violation no baseline accepts, that fails with nothing listed to
  * accept, that crossed into unproven (unless allowed), or that no longer
- * applies at the head (nothing can accept that one); and a head Proof run that
- * failed, timed out or whose setup failed.
+ * applies at the head (nothing can accept that one); a head Proof run that
+ * failed, timed out or whose setup failed; and, unless allowed, Proof asked for
+ * with no result at the head (skipped, or no run because no snapshot could be
+ * made): the check the user asked for never ran there, and that is not a pass.
+ * A base side that did not complete while the head passed does not stop it:
+ * the check held at the head.
  *
  * @param {object} receipt
  * @param {{allowUnproven?: boolean}} [options]
@@ -140,9 +145,21 @@ export function receiptFailures(receipt, { allowUnproven = false } = {}) {
       out.push(`${name} crossed ${flat(rule.base)} -> unproven (--allow-unproven accepts it): ${flat(rule.reason)}`);
     }
   }
-  const head = asArray(receipt?.proof?.runs).find((run) => run.state === 'head');
-  if (head && FAILED_RUN.has(head.outcome)) {
-    out.push(`Proof: ${shown(receipt.proof.command)} at the head: ${head.outcome}${exitText(head)}`);
+  const proof = receipt?.proof;
+  if (proof) {
+    const runs = asArray(proof.runs);
+    const head = runs.find((run) => run.state === 'head');
+    const command = shown(proof.command);
+    if (head && FAILED_RUN.has(head.outcome)) {
+      out.push(`Proof: ${command} at the head: ${head.outcome}${exitText(head)}`);
+    } else if (head?.outcome !== 'pass' && !allowUnproven) {
+      // No result at the head: never ran, or skipped. Say why, from the run or the warning.
+      const why = head
+        ? `${flat(head.outcome)}: ${flat(asArray(head.tail)[0] ?? proofNotRunReason(runs.find((run) => run.state === 'base') ?? null, head))}`
+        : flat(asArray(receipt.warnings).find((warning) => String(warning).startsWith('Proof did not run: '))
+          ?? proofNotRunReason(runs.find((run) => run.state === 'base') ?? null, null));
+      out.push(`Proof: ${command} gave no result at the head (--allow-unproven accepts it): ${why}`);
+    }
   }
   return out;
 }
@@ -163,7 +180,7 @@ export function renderReceiptText(receipt, { top = 40 } = {}) {
   const cut = (list, render, indent = '    ') => {
     for (const entry of list.slice(0, limit)) lines.push(...[].concat(render(entry)));
     const rest = more(list.length, Math.min(list.length, limit));
-    if (rest) lines.push(`${indent}${rest}`);
+    if (rest) lines.push(`${indent}${rest}${IN_JSON}`);
   };
   const { change, delta, reach, rules, claims, proof } = receipt;
   const revision = headRevision(change);
@@ -187,7 +204,7 @@ export function renderReceiptText(receipt, { top = 40 } = {}) {
     const cite = deltaCite(entry);
     return `  ${STATUS_MARK[entry.status] ?? '?'} ${entry.status} ${name}${fields}${cite ? `  ${shown(cite)}` : ''}`;
   }, '  ');
-  for (const gap of asArray(delta?.gaps)) lines.push(`  ${shown(gap.code)}: ${flat(gap.message)}`);
+  cut(asArray(delta?.gaps), (gap) => `  ${shown(gap.code)}: ${flat(gap.message)}`, '  ');
   lines.push('');
 
   // The reach: impact's report.
@@ -250,7 +267,7 @@ export function renderReceiptText(receipt, { top = 40 } = {}) {
       lines.push(`  Improved (${improved.length}):`);
       cut(improved, (rule) => `    ${shown(rule.id)} (${flat(rule.kind)}): ${flat(rule.base)} -> ${flat(rule.head)}`);
     }
-    for (const note of asArray(rules.notes).slice(0, limit)) lines.push(`  note: ${shown(note.id)}: ${flat(note.note)}`);
+    cut(asArray(rules.notes), (note) => `  note: ${shown(note.id)}: ${flat(note.note)}`, '  ');
   }
   lines.push('');
 
@@ -261,7 +278,7 @@ export function renderReceiptText(receipt, { top = 40 } = {}) {
     const body = renderClaimsText({ ...claims, results: results.slice(0, limit) });
     if (body) lines.push(...body.split(NEWLINE).map((line) => `  ${line}`));
     const rest = more(results.length, Math.min(results.length, limit));
-    if (rest) lines.push(`  ${rest} claims`);
+    if (rest) lines.push(`  ${rest} claims${IN_JSON}`);
     lines.push(`  ${claimsSummary(claims)}`);
     if (count(claims.unproven) > 0) lines.push(`  ${CLAIMS_UNPROVEN_LINE}`);
     lines.push('');
@@ -287,7 +304,7 @@ export function renderReceiptText(receipt, { top = 40 } = {}) {
   const gaps = asArray(reach?.gaps);
   if (gaps.length) {
     lines.push(`Gaps (${gaps.length}): what this could not establish`);
-    for (const gap of gaps) lines.push(`  ${flat(gap.kind)}: ${flat(gap.reason)}`);
+    cut(gaps, (gap) => `  ${flat(gap.kind)}: ${flat(gap.reason)}`, '  ');
     lines.push('');
   }
   lines.push(receipt.claim);
@@ -387,7 +404,9 @@ function rulesSection(receipt, limit) {
       .map((rule) => `${code(rule.id)} ${text(rule.base)} → ${text(rule.head)}`).join(', ')}`
       + `${improved.length > room ? `, …and ${improved.length - room} more` : ''}`);
   }
-  for (const note of asArray(rules.notes).slice(0, limit)) lines.push('', `> ${code(note.id)}: ${text(note.note)}`);
+  const notes = asArray(rules.notes);
+  for (const note of notes.slice(0, limit)) lines.push('', `> ${code(note.id)}: ${text(note.note)}`);
+  if (notes.length > limit) lines.push('', `> …and ${notes.length - limit} more note(s), all in the JSON receipt.`);
   return { lines, summary: `${crossed.length} crossed, ${improved.length} improved` };
 }
 
