@@ -134,8 +134,22 @@ export function autorunSubject(entry) {
 
 // Characters that change how a line is shown without showing themselves:
 // format characters (bidi controls, zero-width, tags), variation selectors,
-// and the line and paragraph separators.
+// and the line and paragraph separators. packages/core/receipt/receipt-view.mjs
+// keeps its own copy of this pattern (core imports nothing from explain); change
+// both together.
 const INVISIBLE = /[\p{Cf}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}\u2028\u2029]/gu;
+
+/**
+ * Every invisible character written as `\u{XXXX}`, nothing else changed: for
+ * Markdown, where `code()` then makes the value inert.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function visible(value) {
+  return String(value ?? '')
+    .replace(INVISIBLE, (character) => `\\u{${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}}`);
+}
 
 /**
  * Repository text made inert for a terminal: JSON-quoted (so control
@@ -147,8 +161,7 @@ const INVISIBLE = /[\p{Cf}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}\u2028\u2029]/gu;
  * @returns {string}
  */
 export function inert(value) {
-  return JSON.stringify(String(value ?? ''))
-    .replace(INVISIBLE, (character) => `\\u{${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}}`);
+  return visible(JSON.stringify(String(value ?? '')));
 }
 
 /** Inert, without the quotes: for a path, a kind, an event or a name. */

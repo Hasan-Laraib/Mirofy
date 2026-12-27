@@ -245,17 +245,23 @@ export function makeAutorunFixture(tmpDir) {
 
 
 const RULE_FIXTURE_RULES = { rules: [{ id: 'no-new-autorun', kind: 'no-new-autorun' }, { kind: 'no-cycles' }] };
+const FORMAT_HOOK = '          { "type": "command", "command": "npx prettier --write ." }';
+/** An agent settings file whose PostToolUse hook is written `copies` times. */
+const agentSettings = (copies) => lines('{', '  "hooks": {', '    "PostToolUse": [', '      {', '        "matcher": "Edit|Write",',
+  '        "hooks": [', Array.from({ length: copies }, () => FORMAT_HOOK).join(',\n'), '        ]', '      }', '    ]', '  }', '}');
 
 /**
  * A git repository for the rule `no-new-autorun` (row 6.109). Branches:
  *
- *   main    package.json with a `test` script, src/app/main.js importing
- *           src/lib/math.js, a rule file (no-new-autorun, no-cycles) and
+ *   main    package.json with a `test` script, .claude/settings.json with
+ *           one PostToolUse hook, src/app/main.js importing src/lib/math.js,
+ *           a rule file (no-new-autorun, no-cycles) and
  *           architecture-baseline.json generated from main's own report, so
- *           the `test` script is a known violation.
+ *           the `test` script and the hook are known violations.
  *   hooked  main plus a `postinstall` script: a new trigger.
  *   moved   main with a `description` above `scripts` and the `test` script
  *           reflowed: the same trigger on another line.
+ *   doubled main with the PostToolUse hook written twice: a known trigger grown.
  *
  * @param {string} tmpDir an existing directory to build under
  * @returns {Promise<{dir: string}>}
@@ -284,6 +290,7 @@ export async function makeAutorunRuleFixture(tmpDir) {
   git(['config', 'core.autocrlf', 'false']);
   writeFiles(dir, {
     'package.json': pkg('  "scripts": {', '    "test": "node --test"', '  }'),
+    '.claude/settings.json': agentSettings(1),
     'src/app/main.js': "import { add } from '../lib/math.js';\nexport const total = add(1, 2);\n",
     'src/lib/math.js': 'export const add = (a, b) => a + b;\n',
     'architecture-rules.json': `${JSON.stringify(RULE_FIXTURE_RULES, null, 2)}\n`,
@@ -306,6 +313,7 @@ export async function makeAutorunRuleFixture(tmpDir) {
   };
   branch('hooked', { 'package.json': pkg('  "scripts": {', '    "postinstall": "node scripts/fetch.js",', '    "test": "node --test"', '  }') });
   branch('moved', { 'package.json': pkg('  "description": "A shop.",', '  "scripts": {', '    "test":   "node   --test"', '  }') });
+  branch('doubled', { '.claude/settings.json': agentSettings(2) });
   git(['checkout', '-q', 'main']);
   return { dir };
 }

@@ -334,7 +334,7 @@ function autorunViolations(autorun, lanes) {
  * @param {{inventory: string[], entries: object[], gaps: object[]}|null} [autorun]
  *   what the autorun reader read (autorunFromGraph); null when it did not run
  * @returns {{id: string, kind: string, outcome: string, violations: Array<object>,
- *            reason: string, restsOnAcknowledgements?: number}}
+ *            reason: string, restsOnAcknowledgements?: number, outstandingGaps?: number}}
  */
 export function evaluateRule(rule, index, incompleteness, acknowledgements = [], autorun = null) {
   if (!RULE_KINDS.includes(rule.kind)) {
@@ -446,12 +446,6 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [],
     }
   }
 
-  if (violations.length > 0) {
-    // A stable identity per violation, for baselines and code scanning. It
-    // names what is violated, never a line, so an unrelated edit leaves it be.
-    for (const violation of violations) violation.fingerprint = fingerprintViolation(id, rule.kind, violation);
-    return { id, kind: rule.kind, outcome: OUTCOMES.FAIL, violations, reason: `${violations.length} violation(s)` };
-  }
   // The gaps that could hide this rule's violation. For no-new-autorun, the
   // autorun reader's own, in a file that can hold one of its lanes; for every
   // other rule, the scan's gaps less the autorun reader's.
@@ -465,8 +459,20 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [],
     gaps = all.filter((gap) => gap?.adapter !== 'autorun');
     complete = incompleteness.complete || (all.length > 0 && gaps.length === 0);
   }
+  const { acknowledged, outstanding } = complete ? { acknowledged: [], outstanding: [] } : partitionGaps(gaps, acknowledgements);
+  // `outstandingGaps`, on every result: the unacknowledged gaps that could
+  // hide THIS rule's violation. A baseline confirms a recorded violation of
+  // this rule fixed only when it is 0, so a gap no other rule reads (an
+  // autorun gap, for a dependency rule) never holds that back.
+
+  if (violations.length > 0) {
+    // A stable identity per violation, for baselines and code scanning. It
+    // names what is violated, never a line, so an unrelated edit leaves it be.
+    for (const violation of violations) violation.fingerprint = fingerprintViolation(id, rule.kind, violation);
+    return { id, kind: rule.kind, outcome: OUTCOMES.FAIL, violations, reason: `${violations.length} violation(s)`,
+      outstandingGaps: outstanding.length };
+  }
   if (!complete) {
-    const { acknowledged, outstanding } = partitionGaps(gaps, acknowledgements);
     if (outstanding.length > 0) {
       // The heart of this module. No violations found is not the same as no
       // violations, and the difference is exactly the unread files.
@@ -477,6 +483,7 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [],
         violations: [],
         reason: `No violation found, but ${outstanding.length} file(s) could not be analysed and are `
           + 'not acknowledged, so this rule has not been shown to hold.',
+        outstandingGaps: outstanding.length,
       };
     }
     // Every gap is acknowledged. This passes, and says what it rests on: a
@@ -490,9 +497,10 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [],
       restsOnAcknowledgements: acknowledged.length,
       reason: `No violation. ${acknowledged.length} unread file(s) are acknowledged as unable to hide `
         + 'one; this rests on that judgement, not on a complete scan.',
+      outstandingGaps: 0,
     };
   }
-  return { id, kind: rule.kind, outcome: OUTCOMES.PASS, violations: [], reason: 'No violation, over a complete scan.' };
+  return { id, kind: rule.kind, outcome: OUTCOMES.PASS, violations: [], reason: 'No violation, over a complete scan.', outstandingGaps: 0 };
 }
 
 /**

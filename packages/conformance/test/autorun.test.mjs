@@ -18,7 +18,9 @@ import { indexModel, incompletenessFor } from '../../explain/src/query.mjs';
 import { checkClaims } from '../../explain/src/claims.mjs';
 import { impactForRepository } from '../../explain/src/impact-repo.mjs';
 import { receiptForRepository } from '../../explain/src/receipt-repo.mjs';
-import { renderReceiptText } from '../../explain/src/receipt-view.mjs';
+import { renderReceiptMarkdown, renderReceiptText } from '../../explain/src/receipt-view.mjs';
+import { autorunMarkdown, prReport } from '../../explain/src/pr-report.mjs';
+import { evidenceDrift } from '../../explain/src/drift.mjs';
 import { handleMessage } from '../../mcp/src/server.mjs';
 import { describeRule } from '../../explain/src/sarif.mjs';
 import { parseBlamePorcelain } from '../../explain/src/git-history.mjs';
@@ -261,6 +263,10 @@ test('[6.109] no-new-autorun fails on every trigger and permission grant, restri
   assert.equal(derivedRuleId({ kind: 'no-new-autorun', lanes: ['install', 'ci'] }), 'no-new-autorun:ci,install');
   assert.equal(derivedRuleId({ kind: 'no-new-autorun' }), 'no-new-autorun');
   assert.equal(describeAutorunViolation(post), 'package.json:6 trigger:package-lifecycle postinstall (shop): "patch-package"');
+  // A command aimed at the terminal: a right-to-left override and an escape sequence print as escapes.
+  const hostile = describeAutorunViolation({ ...post, command: 'echo \u202Eok\u001B[2J', count: 2 });
+  assert.equal(hostile, 'package.json:6 trigger:package-lifecycle postinstall (shop): "echo \\u{202E}ok\\u001b[2J" \u00D72');
+  assert.ok(!/[\u202E\u001B]/.test(hostile));
 });
 
 test('[6.109] a baseline accepts today\'s triggers by file, kind and command, not by line, so moving or reflowing a line does not churn it and a new trigger fails', () => {
@@ -337,6 +343,28 @@ test('[6.109] no-new-autorun is unproven without an autorun scan or with an auto
   assert.equal(acknowledged.outcome, 'pass');
   assert.equal(acknowledged.restsOnAcknowledgements, 1);
 
+  // A baselined violation no longer found is confirmed fixed by the gaps that
+  // could hide it for its own rule: autorun gaps hold back no-new-autorun
+  // (in its lanes), never a dependency rule.
+  const depIndex = indexModel({
+    components: [{ id: 'web', kind: 'frontend' }, { id: 'api', kind: 'backend' }, { id: 'db', kind: 'database' }],
+    relationships: [{ id: 'r1', from: 'web', to: 'api' }, { id: 'r2', from: 'api', to: 'db' }],
+  });
+  const fixedOf = (report, entry) => applyBaseline(report, readBaseline({ schemaVersion: 1, violations: [entry] })).baseline.fixed;
+  const forbid = { id: 'db-is-a-leaf', kind: 'forbid-dependency', from: 'db', to: 'web' };
+  const dependencyGone = fixedOf(assertRules({ index: depIndex, incompleteness: incompletenessFor({ gaps: [packageGap, workflowGap] }),
+    rules: [forbid] }), { rule: 'db-is-a-leaf', kind: 'forbid-dependency', fingerprint: 'db-is-a-leaf | forbid-dependency | db -> web', imports: 1 });
+  assert.deepEqual(dependencyGone.map((entry) => entry.confirmed), [true]);
+  const preinstall = { predicate: 'runs-automatically', object: 'trigger:package-lifecycle', lane: 'install', path: 'package.json', line: 5,
+    event: 'preinstall', name: 'shop', detail: null, command: 'node scripts/check-node.js' };
+  const gone = { rule: 'no-new-autorun:install', kind: 'no-new-autorun',
+    fingerprint: 'no-new-autorun:install | no-new-autorun | package.json · trigger:package-lifecycle · postinstall · shop · - · patch-package', count: 1 };
+  const triggerReport = (gaps) => assertRules({ index: EMPTY_INDEX, incompleteness: COMPLETE, rules: [install],
+    autorun: { inventory: ['package.json'], entries: [preinstall], gaps } });
+  assert.equal(triggerReport([packageGap]).results[0].outcome, 'fail');
+  assert.deepEqual(fixedOf(triggerReport([packageGap]), gone).map((entry) => entry.confirmed), [false]);
+  assert.deepEqual(fixedOf(triggerReport([workflowGap]), gone).map((entry) => entry.confirmed), [true]);
+
   // Every other rule reads past autorun gaps.
   const index = indexModel({
     components: [{ id: 'web', kind: 'frontend' }, { id: 'api', kind: 'backend' }, { id: 'db', kind: 'database' }],
@@ -389,6 +417,25 @@ test('[6.109] a receipt reports a postinstall the change adds as a crossed no-ne
 
   const moved = await receiptForRepository(dir, { range: 'main..moved' });
   assert.deepEqual(moved.receipt.rules.crossed, []);
+
+  // A known hook written twice: the rule crosses, the violation says how many copies the base had.
+  const doubled = (await receiptForRepository(dir, { range: 'main..doubled' })).receipt;
+  assert.deepEqual(doubled.rules.crossed.map((r) => r.id), ['no-new-autorun']);
+  const [grown] = doubled.rules.crossed[0].violations;
+  assert.equal(doubled.rules.crossed[0].violations.length, 1);
+  assert.deepEqual([grown.event, grown.count, grown.baseCount, grown.baselineState], ['PostToolUse', 2, 1, 'updated']);
+  assert.match(doubled.rules.crossed[0].reason, /1 violation\(s\) grew since the base/);
+  const doubledText = renderReceiptText(doubled);
+  assert.ok(doubledText.includes('.claude/settings.json:7 trigger:agent-hook PostToolUse (command): "npx prettier --write ." \u00D72 (1 at the base)'),
+    doubledText);
+  const doubledMarkdown = renderReceiptMarkdown(doubled);
+  assert.ok(doubledMarkdown.includes('`.claude/settings.json:7` `trigger:agent-hook` `PostToolUse` (`command`): `npx prettier --write .` \u00D72, baseline \u00D71 (1 at the base)'),
+    doubledMarkdown);
+  const { renderReceiptHtml } = await import('../../core/receipt/receipt-view.mjs');
+  const doubledHtml = renderReceiptHtml({ receipt: doubled, drawn: { budget: 24, nodes: [], edges: [], omitted: [] }, svg: null, css: '',
+    nodeIds: new Map(), edgeIds: new Map(), title: 'receipt' });
+  assert.ok(doubledHtml.includes('<code dir="ltr">.claude/settings.json:7</code>'));
+  assert.ok(doubledHtml.includes('\u00D72; 1 at the base'), 'the page says how many copies, and how many the base had');
 
   const plain = path.join(tmp, 'plain-receipt');
   fs.mkdirSync(plain);
@@ -448,6 +495,16 @@ test('[6.109] assert, SARIF, MCP assert and the pull-request report print an aut
   const markdown = fs.readFileSync(out, 'utf8');
   assert.ok(markdown.includes('`package.json:6`'), markdown);
   assert.ok(!markdown.includes('undefined'), markdown);
+
+  // Markdown makes invisible characters visible before the code span.
+  const reversed = { ...read.entries.find((e) => e.event === 'postinstall'), command: 'patch-package \u202Etxt.sh' };
+  const reversedRead = { ...inputOf(read), entries: [reversed] };
+  assert.equal(autorunMarkdown({ trigger: reversed.object, ...reversed, count: 1 }),
+    '`package.json:6` `trigger:package-lifecycle` `postinstall` (`shop`): `patch-package \\u{202E}txt.sh`');
+  const reversedReport = prReport({ drift: evidenceDrift(graph, graph), hasRules: true,
+    assertResult: assertRules({ index: EMPTY_INDEX, incompleteness: COMPLETE, rules, autorun: reversedRead }) });
+  assert.ok(reversedReport.markdown.includes('`patch-package \\u{202E}txt.sh`'), reversedReport.markdown);
+  assert.ok(!reversedReport.markdown.includes('\u202E'));
 
   const { dir } = await ruleFixture();
   const { receipt } = await receiptForRepository(dir, { range: 'main..hooked' });

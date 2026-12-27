@@ -40,6 +40,7 @@
 import { OUTCOMES } from './assert.mjs';
 import { deltaChanged, deltaMermaid, STATUS_MARK } from './repo-delta.mjs';
 import { BASELINE_STATES } from './baseline.mjs';
+import { visible } from './autorun.mjs';
 
 /** The first line of every report. The action finds its own comment by it. */
 export const PR_REPORT_MARKER = '<!-- mirofy:pr-report -->';
@@ -101,9 +102,11 @@ const number = (value) => (Number.isFinite(Number(value)) ? Number(value) : '?')
  */
 export function autorunMarkdown(violation) {
   const given = (value) => value !== null && value !== undefined;
-  return `${code(`${violation.path}:${violation.line}`)} ${code(violation.trigger)}`
-    + `${given(violation.event) ? ` ${code(violation.event)}` : ''}${given(violation.name) ? ` (${code(violation.name)})` : ''}`
-    + `: ${code(violation.command ?? violation.detail ?? '-')}`
+  // Repository text: invisible characters made visible, then a code span.
+  const shown = (value) => code(visible(value));
+  return `${shown(`${violation.path}:${violation.line}`)} ${shown(violation.trigger)}`
+    + `${given(violation.event) ? ` ${shown(violation.event)}` : ''}${given(violation.name) ? ` (${shown(violation.name)})` : ''}`
+    + `: ${shown(violation.command ?? violation.detail ?? '-')}`
     + `${Number(violation.count) > 1 ? ` \u00D7${number(violation.count)}` : ''}`
     + `${violation.baselineCount !== undefined ? `, baseline \u00D7${number(violation.baselineCount)}` : ''}`;
 }
@@ -168,7 +171,9 @@ function ruleLines(assertResult, limit) {
       const sites = asArray(violation.sites);
       const evidence = (sites.length ? sites.map(cite) : asArray(violation.evidence).map(cite)).slice(0, 3);
       const state = violation.baselineState ? `${STATE_LABEL[violation.baselineState] ?? ''} ` : '';
-      lines.push(`- ${state}${describeViolation(violation)}${evidence.length ? ` — evidence: ${evidence.map((e) => code(e)).join(', ')}` : ''}`);
+      // An autorun violation's file names are repository text too: invisible characters made visible.
+      const quoted = (e) => code(violation.trigger ? visible(e) : e);
+      lines.push(`- ${state}${describeViolation(violation)}${evidence.length ? ` — evidence: ${evidence.map(quoted).join(', ')}` : ''}`);
     }
     if (violations.length > shown) lines.push(`- …and ${violations.length - shown} more`);
   }

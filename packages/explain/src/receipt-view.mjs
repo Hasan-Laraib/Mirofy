@@ -12,7 +12,7 @@
 // pull-request description, as the pull-request report is.
 
 import { MAX_BODY, autorunMarkdown, code, deltaSection, text } from './pr-report.mjs';
-import { describeAutorunViolation } from './autorun.mjs';
+import { describeAutorunViolation, visible } from './autorun.mjs';
 import { STATUS_MARK, deltaChanged } from './repo-delta.mjs';
 import { CLAIMS_UNPROVEN_LINE, claimsSummary, renderClaimsMarkdown, renderClaimsText } from './claims-view.mjs';
 import { proofNotRunReason } from './receipt.mjs';
@@ -422,7 +422,8 @@ function rulesSection(receipt, limit) {
       for (const violation of violations.slice(0, room)) {
         const word = STATE_WORD[violation.baselineState] ?? text(violation.baselineState);
         const state = violation.baselineState ? `${violation.baselineState === 'unchanged' ? word : `**${word}**`} ` : '';
-        const cites = siteCites(violation, headRevision(change)).slice(0, 3).map((cite) => code(cite));
+        const cites = siteCites(violation, headRevision(change)).slice(0, 3)
+          .map((cite) => code(violation.trigger ? visible(cite) : cite));
         lines.push(`- ${state}${violationWords(violation, (value) => code(value), autorunMarkdown)}${cites.length ? ` — ${cites.join(', ')}` : ''}`);
       }
       const rest = more(violations.length, Math.min(violations.length, room));

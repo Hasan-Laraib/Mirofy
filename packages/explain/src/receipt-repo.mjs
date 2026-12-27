@@ -49,10 +49,8 @@ function sideReport(results, input) {
     notEvaluable,
     ok: failed === 0 && unproven === 0 && notEvaluable === 0,
     allowUnproven: false,
-    // The autorun reader's gaps count here, as they do in `assert` over a
-    // graph: a baselined trigger no longer found may be in a file it could not read.
-    outstandingGaps: partitionGaps([...(input.incompleteness.complete ? [] : asArray(input.incompleteness.gaps)),
-      ...asArray(input.autorun?.gaps)], input.acknowledgements).outstanding.length,
+    outstandingGaps: input.incompleteness.complete ? 0
+      : partitionGaps(input.incompleteness.gaps, input.acknowledgements).outstanding.length,
     acknowledged: results.filter((result) => (result.restsOnAcknowledgements ?? 0) > 0).length,
     incompleteness: input.incompleteness,
     results,
