@@ -20,6 +20,7 @@ import { RECEIPT_MARKER, RECEIPT_NO_COMMANDS, receiptFailures, renderReceiptMark
 import { MAX_BODY } from '../../explain/src/pr-report.mjs';
 import { resolveShares } from '../../explain/src/proof.mjs';
 import { MCP_MAX_IMPACT_FILES, TOOLS, handleMessage } from '../../mcp/src/server.mjs';
+import { SUPPORTED_LOCALES, catalogKeys, escapeHtml, translateMessage } from '../../core/renderers/shared/i18n.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-receipt-test-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
@@ -744,4 +745,141 @@ test('[6.103] mirofy mcp answers receipt from the repository it stands in, namin
   assert.match(String(viaMcp.delta.repository), /^https:\/\/example\.invalid\/org\/fixture(\.git)?$/);
   assert.ok(!served.stdout.includes('s3cret') && !fromCli.stdout.includes('s3cret'), 'no credential in either answer');
   assert.deepEqual(JSON.parse(fromCli.stdout), viaMcp);
+});
+
+// ---- Row 6.104: the receipt as one offline page ----
+
+const receiptView = () => import('../../core/receipt/receipt-view.mjs');
+// The scratch the page's render makes; this file's own temporary directory shares the prefix.
+const receiptScratch = () => fs.readdirSync(os.tmpdir())
+  .filter((name) => name.startsWith('mirofy-receipt-') && path.join(os.tmpdir(), name) !== tmp).sort();
+const PAGE_CLAIMS = [{ kind: 'imports', from: 'src/lib', to: 'src/app' }, { kind: 'no-cycle' }];
+
+test('[6.104] mirofy receipt --format html writes one offline page: the delta drawn, and reach, rules, claims and gaps tabled', () => {
+  const clone = cloneAtMain();
+  git(clone, ['branch', '-q', 'feature', 'origin/feature']);
+  settle(clone);
+  const claims = claimsFile('receipt-page-claims.json', PAGE_CLAIMS);
+  // Inside the repository, its parents missing, written as the platform writes paths.
+  const out = path.join(clone, 'nested', 'deeper', 'receipt.html');
+  const scratchBefore = receiptScratch();
+  const ran = runReceipt(clone, ['--range', 'main..feature', '--claims', claims, '--format', 'html', '--out', out]);
+  assert.equal(ran.status, 0, ran.stderr + ran.stdout);
+  assert.ok(ran.stdout.includes(out), ran.stdout);
+  const html = fs.readFileSync(out, 'utf8');
+  assert.match(html, /<html lang="en" dir="ltr"/);
+  assert.doesNotMatch(html, /<script src|<link\b/);
+  assert.doesNotMatch(html.replaceAll('http://www.w3.org/2000/svg', ''), /http/);
+  // The added relationship, drawn with its mark: the element that carries its
+  // data-edge-id (the renderer draws an unlabelled edge as one path) and a badge.
+  const edge = /<path [^>]*data-edge-from="src-lib" data-edge-to="src-app"[^>]*data-edge-id="[^"]+"[^>]*>/.exec(html)?.[0] ?? '';
+  assert.ok(edge, 'the relationship src/lib -> src/app is drawn');
+  assert.match(edge, /class="[^"]*\bdelta-added\b[^"]*\bdelta-path-added\b/, edge);
+  assert.match(html, /<svg [^>]*class="[^"]*\bdelta-marks\b/, 'the marks are on');
+  assert.match(html, /delta-badge-added/);
+  // Rules crossed, with the site cited at the head.
+  const rule = html.split('<tr').find((chunk) => chunk.includes('lib-is-a-leaf')) ?? '';
+  assert.ok(rule, 'a row for lib-is-a-leaf');
+  assert.ok(rule.includes(`src/lib/math.js:1@${refs.feature.slice(0, 12)}`), rule);
+  // The failed claim: a glyph and a word, never colour alone.
+  const claim = html.split('<tr').find((chunk) => chunk.includes('no-cycle:*')) ?? '';
+  assert.ok(claim.includes('\u2717'), claim);
+  assert.ok(claim.includes(escapeHtml(translateMessage('en', 'receipt.outcome.fail'))), claim);
+  assert.ok(html.includes('src/lib/math.js:1@'));
+  for (const id of ['changes', 'reach', 'rules', 'claims', 'gaps', 'commits']) assert.ok(html.includes(`id="receipt-${id}-title"`), id);
+  assert.ok(html.includes('test/math.test.js'), 'the test reached is listed');
+
+  const again = path.join(tmp, 'receipt-again.html');
+  assert.equal(runReceipt(clone, ['--range', 'main..feature', '--claims', claims, '--format', 'html', '--out', again]).status, 0);
+  assert.deepEqual(fs.readFileSync(again), fs.readFileSync(out), 'the same change gives the same bytes');
+
+  // The page left in the repository is untracked: a receipt that does not
+  // write it sees it, the one that writes it does not.
+  const plain = runReceipt(clone, ['--format', 'json']);
+  assert.ok(JSON.parse(plain.stdout).reach.changed.some((entry) => entry.path === 'nested/deeper/receipt.html'), 'the page is untracked');
+  const working = runReceipt(clone, ['--format', 'html', '--out', out]);
+  assert.equal(working.status, 0, working.stderr);
+  const page = fs.readFileSync(out, 'utf8');
+  assert.ok(!page.includes('nested/deeper/receipt.html'), 'the receipt is not part of the change it describes');
+  assert.ok(page.includes(escapeHtml(translateMessage('en', 'receipt.mode.working-tree'))));
+  assert.deepEqual(receiptScratch(), scratchBefore, 'no scratch left behind');
+});
+
+test('[6.104] a receipt page with nothing to draw still holds every table and says why', () => {
+  const clone = cloneAtMain();
+  settle(clone);
+  const out = path.join(tmp, 'clean-receipt.html');
+  const ran = runReceipt(clone, ['--format', 'html', '--out', out]);
+  assert.equal(ran.status, 0, ran.stderr);
+  const html = fs.readFileSync(out, 'utf8');
+  assert.doesNotMatch(html, /<figure/);
+  assert.ok(html.includes(`<p class="receipt-empty">${escapeHtml(translateMessage('en', 'receipt.empty'))}</p>`));
+  for (const id of ['reach', 'rules']) assert.ok(html.includes(`id="receipt-${id}-title"`), id);
+  assert.ok(html.includes(escapeHtml(translateMessage('en', 'receipt.rules.none'))), 'no rule crossed, said');
+  assert.equal((html.match(/<script\b/g) ?? []).length, 1, 'one inline script, for the theme');
+  // Page flags are checked before anything is scanned.
+  /** @type {Array<[string[], RegExp]>} */
+  const refusals = [[['--out', tmp], /--out names a directory/], [['--budget', '1'], /--budget/], [['--theme', 'blue'], /--theme/], [['--lang', 'xx'], /--lang/]];
+  for (const [args, pattern] of refusals) {
+    const refused = runReceipt(clone, ['--format', 'html', ...args]);
+    assert.equal(refused.status, 2, args.join(' '));
+    assert.match(refused.stderr, pattern);
+  }
+});
+
+test('[6.104] every receipt string is translated in all 12 locales, and Arabic reads right to left with the diagram left to right', () => {
+  const keys = catalogKeys().filter((key) => key.startsWith('receipt.'));
+  assert.ok(keys.length >= 40, `only ${keys.length} receipt keys`);
+  for (const key of keys) {
+    for (const locale of SUPPORTED_LOCALES) assert.ok(translateMessage(locale, key).trim(), `${key} is empty in ${locale}`);
+  }
+  const seen = ['receipt.page.title', 'receipt.claim', 'receipt.claims.title', 'receipt.rules.title',
+    ...keys.filter((key) => key.startsWith('receipt.outcome.'))];
+  assert.equal(seen.length, 7);
+  for (const key of seen) {
+    for (const locale of SUPPORTED_LOCALES.filter((entry) => entry !== 'en')) {
+      assert.notEqual(translateMessage(locale, key), translateMessage('en', key), `${key} is English in ${locale}`);
+    }
+  }
+  const out = path.join(tmp, 'receipt-ar.html');
+  const ran = runReceipt(dir, ['--range', 'main..feature', '--format', 'html', '--lang', 'ar', '--out', out]);
+  assert.equal(ran.status, 0, ran.stderr);
+  const html = fs.readFileSync(out, 'utf8');
+  assert.match(html, /<html lang="ar" dir="rtl"/);
+  assert.ok(html.includes('<figure class="receipt-stage" dir="ltr">'));
+  assert.ok(html.includes(escapeHtml(translateMessage('ar', 'receipt.rules.title'))));
+});
+
+test('[6.104] claim ids, rule reasons, file names and Proof output on the receipt page are escaped everywhere', async () => {
+  const { renderReceiptHtml, OUTCOME_GLYPHS } = await receiptView();
+  assert.deepEqual(OUTCOME_GLYPHS, { pass: '\u2713', fail: '\u2717', unproven: '?' });
+  const hostile = '<img src=x onerror=alert(1)>';
+  const receipt = JSON.parse(JSON.stringify((await receiptForRepository(dir, { range: 'main..feature', claims: PAGE_CLAIMS })).receipt));
+  receipt.claims.results[0].id = hostile;
+  receipt.claims.results[1].reason = `a reason ${hostile}`;
+  receipt.claims.results[1].blockedBy = [{ path: 'src/<b>x</b>.js', reason: hostile, adapter: null, cite: 'src/<b>x</b>.js:1@abc' }];
+  receipt.rules.crossed[0].id = hostile;
+  receipt.rules.crossed[0].reason = `crossed ${hostile}`;
+  receipt.rules.notes = [{ id: hostile, note: hostile }];
+  receipt.reach.changed.push({ path: 'src/<b>x</b>.js', status: 'added', component: '<b>x</b>', analysed: true, test: false, untracked: true });
+  receipt.reach.gaps.push({ kind: '<b>x</b>', count: 1, reason: hostile, paths: ['src/<b>x</b>.js'] });
+  receipt.delta.components.push({ id: 'src/<b>x</b>', status: 'added', changes: [], base: null,
+    head: { label: '<b>x</b>', kind: 'module', evidence: [{ path: 'src/<b>x</b>.js', line: 1, side: 'head', revision: null, ref: 'src/<b>x</b>.js:1' }] } });
+  receipt.delta.gaps = [{ code: '<b>x</b>', message: hostile }];
+  receipt.warnings = [hostile];
+  const tail = ['</details><script>alert(1)</script>', hostile];
+  receipt.proof = { command: `npm test ${hostile}`, setup: '<b>x</b>', share: ['<b>x</b>'], timeoutSeconds: 600, testPatterns: [], verdict: 'broken-by-change',
+    runs: [{ state: 'base', sha: refs.main, snapshot: false, outcome: 'pass', exitCode: 0, durationMs: 1, ran: true, command: 'npm test', tail, checkout: 'x' },
+      { state: 'head', sha: refs.feature, snapshot: false, outcome: 'fail', exitCode: 1, durationMs: 1, ran: true, command: 'npm test', tail, checkout: 'x' }] };
+  const html = renderReceiptHtml({ receipt, drawn: { budget: 24, nodes: [], edges: [], omitted: [] }, svg: null, css: '',
+    nodeIds: new Map(), edgeIds: new Map(), title: '<b>x</b>' });
+  assert.ok(!html.includes('<img'), 'no image element from a claim id');
+  assert.ok(!html.includes('<b>x'), 'no markup from a file name');
+  assert.equal((html.match(/<script\b/g) ?? []).length, 1, 'one inline script, for the theme');
+  assert.ok(html.includes('&lt;/details&gt;&lt;script&gt;alert(1)&lt;/script&gt;'), 'the Proof output is shown, escaped');
+  for (const [, value] of html.matchAll(/aria-label="([^"]*)"/g)) assert.ok(!value.includes('<'), value);
+  assert.ok(html.includes(escapeHtml(translateMessage('en', 'receipt.proof.verdict.broken-by-change'))));
+  assert.ok(html.includes(escapeHtml(translateMessage('en', 'receipt.untracked'))));
+  assert.equal(renderReceiptHtml({ receipt, drawn: { budget: 24, nodes: [], edges: [], omitted: [] }, svg: null, css: '',
+    nodeIds: new Map(), edgeIds: new Map(), title: '<b>x</b>' }), html, 'deterministic');
 });

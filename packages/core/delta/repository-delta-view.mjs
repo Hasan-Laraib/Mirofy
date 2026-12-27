@@ -295,8 +295,9 @@ function changeDetail(entry, locale) {
 
 /**
  * Every changed component and relationship, as a list a reader can walk.
+ * Exported for the receipt page, which lists the same changes.
  */
-function changeList(delta, { nodeIds, edgeIds, omittedIds, host, locale, budget }) {
+export function changeList(delta, { nodeIds, edgeIds, omittedIds, host, locale, budget }) {
   const entries = [
     ...delta.components.filter((entry) => entry.status !== 'unchanged').map((entry) => ({ entry, kind: 'component' })),
     ...delta.relationships.filter((entry) => entry.status !== 'unchanged').map((entry) => ({ entry, kind: 'relationship' })),

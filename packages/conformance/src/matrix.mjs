@@ -2145,6 +2145,27 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    // The receipt as one offline page. The delta is drawn exactly as `delta`
+    // draws it (one union, every change a glyph and a line style), and under
+    // it the changes, the reach, the rules crossed, the claims, Proof when it
+    // ran, the gaps, the warnings and the commits, each a table or a list.
+    // An unchanged architecture is not drawn and the page says so. Outcomes
+    // are a glyph and a word, every repository- or claim-supplied string is
+    // escaped, every string is in all 12 locales, and the page's own output
+    // file is never part of the change it describes.
+    id: '6.104',
+    name: 'mirofy receipt --format html: one offline page of the change, drawn as a delta, translated, escaped, outcomes as glyph and word',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'receipt.test.mjs',
+    testTitle: [
+      '[6.104] mirofy receipt --format html writes one offline page: the delta drawn, and reach, rules, claims and gaps tabled',
+      '[6.104] a receipt page with nothing to draw still holds every table and says why',
+      '[6.104] every receipt string is translated in all 12 locales, and Arabic reads right to left with the diagram left to right',
+      '[6.104] claim ids, rule reasons, file names and Proof output on the receipt page are escaped everywhere',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-152%20rows%20proved-3b82f6?style=flat-square" alt="152 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-153%20rows%20proved-3b82f6?style=flat-square" alt="153 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -634,7 +634,8 @@ named) and the claims you pass, checked at the head, every item cited. Over MCP
 it is structural only: it never runs a command, and `prove` is refused. In a
 terminal, `mirofy receipt --prove "npm test"` runs your command on both sides in
 temporary checkouts, `--format markdown` writes a pull-request description that
-fits GitHub's limit, and `--ci` exits 1 on a failed claim, a rule violation no
+fits GitHub's limit, `--format html` writes one offline page with the delta
+drawn and every section tabled, in any of the 12 locales, and `--ci` exits 1 on a failed claim, a rule violation no
 baseline accepts, a rule that no longer applies, a failing run at the head, or
 `--prove` with no result at the head (no run, or skipped) unless
 `--allow-unproven`; a base that did not complete does not stop it when the head
@@ -1036,8 +1037,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **174 rows**. **152 are proved without a browser**;
-21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 173.
+The conformance matrix has **175 rows**. **153 are proved without a browser**;
+21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 174.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit

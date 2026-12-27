@@ -299,9 +299,11 @@ try {
     // two-branch repository (right adds an import, so the delta is not empty)
     // as a pull-request description, then the probe's dirty working tree (map
     // left its outputs there, untracked) and its index, which reach the
-    // temporary-index and in-place scan paths.
+    // temporary-index and in-place scan paths. Then the page, drawn through the
+    // installed renderer and written outside both repositories.
     receipt: { mode: "runs", argv: ["receipt", "--range", "main..right", "--format", "markdown"], cwd: lanesRepo,
-      expect: /<!-- mirofy:receipt -->/, alsoCwd: repo, also: [["receipt"], ["receipt", "--staged", "--format", "json"]] },
+      expect: /<!-- mirofy:receipt -->/, alsoCwd: repo, also: [["receipt"], ["receipt", "--staged", "--format", "json"],
+        ["receipt", "--repo", lanesRepo, "--range", "main..left", "--format", "html", "--out", path.join(probe, "receipt.html")]] },
     // Explicit output paths: by default tree writes into <repo>/scan/, which
     // drift below reads as its evidence graph.
     tree: { mode: "runs", argv: ["tree", ".", path.join(probe, "t.html"),

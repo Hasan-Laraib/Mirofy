@@ -83,6 +83,7 @@
     "recipes",
     "delta",
     "lanes",
+    "receipt",
     "examples",
     "scripts/check-render-output.mjs",
     "scripts/render-examples.mjs"

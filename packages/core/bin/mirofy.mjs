@@ -3404,7 +3404,16 @@ async function commandReceipt(argv) {
   if (flags.format !== 'html') {
     for (const name of ['out', 'budget', 'theme', 'lang']) if (flags[name] !== undefined) fail(`receipt: --${name} only applies with --format html.`);
   } else {
-    fail('receipt: --format html is not in this build yet; use text, json or markdown.');
+    if (flags.budget !== undefined) {
+      const budget = /^[0-9]+$/.test(flags.budget) ? Number(flags.budget) : NaN;
+      if (!Number.isInteger(budget) || budget < 2) fail('receipt: --budget must be a whole number of at least 2.');
+      flags.budget = budget;
+    }
+    if (flags.theme !== undefined && !['light', 'dark'].includes(flags.theme)) fail('receipt: --theme must be light or dark.');
+    if (flags.lang !== undefined) {
+      const { SUPPORTED_LOCALES } = await import('../renderers/shared/i18n.mjs');
+      if (!SUPPORTED_LOCALES.includes(flags.lang)) fail(`receipt: --lang must be one of ${SUPPORTED_LOCALES.join(', ')}.`);
+    }
   }
   if (flags.staged && flags.range !== undefined) {
     fail('receipt: --staged reads the index against HEAD and --range reads history; give one, not both.');
@@ -3431,15 +3440,23 @@ async function commandReceipt(argv) {
   };
   const maxFiles = whole('max-files', 1);
   const top = whole('top', 1) ?? 40;
-  // One loop, so the scan's record of computed import specifiers grows by one site, not five.
+  // One loop, so the scan's record of computed import specifiers grows by one
+  // site, not seven. The page's drawing modules load only for the page.
   const [{ parseRange }, { ChangeSetError }, { ClaimError }, { receiptForRepository },
-    { renderReceiptText, renderReceiptMarkdown, receiptFailures }] = await Promise.all(
-    ['receipt', 'git-history', 'claims', 'receipt-repo', 'receipt-view'].map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
+    { renderReceiptText, renderReceiptMarkdown, receiptFailures }, ...drawing] = await Promise.all(
+    ['receipt', 'git-history', 'claims', 'receipt-repo', 'receipt-view', ...(flags.format === 'html' ? ['repo-delta'] : [])]
+      .map((name) => `explain/src/${name}.mjs`)
+      .concat(flags.format === 'html' ? ['layout/src/document.mjs'] : [])
+      .map((rel) => import(bundledModule(rel))));
   if (flags.range !== undefined) {
     try { parseRange(flags.range); } catch (error) { fail(`receipt: ${error.message}`); }
   }
   const target = path.resolve(flags.repo ?? positional[0] ?? '.');
   if (!fs.existsSync(target)) fail(`No such directory: ${target}`);
+  const outFile = flags.format === 'html' ? path.resolve(flags.out ?? 'receipt.html') : null;
+  if (outFile && fs.existsSync(outFile) && fs.statSync(outFile).isDirectory()) {
+    fail(`receipt: --out names a directory: ${outFile}. Name a file, such as receipt.html.`);
+  }
 
   let claims = null;
   if (flags.claims !== undefined) {
@@ -3465,6 +3482,8 @@ async function commandReceipt(argv) {
       testPatterns,
       rulesPath: flags.rules,
       repository,
+      // The page this run writes is never part of the change it describes.
+      ownOutputs: outFile ? [outFile] : [],
     });
   } catch (error) {
     if (error instanceof ChangeSetError || error instanceof ClaimError || error instanceof TypeError) fail(`receipt: ${error.message}`);
@@ -3476,11 +3495,88 @@ async function commandReceipt(argv) {
   for (const warning of warnings) process.stderr.write(`mirofy receipt: warning: ${warning}${NEWLINE}`);
   if (flags.format === 'json') console.log(JSON.stringify(receipt, null, 2));
   else if (flags.format === 'markdown') console.log(renderReceiptMarkdown(receipt));
-  else console.log(renderReceiptText(receipt, { top }));
+  else if (flags.format === 'html') {
+    let failure = null;
+    try {
+      const [{ selectDrawn, deltaChanged }, { viewToDocument, safeId }] = drawing;
+      await receiptPage({ receipt, flags, target, outFile, selectDrawn, deltaChanged, viewToDocument, safeId });
+    } catch (error) {
+      if (!(error instanceof DeltaFailure)) throw error;
+      failure = error;
+    }
+    if (failure) fail(failure.message, failure.exitCode);
+  } else console.log(renderReceiptText(receipt, { top }));
   if (flags.ci) {
     const failures = receiptFailures(receipt, { allowUnproven: Boolean(flags.allowUnproven) });
     for (const line of failures) process.stderr.write(`mirofy receipt: --ci: ${line}${NEWLINE}`);
     process.exitCode = failures.length ? 1 : 0;
+  }
+}
+
+/**
+ * `receipt --format html`: the receipt as one offline page, its delta drawn
+ * exactly as `delta` draws it. Nothing is drawn when the architecture did
+ * not change: the page says so and still holds every table. Throws
+ * DeltaFailure (exit 1) when the render fails; no page is written then.
+ *
+ * @param {{receipt: object, flags: object, target: string, outFile: string, selectDrawn: Function, deltaChanged: Function,
+ *   viewToDocument: Function, safeId: Function}} input
+ */
+async function receiptPage({ receipt, flags, target, outFile, selectDrawn, deltaChanged, viewToDocument, safeId }) {
+  const [deltaView, view] = await Promise.all([import('../delta/repository-delta-view.mjs'), import('../receipt/receipt-view.mjs')]);
+  const { delta } = receipt;
+  const locale = flags.lang ?? 'en';
+  const budget = flags.budget ?? 24;
+  // An unchanged architecture is not drawn: a picture of it says nothing about the change.
+  const drawn = deltaChanged(delta) ? selectDrawn(delta, { budget }) : { budget, nodes: [], edges: [], omitted: [] };
+  const repository = delta.repository ?? await originWithoutCredentials(target).catch(() => null);
+  const title = repository ? repository.replace(/\.git$/, '').split(/[/:]/).filter(Boolean).pop() : path.basename(target);
+  let svg = null;
+  let css = '';
+  let preset = 'classic';
+  let ids = { nodeIds: new Map(), edgeIds: new Map() };
+  let scratch = null;
+  // As lanesPage: the render is synchronous, so a signal is recorded, and
+  // the page is written only after the loop has turned with none recorded.
+  /** @type {NodeJS.Signals | null} */
+  let caught = null;
+  const interrupted = (/** @type {NodeJS.Signals} */ signal) => { caught = signal; };
+  process.once('SIGINT', interrupted);
+  process.once('SIGTERM', interrupted);
+  try {
+    if (drawn.nodes.length) {
+      scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-receipt-')));
+      const made = deltaView.deltaDocument(delta, drawn, { viewToDocument, safeId, title, locale });
+      ids = { nodeIds: made.nodeIds, edgeIds: made.edgeIds };
+      const documentFile = path.join(scratch, 'receipt.architecture.json');
+      const artifactFile = path.join(scratch, 'receipt.html');
+      fs.writeFileSync(documentFile, JSON.stringify(made.document));
+      const rendered = runNode([rendererPath('architecture'), documentFile, artifactFile], { stdio: ['ignore', 'pipe', 'pipe'] });
+      const interruption = deltaInterruption(rendered, 'rendering the receipt diagram', 'receipt');
+      if (interruption) throw interruption;
+      if (rendered.status !== 0) {
+        throw new DeltaFailure(`receipt: the receipt diagram did not render.\n${String(rendered.stderr || rendered.stdout || '').trim().slice(0, 2000)}`, 1);
+      }
+      const artifact = fs.readFileSync(artifactFile, 'utf8');
+      const drawing = artifact.match(/<svg viewBox="0 0 [^"]+" role="graphics-document"[\s\S]*?<\/svg>/)?.[0];
+      if (!drawing) throw new DeltaFailure('receipt: the rendered receipt diagram holds no diagram svg.', 1);
+      css = [...artifact.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((match) => match[1]).join('\n');
+      preset = /<html[^>]*\sdata-preset="([^"]*)"/.exec(artifact)?.[1] ?? 'classic';
+      svg = deltaView.annotateDeltaSvg(drawing, delta, ids, { locale });
+    }
+    const page = view.renderReceiptHtml({
+      receipt, drawn, svg, css, ...ids, title, locale, theme: flags.theme ?? 'light', preset,
+    });
+    for (let turn = 0; turn < 2; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    if (caught) throw deltaInterruption({ signal: caught, status: null }, 'building the receipt page', 'receipt');
+    fs.mkdirSync(path.dirname(outFile), { recursive: true });
+    fs.writeFileSync(outFile, page);
+    const files = receipt.change?.files ?? {};
+    console.log(`mirofy receipt: ${files.changed ?? 0} changed file(s), ${drawn.nodes.length} component(s) drawn -> ${outFile}`);
+  } finally {
+    if (scratch) removeDeltaScratch(scratch, 'receipt');
+    process.removeListener('SIGINT', interrupted);
+    process.removeListener('SIGTERM', interrupted);
   }
 }
 
