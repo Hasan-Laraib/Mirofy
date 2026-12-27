@@ -68,20 +68,26 @@ scan could not read or an import it could not resolve; only a gap that could
 hide an import, in a file the claim is about, holds a claim back.
 
 **Files no reader reads.** A source file no import reader opens (a `.vue`,
-`.svelte`, `.lua` or `.sh` file, or an extension Mirofy does not know) is
+`.svelte`, `.mdx`, `.lua` or `.sh` file, a notebook, an extension Mirofy
+does not know, a script with no extension such as `bin/www`, or any file
+under a dot directory the scanner skips, such as `.storybook/main.js`) is
 such a gap: what it imports is not known. It holds back an `imports` claim
 from a `file:` endpoint that matches it, a `path-exists` or `no-path` walk
 that reaches it (by an import into it, or as a file of either end), and a
-`uses-package` claim whose scope holds it, whether that scope is a `file:`
-glob, a component or the whole repository; for `uses-package` only source in
-a language that imports packages counts, so a shell script does not. Each such
-answer is `unproven` and names the files, never a fail. Stylesheets, images,
-fonts, data and documents (`.css`, `.scss`, `.svg`, `.png`, `.json`,
-`.yaml`, `.md`, `.html`, `.wasm`, `.map`, lock files, files with no
-extension, and the like) hold no import a reader models: they count as read,
-importing nothing, so `view.js` importing `./view.css` does not hold a walk
-back. In a receipt "read" means analysed by the head's own scan;
-`mirofy claims` and `check_claims` go by the file's extension.
+`uses-package` claim whose scope holds it. In a `file:` scope every such file
+counts but a shell script; over a component or the whole repository only
+source in a language that imports packages counts (`.vue`, `.svelte`,
+`.astro`, `.mdx`, notebooks and the like), so a script or a dot-directory
+config file there does not. Each such answer is `unproven` and names the
+files, never a fail. Stylesheets, images, fonts, data and documents (`.css`,
+`.scss`, `.svg`, `.png`, `.json`, `.yaml`, `.md`, `.html`, `.wasm`,
+`.map`, lock files and the like), dot files with no extension (`.gitignore`,
+`.npmrc`) and a short list of names with no extension that hold no code
+(`LICENSE`, `README`, `CHANGELOG`, `NOTICE`, `Dockerfile`, `Makefile`,
+`Procfile` and the like) hold no import a reader models: they count as read,
+importing nothing, so a script importing its own stylesheet does not hold a
+walk back. In a receipt "read" means analysed by the head's own scan;
+`mirofy claims` and `check_claims` go by the file's name.
 
 | kind | fields | pass | fail | unproven |
 |---|---|---|---|---|
@@ -218,8 +224,10 @@ output, so an acceptance is visible where it is read. `--baseline` with no rule
 file at the head is said not to have been applied.
 
 **A change that edits its own gate.** The rule file and the baseline beside it
-are compared between the base and the head, each side reading its own copy
-(an absolute `--rules` inside the repository included). Every format warns
+are compared between the base and the head, as git holds them at each side
+(and the working tree for a working-tree change), for any file in the
+repository: an absolute `--rules`, or one above the directory the receipt runs
+in, included. Every format warns
 when the change adds, edits or removes either. `--ci` stops on three of them
 unless `--allow-gate-changes`, since each lets a change pass the gate by
 editing what defines it:
