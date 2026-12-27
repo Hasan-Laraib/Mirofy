@@ -699,7 +699,7 @@ baselined: a baseline accepts violations, not missing evidence.
 `--format sarif` writes SARIF 2.1.0 for GitHub code scanning, with each
 violation located at the line its evidence cites.
 
-The rule `no-new-autorun` (`{"kind": "no-new-autorun", "lanes": ["install", "ci"]}`,
+The rule [`no-new-autorun`](docs/autorun.md#the-rule) (`{"kind": "no-new-autorun", "lanes": ["install", "ci"]}`,
 every lane when `lanes` is left out) treats every automatic trigger and
 permission grant the autorun reader finds as a violation: install scripts, git
 hooks, workflow events and steps, editor and dev container commands, agent
@@ -795,7 +795,7 @@ it, or says it is not committed yet. It also finds hidden Unicode in files an ag
 reads as instructions, such as tag characters that spell text no editor shows,
 and prints what they spell. Nothing is run: the files are read, and git is asked
 only who wrote each line. `--format html` writes the same map as one offline page
-(hidden Unicode first, each code point written out as text), in any of the 12 languages.
+(hidden Unicode first, each code point written out as text), in any of the 12 languages. What it reads, the lanes, the gaps and the rule `no-new-autorun`: [docs/autorun.md](docs/autorun.md).
 
 ### It tells you which parallel branches collide
 

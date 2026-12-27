@@ -17,6 +17,10 @@ stops being one.
 
 ## 2026-12-27
 
+### Autorun documentation (unreleased)
+
+`docs/autorun.md` says what `mirofy autorun` reads (every file, the lane it fills and the line it cites), what it never reads and why (`node_modules`, files git ignores, links, composite actions, a root `.devcontainer.json`, `core.hooksPath`), the seven lanes, that its rows are facts with no score, the gaps, attribution, the hidden Unicode it finds, the rule `no-new-autorun` with its fingerprint and how to adopt it, the MCP tool, and the `autorun` section of the evidence graph. The README links it from the autorun section and from the rules section. The row and proof totals were re-derived from `packages/conformance/src/matrix.mjs` and had not drifted (182 rows, 160 proved, 181 with a browser). No behaviour change.
+
 ### A workflow step autorun cannot classify is a gap (unreleased)
 
 Read by hand on a clone of typescript-eslint, `.github/workflows/ci.yml` holds a step `- parallel:` whose children are five `run:` steps. The reader looked for `run` and `uses` on the step, found neither, and dropped it without a word, so five commands that CI runs were missing from the map and the rule `no-new-autorun` would have passed over them. A step with neither key is now a gap at its line (`jobs.<id>.steps item at line <n> has neither run nor uses; autorun does not guess what it means`), so the lanes say what they could not read and the rule is unproven for the `ci` and `permission` lanes until the file is acknowledged. The test is in `packages/conformance/test/autorun-adapter.test.mjs`, inside row 6.106's gap test.
