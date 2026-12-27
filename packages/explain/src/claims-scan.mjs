@@ -131,6 +131,52 @@ function packageKeys(object, adapter) {
   return [...keys];
 }
 
+/**
+ * The file names each import reader opens, as the scanner's adapters list
+ * them: imports (JavaScript and TypeScript), Python, Go, Java, Rust, Kotlin,
+ * C and C++, C#, PHP and Ruby. A file named otherwise (a .lua, a .vue, a
+ * .svelte) is opened by none, so it has no import fact whatever it imports.
+ * Kept here rather than imported from the adapters, so claims stay a pure
+ * module; a conformance test holds the two lists equal.
+ */
+export const IMPORT_READER_EXTENSIONS = Object.freeze(['.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts', '.cts', '.tsx',
+  '.py', '.pyi', '.go', '.java', '.rs', '.kt', '.kts', '.cs', '.csproj', '.rb', '.rake', '.gemspec']);
+/** The C and C++ and PHP readers compare extensions in lower case. */
+export const IMPORT_READER_EXTENSIONS_ANY_CASE = Object.freeze(['.c', '.h', '.cc', '.cpp', '.cxx', '.hh', '.hpp', '.hxx',
+  '.ipp', '.inl', '.php']);
+/** Ruby files known by name. */
+export const IMPORT_READER_FILENAMES = Object.freeze(['Rakefile', 'Gemfile', 'config.ru']);
+/** Directories the scanner never walks into (scanner/src/files.mjs SKIP_DIRS), and any dot-named entry. */
+export const UNWALKED_DIRS = Object.freeze(['node_modules', '.git', 'coverage', 'preview', 'scan']);
+
+/** The extension of a '/'-separated path's last segment, with its dot, or '' when it has none. */
+const extensionOf = (base) => {
+  const dot = base.lastIndexOf('.');
+  return dot > 0 ? base.slice(dot) : '';
+};
+
+/**
+ * Whether some import reader would open this file, judged by its name alone:
+ * outside a directory the scanner skips and not dot-named, with an extension
+ * or a name a reader lists. Used when the scan did not record which files it
+ * analysed, as an evidence graph does not.
+ */
+export function readByName(file) {
+  const segments = String(file).split('/');
+  const base = segments[segments.length - 1];
+  if (segments.some((segment) => segment.startsWith('.') && segment !== '.' && segment !== '..')) return false;
+  if (segments.slice(0, -1).some((segment) => UNWALKED_DIRS.includes(segment))) return false;
+  const extension = extensionOf(base);
+  return IMPORT_READER_FILENAMES.includes(base) || IMPORT_READER_EXTENSIONS.includes(extension)
+    || IMPORT_READER_EXTENSIONS_ANY_CASE.includes(extension.toLowerCase());
+}
+
+/** Why a file no reader read is a gap: what it imports is not known. */
+export function unreadReason(file) {
+  const extension = extensionOf(String(file).split('/').pop() ?? '');
+  return `no import reader reads this file (${extension || 'no extension'}), so what it imports is not known`;
+}
+
 /** A route path as registrations and claims compare: a trailing `/` ignored, except the root's. */
 export function routeKey(route) {
   const text = String(route);
@@ -144,7 +190,7 @@ export function routeKey(route) {
  * files belong to, every import statement with both ends resolved, and the
  * package imports, route registrations and Compose services by name.
  */
-export function indexScan({ model, facts, gaps, files }) {
+export function indexScan({ model, facts, gaps, files, analysed = null }) {
   const sortedModel = {
     ...model,
     components: [...asArray(model?.components)].sort((a, b) => byText(String(a.id), String(b.id))),
@@ -281,9 +327,20 @@ export function indexScan({ model, facts, gaps, files }) {
     successors.set(String(id), [...new Set(relationships.map((r) => String(r.to)))].sort(byText));
   }
 
+  // A file is read when it holds an import fact, when the scan's own list of
+  // analysed files names it, or, with no such list, when a reader opens files
+  // named like it. Anything else is unread: its silence is not evidence.
+  const importers = new Set(importsByFile.keys());
+  const analysedSet = analysed === null || analysed === undefined ? null
+    : new Set([...analysed].map((file) => String(file).replace(/\\/g, '/')));
+  const isUnread = (file) => !importers.has(file) && (analysedSet ? !analysedSet.has(file) : !readByName(file));
+  /** Each unread file among `list`, as a gap: what it imports is not known. */
+  const unreadGaps = (list) => [...new Set(list)].filter((file) => file && isUnread(file)).sort(byText)
+    .map((file) => ({ path: file, reason: unreadReason(file), adapter: null, component: componentOf(file) }));
+
   const filesKnown = files !== null && files !== undefined;
   const universe = filesKnown ? [...files].map((file) => String(file).replace(/\\/g, '/')) : [...named];
   return { model: sortedModel, modelIndex, componentOf, imports, importsByFile, importsByComponent, importsByPackage,
     shortenedByName, packageReaders, routes, services, declaringFiles, successors, gaps: gapList, files: [...new Set(universe)].sort(byText), filesKnown,
-    cache: new Map() };
+    isUnread, unreadGaps, cache: new Map() };
 }

@@ -26,6 +26,20 @@ import {
   CALLS_REASON, CLAIM_KINDS, CLAIMS_CLAIM, ClaimError, MAX_CLAIMS, checkClaims, readClaims,
 } from '../../explain/src/claims.mjs';
 import { CLAIMS_UNPROVEN_LINE } from '../../explain/src/claims-view.mjs';
+import {
+  IMPORT_READER_EXTENSIONS, IMPORT_READER_EXTENSIONS_ANY_CASE, IMPORT_READER_FILENAMES, UNWALKED_DIRS, readByName,
+} from '../../explain/src/claims-scan.mjs';
+import { SKIP_DIRS } from '../../scanner/src/files.mjs';
+import { SOURCE_EXTENSIONS } from '../../scanner/src/adapters/imports.mjs';
+import { PYTHON_EXTENSIONS } from '../../scanner/src/adapters/python.mjs';
+import { GO_EXTENSIONS } from '../../scanner/src/adapters/go.mjs';
+import { JAVA_EXTENSIONS } from '../../scanner/src/adapters/java.mjs';
+import { RUST_EXTENSIONS } from '../../scanner/src/adapters/rust.mjs';
+import { KOTLIN_EXTENSIONS } from '../../scanner/src/adapters/kotlin.mjs';
+import { CPP_EXTENSIONS } from '../../scanner/src/adapters/cpp.mjs';
+import { CSHARP_EXTENSIONS } from '../../scanner/src/adapters/csharp.mjs';
+import { PHP_EXTENSIONS } from '../../scanner/src/adapters/php.mjs';
+import { RUBY_EXTENSIONS, RUBY_FILENAMES } from '../../scanner/src/adapters/ruby.mjs';
 import { TOOLS, handleMessage } from '../../mcp/src/server.mjs';
 
 const rev = 'r'.repeat(40);
@@ -312,6 +326,130 @@ test('[6.99] the claims report is deterministic and never counts unproven as pas
   assert.equal(report.revision, rev);
   assert.equal(report.outstandingGaps, 3);
   assert.equal(report.claim, CLAIMS_CLAIM);
+});
+
+// Review C1: a `file:` endpoint was turned into the component that owns it,
+// so two files of one component (every pair in a one-package repository) never
+// had a path between them, and a chain that left the component and came back
+// was skipped. `no-path file:src/ui/** -> file:src/db/**` held forever.
+test('[6.99] path-exists and no-path with a file endpoint walk the imports file by file, in a one-package repository and through a chain that leaves its component and comes back', () => {
+  const single = (() => {
+    const facts = [imports('src/a.js', 'src/b.js', 1)];
+    return { facts, gaps: [], model: deriveFromGraph({ schemaVersion: 1, facts, gaps: [] }) };
+  })();
+  assert.deepEqual(single.model.components.map((component) => component.id), ['src'], 'one component holds both files');
+  const a2b = check([
+    { kind: 'no-path', from: 'file:src/a.js', to: 'file:src/b.js' },
+    { kind: 'imports', from: 'file:src/a.js', to: 'file:src/b.js' },
+    { kind: 'path-exists', from: 'file:src/a.js', to: 'file:src/b.js' },
+  ], single).results;
+  assert.deepEqual(a2b.map((result) => result.outcome), ['fail', 'pass', 'pass'], 'the three claims agree');
+  assert.deepEqual(a2b[0].chain, ['src/a.js', 'src/b.js']);
+  assert.deepEqual(a2b[0].citations.map((citation) => citation.cite), ['src/a.js:1@' + rev]);
+  assert.deepEqual(a2b[2].chain, ['src/a.js', 'src/b.js']);
+  assert.match(a2b[2].reason, /in 1 hop\(s\)/);
+  const b2a = check([
+    { kind: 'no-path', from: 'file:src/b.js', to: 'file:src/a.js' },
+    { kind: 'path-exists', from: 'file:src/b.js', to: 'file:src/a.js' },
+  ], single).results;
+  assert.deepEqual(b2a.map((result) => result.outcome), ['pass', 'fail']);
+  assert.deepEqual(b2a[0].blockedBy, []);
+
+  // Out of src/x and back: a -> src/y/c.js -> b. And src/x/a2.js imports
+  // nothing, though another file of its component reaches src/y.
+  const facts = [
+    imports('src/x/a.js', 'src/y/c.js', 1),
+    imports('src/y/c.js', 'src/x/b.js', 2),
+    imports('src/x/d.js', 'src/y/c.js', 3),
+    imports('src/x/a2.js', 'package:lodash', 4),
+  ];
+  const loop = { facts, gaps: [], model: deriveFromGraph({ schemaVersion: 1, facts, gaps: [] }) };
+  const back = one({ kind: 'no-path', from: 'file:src/x/a.js', to: 'file:src/x/b.js' }, loop);
+  assert.equal(back.outcome, 'fail');
+  assert.deepEqual(back.chain, ['src/x/a.js', 'src/y/c.js', 'src/x/b.js']);
+  assert.deepEqual(back.citations.map((citation) => citation.cite), ['src/x/a.js:1@' + rev, 'src/y/c.js:2@' + rev]);
+  const within = one({ kind: 'path-exists', from: 'file:src/x/a.js', to: 'file:src/x/b.js', maxHops: 1 }, loop);
+  assert.equal(within.outcome, 'fail');
+  assert.match(within.reason, /within 1 hops.*\(the shortest takes 2\)/);
+  // A file that imports nothing reaches nothing, whatever its component does.
+  assert.equal(one({ kind: 'no-path', from: 'file:src/x/a2.js', to: 'src/y' }, loop).outcome, 'pass');
+  assert.equal(one({ kind: 'no-path', from: 'src/x', to: 'src/y' }, loop).outcome, 'fail', 'between components the model still answers');
+  // A component endpoint stands for every file it owns; a package is reached by its import.
+  assert.deepEqual(one({ kind: 'path-exists', from: 'src/y', to: 'file:src/x/b.js' }, loop).chain, ['src/y/c.js', 'src/x/b.js']);
+  assert.deepEqual(one({ kind: 'path-exists', from: 'file:src/x/**', to: 'lodash' }, loop).chain, ['src/x/a2.js', 'lodash']);
+
+  // A gap that could hide an import blocks the walk only where the walk can go.
+  const gapped = (gap) => ({ ...loop, gaps: [gap] });
+  const inReach = one({ kind: 'no-path', from: 'file:src/x/b.js', to: 'file:src/x/a.js' },
+    gapped({ path: 'src/x/b.js', reason: 'computed import specifier at line 7', adapter: 'imports' }));
+  assert.equal(inReach.outcome, 'unproven');
+  assert.deepEqual(inReach.blockedBy.map((ref) => ref.cite), ['src/x/b.js:7@' + rev]);
+  const outOfReach = one({ kind: 'no-path', from: 'file:src/x/b.js', to: 'file:src/x/a.js' },
+    gapped({ path: 'src/x/d.js', reason: 'computed import specifier at line 7', adapter: 'imports' }));
+  assert.equal(outOfReach.outcome, 'pass');
+  assert.deepEqual(outOfReach.blockedBy, []);
+  const anywhere = one({ kind: 'path-exists', from: 'file:src/x/b.js', to: 'file:src/x/a.js' },
+    gapped({ path: null, reason: 'scan stopped at the file cap', adapter: null }));
+  assert.equal(anywhere.outcome, 'unproven');
+
+  // Files no component owns are still files: the walk needs no component.
+  const rootFacts = [imports('a.js', 'b.js', 1)];
+  const root = { facts: rootFacts, gaps: [], model: deriveFromGraph({ schemaVersion: 1, facts: rootFacts, gaps: [] }) };
+  assert.equal(one({ kind: 'path-exists', from: 'file:a.js', to: 'file:b.js' }, root).outcome, 'pass');
+  assert.equal(one({ kind: 'no-path', from: 'file:b.js', to: 'file:a.js' }, root).outcome, 'pass');
+});
+
+// Review I2: a file no import reader reads (a .lua, a .vue) has no import
+// facts, and its silence was read as "imports nothing" with "No unread file
+// could hide one".
+test('[6.99] a file endpoint or scope over files no import reader reads is unproven and names them, never a fail', () => {
+  const files = ['src/app.lua', 'src/util.lua', 'src/components/Nav.vue', 'src/components/nav.js',
+    'src/app/main.js', 'src/lib/math.js', 'src/ui/view.js', 'src/util/fmt.js'];
+  const scan = syntheticScan({ extra: [imports('src/components/nav.js', 'src/components/Nav.vue', 1)] });
+  const lua = one({ kind: 'imports', from: 'file:src/app.lua', to: 'file:src/util.lua' }, scan, { files });
+  assert.equal(lua.outcome, 'unproven');
+  assert.deepEqual(lua.blockedBy.map((ref) => ref.path), ['src/app.lua']);
+  assert.match(lua.blockedBy[0].reason, /no import reader reads this file \(\.lua\)/);
+  assert.doesNotMatch(lua.reason, /No unread file could hide one/);
+
+  const vue = one({ kind: 'uses-package', package: 'pinia', from: 'file:src/components/**' }, scan, { files });
+  assert.equal(vue.outcome, 'unproven');
+  assert.deepEqual(vue.blockedBy.map((ref) => ref.path), ['src/components/Nav.vue']);
+  // Scoped to the files a reader reads, the same absence is a fail.
+  assert.equal(one({ kind: 'uses-package', package: 'pinia', from: 'file:src/components/*.js' }, scan, { files }).outcome, 'fail');
+
+  // A walk that reaches an unread file cannot see past it.
+  const walk = one({ kind: 'no-path', from: 'file:src/components/nav.js', to: 'file:src/app.lua' }, scan, { files });
+  assert.equal(walk.outcome, 'unproven');
+  assert.deepEqual(walk.blockedBy.map((ref) => ref.path), ['src/components/Nav.vue']);
+
+  // Where the scan says which files it analysed (the receipt does), that set decides:
+  // a .lua file a reader analysed and found nothing in is read.
+  const analysed = ['src/app.lua', 'src/app/main.js', 'src/lib/math.js', 'src/ui/view.js', 'src/util/fmt.js'];
+  const read = one({ kind: 'imports', from: 'file:src/app.lua', to: 'file:src/util.lua' }, scan, { files, analysed });
+  assert.equal(read.outcome, 'fail');
+  assert.deepEqual(read.blockedBy, []);
+  const notAnalysed = one({ kind: 'imports', from: 'file:src/ui/*.js', to: 'file:src/util.lua' }, scan, { files, analysed: ['src/app.lua'] });
+  // src/ui/view.js has an import fact, so it was read whatever the set says.
+  assert.equal(notAnalysed.outcome, 'fail');
+
+  // The names claims count as read are the names the readers open, and the directories the scanner skips.
+  const sorted = (list) => [...list].sort();
+  assert.deepEqual(sorted(IMPORT_READER_EXTENSIONS), sorted([...SOURCE_EXTENSIONS, ...PYTHON_EXTENSIONS, ...GO_EXTENSIONS,
+    ...JAVA_EXTENSIONS, ...RUST_EXTENSIONS, ...KOTLIN_EXTENSIONS, ...CSHARP_EXTENSIONS, ...RUBY_EXTENSIONS]));
+  assert.deepEqual(sorted(IMPORT_READER_EXTENSIONS_ANY_CASE), sorted([...CPP_EXTENSIONS, ...PHP_EXTENSIONS]));
+  assert.deepEqual(sorted(IMPORT_READER_FILENAMES), sorted(RUBY_FILENAMES));
+  assert.deepEqual(sorted(UNWALKED_DIRS), sorted(SKIP_DIRS));
+  for (const file of ['src/a.ts', 'lib/x.HPP', 'Gemfile', 'app/views/Index.PHP']) assert.equal(readByName(file), true, file);
+  for (const file of ['src/a.lua', 'src/App.vue', 'README.md', '.github/x.js', 'scan/a.js', 'src/node_modules/x.js', 'src/a.JS']) {
+    assert.equal(readByName(file), false, file);
+  }
+
+  // An unread file a human has looked at can be acknowledged like any gap.
+  const acknowledged = one({ kind: 'imports', from: 'file:src/app.lua', to: 'file:src/util.lua' }, scan, { files,
+    acknowledgements: [{ path: 'src/app.lua', reasonContains: 'no import reader', because: 'app.lua is a config table with no require at all' }] });
+  assert.equal(acknowledged.outcome, 'fail');
+  assert.equal(acknowledged.restsOnAcknowledgements, 1);
 });
 
 // Row 6.100. Claims about routes, packages and Compose services. Each is
@@ -653,6 +791,106 @@ test('[6.100] uses-package answers unproven, not fail, where a reader shortens t
   assert.deepEqual(uses({ package: 'lodash' }, npm).citations.map((c) => c.cite), ['src/app/main.js:2@' + rev]);
 });
 
+// Review I3: agents name Python and Ruby packages by their distribution or gem
+// name (pyyaml, activesupport), which the readers never record: they record
+// what the code imports (yaml, active_support).
+test('[6.100] uses-package answers unproven, not fail, for a Python or Ruby name the reader did not record, since a distribution or gem name is not what the code imports', () => {
+  const read = (adapter) => (from, to, line) => ({ ...imports(from, to, line), adapter });
+  const python = read('python');
+  const ruby = read('ruby');
+  const node = read('imports');
+  const scan = syntheticScan({ extra: [
+    python('svc/app.py', 'package:yaml', 1),
+    python('svc/app.py', 'package:PIL', 2),
+    ruby('web/app.rb', 'package:gem:active_support', 3),
+  ] });
+  const uses = (claim, over = scan) => one({ kind: 'uses-package', ...claim }, over);
+  // As the code imports them, they pass.
+  assert.equal(uses({ package: 'yaml' }).citations[0].cite, 'svc/app.py:1@' + rev);
+  assert.equal(uses({ package: 'active_support' }).citations[0].cite, 'web/app.rb:3@' + rev);
+  // As they are installed, they cannot be compared.
+  for (const name of ['pyyaml', 'pillow', 'beautifulsoup4']) {
+    const answer = uses({ package: name });
+    assert.equal(answer.outcome, 'unproven', name);
+    assert.match(answer.reason, /the python reader records import names/, name);
+  }
+  for (const name of ['activesupport', 'activerecord']) {
+    const answer = uses({ package: name });
+    assert.equal(answer.outcome, 'unproven', name);
+    assert.match(answer.reason, /the ruby reader records/, name);
+  }
+  // Scoped to files neither reader read, a name is compared as written and can fail.
+  const js = syntheticScan({ extra: [node('src/ui/view.js', 'package:react', 2), python('svc/app.py', 'package:yaml', 1)] });
+  assert.equal(uses({ package: 'pyyaml', from: 'file:src/**' }, js).outcome, 'fail');
+  assert.equal(uses({ package: 'left-pad' }, syntheticScan({ extra: [node('src/ui/view.js', 'package:react', 2)] })).outcome, 'fail');
+});
+
+// Review M10: `fmt` passed on Go's standard library `go:fmt`; the pass now
+// says what the scan recorded, so a reader can tell which ecosystem matched.
+test('[6.100] a uses-package pass names the specifier the scan recorded, so a match in another ecosystem shows', () => {
+  const scan = syntheticScan({ extra: [{ ...imports('src/svc/main.go', 'package:go:fmt', 3), adapter: 'go' }] });
+  const fmt = one({ kind: 'uses-package', package: 'fmt' }, scan);
+  assert.equal(fmt.outcome, 'pass');
+  assert.equal(fmt.citations[0].cite, 'src/svc/main.go:3@' + rev);
+  assert.match(fmt.reason, /recorded as "go:fmt"/);
+  assert.match(one({ kind: 'uses-package', package: 'lodash' }).reason, /recorded as "lodash\/fp"/);
+});
+
+// Review M8: a second YAML document replaced the first one's services, with no gap.
+test('[6.100] a Compose file holding a second YAML document is a gap, so a service in either document is never a false fail', async () => {
+  const twoDocuments = 'services:\n  web:\n    image: nginx\n---\nservices:\n  db:\n    image: postgres\n';
+  const parsed = parseComposeSubset(twoDocuments, 'docker-compose.yml');
+  assert.deepEqual(parsed.gaps.map((gap) => gap.reason.split(';')[0]), ['a second YAML document starts at line 4']);
+  // A marker before the first document starts nothing new.
+  assert.deepEqual(parseComposeSubset('---\nservices:\n  web:\n    image: nginx\n', 'c.yml').gaps, []);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-claims-documents-'));
+  let result;
+  try {
+    fs.writeFileSync(path.join(dir, 'docker-compose.yml'), twoDocuments);
+    result = await composeAdapter.scan({ repoRoot: dir, revision: rev });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+  const scan = syntheticScan({ extra: result.facts.map((fact) => ({ ...fact, revision: rev, adapter: 'compose' })),
+    gaps: result.gaps.map((gap) => ({ ...gap, adapter: 'compose' })) });
+  for (const service of ['web', 'db', 'cache']) {
+    const answer = one({ kind: 'service-exists', service }, scan, { files: ['docker-compose.yml'] });
+    assert.notEqual(answer.outcome, 'fail', service);
+  }
+});
+
+// Review M9: a Compose gap sits in a file no component owns, so it never
+// counted for a claim between Compose services.
+test('[6.100] a claim between Compose services is held back by a gap in a Compose file, though no component owns that file', async () => {
+  const included = 'include:\n  - infra/db.yaml\nservices:\n  web:\n    image: nginx\n';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-claims-services-'));
+  let result;
+  try {
+    fs.writeFileSync(path.join(dir, 'docker-compose.yml'), included);
+    result = await composeAdapter.scan({ repoRoot: dir, revision: rev });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+  const facts = result.facts.map((fact) => ({ ...fact, revision: rev, adapter: 'compose' }));
+  const withServices = (gaps) => {
+    const scan = syntheticScan({ extra: facts, gaps });
+    return { ...scan, model: { ...scan.model, components: [...scan.model.components,
+      { id: 'web', kind: 'service', labels: ['web'] }, { id: 'db', kind: 'service', labels: ['db'] }] } };
+  };
+  const gapped = withServices(result.gaps.map((gap) => ({ ...gap, adapter: 'compose' })));
+  for (const kind of ['depends-on', 'no-path', 'path-exists']) {
+    const answer = one({ kind, from: 'web', to: 'db' }, gapped);
+    assert.equal(answer.outcome, 'unproven', kind);
+    assert.deepEqual(answer.blockedBy.map((ref) => ref.cite), ['docker-compose.yml:1@' + rev], kind);
+  }
+  const clean = withServices([]);
+  assert.equal(one({ kind: 'depends-on', from: 'web', to: 'db' }, clean).outcome, 'fail');
+  assert.equal(one({ kind: 'no-path', from: 'web', to: 'db' }, clean).outcome, 'pass');
+  // Between code modules a Compose gap says nothing.
+  assert.equal(one({ kind: 'no-path', from: 'src/util', to: 'src/ui' }, gapped).outcome, 'pass');
+});
+
 // ---------------------------------------------------------------------------
 // Row 6.101: `mirofy claims` and the MCP tool `check_claims`.
 
@@ -740,6 +978,27 @@ test('[6.101] --ci exits 1 on a failed claim and on an unproven one unless --all
   }
 });
 
+// Review M5: a rule file holding JSON `null` crashed with a TypeError, which
+// --ci read as "claims failed".
+test('[6.101] a rule file that is not a JSON object is refused with exit 2 naming it, never a crash', () => {
+  const dir = scanDirectory();
+  try {
+    const claims = writeClaims(dir, 'claims.json', [PASSING]);
+    for (const content of ['null', '7', '"rules"']) {
+      fs.writeFileSync(path.join(dir, 'architecture-rules.json'), content);
+      const ran = runClaims(dir, [claims, '--ci']);
+      assert.equal(ran.status, 2, `${content}: ${ran.stderr}`);
+      assert.match(ran.stderr, /^claims: the rule file at .*architecture-rules\.json is not a JSON object or array/);
+      assert.doesNotMatch(ran.stderr, /TypeError/);
+    }
+    // A bare array of rules is a rule file with no acknowledged gaps.
+    fs.writeFileSync(path.join(dir, 'architecture-rules.json'), '[]');
+    assert.equal(runClaims(dir, [claims, '--ci']).status, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
 test('[6.101] --format json and markdown carry the same results, and hostile strings stay inert', () => {
   const dir = scanDirectory();
   try {
@@ -800,6 +1059,9 @@ test('[6.101] check_claims over MCP answers from the session model with the unpr
   assert.deepEqual(tool.inputSchema.required, ['claims']);
   assert.match(tool.description, /unproven/i);
   assert.match(tool.description, /calls/);
+  // A fail or an unproven answer carries no citation, so the tool does not say every answer is cited.
+  assert.doesNotMatch(tool.description, /every answer cited/);
+  assert.match(tool.description, /every pass cited/);
 
   const claims = [PASSING, FAILING, CALLS];
   const answer = mcpCall({ claims }, scan);

@@ -265,7 +265,8 @@ export const TOOLS = Object.freeze([
   {
     name: 'check_claims',
     description: 'Check structured claims about the architecture against the scan: ' + CLAIM_KINDS.join(', ')
-      + '. Each claim is answered pass, fail or unproven, every answer cited path:line@sha. Unproven is not true: '
+      + '. Each claim is answered pass, fail or unproven, every pass cited path:line@sha, every fail and unproven explained '
+      + '(an unproven answer names the gaps that stand in the way). Unproven is not true: '
       + 'the scan could not show the claim either way (an unread file, a route the reader cannot see), so do not '
       + 'act on it as if it held. `calls` is never checked: Mirofy has no call graph, so it is always unproven. '
       + 'A claim naming a component or file that does not exist is an error, not a pass. This is import '

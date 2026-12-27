@@ -2046,6 +2046,8 @@ export const IMPORTED_ROWS = [
       '[6.99] calls is always unproven and says Mirofy has no call graph, whatever the code holds',
       '[6.99] two hundred claims over a scan of 90,000 imports answer in under two seconds, each claim reading only its own edges',
       '[6.99] the claims report is deterministic and never counts unproven as passing',
+      '[6.99] path-exists and no-path with a file endpoint walk the imports file by file, in a one-package repository and through a chain that leaves its component and comes back',
+      '[6.99] a file endpoint or scope over files no import reader reads is unproven and names them, never a fail',
     ],
   },
   {
@@ -2067,6 +2069,10 @@ export const IMPORTED_ROWS = [
       '[6.100] uses-package passes on an import of the package or a subpath, cites the line, and fails only with no gap that could hide an import',
       '[6.100] a Compose file that includes others, or a service that extends one, is a gap, so service-exists answers unproven, not fail',
       '[6.100] uses-package answers unproven, not fail, where a reader shortens the names it records or spells them otherwise: Java, .NET and PHP',
+      '[6.100] uses-package answers unproven, not fail, for a Python or Ruby name the reader did not record, since a distribution or gem name is not what the code imports',
+      '[6.100] a uses-package pass names the specifier the scan recorded, so a match in another ecosystem shows',
+      '[6.100] a Compose file holding a second YAML document is a gap, so a service in either document is never a false fail',
+      '[6.100] a claim between Compose services is held back by a gap in a Compose file, though no component owns that file',
     ],
   },
   {
@@ -2088,6 +2094,7 @@ export const IMPORTED_ROWS = [
       '[6.101] --format json and markdown carry the same results, and hostile strings stay inert',
       '[6.101] check_claims over MCP answers from the session model with the unproven line in the text, and refuses an unknown component',
       '[6.101] an agent-sent glob in a claim is bounded: 512 characters at most, matched without backtracking',
+      '[6.101] a rule file that is not a JSON object is refused with exit 2 naming it, never a crash',
     ],
   },
   {

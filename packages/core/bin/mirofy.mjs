@@ -1445,7 +1445,14 @@ async function commandClaims(argv) {
   const graph = readJson(graphPath, 'evidence graph',
     'Claims are checked against its facts and gaps; run `mirofy map .` to produce one.');
   let acknowledgements = [];
-  if (fs.existsSync(rulesPath)) acknowledgements = readJson(rulesPath, 'rule file').acknowledgedGaps ?? [];
+  if (fs.existsSync(rulesPath)) {
+    const ruleDocument = readJson(rulesPath, 'rule file');
+    // `null`, a number or a string is JSON, and holds no rule file's fields.
+    if (ruleDocument === null || typeof ruleDocument !== 'object') {
+      fail(`claims: the rule file at ${rulesPath} is not a JSON object or array: it holds ${JSON.stringify(ruleDocument)}.`);
+    }
+    acknowledgements = Array.isArray(ruleDocument) ? [] : ruleDocument.acknowledgedGaps ?? [];
+  }
 
   let document;
   try {

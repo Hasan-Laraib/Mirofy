@@ -67,24 +67,25 @@ const ROUTE_AS_READ = 'A registration as read: an api or server receiver can als
   + 'worth checking at the cited line.';
 
 const DOTTED = /^[A-Za-z_$][\w$]*(\.[A-Za-z_$][\w$]*)*$/;
-const IDENTIFIERS = /^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*$/;
 /**
  * How each shortening reader spells the packages it records, and whether a
  * claimed name could be spelled so. A Composer name (`vendor/pkg`) is not a
  * PHP namespace (`Vendor\Pkg`), a Maven coordinate is not a Java package, a
  * distribution name with `-` is not a Python import: when the scan holds such
  * a reader's imports and the claim is spelled otherwise, not finding the name
- * is not evidence. A name spelled like the reader's own is compared as one
- * (a Python distribution named like a module, `Pillow` for `PIL`, is beyond
- * what the spelling shows).
+ * is not evidence. A name spelled like the reader's own is compared as one,
+ * except for Python and Ruby: an agent names a package as it is installed
+ * (`pyyaml`, `pillow`, `activesupport`), the code imports another name
+ * (`yaml`, `PIL`, `active_support`), and both are spelled alike, so a name
+ * those readers did not record is never evidence of absence.
  */
 const READER_SPELLING = new Map([
   ['php', { spelled: 'namespaces (Vendor\\Pkg), not Composer names (vendor/pkg)', fits: (name) => !name.includes('/') }],
   ['java', { spelled: 'packages (com.example.lib), not Maven coordinates (group:artifact) or artifact ids', fits: (name) => DOTTED.test(name) }],
   ['kotlin', { spelled: 'packages (com.example.lib), not Maven coordinates (group:artifact) or artifact ids', fits: (name) => DOTTED.test(name) }],
   ['csharp', { spelled: 'namespaces (Newtonsoft.Json), not package ids spelled otherwise', fits: (name) => DOTTED.test(name) }],
-  ['python', { spelled: 'import names (yaml), not distribution names (python-dateutil)', fits: (name) => IDENTIFIERS.test(name) }],
-  ['ruby', { spelled: 'the first segment of a require path (rspec), not gem names with "-" (rspec-core)', fits: (name) => !name.includes('-') }],
+  ['python', { spelled: 'import names (yaml, PIL), not the distribution names they are installed as (pyyaml, pillow), and the two often differ', fits: () => false }],
+  ['ruby', { spelled: 'the first segment of a require path (active_support), not gem names (activesupport, rspec-core), and the two often differ', fits: () => false }],
   ['rust', { spelled: 'crate code names (serde_json), not Cargo names with "-" (serde-json)', fits: (name) => !name.includes('-') }],
 ]);
 
@@ -309,14 +310,20 @@ function resolveEndpoint(value, index, scan, label) {
   return { text: value, matcher: null, files: null, components: new Set(ids.map(String)) };
 }
 
-/** The components an endpoint stands for, for a claim about the model's paths. */
-function componentsOf(endpoint, index, scan, label) {
-  if (endpoint.components) return endpoint.components;
-  const owners = new Set(endpoint.files.map((file) => scan.componentOf(file)).filter(Boolean));
-  if (owners.size === 0) {
-    throw at(index, label, `${quote(endpoint.text)} matches only files no component owns, so the model holds no path from or to it`);
+/**
+ * The files an endpoint stands for in a walk over imports: the files its glob
+ * matches, or every file its components own (a file of the scan's list, or
+ * one an import fact was read from).
+ */
+function filesOfEndpoint(endpoint, scan) {
+  if (endpoint.files) return endpoint.files;
+  const key = `owned\u0000${endpoint.text}`;
+  if (!scan.cache.has(key)) {
+    const owned = new Set(scan.files.filter((file) => endpoint.components.has(scan.componentOf(file) ?? '')));
+    for (const id of endpoint.components) for (const edge of scan.importsByComponent.get(id) ?? []) owned.add(edge.from);
+    scan.cache.set(key, [...owned].sort(byText));
   }
-  return owners;
+  return scan.cache.get(key);
 }
 
 /**
@@ -342,9 +349,50 @@ const gapInside = (endpoint, gap) => (endpoint.matcher ? endpoint.matcher.test(g
  * gaps that may hide an import, that `relevant` accepts. A gap with no path
  * could be anywhere, so it is always relevant.
  */
-function gapsFor(scan, acknowledgements, relevant) {
+function gapsFor(scan, acknowledgements, relevant, unread = []) {
   const candidates = scan.gaps.filter((gap) => hidesImports(gap.reason) && (gap.path === null || relevant(gap)));
-  return partitionGaps(candidates, acknowledgements);
+  return partitionGaps([...candidates, ...unread], acknowledgements);
+}
+
+/**
+ * The files of a `file:` endpoint that no import reader read, as gaps: a file
+ * with no import fact because nothing opened it says nothing about what it
+ * imports. A component endpoint is answered at its own grain, as `assert`
+ * answers it, so it adds none.
+ */
+const unreadIn = (endpoint, scan) => (endpoint?.files ? scan.unreadGaps(endpoint.files) : []);
+
+/** A gap in a Compose file, or one the Compose reader recorded. */
+const isComposeGap = (gap) => gap.adapter === 'compose' || (gap.path !== null && COMPOSE_FILE.test(gap.path));
+
+/**
+ * The components that are Compose services: named like a declared service,
+ * or at either end of a relationship whose evidence is a Compose file. A
+ * Compose file belongs to no component, so its gaps are counted for a claim
+ * about these explicitly.
+ */
+function composeComponents(scan) {
+  if (!scan.cache.has('compose')) {
+    const ids = new Set();
+    for (const [id, component] of scan.modelIndex.components) {
+      const names = [String(id), ...asArray(component?.labels).map(String)];
+      if (names.some((name) => scan.services.has(name))) ids.add(String(id));
+    }
+    for (const relationship of scan.model.relationships) {
+      if (relationshipCitations(relationship, null).some((cite) => COMPOSE_FILE.test(cite.path))) {
+        ids.add(String(relationship.from));
+        ids.add(String(relationship.to));
+      }
+    }
+    scan.cache.set('compose', ids);
+  }
+  return scan.cache.get('compose');
+}
+
+/** Whether either end of a component claim names a Compose service. */
+function touchesCompose(scan, ...endpoints) {
+  const compose = composeComponents(scan);
+  return compose.size > 0 && endpoints.some((endpoint) => [...(endpoint?.components ?? [])].some((id) => compose.has(id)));
 }
 
 /**
@@ -403,6 +451,108 @@ function shortestPath(scan, from, to) {
     }
   }
   return null;
+}
+
+/**
+ * The shortest chain of imports from some source file to an import that lands
+ * on the target, as shortestPath walks the model: one breadth-first walk from
+ * every source at once, each file keeping the first two sources that reach it,
+ * and never a file to itself. The last element is the file the import lands on,
+ * or the component of a package import.
+ */
+function shortestFilePath(scan, sources, reaches) {
+  const at = (node, origin) => `${node}\u0000${origin}`;
+  const origins = new Map();
+  const previous = new Map();
+  const queue = [];
+  for (const start of [...new Set(sources)].sort(byText)) {
+    origins.set(start, [start]);
+    previous.set(at(start, start), null);
+    queue.push([start, start]);
+  }
+  for (let head = 0; head < queue.length; head += 1) {
+    const [node, origin] = queue[head];
+    for (const edge of scan.importsByFile.get(node) ?? []) {
+      if (edge.to === node) continue;
+      const end = edge.to ?? edge.toComponent;
+      if (end !== null && end !== origin && reaches(edge)) {
+        const chain = [end];
+        for (let step = node; step !== null; step = previous.get(at(step, origin))) chain.unshift(step);
+        return chain;
+      }
+      if (edge.to === null) continue;
+      const held = origins.get(edge.to) ?? [];
+      if (held.length >= 2 || held.includes(origin)) continue;
+      held.push(origin);
+      origins.set(edge.to, held);
+      previous.set(at(edge.to, origin), node);
+      queue.push([edge.to, origin]);
+    }
+  }
+  return null;
+}
+
+/** Every file an import walk from `sources` can pass through, the sources included. */
+function reachableFiles(scan, sources, key) {
+  const cacheKey = `reach\u0000${key}`;
+  if (!scan.cache.has(cacheKey)) {
+    const seen = new Set(sources);
+    const queue = [...seen];
+    for (let head = 0; head < queue.length; head += 1) {
+      for (const edge of scan.importsByFile.get(queue[head]) ?? []) {
+        if (edge.to === null || seen.has(edge.to)) continue;
+        seen.add(edge.to);
+        queue.push(edge.to);
+      }
+    }
+    scan.cache.set(cacheKey, seen);
+  }
+  return scan.cache.get(cacheKey);
+}
+
+/**
+ * path-exists and no-path when an end is a `file:`: the walk goes over import
+ * statements, each hop cited at its import line. Nothing found is the answer
+ * only when no file the walk could pass through has a gap that could hide an
+ * import, and none of them is a file no reader read.
+ */
+function fileWalk(entry, scan, { acknowledgements, revision }) {
+  const { claim, ends: { from, to } } = entry;
+  const q = (value) => quote(value);
+  const sources = filesOfEndpoint(from, scan);
+  const toKey = `to\u0000${to.text}`;
+  if (to.matcher && !scan.cache.has(toKey)) scan.cache.set(toKey, new Map());
+  const toFile = scan.cache.get(toKey);
+  const reaches = to.components ? (edge) => edge.toComponent !== null && to.components.has(edge.toComponent)
+    : (edge) => {
+      if (edge.to === null) return false;
+      if (!toFile.has(edge.to)) toFile.set(edge.to, to.matcher.test(edge.to));
+      return toFile.get(edge.to);
+    };
+  const chain = shortestFilePath(scan, sources, reaches);
+  const hops = chain ? chain.length - 1 : null;
+  const limit = claim.maxHops ?? null;
+  const holds = claim.kind === 'path-exists' && chain && (limit === null || hops <= limit);
+  if (holds || (claim.kind === 'no-path' && chain)) {
+    const citations = [];
+    for (const [i, file] of chain.slice(0, -1).entries()) {
+      const edge = (scan.importsByFile.get(file) ?? []).find((e) => (e.to ?? e.toComponent) === chain[i + 1]);
+      if (edge) citations.push(citation(edge.from, edge.line, edge.endLine, revision));
+    }
+    return holds
+      ? { outcome: 'pass', reason: `A path by imports from ${q(claim.from)} to ${q(claim.to)} in ${hops} hop(s): ${arrow(chain)}.`,
+        citations, chain, blockedBy: [] }
+      : { outcome: 'fail', reason: `A path by imports from ${q(claim.from)} to ${q(claim.to)} exists, in ${hops} hop(s): ${arrow(chain)}.`,
+        citations, chain, blockedBy: [] };
+  }
+  const within = limit !== null ? ` within ${limit} hops` : '';
+  const longer = chain ? ` (the shortest takes ${hops})` : '';
+  const reach = reachableFiles(scan, sources, from.text);
+  return { citations: [], ...nothingFound({
+    found: claim.kind === 'no-path' ? 'pass' : 'fail',
+    missing: `No path by imports from ${q(claim.from)} to ${q(claim.to)}${within}, file by file${longer}.`,
+    blocked: `No path by imports from ${q(claim.from)} to ${q(claim.to)}${within} was found, file by file${longer}, but` },
+  gapsFor(scan, acknowledgements, (gap) => reach.has(gap.path), scan.unreadGaps([...reach])), revision) };
 }
 
 /**
@@ -477,7 +627,7 @@ function evaluate(entry, scan, { acknowledgements, revision }) {
       return { citations: [], ...nothingFound({ found: 'fail',
         missing: `No import from ${q(claim.from)} to ${q(claim.to)} was found.`,
         blocked: `No import from ${q(claim.from)} to ${q(claim.to)} was found, but` },
-      gapsFor(scan, acknowledgements, (gap) => gapInside(from, gap)), revision) };
+      gapsFor(scan, acknowledgements, (gap) => gapInside(from, gap), unreadIn(from, scan)), revision) };
     }
     case 'depends-on': {
       const { from, to } = ends;
@@ -488,13 +638,20 @@ function evaluate(entry, scan, { acknowledgements, revision }) {
         return { outcome: 'pass', reason: `${found.length} relationship(s) from ${q(claim.from)} to ${q(claim.to)} in the model, `
           + 'cited by their evidence.', citations, blockedBy: [] };
       }
+      const compose = touchesCompose(scan, from, to);
       return { citations: [], ...nothingFound({ found: 'fail',
         missing: `No relationship from ${q(claim.from)} to ${q(claim.to)} in the model.`,
         blocked: `No relationship from ${q(claim.from)} to ${q(claim.to)} in the model, but` },
-      gapsFor(scan, acknowledgements, (gap) => gapInside(from, gap)), revision) };
+      gapsFor(scan, acknowledgements, (gap) => gapInside(from, gap) || (compose && isComposeGap(gap))), revision) };
     }
     case 'path-exists':
     case 'no-path': {
+      // Once either end names files, the question is about those files: the
+      // walk goes import by import, file by file. Turned into components, two
+      // files of one component (every pair in a one-package repository) would
+      // never have a path between them, and a file would inherit what its
+      // neighbours import.
+      if (entry.fileLevel) return fileWalk(entry, scan, { acknowledgements, revision });
       const chain = shortestPath(scan, entry.fromComponents, entry.toComponents);
       const hops = chain ? chain.length - 1 : null;
       const limit = claim.maxHops ?? null;
@@ -513,7 +670,8 @@ function evaluate(entry, scan, { acknowledgements, revision }) {
         found: claim.kind === 'no-path' ? 'pass' : 'fail',
         missing: `No path from ${q(claim.from)} to ${q(claim.to)}${within} in the model${longer}.`,
         blocked: `No path from ${q(claim.from)} to ${q(claim.to)}${within} was found in the model${longer}, but` },
-      ownedGaps(), revision) };
+      touchesCompose(scan, ends.from, ends.to)
+        ? gapsFor(scan, acknowledgements, (gap) => gap.component !== null || isComposeGap(gap)) : ownedGaps(), revision) };
     }
     case 'no-cycle': {
       // assert's own no-cycles rule finds the cycles, one per strongly
@@ -617,8 +775,11 @@ function usesPackage(claim, from, scan, acknowledgements, revision) {
   const cite = (edge) => citation(edge.from, edge.line, edge.endLine, revision);
   if (found.length) {
     const citations = sortedCitations(found.map(cite));
-    return { outcome: 'pass', reason: `${citations.length} import statement(s) of ${quote(claim.package)}${where}, each cited.`,
-      citations, blockedBy: [] };
+    // As the scan wrote each one: a short name can match another ecosystem's
+    // (`fmt` is Go's standard library `go:fmt`), and this shows which.
+    const recorded = [...new Set(found.map((edge) => String(edge.package).slice('package:'.length)))].sort(byText);
+    return { outcome: 'pass', reason: `${citations.length} import statement(s) of ${quote(claim.package)}${where}, each cited, `
+      + `recorded as ${listed(recorded, 5)}.`, citations, blockedBy: [] };
   }
 
   // The claimed name cut at each `.`, `/` or `\`, looked up among the names
@@ -636,7 +797,7 @@ function usesPackage(claim, from, scan, acknowledgements, revision) {
   const bare = name.replace(ECOSYSTEM_PREFIX, '');
   const unlike = [...readers].filter((reader) => READER_SPELLING.has(reader) && !READER_SPELLING.get(reader).fits(bare))
     .sort(byText);
-  const gaps = gapsFor(scan, acknowledgements, (gap) => from === null || gapInside(from, gap));
+  const gaps = gapsFor(scan, acknowledgements, (gap) => from === null || gapInside(from, gap), unreadIn(from, scan));
   if (shortened.length === 0 && unlike.length === 0) {
     return { citations: [], ...nothingFound({ found: 'fail',
       missing: `No import of ${quote(name)}${where} was found.`,
@@ -724,27 +885,32 @@ function serviceExists(claim, scan, acknowledgements, revision) {
  * @param {object[]} input.gaps the evidence graph's gaps
  * @param {string|null} [input.revision] what citations say after the @
  * @param {Iterable<string>|null} [input.files] every file in the repository, when known
+ * @param {Iterable<string>|null} [input.analysed] the files the scan's import readers analysed, when the
+ *   scan recorded them; without it, a file is read when a reader opens files named like it
  * @param {object[]} [input.acknowledgements] gaps a human has examined, as a rule file's acknowledgedGaps
  * @param {boolean} [input.allowUnproven]
  */
-export function checkClaims({ claims, model, facts, gaps, revision = null, files = null, acknowledgements = [],
-  allowUnproven = false }) {
+export function checkClaims({ claims, model, facts, gaps, revision = null, files = null, analysed = null,
+  acknowledgements = [], allowUnproven = false }) {
   const list = readClaims(claims);
-  const scan = indexScan({ model, facts, gaps, files });
+  const scan = indexScan({ model, facts, gaps, files, analysed });
   const acks = asArray(acknowledgements);
 
   const resolved = list.map((claim, index) => {
     const { id, ...rest } = claim;
     /** @type {Record<string, any>} */
     const ends = {};
-    const entry = { id, claim: rest, ends, fromComponents: null, toComponents: null };
+    const entry = { id, claim: rest, ends, fromComponents: null, toComponents: null, fileLevel: false };
     if (claim.kind === 'calls') return entry;
     for (const name of ['from', 'to', 'among']) {
       if (claim[name] !== undefined) ends[name] = resolveEndpoint(claim[name], index, scan, id);
     }
     if (claim.kind === 'path-exists' || claim.kind === 'no-path') {
-      entry.fromComponents = componentsOf(ends.from, index, scan, id);
-      entry.toComponents = componentsOf(ends.to, index, scan, id);
+      entry.fileLevel = Boolean(ends.from.files || ends.to.files);
+      if (!entry.fileLevel) {
+        entry.fromComponents = ends.from.components;
+        entry.toComponents = ends.to.components;
+      }
     }
     return entry;
   });

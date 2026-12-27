@@ -83,7 +83,17 @@ export function parseComposeSubset(text, relPath) {
   for (const [index, rawLine] of physical.entries()) {
     const raw = rawLine.endsWith(String.fromCharCode(13)) ? rawLine.slice(0, -1) : rawLine;
     const line = stripComment(raw);
-    if (line.trim() === '' || line.trim() === '---') continue;
+    if (line.trim() === '') continue;
+    if (line.trim() === '---') {
+      // A marker before anything starts the one document. After content, it
+      // starts a second one, which this reader would read into the first
+      // (its `services:` replacing the first one's): say so instead.
+      if (Object.keys(root).length > 0 || gaps.length > 0) {
+        gaps.push({ path: relPath, reason: `a second YAML document starts at line ${index + 1}; this adapter reads one `
+          + 'document, so the services of each are not all read' });
+      }
+      continue;
+    }
 
     if (/^\s*(&|\*|<<:)/.test(line)) {
       // Anchors, aliases and merge keys change what a document means. Reading
