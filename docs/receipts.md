@@ -1,0 +1,367 @@
+# mirofy receipt and mirofy claims
+
+A change is easy to describe and hard to check. "I only touched the math
+helpers" says nothing about what imports them, which architecture rule the edit
+crossed, or whether the statement a reviewer is about to trust is true.
+
+Two commands answer that from the code, with no model and no score:
+
+- `mirofy claims` checks statements you write down, as JSON, against the scan.
+  Each is `pass`, `fail` or `unproven`.
+- `mirofy receipt` writes one receipt for one change: what the architecture
+  shows differently, what the change reaches by imports, which rules it crossed,
+  what your claims say at the head, and, only when you ask, the outcome of your
+  own command on both sides.
+
+Every item is cited `path:line@sha`. A receipt is import reachability, not
+behaviour: it is not a risk score, not a merge recommendation and not a claim
+that the change is safe.
+
+- [Claims](#claims)
+- [The receipt](#the-receipt)
+- [Proof](#proof)
+- [Over MCP](#over-mcp)
+- [Hook recipes](#hook-recipes)
+
+## Claims
+
+A claims file is JSON: an object with a `claims` array, or a bare array.
+
+```json
+{
+  "schemaVersion": 1,
+  "claims": [
+    { "kind": "imports", "from": "src/app", "to": "src/lib" },
+    { "kind": "no-path", "from": "src/ui", "to": "src/db" },
+    { "kind": "no-cycle" },
+    { "kind": "route-exists", "method": "GET", "path": "/users/:id" },
+    { "kind": "uses-package", "package": "lodash", "from": "src/ui" },
+    { "kind": "service-exists", "service": "web" }
+  ]
+}
+```
+
+```bash
+mirofy claims claims.json                 # report, exit 0
+mirofy claims claims.json --ci            # exit 1 on a failed or an unproven claim
+mirofy claims - --format markdown < claims.json
+```
+
+`mirofy claims <file.json|-> [--model scan/model.json] [--graph scan/evidence-graph.json] [--rules architecture-rules.json] [--format text|json|markdown] [--ci] [--allow-unproven]`
+reads the scan `mirofy map` wrote (`./scan` by default). The evidence graph is
+required: a claim is answered from its facts and gaps, and without a graph a
+missing import and an unread one look the same. The rule file is read only for
+its `acknowledgedGaps`.
+
+The file is read strictly. At most 200 claims; every string at most 512
+characters with no control character; an unknown field or kind is refused
+(`form` for `from`, `__proto__`). An `id` is optional: without one Mirofy
+derives it from what the claim says (`imports:src/app->src/lib`,
+`route-exists:GET /users/:id`, `no-cycle:*`), and a duplicate gets `#2`. Two
+ids you wrote that collide are refused.
+
+### Kinds
+
+Three outcomes, and unproven is never counted as passing. A gap is a file the
+scan could not read or an import it could not resolve; only a gap that could
+hide an import, in a file the claim is about, holds a claim back.
+
+| kind | fields | pass | fail | unproven |
+|---|---|---|---|---|
+| `imports` | `from`, `to` | an import statement from a `from` file or component to a `to` one; every line cited | none found, and no gap could hide one | none found, but a gap in a `from` file could hide one |
+| `depends-on` | `from`, `to` | a model relationship `from -> to` of any provenance (imports, Compose `depends_on`, authored), cited by its evidence | none, no gap could hide one | as `imports` |
+| `path-exists` | `from`, `to`, optional `maxHops` 1..64 | a directed path in the model: the chain of ids and each hop's first citation | no path (within `maxHops`), and no gap that could hide an import in a file a component owns | otherwise |
+| `no-path` | `from`, `to` | no path from any `from` to any `to`, and no such gap | a path exists: the cited chain | none found, but such a gap exists |
+| `no-cycle` | optional `among` (default `*`) | no import cycle among those components, and no such gap | a cycle: its members, the cycle, the cited sites | the rule could not be settled |
+| `route-exists` | `path` (starts with `/`), optional `method` | a registration with that path and method (a registered `ALL` or `ANY` answers any method), cited | **never** | not found; the reason names what the route reader cannot see |
+| `uses-package` | `package`, optional `from` | an import of the package or `package/...` from a file in scope, line cited | none in scope, and no gap could hide one | as `imports` |
+| `service-exists` | `service` | the Compose declaration, `file:line@commit` | not declared, every Compose file in the tree was read and none has a gap | a Compose file was not read, a Compose gap, or the file list is unknown |
+| `calls` | `from`, `to` (free text) | **never** | **never** | **always** |
+
+A pass that rests on a gap someone acknowledged with a written reason (in the
+rule file's `acknowledgedGaps`) says so.
+
+### Endpoints and globs
+
+An endpoint is a component selector exactly as `mirofy assert` reads it (an
+exact id, `kind:module`, `label:text` for a label containing it, `*`) or `file:<path-or-glob>`. A
+`file:` glob is compiled by the same non-backtracking matcher as `impact`, and
+backslashes read as `/`, so `file:src\lib\*.js` works on Windows. A set of
+components means "some member" for `imports`, `depends-on` and `path-exists`,
+and "no member" for `no-path`.
+
+### A claim about nothing is an error
+
+If a selector or a `file:` endpoint matches nothing, the whole set is rejected
+(exit 2, `isError` over MCP), naming the claim's index and id. A typo'd
+component, or a module renamed last week, must never pass: `no-path payments ->
+db` with no `payments` would hold forever. A missing route, package or service
+is different: that is what those claims are about, and they answer pass, fail
+or unproven.
+
+### Why `calls` is never checked
+
+Mirofy reads imports, routes, packages and Compose services. It has no call
+graph. Answering "A calls B" from an import would report a guess as a fact, so
+the claim is accepted and always `unproven`, with the reason saying so. Ask
+`imports` or `depends-on` for what the code can show.
+
+### Why `route-exists` never fails
+
+The route reader knows six receivers (`app`, `router`, `server`, `api`,
+`fastify`, `express`) and Next.js route files, and it does not compose mount
+prefixes. A route it did not read can still be registered, so absence is not
+evidence. The answer lists the limits, offers as `candidates` the registrations
+that could be the route under a mount prefix (`GET /users/:id` for `GET
+/api/users/:id`) and the same path under other methods, and names the route
+gaps. A gate still fails on the `unproven`.
+
+### The gate
+
+`mirofy claims` reports and exits 0. With `--ci` it exits 1 on a failed claim
+and on an unproven one unless `--allow-unproven` (a failure is never forgiven
+by that flag). It exits 2 on input it cannot read, an unknown flag, or a claim
+naming nothing.
+
+## The receipt
+
+```bash
+mirofy receipt                                         # the working tree against HEAD, as text
+mirofy receipt --staged                                # the index against HEAD
+mirofy receipt --range main..HEAD --format markdown    # a pull-request description
+mirofy receipt --range main..HEAD --claims claims.json --ci
+mirofy receipt --range main..HEAD --format html --out receipt.html
+```
+
+The change is one of three:
+
+| mode | what it compares |
+|---|---|
+| default | the working tree against HEAD; untracked files that are not ignored are in the change and flagged `untracked` |
+| `--staged` | the index against HEAD |
+| `--range a..b` (or `a...b`, the same) | from the merge base of `a` and `b` to `b`, as `mirofy impact --base a --head b` |
+
+`--staged` with `--range` is refused. A file the receipt itself writes
+(`--out`) is never part of the change it describes, even when the last run left
+it in the repository.
+
+### One scan per side
+
+Each side of the change is scanned once. The architecture delta is computed
+from the two models the reach analysis already derives, not from two more
+scans. A change with no changed file reuses the head as its base, so the
+receipt says nothing changed. Citations are pinned to the side's label: a sha,
+`index` or `working-tree`; links to a forge's blobs appear only when the head
+is a commit.
+
+### Rules crossed
+
+The head's rule file (`architecture-rules.json`, or `--rules path`) is judged
+on both sides. A rule is **crossed** when its outcome got worse (pass to fail,
+pass to unproven, unproven to fail) or the head has a violation the base did
+not; those violations are listed with their sites. A rule that got better is
+listed as improved.
+
+**The baseline.** The `architecture-baseline.json` beside the head's rule file
+is applied automatically when it exists, and every format names the file it
+applied (or says none was). A violation the baseline accepts is still listed,
+marked `unchanged`. `--baseline file` reads a baseline from your disk instead;
+`--no-baseline` turns it off. This differs from `mirofy assert`, which applies a
+baseline only when given one: the receipt prints the file it used in its own
+output, so an acceptance is visible where it is read.
+
+A rule whose selector matches nothing at the head, but evaluated at the base,
+is crossed with "the rule no longer applies at the head": the change removed
+what the rule names, and no baseline can accept that. A rule that did not
+apply at the base but does at the head is `unchanged` with a note, never
+counted as improved. Any other rule the receipt cannot evaluate (an unknown
+kind, a selector that matches nothing at either side) is refused naming it, as
+`assert` refuses it.
+
+### Claims at the head
+
+Claims (`--claims file|-`) are checked at the head only, with the same engine
+as `mirofy claims`, in the head's own scan.
+
+### Formats
+
+- `text` (default) prints the two sides, the delta with each change's first
+  citation, the reach, the rules crossed, the claims, Proof and the gaps; each
+  list is cut at `--top` (default 40) with how many more there are.
+- `json` is the receipt, schema `change-receipt`, for tools.
+- `markdown` starts with `<!-- mirofy:receipt -->` and is a pull-request
+  description. It is re-rendered with shorter lists until it fits 60,000
+  characters, writes outcomes as a glyph and a word (`✓ pass`, `✗ fail`,
+  `? unproven`), and escapes everything a repository or a claim supplied (no raw
+  HTML, mentions broken, pipes escaped).
+- `html` writes one offline page (default `receipt.html`): the delta drawn as
+  `mirofy delta` draws it, then the changes, the reach, the rules, the claims,
+  Proof when it ran, the gaps, the warnings and the commits, in any of the 12
+  locales. `--out`, `--budget`, `--theme` and `--lang` apply only with
+  `--format html`; any of them without it exits 2.
+
+Every format is the same bytes for the same inputs. Proof durations appear only
+in JSON.
+
+### The gate: `--ci`
+
+Without `--ci` the receipt reports and exits 0. With `--ci` it exits 1, and
+prints each reason to stderr, when:
+
+- a claim fails;
+- a claim is unproven, unless `--allow-unproven`;
+- a crossed rule has a **new** violation, one the baseline does not accept;
+- a rule crossed into unproven, unless `--allow-unproven`;
+- a rule no longer applies at the head (always: nothing can accept that);
+- with `--prove`, the head run failed, timed out or its setup failed (always);
+- with `--prove`, the head gave no result (no snapshot could be made, or the
+  run was skipped), unless `--allow-unproven`: the check you asked for never
+  ran there, and that is not a pass.
+
+A base side that did not complete while the head passed does not fail the
+gate: the check held at the head.
+
+Exit 2 is input the command cannot read: an unknown flag, `--staged` with
+`--range`, `--baseline` with `--no-baseline`, `--setup`, `--share` or
+`--timeout` without `--prove`, a claim naming nothing, a rule it cannot
+evaluate.
+
+## Proof
+
+Proof is opt-in and **CLI only**. A receipt without `--prove` runs no command,
+and says so.
+
+```bash
+mirofy receipt --range main..HEAD --prove "npm test" --setup "npm ci" --share node_modules --timeout 900
+```
+
+`--prove "cmd"` runs your command on the base (HEAD, or the range's merge base)
+and on the head (the range's head, or a snapshot of the index or working tree),
+each in its own temporary checkout. `--setup`, `--share dir` and `--timeout
+seconds` (default 600) are the flags `mirofy lanes` takes, validated the same
+way before anything is scanned. `{tests}` in the command is replaced with the
+tests the change reaches (at the base, those that exist there). There is no
+config file and no inferred command: only what you typed runs.
+
+**The snapshot.** An uncommitted change has no commit to check out, so Mirofy
+makes one: a copy of the index in a temporary file, `git add -A` into the copy,
+`git write-tree`, and `git commit-tree` on top of HEAD with a fixed identity
+and 1970 dates. The commit is dangling: no branch, tag or ref names it, and
+your index, working tree, refs and `git worktree list` are byte for byte as
+they were. The same state on the same HEAD gives the same sha. Hooks are off
+while it is made. Because it is built the way `git add -A` builds a commit,
+**ignored files are not in it**: a run that needs `node_modules` or a build
+output must `--share` them (or `--setup` rebuild them). A change mid-merge has
+no tree to snapshot: Proof is `not-run` with the reason, and the receipt is
+still written.
+
+**Verdicts.** The verdict compares two completed runs only.
+
+| verdict | meaning |
+|---|---|
+| `pass` | the command passes on both sides |
+| `fixed` | it fails at the base and passes at the head |
+| `broken-by-change` | it passes at the base and fails at the head |
+| `failing-before-and-after` | it fails on both sides |
+| `not-run` | a side was skipped, its setup failed or it timed out: the two cannot be compared, and the reason names the side |
+
+The verdict is the outcome of your command, nothing more: not a statement that
+the change is safe.
+
+## Over MCP
+
+Two tools give an agent the structural answer.
+
+- `check_claims` takes a `claims` array (1 to 200) and answers from the
+  session's model and graph, the `acknowledgedGaps` in the session's rules and
+  the repository's file list. Over MCP an unproven claim is never tolerated.
+- `receipt` takes `staged`, `range`, `claims`, `format` (`text` or `markdown`),
+  `top` and `testPatterns`, and answers the same receipt `mirofy receipt`
+  prints. Over MCP it caps the walk at 2,000 files and writes no file.
+
+Both answer text, then the JSON as a second text item.
+
+**No command, ever.** `prove`, `setup`, `share`, `timeout` and `command` are
+refused before the host is called, as `lanes` refuses them, and the host forces
+Proof off. A command an agent sends is not one you typed, and a prompt-injected
+instruction in a file the agent read could send one; the only command that runs
+is one you typed in a terminal. The receipt's last line says no command was run
+and how to run Proof.
+
+**Asking the user for `--prove`.** When Proof would help, an agent says so in
+words and gives the exact line to run, for example: "The receipt reaches 3
+tests. To run them on both sides, run `mirofy receipt --prove "npm test"` in a
+terminal and tell me the verdict." It does not run the command itself.
+
+## Hook recipes
+
+Both recipes write the receipt where the next turn can read it. A file named
+`.mirofy-receipt.md` inside the repository would itself be an untracked file
+and so part of the change the next receipt describes; add it to `.gitignore`
+(or write it outside the tree).
+
+```gitignore
+.mirofy-receipt.md
+```
+
+### An agent's end-of-turn hook
+
+Run once at the end of each turn:
+
+```bash
+npx mirofy-cli receipt --format markdown > .mirofy-receipt.md
+```
+
+For an agent whose end-of-turn hooks live in a settings file, the entry is a
+command hook on the stop event:
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "npx mirofy-cli receipt --format markdown > .mirofy-receipt.md" }] }
+    ]
+  }
+}
+```
+
+A variant that also checks claims and gates:
+
+```bash
+npx mirofy-cli receipt --claims claims.json --ci --format markdown > .mirofy-receipt.md
+```
+
+**Warning:** a hook that exits non-zero may hand its output back to the agent,
+which then tries again and trips the hook again. Use `--ci` in an end-of-turn
+hook only with a bounded retry (a counter file, or a limit of two or three
+attempts), or the loop does not end.
+
+### A pre-push hook
+
+`.git/hooks/pre-push`, executable:
+
+```sh
+#!/bin/sh
+exec npx mirofy-cli receipt --range @{u}..HEAD --ci
+```
+
+It checks the commits about to be pushed against the branch's upstream and
+blocks the push on any reason listed under [the gate](#the-gate---ci). A branch
+with no upstream has no `@{u}`; give the range explicitly there.
+
+### A CI step
+
+A step that writes the Markdown into the pull-request description (on GitHub,
+for example):
+
+```yaml
+- uses: actions/checkout@v4
+  with: { fetch-depth: 0 }
+- run: npx mirofy-cli receipt --range origin/${{ github.base_ref }}...HEAD --claims claims.json --format markdown > receipt.md
+- run: gh pr edit ${{ github.event.pull_request.number }} --body-file receipt.md
+  env: { GH_TOKEN: "${{ github.token }}" }
+```
+
+Fetch the full history (`fetch-depth: 0`): the range needs a merge base. Add
+`--ci` as a separate step after the description is written, so a failing gate
+does not stop the receipt from being posted.

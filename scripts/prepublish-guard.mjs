@@ -276,7 +276,10 @@ try {
     // Checks claims in-process, loading the claims engine, its view, the SARIF revision
     // helper and the git reader from the staged pipeline. `calls` is never checked, so it is unproven.
     claims: { mode: "runs", argv: ["claims", path.join(probe, "claims.json")], cwd: repo,
-      expect: /\[UNPROVEN\] calls:api->store/ },
+      expect: /\[UNPROVEN\] calls:api->store/, also: [
+        ["claims", path.join(probe, "claims.json"), "--format", "json"],
+        ["claims", path.join(probe, "claims.json"), "--format", "markdown"],
+      ] },
     // Reads the probe's one-commit history and scans it in-process, loading
     // the scanner, model, layout and explain modules from the staged pipeline.
     // One commit ranks nothing, which is an answer, and exits 0.

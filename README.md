@@ -625,6 +625,8 @@ checked (there is no call graph), and a claim naming a component that does not
 exist is an error, not a pass. `mirofy claims --ci` exits 1 on a failed claim and
 on an unproven one unless `--allow-unproven`.
 
+Neither `check_claims` nor `receipt` runs a command: both are structural only.
+
 The `receipt` tool gives one receipt for one change, as `mirofy receipt` does in
 a terminal: the working tree against HEAD (untracked files included), the index
 (`staged`), or a range `base..head`. It holds the architecture delta between
@@ -737,6 +739,25 @@ claiming the rename. `--format svg --theme light|dark` writes a static SVG with
 no script and no external reference, `--format json` the delta model, and
 `--out-dir` all of them. Only the architecture diagram derived from a
 repository has a delta; the other nine types do not.
+
+### It writes a receipt for a change
+
+```bash
+mirofy receipt                                       # the working tree against HEAD
+mirofy receipt --range main..HEAD --format markdown  # a pull-request description
+mirofy claims claims.json --ci                       # structured claims, each pass, fail or unproven
+```
+
+One receipt holds the architecture delta of a change, what it reaches by
+imports, the rules it crossed (with the baseline beside the rule file applied
+and named) and the claims you wrote, each cited `path:line@sha`. A claim is
+`pass`, `fail` or `unproven`, and an unproven claim is not a true one; `calls`
+is never checked, `route-exists` never fails, and a claim naming a component
+that does not exist is an error, not a pass. Proof is opt-in: only with
+`--prove "<your command>"` does anything run, on both sides, in temporary
+checkouts. `--ci` exits 1 on a failed or unproven claim, a new rule violation,
+or a failing head. Commands, formats, hook recipes and limits:
+[docs/receipts.md](docs/receipts.md).
 
 ### It tells you which parallel branches collide
 
