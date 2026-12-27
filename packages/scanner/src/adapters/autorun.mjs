@@ -527,6 +527,11 @@ function readWorkflow(r, root) {
       const action = stepUses ? r.text(stepUses.value, 'uses') : null;
       if (action) r.trigger('workflow-uses', stepUses.line, { name: job.key, detail: action });
       const run = ent(step, 'run');
+      if (!stepUses && !run) {
+        // a nested group of steps (or anything else) can hold commands autorun does not read
+        r.gap(r.file, `jobs.${job.key}.steps item at line ${step.line} has neither run nor uses; autorun does not guess what it means`);
+        continue;
+      }
       const text = run ? r.text(run.value, 'run') : null;
       if (text !== null && trimEnd(text) !== '') {
         r.trigger('workflow-run', run.line, { name: job.key, detail: str(get(step, 'name')), command: trimEnd(text) });

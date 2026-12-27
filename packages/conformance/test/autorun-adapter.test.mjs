@@ -224,6 +224,15 @@ test('[6.106] what autorun cannot read is a gap with its line: unsupported YAML,
     const root = read.gaps.filter((g) => g.path === '.github/workflows/root.yml');
     assert.match(root[0].reason, /at line 1 is not a mapping/);
   });
+  // a step that holds neither `run` nor `uses` (a nested group of steps) hides what it runs: a gap at its line
+  await withRepo({
+    '.github/workflows/nested.yml': 'on: push\njobs:\n  a:\n    steps:\n      - run: make\n      - parallel:\n          - run: npm test\n',
+  }, (dir) => {
+    const read = readAutorun(dir);
+    const gaps = read.gaps.filter((g) => g.path === '.github/workflows/nested.yml').map((g) => g.reason);
+    assert.deepEqual(gaps, ['jobs.a.steps item at line 6 has neither run nor uses; autorun does not guess what it means']);
+    assert.deepEqual(pick(read, '.github/workflows/nested.yml').map((e) => e.line), [1, 5]);
+  });
   await withRepo({}, (dir) => {
     const file = path.join(dir, '.github', 'workflows', 'big.yml');
     fs.mkdirSync(path.dirname(file), { recursive: true });
