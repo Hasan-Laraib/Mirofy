@@ -2315,6 +2315,26 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.111',
+    name: 'mirofy autorun --format html: one offline map of the lanes, hidden Unicode first and shown as code points, translated, escaped, glyph and word',
+    // The page is the report, laid out: the hidden Unicode first with each code
+    // point written as text, a strip of triggers per lane, the seven lanes in
+    // order with every trigger cited, its command and who wrote it, then the
+    // gaps, the ignored files and the claim. It loads nothing, adds no colour
+    // token, writes a glyph beside every word, is translated in all 12 locales
+    // (Arabic right to left, code left to right) and escapes every string the
+    // repository supplied, a long command collapsing to its first 200 characters.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'autorun.test.mjs',
+    testTitle: [
+      '[6.111] mirofy autorun --format html writes one offline page: lanes in order, each trigger cited with its command and attribution',
+      '[6.111] hidden Unicode leads the page and shows each code point as text, never the character',
+      '[6.111] every autorun string is translated in all 12 locales, and Arabic reads right to left with code left to right',
+      '[6.111] commands, paths and names on the autorun page are escaped everywhere, and long commands are collapsed',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

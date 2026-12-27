@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-159%20rows%20proved-3b82f6?style=flat-square" alt="159 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-160%20rows%20proved-3b82f6?style=flat-square" alt="160 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -782,6 +782,7 @@ or a failing head. Commands, formats, hook recipes and limits:
 mirofy autorun                      # lanes of triggers, each cited and attributed
 mirofy autorun --format markdown    # a pull-request description
 mirofy autorun --ci                 # exit 1 on hidden Unicode in an instruction file
+mirofy autorun --format html        # one offline page, the map (--out file, --theme, --lang)
 ```
 
 Autorun reads the files that run things without being asked (agent hooks and MCP
@@ -793,7 +794,8 @@ is cited `path:line@sha` and attributed by `git blame` to the commit that added
 it, or says it is not committed yet. It also finds hidden Unicode in files an agent
 reads as instructions, such as tag characters that spell text no editor shows,
 and prints what they spell. Nothing is run: the files are read, and git is asked
-only who wrote each line.
+only who wrote each line. `--format html` writes the same map as one offline page
+(hidden Unicode first, each code point written out as text), in any of the 12 languages.
 
 ### It tells you which parallel branches collide
 
@@ -1094,8 +1096,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **181 rows**. **159 are proved without a browser**;
-21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 180.
+The conformance matrix has **182 rows**. **160 are proved without a browser**;
+21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 181.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit

@@ -316,9 +316,10 @@ try {
         ["receipt", "--repo", lanesRepo, "--range", "main..left", "--format", "html", "--out", path.join(probe, "receipt.html")]] },
     // What a directory runs by itself, from the installed package. The subject is not a
     // repository, so this reads the files and attributes nothing; the Markdown and JSON forms
-    // and the --ci gate (no hidden Unicode here, so it passes) are walked too.
+    // the --ci gate (no hidden Unicode here, so it passes) and the html map are walked too.
     autorun: { mode: "runs", argv: ["autorun", autorunDir], expect: /postinstall/,
-      also: [["autorun", autorunDir, "--format", "json"], ["autorun", autorunDir, "--format", "markdown"], ["autorun", autorunDir, "--ci"]] },
+      also: [["autorun", autorunDir, "--format", "json"], ["autorun", autorunDir, "--format", "markdown"], ["autorun", autorunDir, "--ci"],
+        ["autorun", autorunDir, "--format", "html", "--out", path.join(probe, "autorun.html")]] },
     // Explicit output paths: by default tree writes into <repo>/scan/, which
     // drift below reads as its evidence graph.
     tree: { mode: "runs", argv: ["tree", ".", path.join(probe, "t.html"),

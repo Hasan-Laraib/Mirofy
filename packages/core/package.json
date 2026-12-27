@@ -84,6 +84,7 @@
     "delta",
     "lanes",
     "receipt",
+    "autorun",
     "examples",
     "scripts/check-render-output.mjs",
     "scripts/render-examples.mjs"
