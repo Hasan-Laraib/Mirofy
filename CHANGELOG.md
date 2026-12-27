@@ -17,6 +17,15 @@ stops being one.
 
 ## 2026-12-27
 
+### Released as 0.14.0: receipts and claims
+
+`mirofy-cli` 0.14.0 ships what landed on 2026-12-27: `mirofy claims` and the
+`check_claims` MCP tool, `mirofy receipt` in text, JSON, Markdown and HTML and
+the `receipt` MCP tool, the `--ci` gate with `--allow-unproven` and
+`--allow-gate-changes`, and the receipts documentation, all described below.
+The GitHub Action pins in the README, `docs/github-action.md` and the example
+workflows move to v0.14.0.
+
 ### Receipts and claims: fixes from the second re-review
 
 Claims: a file with no extension is read as inert only when it is a dot file (`.gitignore`, `.npmrc`) or a known non-code name (`LICENSE`, `README`, `CHANGELOG`, `NOTICE`, `Dockerfile`, `Makefile`, `Procfile` and a few more); any other, such as an Express `bin/www` or a Rails `bin/rails`, is code no reader opens, so a walk or a `file:` claim that reaches it is unproven and names it, where round two made it a false pass. `.mdx` and notebooks (`.ipynb`, `.qmd`, `.rmd`) are package source, not inert, so a repository-wide `uses-package` with a Storybook MDX doc is unproven. A `file:`-scoped `uses-package` counts every unread file in its scope but a shell script, as `imports` does, so a `.js` file under a dot directory the scanner skips holds it back. The repository-wide `uses-package` scope no longer shares its cache with `from: "*"`, so claim order cannot change an answer. The 200-claim budget tests are timed best of three, with a 6-second bound when `CI` is set and 2 seconds otherwise.
