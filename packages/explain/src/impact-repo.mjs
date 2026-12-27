@@ -146,7 +146,12 @@ function sideFrom({ graph, inventories }, { root, state, files, rulesPath, rules
 
   /** @type {{rules: any, acknowledgedGaps: any, path: string, baseline?: {path: string, document: object|null, error?: string}|null}|null} */
   let ruleFile = null;
-  const rulesFull = rulesPath ? path.resolve(root, rulesPath) : path.join(root, RULE_FILE);
+  // A rule file inside the repository is read on each side from that side's
+  // own copy, however it was named (an absolute --rules into the checkout
+  // would otherwise read the working tree's file on both sides, and the change
+  // could remove it unseen). Outside, it is the one file, as given.
+  const outside = path.isAbsolute(rulesShown) || rulesShown === '..' || rulesShown.startsWith('../');
+  const rulesFull = !rulesPath ? path.join(root, RULE_FILE) : outside ? path.resolve(root, rulesPath) : path.resolve(root, rulesShown);
   // Only the head's rules judge the change, so only the head's file is read:
   // a malformed rule file at the base must not abort an answer that never uses it.
   if (withRules && fs.existsSync(rulesFull)) {

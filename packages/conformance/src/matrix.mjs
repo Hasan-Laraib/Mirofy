@@ -2133,6 +2133,7 @@ export const IMPORTED_ROWS = [
       '[6.102] a head Proof run skipped because the change reaches no test does not stop the gate, while one skipped for a path the shell cannot take still does',
       '[6.102] the Proof snapshot installs no signal handler, so an interrupt is never swallowed while git runs',
       '[6.102] Proof output names the temporary checkout <checkout>, never its path, and Markdown shows the output of runs that did not pass',
+      '[6.102] a --baseline inside the repository that the change touches gates as the default one does, adopting rules with their baseline only warns, and removing the applied baseline stops the gate',
     ],
   },
   {
@@ -2159,7 +2160,7 @@ export const IMPORTED_ROWS = [
       '[6.103] --prove with --ci fails when the head gave no result (no snapshot could be made) unless --allow-unproven, and not when the change reaches no test or only the base did not complete',
       '[6.103] mirofy mcp answers receipt from the repository it stands in, naming the origin without credentials as mirofy receipt does',
       '[6.103] --ci stops on a change that edits its own gate unless --allow-gate-changes, the warning reaches every format, and receipt over MCP takes no such argument',
-      '[6.103] a rule file that is not a JSON object exits 2 naming it, an absolute --rules prints relative to the repository, and --baseline with no rule file at the head says it was not applied',
+      '[6.103] a rule file that is not a JSON object exits 2 naming it, an absolute --rules inside the repository is read on each side and printed relative to it, and --baseline with no rule file at the head says it was not applied',
     ],
   },
   {

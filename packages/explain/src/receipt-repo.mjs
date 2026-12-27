@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ChangeSetError, snapshotCommit } from './git-history.mjs';
 import { baselineBeside, impactForRepository } from './impact-repo.mjs';
+import { ownOutputPaths } from './hotspots-repo.mjs';
 import { DEFAULT_TEST_PATTERNS, compileGlob } from './impact.mjs';
 import { repositoryDelta } from './repo-delta.mjs';
 import { evaluateRule, partitionGaps, ruleIds } from './assert.mjs';
@@ -136,23 +137,27 @@ const quoted = (items, cap = 10) => items.slice(0, cap).map((item) => JSON.strin
 
 /**
  * What the change does to its own gate: the rule file and the baseline beside
- * it, compared byte for byte between the base and the head. Each is a
- * warning; `ci` marks the three a gate stops on unless they are allowed (a
- * change must not pass its gate by editing what defines it): the rule file
- * removed, a rule id present at the base gone at the head, and the baseline
- * applied at the head added or edited. A baseline given from outside the
- * change is not part of it, so editing the one beside the rules is then only
- * named.
+ * it, compared byte for byte between the base and the head, and a --baseline
+ * inside the repository that the change touches. Each is a warning; `ci`
+ * marks those a gate stops on unless they are allowed (a change must not pass
+ * its gate by editing what defines it): the rule file removed, a rule id
+ * present at the base gone at the head, and the baseline applied at the head
+ * added, edited or removed by the change. A change that brings in a rule file
+ * the base did not have had no gate to switch off, so the baseline that comes
+ * with it is only named. A --baseline from outside the change, or one in the
+ * repository the change leaves alone, is not part of it.
  *
  * @param {{head: {rules: any, baseline: any}, base: {rules: any, baseline: any}|null}|undefined} gate
- * @param {{rulesShown: string, ruleFile: object|null, applied: {source: string}|null}} context
+ * @param {{rulesShown: string, ruleFile: object|null, applied: {source: string, path: string}|null,
+ *   mode: 'default'|'given'|'none', given: {shown: string, change: {status: string}|null}|null}} context
  * @returns {Array<{code: string, ci: boolean, message: string}>}
  */
-function gateChangesOf(gate, { rulesShown, ruleFile, applied }) {
+function gateChangesOf(gate, { rulesShown, ruleFile, applied, mode, given }) {
   if (!gate?.base) return [];
   const changes = [];
   const stops = ' (--ci stops on this unless --allow-gate-changes)';
   const { base, head } = gate;
+  const adopting = base.rules === null;
   if (!sameFile(base.rules, head.rules)) {
     if (base.rules !== null && head.rules === null) {
       changes.push({ code: 'rule-file-removed', ci: true,
@@ -176,16 +181,42 @@ function gateChangesOf(gate, { rulesShown, ruleFile, applied }) {
       }
     }
   }
-  if (!sameFile(base.baseline, head.baseline)) {
-    const where = baselineBeside(rulesShown);
+  // A --baseline in the repository that the change adds, edits or removes: the change judging itself.
+  const givenTouched = mode === 'given' && given?.change ? given : null;
+  if (givenTouched) {
+    const did = { added: 'adds', deleted: 'removes' }[givenTouched.change.status] ?? 'edits';
+    if (!ruleFile) {
+      // Nothing is applied: the warning that --baseline was not applied says so.
+    } else if (adopting) {
+      changes.push({ code: 'baseline-adopted', ci: false,
+        message: `the change ${did} the baseline ${givenTouched.shown}, given by --baseline, with the rule file ${rulesShown}, which the base did not have` });
+    } else {
+      changes.push({ code: 'baseline-changed', ci: true,
+        message: `the change ${did} the baseline ${givenTouched.shown}, given by --baseline and applied at the head, so a violation it lists `
+          + `reads as known; give --baseline from outside the change to judge it by another${stops}` });
+    }
+  }
+  const where = baselineBeside(rulesShown);
+  if (!sameFile(base.baseline, head.baseline) && givenTouched?.shown !== where) {
     const did = base.baseline === null ? 'adds' : head.baseline === null ? 'removes' : 'edits';
-    if (applied?.source === 'default') {
+    if (head.rules === null) {
+      changes.push({ code: 'baseline-in-change', ci: false,
+        message: `the change ${did} the baseline ${where}; with no rule file at the head, no baseline is applied` });
+    } else if (mode !== 'default') {
+      const instead = mode === 'given' ? `--baseline ${applied?.path ?? given?.shown} is` : '--no-baseline';
+      changes.push({ code: 'baseline-in-change', ci: false,
+        message: `the change ${did} the baseline ${where}; it is not applied at the head: ${instead}` });
+    } else if (adopting) {
+      changes.push({ code: 'baseline-adopted', ci: false,
+        message: `the change ${did} the baseline ${where} with the rule file ${rulesShown}, which the base did not have; it is applied at the head` });
+    } else if (did === 'removes') {
+      changes.push({ code: 'baseline-changed', ci: true,
+        message: `the change removes the baseline ${where} that the gate applied before it, so what it accepted is judged anew `
+          + `and its acceptances are not reviewed${stops}` });
+    } else {
       changes.push({ code: 'baseline-changed', ci: true,
         message: `the change ${did} the baseline ${where} that is applied at the head, so a violation it lists reads as known; `
           + `give --baseline from outside the change to judge it by another${stops}` });
-    } else {
-      changes.push({ code: 'baseline-in-change', ci: false,
-        message: `the change ${did} the baseline ${where}; it is not applied at the head (${applied ? 'a given baseline is' : 'no baseline is'})` });
     }
   }
   return changes;
@@ -346,7 +377,18 @@ export async function receiptForRepository(dir, {
     rules = rulesCrossed({ base: baseReport, head: headReport, path: ruleFile.path ?? null, baseline: applied });
   }
   // The change's edits to its own gate, each a warning in every format.
-  const gateChanges = gateChangesOf(impact.gate, { rulesShown: rulesShown ?? 'architecture-rules.json', ruleFile, applied });
+  // A --baseline inside the repository, by its canonical path (case and links
+  // resolved), and what the change did to it, if anything.
+  let given = null;
+  if (typeof baseline === 'string') {
+    // It was read above, so it exists: its own name is resolved too (on Windows, its case).
+    let canonical = path.resolve(baseline);
+    try { canonical = fs.realpathSync.native(canonical); } catch { /* compared as given */ }
+    const [inside] = ownOutputPaths(dir, [canonical]);
+    if (inside) given = { shown: inside, change: asArray(report.changed).find((entry) => entry.path === inside) ?? null };
+  }
+  const baselineMode = baseline === false ? 'none' : givenBaselinePath !== null ? 'given' : 'default';
+  const gateChanges = gateChangesOf(impact.gate, { rulesShown: rulesShown ?? 'architecture-rules.json', ruleFile, applied, mode: baselineMode, given });
   for (const change of gateChanges) warnings.push(change.message);
 
   // 5. Claims, at the head.
