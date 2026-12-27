@@ -2136,6 +2136,7 @@ export const IMPORTED_ROWS = [
       '[6.102] the Proof snapshot installs no signal handler, so an interrupt is never swallowed while git runs',
       '[6.102] Proof output names the temporary checkout <checkout>, never its path, and Markdown shows the output of runs that did not pass',
       '[6.102] a --baseline inside the repository that the change touches gates as the default one does, adopting rules with their baseline only warns, and removing the applied baseline stops the gate',
+      '[6.102] a rule file or a --baseline inside the repository but outside the directory the receipt runs in is still part of the gate',
     ],
   },
   {

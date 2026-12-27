@@ -712,6 +712,38 @@ function canonicalPath(file) {
 }
 
 /**
+ * The repository's top directory, by its canonical name, or null when `dir`
+ * is in no repository.
+ *
+ * @param {string} dir
+ * @returns {string|null}
+ */
+export function repositoryTop(dir) {
+  try {
+    return canonicalPath(gitRunner(dir)(['rev-parse', '--show-toplevel']).trim());
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A file's text as git stores it at `spec` (`<commit>:<path>` or `:<path>` for
+ * the index, the path from the repository's top), line endings as \n, or null
+ * when there is no such file.
+ *
+ * @param {string} dir
+ * @param {string} spec
+ * @returns {string|null}
+ */
+export function storedText(dir, spec) {
+  try {
+    return gitRunner(dir)(['cat-file', 'blob', spec]).replace(/\r\n/g, '\n');
+  } catch {
+    return null;
+  }
+}
+
+/**
  * `:(top,literal,exclude)` pathspecs for the files given, relative to the
  * repository's top; a file outside the repository is dropped, since `add`
  * cannot reach it anyway.

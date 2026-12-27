@@ -16,9 +16,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { ChangeSetError, snapshotCommit } from './git-history.mjs';
-import { baselineBeside, impactForRepository } from './impact-repo.mjs';
-import { ownOutputPaths } from './hotspots-repo.mjs';
+import { ChangeSetError, snapshotCommit, storedText } from './git-history.mjs';
+import { baselineBeside, impactForRepository, rulesLocation } from './impact-repo.mjs';
 import { DEFAULT_TEST_PATTERNS, compileGlob } from './impact.mjs';
 import { repositoryDelta } from './repo-delta.mjs';
 import { evaluateRule, partitionGaps, ruleIds } from './assert.mjs';
@@ -203,7 +202,7 @@ function gateChangesOf(gate, { rulesShown, ruleFile, applied, mode, given }) {
       changes.push({ code: 'baseline-in-change', ci: false,
         message: `the change ${did} the baseline ${where}; with no rule file at the head, no baseline is applied` });
     } else if (mode !== 'default') {
-      const instead = mode === 'given' ? `--baseline ${applied?.path ?? given?.shown} is` : '--no-baseline';
+      const instead = mode === 'given' ? `--baseline ${given?.shown ?? applied?.path} is` : '--no-baseline';
       changes.push({ code: 'baseline-in-change', ci: false,
         message: `the change ${did} the baseline ${where}; it is not applied at the head: ${instead}` });
     } else if (adopting) {
@@ -348,12 +347,50 @@ export async function receiptForRepository(dir, {
     { repository },
   );
 
+  // What defines the gate, each file's text at the base and at the head, read
+  // from git (and the working tree for a working-tree change) by its path from
+  // the repository's top: any file in the repository the change touches is
+  // seen, above `dir` too, whether or not the change has a base scan. A file
+  // outside the repository is the one file on both sides, so never changed.
+  const textOf = (fromTop, full) => {
+    const before = storedText(dir, `${baseSha}:${fromTop}`);
+    let after;
+    if (parsed) after = storedText(dir, `${report.range.headSha}:${fromTop}`);
+    else if (staged) after = storedText(dir, `:${fromTop}`);
+    else {
+      try { after = fs.readFileSync(full, 'utf8').replace(/\r\n/g, '\n'); } catch { after = null; }
+    }
+    return { before, after };
+  };
+  const filed = (text) => (text === null ? null : { text });
+  const rulesAt = rulesLocation(dir, rulesPath ?? 'architecture-rules.json');
+  let gate = null;
+  if (rulesAt.fromTop !== null) {
+    const rulesFull = path.resolve(dir, rulesPath ?? 'architecture-rules.json');
+    const baselineFromTop = path.posix.join(path.posix.dirname(rulesAt.fromTop), 'architecture-baseline.json');
+    const rulesText = textOf(rulesAt.fromTop, rulesFull);
+    const baselineText = textOf(baselineFromTop, path.join(path.dirname(rulesFull), 'architecture-baseline.json'));
+    gate = { base: { rules: filed(rulesText.before), baseline: filed(baselineText.before) },
+      head: { rules: filed(rulesText.after), baseline: filed(baselineText.after) } };
+  }
+  // A --baseline inside the repository (canonical: case and links resolved, so
+  // any spelling is the same file), named from `dir`, and what the change did to it.
+  let given = null;
+  if (typeof baseline === 'string') {
+    const where = rulesLocation(dir, path.resolve(baseline));
+    if (where.fromTop !== null) {
+      const { before, after } = textOf(where.fromTop, path.resolve(baseline));
+      const status = before === after ? null : before === null ? 'added' : after === null ? 'deleted' : 'modified';
+      given = { shown: where.shown, change: status ? { status } : null };
+    }
+  }
+
   // 4. Rules, judged by the head's rule file on both sides; the baseline on the head.
   let rules = null;
   /** @type {{path: string, source: 'default'|'given'}|null} */
   let applied = null;
   if (!ruleFile && givenBaseline) {
-    warnings.push(`--baseline ${givenBaselinePath} was not applied: there is no rule file at the head, so no rule is checked`);
+    warnings.push(`--baseline ${given?.shown ?? givenBaselinePath} was not applied: there is no rule file at the head, so no rule is checked`);
   }
   if (ruleFile) {
     const reports = rulesReports(base, head, ruleFile);
@@ -362,7 +399,7 @@ export async function receiptForRepository(dir, {
     let parsedBaseline = null;
     if (givenBaseline) {
       parsedBaseline = givenBaseline;
-      applied = { path: givenBaselinePath, source: 'given' };
+      applied = { path: given?.shown ?? givenBaselinePath, source: 'given' };
     } else if (baseline === undefined && ruleFile.baseline) {
       if (ruleFile.baseline.document === null) {
         throw new ChangeSetError(`could not read the baseline ${ruleFile.baseline.path}: ${ruleFile.baseline.error}`);
@@ -377,18 +414,8 @@ export async function receiptForRepository(dir, {
     rules = rulesCrossed({ base: baseReport, head: headReport, path: ruleFile.path ?? null, baseline: applied });
   }
   // The change's edits to its own gate, each a warning in every format.
-  // A --baseline inside the repository, by its canonical path (case and links
-  // resolved), and what the change did to it, if anything.
-  let given = null;
-  if (typeof baseline === 'string') {
-    // It was read above, so it exists: its own name is resolved too (on Windows, its case).
-    let canonical = path.resolve(baseline);
-    try { canonical = fs.realpathSync.native(canonical); } catch { /* compared as given */ }
-    const [inside] = ownOutputPaths(dir, [canonical]);
-    if (inside) given = { shown: inside, change: asArray(report.changed).find((entry) => entry.path === inside) ?? null };
-  }
   const baselineMode = baseline === false ? 'none' : givenBaselinePath !== null ? 'given' : 'default';
-  const gateChanges = gateChangesOf(impact.gate, { rulesShown: rulesShown ?? 'architecture-rules.json', ruleFile, applied, mode: baselineMode, given });
+  const gateChanges = gateChangesOf(gate, { rulesShown: rulesShown ?? 'architecture-rules.json', ruleFile, applied, mode: baselineMode, given });
   for (const change of gateChanges) warnings.push(change.message);
 
   // 5. Claims, at the head.

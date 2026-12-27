@@ -15,7 +15,7 @@ import path from 'node:path';
 import { ADAPTERS, scanRepository, CONFIG_ADAPTERS } from '../../scanner/src/scan-repository.mjs';
 import { componentIndex, deriveFromGraph, ownerOf } from '../../model/src/derive.mjs';
 import {
-  ChangeSetError, defaultBranchRef, diffChanges, filesOfState, mergeBase, resolveCommit,
+  ChangeSetError, defaultBranchRef, diffChanges, filesOfState, mergeBase, repositoryTop, resolveCommit,
   withIndexCheckout, withRevisionCheckout, workingTreeChanges,
 } from './git-history.mjs';
 import { LINKAGE } from './hotspots.mjs';
@@ -65,29 +65,35 @@ export const baselineBeside = (rulesShown) => (rulesShown.includes('/')
  * @param {string|undefined} rulesPath
  */
 export function rulesShownAs(dir, rulesPath) {
-  if (!rulesPath) return RULE_FILE;
-  const [inside] = ownOutputPaths(dir, [String(rulesPath)]);
-  return inside ?? String(rulesPath).split('\\').join('/');
+  return rulesLocation(dir, rulesPath).shown;
 }
 
 /**
- * The bytes of the files that define a side's gate, the rule file and the
- * baseline beside it, read while the checkout exists: null for a file that is
- * not there, `{text}` (line endings as \n) or `{text: null, error}`. The
- * receipt compares the two sides' to tell whether the change edits its own gate.
+ * Where a file named on the command line lies: inside the repository (then
+ * `shown` is its path from `dir`, '/'-separated, `../` where it lies above
+ * `dir`, and `fromTop` its path from the repository's top), or outside it
+ * (then `shown` is the name as given and `outside` its absolute path). Each
+ * side of a change reads a file inside the repository from its own checkout.
  *
- * @param {string} rulesFull
+ * @param {string} dir
+ * @param {string|undefined} given
+ * @returns {{shown: string, fromTop: string|null, outside: string|null}}
  */
-function gateFilesAt(rulesFull) {
-  const read = (full) => {
-    if (!fs.existsSync(full)) return null;
-    try {
-      return { text: fs.readFileSync(full, 'utf8').replace(/\r\n/g, '\n') };
-    } catch (error) {
-      return { text: null, error: String(/** @type {any} */ (error).code ?? /** @type {any} */ (error).message ?? error) };
-    }
+export function rulesLocation(dir, given) {
+  if (!given) return { shown: RULE_FILE, fromTop: null, outside: null };
+  const text = String(given);
+  const full = path.resolve(dir, text);
+  const canonical = (target) => {
+    try { return fs.realpathSync.native(target); } catch { /* not there: resolve its directory */ }
+    try { return path.join(fs.realpathSync.native(path.dirname(target)), path.basename(target)); } catch { return target; }
   };
-  return { rules: read(rulesFull), baseline: read(path.join(path.dirname(rulesFull), BASELINE_FILE)) };
+  const top = repositoryTop(dir);
+  const file = canonical(full);
+  const fromTop = top === null ? null : path.relative(top, file);
+  const within = (relative) => relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+  if (fromTop === null || !within(fromTop)) return { shown: text.split('\\').join('/'), fromTop: null, outside: full };
+  return { shown: path.relative(canonical(path.resolve(dir)), file).split(path.sep).join('/'),
+    fromTop: fromTop.split(path.sep).join('/'), outside: null };
 }
 
 /**
@@ -113,7 +119,7 @@ export function goPackageClause(text) {
  * Read one scanned state into the shape analyseImpact takes. Runs while the
  * checkout exists: manifests and the rule file are read from it.
  */
-function sideFrom({ graph, inventories }, { root, state, files, rulesPath, rulesShown = rulesPath ?? RULE_FILE, withRules }) {
+function sideFrom({ graph, inventories }, { root, state, files, rulesPath, rulesShown = rulesPath ?? RULE_FILE, rulesOutside = null, withRules }) {
   const facts = graph.facts({});
   const inTree = new Set(files);
   const analysed = new Set();
@@ -150,8 +156,7 @@ function sideFrom({ graph, inventories }, { root, state, files, rulesPath, rules
   // own copy, however it was named (an absolute --rules into the checkout
   // would otherwise read the working tree's file on both sides, and the change
   // could remove it unseen). Outside, it is the one file, as given.
-  const outside = path.isAbsolute(rulesShown) || rulesShown === '..' || rulesShown.startsWith('../');
-  const rulesFull = !rulesPath ? path.join(root, RULE_FILE) : outside ? path.resolve(root, rulesPath) : path.resolve(root, rulesShown);
+  const rulesFull = !rulesPath ? path.join(root, RULE_FILE) : rulesOutside ?? path.resolve(root, rulesShown);
   // Only the head's rules judge the change, so only the head's file is read:
   // a malformed rule file at the base must not abort an answer that never uses it.
   if (withRules && fs.existsSync(rulesFull)) {
@@ -191,14 +196,13 @@ function sideFrom({ graph, inventories }, { root, state, files, rulesPath, rules
       manifests: new Map(packages.map((entry) => [entry.name, entry.manifest])),
     },
     ruleFile,
-    gateFiles: gateFilesAt(rulesFull),
   };
 }
 
 /** Scan a checkout and read it into an impact side: the one scan path every caller shares. */
-async function scanSide(root, state, files, { rulesPath, rulesShown, withRules }) {
+async function scanSide(root, state, files, { rulesPath, rulesShown, rulesOutside, withRules }) {
   const scanned = await scanRepository({ repoRoot: root, revision: state.revision });
-  return sideFrom(scanned, { root, state, files, rulesPath, rulesShown, withRules });
+  return sideFrom(scanned, { root, state, files, rulesPath, rulesShown, rulesOutside, withRules });
 }
 
 /**
@@ -214,7 +218,8 @@ export async function readRevisionSide(dir, revision, { rulesPath, warnings = []
   const state = { kind: /** @type {'revision'} */ ('revision'), revision: sha, label: sha };
   const files = filesOfState(dir, { revision: sha });
   return withRevisionCheckout(dir, sha, async (root) => {
-    return { ...await scanSide(root, state, files, { rulesPath, rulesShown: rulesShownAs(dir, rulesPath), withRules: true }),
+    const where = rulesLocation(dir, rulesPath);
+    return { ...await scanSide(root, state, files, { rulesPath, rulesShown: where.shown, rulesOutside: where.outside, withRules: true }),
       scannedAt: 'a temporary checkout of the revision' };
   }, warnings);
 }
@@ -250,7 +255,7 @@ export async function impactForRepository(dir, {
   const warnings = [];
   const headCommit = resolveCommit(dir, 'HEAD');
   const own = ownOutputPaths(dir, ownOutputs);
-  const rulesShown = rulesShownAs(dir, rulesPath);
+  const { shown: rulesShown, outside: rulesOutside } = rulesLocation(dir, rulesPath);
 
   // The head state, and the change set.
   /** @type {{kind: 'revision'|'index'|'working-tree', revision: string, label: string}} */
@@ -308,7 +313,7 @@ export async function impactForRepository(dir, {
     return withRevisionCheckout(dir, revision, (root) => fn(root, 'a temporary checkout of the revision'), warnings);
   };
   const read = (state, fileList, withRules = true) => async (root, scannedAt) => {
-    return { ...await scanSide(root, state, fileList, { rulesPath, rulesShown, withRules }), scannedAt };
+    return { ...await scanSide(root, state, fileList, { rulesPath, rulesShown, rulesOutside, withRules }), scannedAt };
   };
 
   let headRead;
@@ -340,9 +345,6 @@ export async function impactForRepository(dir, {
   report.scannedAt = { head: headRead.scannedAt, base: baseRead?.scannedAt ?? null };
   report.warnings = warnings;
   // The head's rule file (with its baseline, if one lies beside it): the
-  // receipt judges the change by it on both sides. And the bytes of both
-  // sides' rule file and baseline, so it can tell a change that edits its own
-  // gate (no base scan: no changed file, so nothing to compare).
-  return { report, head: headRead.side, base: baseRead?.side ?? null, ruleFile: headRead.ruleFile, rulesShown,
-    gate: { head: headRead.gateFiles, base: baseRead?.gateFiles ?? null } };
+  // receipt judges the change by it on both sides.
+  return { report, head: headRead.side, base: baseRead?.side ?? null, ruleFile: headRead.ruleFile, rulesShown };
 }

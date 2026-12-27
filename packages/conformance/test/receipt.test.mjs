@@ -618,8 +618,11 @@ test('[6.102] a --baseline inside the repository that the change touches gates a
   settle(named);
   const elsewhere = (await receiptForRepository(named, { baseline: path.join(named, 'ci', 'accepted.json') })).receipt;
   assert.deepEqual(gateOf(elsewhere), [['baseline-changed', true], ['baseline-in-change', false]]);
+  // Printed as the repository names it, never as typed (re-review 2, M2).
+  assert.deepEqual(elsewhere.rules.baseline, { path: 'ci/accepted.json', source: 'given' });
+  for (const spelling of [named, named.split(path.sep).join('/')]) assert.ok(!renderReceiptMarkdown(elsewhere).includes(spelling), spelling);
   assert.match(elsewhere.gateChanges[0].message, /adds the baseline ci\/accepted\.json, given by --baseline and applied at the head/);
-  assert.match(elsewhere.gateChanges[1].message, /adds the baseline architecture-baseline\.json; it is not applied at the head: --baseline .*accepted\.json is/);
+  assert.match(elsewhere.gateChanges[1].message, /adds the baseline architecture-baseline\.json; it is not applied at the head: --baseline ci\/accepted\.json is$/);
   // A baseline in the repository that the change leaves alone judges it like one from outside.
   const committed = cloneAtMain();
   write(committed, 'ci/accepted.json', knownBaseline);
@@ -659,6 +662,38 @@ test('[6.102] a --baseline inside the repository that the change touches gates a
   assert.match(removed.gateChanges[0].message, /^the change removes the baseline architecture-baseline\.json that the gate applied before it/);
   assert.equal(gateFailures(removed).length, 1);
   assert.equal(receiptFailures(removed, { allowGateChanges: true }).length, receiptFailures(removed).length - 1);
+});
+
+// Re-review 2, M3: run from a subdirectory with the rule file or the baseline
+// at the repository's top, the gate read one working-tree file for both sides.
+test('[6.102] a rule file or a --baseline inside the repository but outside the directory the receipt runs in is still part of the gate', async () => {
+  const gateOf = (receipt) => receipt.gateChanges.map((change) => [change.code, change.ci]);
+  const knownBaseline = git(dir, ['show', 'known:architecture-baseline.json']);
+
+  const deleting = cloneAtMain();
+  const rules = path.join(deleting, 'architecture-rules.json');
+  fs.rmSync(rules);
+  settle(deleting);
+  const gone = (await receiptForRepository(path.join(deleting, 'src'), { rulesPath: rules })).receipt;
+  assert.deepEqual(gateOf(gone), [['rule-file-removed', true]]);
+  assert.match(gone.gateChanges[0].message, /removes the rule file \.\.\/architecture-rules\.json/);
+
+  // Seen from src/, the components are lib and app: the rules at the top name them so.
+  const editing = cloneAtMain();
+  write(editing, 'architecture-rules.json', `${JSON.stringify({ rules: [{ id: 'lib-is-a-leaf', kind: 'forbid-dependency', from: 'lib', to: 'app' }] })}\n`);
+  git(editing, ['commit', '-q', '-a', '-m', 'rules for src']);
+  write(editing, 'src/lib/math.js', MATH_IMPORTING_APP);
+  write(editing, 'ci/accepted.json', knownBaseline);
+  settle(editing);
+  const top = (file) => path.join(editing, file);
+  const judged = (await receiptForRepository(path.join(editing, 'src'),
+    { rulesPath: top('architecture-rules.json'), baseline: top('ci/accepted.json') })).receipt;
+  assert.equal(judged.rules.path, '../architecture-rules.json');
+  assert.deepEqual(judged.rules.baseline, { path: '../ci/accepted.json', source: 'given' });
+  assert.deepEqual(gateOf(judged), [['baseline-changed', true]]);
+  assert.match(judged.gateChanges[0].message, /^the change adds the baseline \.\.\/ci\/accepted\.json, given by --baseline and applied at the head/);
+  const body = renderReceiptMarkdown(judged);
+  for (const spelling of [editing, editing.split(path.sep).join('/')]) assert.ok(!body.includes(spelling), spelling);
 });
 
 // Review M1: a docs-only change with --prove "... {tests}" --ci exited 1, and
