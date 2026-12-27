@@ -360,8 +360,23 @@ function filesOfEndpoint(endpoint, scan) {
   if (endpoint.files) return endpoint.files;
   const key = `owned\u0000${endpoint.text}`;
   if (!scan.cache.has(key)) {
-    const owned = new Set(scan.files.filter((file) => endpoint.components.has(scan.componentOf(file) ?? '')));
-    for (const id of endpoint.components) for (const edge of scan.importsByComponent.get(id) ?? []) owned.add(edge.from);
+    // Every file's component, read once per call rather than once per claim.
+    if (!scan.cache.has('files-by-component')) {
+      const byComponent = new Map();
+      for (const file of scan.files) {
+        const id = scan.componentOf(file);
+        if (id === null) continue;
+        if (!byComponent.has(id)) byComponent.set(id, []);
+        byComponent.get(id).push(file);
+      }
+      scan.cache.set('files-by-component', byComponent);
+    }
+    const byComponent = scan.cache.get('files-by-component');
+    const owned = new Set();
+    for (const id of endpoint.components) {
+      for (const file of byComponent.get(id) ?? []) owned.add(file);
+      for (const edge of scan.importsByComponent.get(id) ?? []) owned.add(edge.from);
+    }
     scan.cache.set(key, [...owned].sort(byText));
   }
   return scan.cache.get(key);
