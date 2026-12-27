@@ -10,10 +10,10 @@ import { blameLines, diffChanges, filesOfState, repositoryTop, resolveCommit } f
 
 /**
  * @param {string} dir
- * @param {{blame?: boolean}} [options]
+ * @param {{blame?: boolean, blameOf?: typeof blameLines}} [options] `blameOf` is the reader of one file's lines (for tests)
  * @returns {Promise<{report: object, warnings: string[]}>}
  */
-export async function autorunForRepository(dir, { blame = true } = {}) {
+export async function autorunForRepository(dir, { blame = true, blameOf = blameLines } = {}) {
   const root = path.resolve(dir);
   const read = readAutorun(root);
   const warnings = [];
@@ -50,7 +50,11 @@ export async function autorunForRepository(dir, { blame = true } = {}) {
           untracked.push(file);
           continue;
         }
-        byPath.set(file, blameLines(root, file, [...cited.get(file)]));
+        const lines = [...cited.get(file)];
+        const blamed = blameOf(root, file, lines);
+        // blameLines swallows a failure, so nothing back for cited lines is the only sign of one.
+        if (lines.length && blamed.size === 0) warnings.push(`could not attribute ${file}: git blame gave nothing`);
+        byPath.set(file, blamed);
       }
     }
   }

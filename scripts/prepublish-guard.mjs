@@ -199,6 +199,10 @@ try {
   // removed with it and nothing is left in anyone's tree. `lanes` reads the
   // branches by merging them in memory, so this walks the merge and scan path
   // of the installed package, which a one-commit repository cannot reach.
+  // A directory that is not a repository, with an install script for `autorun` to read.
+  const autorunDir = path.join(probe, "autorun-subject");
+  fs.mkdirSync(autorunDir, { recursive: true });
+  fs.writeFileSync(path.join(autorunDir, "package.json"), '{"scripts":{"postinstall":"node setup.js"}}' + NEWLINE);
   const lanesRepo = path.join(probe, "lanes-subject");
   fs.mkdirSync(path.join(lanesRepo, "src"), { recursive: true });
   const laneGit = (args, date) => execFileSync("git", ["-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", ...args], {
@@ -310,6 +314,11 @@ try {
       expect: /<!-- mirofy:receipt -->/, alsoCwd: repo, also: [["receipt"], ["receipt", "--staged", "--format", "json"],
         ["receipt", "--allow-gate-changes", "--allow-unproven"],
         ["receipt", "--repo", lanesRepo, "--range", "main..left", "--format", "html", "--out", path.join(probe, "receipt.html")]] },
+    // What a directory runs by itself, from the installed package. The subject is not a
+    // repository, so this reads the files and attributes nothing; the Markdown and JSON forms
+    // and the --ci gate (no hidden Unicode here, so it passes) are walked too.
+    autorun: { mode: "runs", argv: ["autorun", autorunDir], expect: /postinstall/,
+      also: [["autorun", autorunDir, "--format", "json"], ["autorun", autorunDir, "--format", "markdown"], ["autorun", autorunDir, "--ci"]] },
     // Explicit output paths: by default tree writes into <repo>/scan/, which
     // drift below reads as its evidence graph.
     tree: { mode: "runs", argv: ["tree", ".", path.join(probe, "t.html"),

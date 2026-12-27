@@ -2294,6 +2294,27 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.110',
+    name: 'mirofy autorun as text, JSON and Markdown with --ci on hidden Unicode, and autorun over MCP: lanes, citations, attribution, every repository string inert',
+    // The command prints each lane's triggers with the line that makes them
+    // true, the commit that wrote it and what the file says it runs, then the
+    // hidden Unicode and the gaps; JSON is the report itself, deterministic,
+    // and Markdown fits a pull-request body. --ci fails only on hidden Unicode.
+    // A command, an escape sequence or a bidi control in the repository is
+    // written out as an escape in every format. Over MCP the host reads, a
+    // command argument is refused, and the answer is text or Markdown plus JSON.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'autorun.test.mjs',
+    testTitle: [
+      "[6.110] mirofy autorun prints each lane's triggers with citation, command and attribution, then hidden Unicode and gaps",
+      '[6.110] --format json is deterministic and sorted, and markdown starts with its marker and fits a pull-request body',
+      '[6.110] --ci exits 1 on hidden Unicode only, never on triggers alone, and flags are checked',
+      '[6.110] commands and payloads from the repository stay inert: control characters, ANSI escapes and bidi controls are escaped in text and markdown',
+      '[6.110] autorun over MCP reads through the host, refuses a command argument, and answers text or markdown with the JSON',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

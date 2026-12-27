@@ -39,6 +39,7 @@ import { CLAIM_KINDS, MAX_CLAIMS, checkClaims } from '../../explain/src/claims.m
 import { renderClaimsAnswer } from '../../explain/src/claims-view.mjs';
 import { revisionOfGraph } from '../../explain/src/sarif.mjs';
 import { RECEIPT_NO_COMMANDS, renderReceiptMarkdown, renderReceiptText } from '../../explain/src/receipt-view.mjs';
+import { renderAutorunMarkdown, renderAutorunText } from '../../explain/src/autorun-view.mjs';
 
 /** The MCP revision this server implements. */
 export const PROTOCOL_VERSION = '2024-11-05';
@@ -324,6 +325,21 @@ export const TOOLS = Object.freeze([
         format: { enum: ['text', 'markdown'], description: 'text (default), or markdown for a pull-request description.' },
         top: { type: 'number', description: 'How many items each list shows in the text. Defaults to 40.' },
         testPatterns: { type: 'array', items: { type: 'string', maxLength: MAX_GLOB_LENGTH }, description: 'Globs naming test files, in place of the defaults.' },
+      },
+    },
+  },
+  {
+    name: 'autorun',
+    description: 'What the repository says runs by itself, and when, read without running anything: agent hooks and MCP '
+      + 'servers, editor tasks, dev container commands, install scripts, git hooks, CI events and steps and permission '
+      + 'grants, in seven lanes (open, install, commit-push, ci, agent, on-request, permission), each cited '
+      + 'path:line@sha and attributed by git blame to the commit that added it, plus hidden Unicode in instruction files. '
+      + 'Every line is a statement of the file it cites, not a judgement of it. This tool never runs anything.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        format: { enum: ['text', 'markdown'], description: 'text (default), or markdown for a pull-request description.' },
       },
     },
   },
@@ -711,6 +727,35 @@ function receiptTool(args, context) {
 }
 
 /**
+ * `autorun` over the repository the host stands in, through
+ * `context.autorunFor`. It reads files and asks git who wrote each line; no
+ * command an agent sends is accepted, and nothing is run.
+ */
+function autorunTool(args, context) {
+  const sent = COMMAND_ARGUMENTS.filter((name) => Object.hasOwn(args, name));
+  if (sent.length) {
+    return unavailable(`autorun: ${sent.join(', ')} not accepted. autorun never runs a command. A command sent over MCP is not one the user typed.`);
+  }
+  if (typeof context.autorunFor !== 'function') {
+    return unavailable('autorun: this session has no access to the repository. Start the server from inside the '
+      + 'repository the model was built from.');
+  }
+  const unknown = Object.keys(args).filter((name) => name !== 'format');
+  if (unknown.length) return unavailable(`autorun: unknown argument(s) ${unknown.map((name) => JSON.stringify(name)).join(', ')}; it takes format.`);
+  if (args.format !== undefined && args.format !== 'text' && args.format !== 'markdown') {
+    return unavailable('autorun: `format` is text or markdown.');
+  }
+  return Promise.resolve(context.autorunFor()).then(({ report, warnings }) => ({
+    content: [
+      { type: 'text', text: args.format === 'markdown' ? renderAutorunMarkdown(report)
+        : [...(warnings ?? []).map((warning) => `warning: ${warning}`), renderAutorunText(report)].join('\n') },
+      { type: 'text', text: JSON.stringify(report, null, 2) },
+    ],
+    isError: false,
+  }));
+}
+
+/**
  * Run one tool and return MCP content.
  *
  * The nine query verbs share one shape and one formatter; `assert`,
@@ -727,6 +772,7 @@ export function callTool(name, args, context) {
   if (name === 'lanes_plan') return lanesPlanTool(args, context);
   if (name === 'check_claims') return checkClaimsTool(args, context);
   if (name === 'receipt') return receiptTool(args, context);
+  if (name === 'autorun') return autorunTool(args, context);
   return toolContent(runTool(name, args, context));
 }
 
@@ -775,6 +821,7 @@ function runTool(name, args, context) {
  *            testPatterns?: string[]}) => Promise<{report: object, warnings: string[]}>,
  *          receiptFor?: (options: {staged?: boolean, range?: string, claims?: unknown[], testPatterns?: string[],
  *            maxFiles: number}) => Promise<{receipt: object, warnings: string[]}>,
+ *          autorunFor?: () => Promise<{report: object, warnings: string[]}>,
  *          files?: string[]|null}} context
  * @returns {object|null|Promise<object>} the response, null for a notification, or a
  *   promise of the response for a tool that answers asynchronously (`hotspots`)

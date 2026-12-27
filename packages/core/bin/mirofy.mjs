@@ -86,6 +86,7 @@ function usage() {
   ${SELF} lanes [ref...] [--repo path] [--base ref] [--scope name=glob,glob]... [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]] [--test-pattern glob]... [--format text|json|markdown|html] [--out file] [--budget 24] [--theme light|dark] [--lang en] [--json] [--ci]   (html: one offline page of the base architecture with each lane lettered) which parallel branches (or planned scopes) collide, break together or must merge in order, every finding cited; --prove runs your command on each side and on the merge in temporary checkouts ({tests} expands to the tests each side reaches, by impact's test patterns unless --test-pattern names others; --share links a directory such as node_modules into each; --timeout default 600); --ci exits 1 on a conflict or a pair that breaks together
   ${SELF} impact [directory] [output.html] [--repo path] [--base ref] [--head ref] [--files a,b | --files -] [--staged | --working-tree] [--depth N] [--max-files 5000] [--test-pattern glob] [--rules path] [--no-base-scan] [--top 40] [--format text|json|markdown|html] [--json] [--out dir]   what a change reaches by imports: files, components, tests, cycles and rules, every link cited
   ${SELF} receipt [directory] [--repo path] [--staged | --range base..head] [--claims file|-] [--rules path] [--baseline file | --no-baseline] [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]] [--test-pattern glob]... [--max-files 5000] [--top 40] [--format text|json|markdown|html] [--out file] [--budget 24] [--theme light|dark] [--lang en] [--ci] [--allow-unproven] [--allow-gate-changes]   one receipt for a change (default: the working tree against HEAD): the architecture delta, what it reaches, the rules it crosses, the claims checked, and Proof only when you pass --prove
+  ${SELF} autorun [directory] [--format text|json|markdown] [--no-blame] [--ci]   what the repository runs by itself and when (agent hooks and MCP servers, editor tasks, devcontainer commands, install scripts, git hooks, CI events and steps, permission grants), each cited with the commit that added it, and hidden Unicode in instruction files; nothing is run; --ci exits 1 on hidden Unicode
   ${SELF} timeline --diagram <out.timeline.json> [--title text] [--events 60]   tags and hotfix/revert/incident commits as a timeline
   ${SELF} drift --base <graph.json> --head <graph.json> [--json] [--markdown]
   ${SELF} delta --base <rev> --head <rev> [--repo path] [--format html|svg|json|markdown] [--out file | --out-dir dir] [--theme light|dark] [--lang en] [--budget 24]   draw what changed between two revisions
@@ -1508,8 +1509,8 @@ async function commandMcp(argv) {
   const { commitsForRepo } = await import(bundledModule('explain/src/git-log.mjs'));
   const { hotspotsForRepository } = await import(bundledModule('explain/src/hotspots-repo.mjs'));
   const { impactForRepository } = await import(bundledModule('explain/src/impact-repo.mjs'));
-  const [{ lanesForRepository }, { receiptForRepository }] = await Promise.all(['lanes-repo', 'receipt-repo']
-    .map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
+  const [{ lanesForRepository }, { receiptForRepository }, { autorunForRepository }] = await Promise.all(
+    ['lanes-repo', 'receipt-repo', 'autorun-repo'].map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
   const graphPath = path.resolve(flags.graph);
 
   // `assert` and `timeline` need more than the model: rules to check, and a
@@ -1554,6 +1555,8 @@ async function commandMcp(argv) {
       ...options, prove: null, maxFiles: MCP_MAX_IMPACT_FILES,
       repository: options.range ? await originWithoutCredentials(process.cwd()).catch(() => null) : null,
     }),
+    // Read on demand: it opens the repository's files and asks git who wrote each line. Nothing is run.
+    autorunFor: () => autorunForRepository(process.cwd()),
     // The repository's file list, read once: `check_claims` needs it to say a service is absent.
     files,
   };
@@ -3528,6 +3531,57 @@ async function commandReceipt(argv) {
 }
 
 /**
+ * `mirofy autorun`: what a repository says runs by itself, and when, each line
+ * cited with the commit that added it. Nothing the repository says is run;
+ * `--ci` exits 1 only on hidden Unicode in an instruction file.
+ */
+async function commandAutorun(argv) {
+  const positional = [];
+  const flags = { format: 'text' };
+  let json = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const value = argv[i];
+    if (value === '--json') { json = true; continue; }
+    if (value === '--ci') { flags.ci = true; continue; }
+    if (value === '--no-blame') { flags.noBlame = true; continue; }
+    if (value === '--format') {
+      const next = argv[i + 1];
+      if (next === undefined || next.startsWith('--')) fail('autorun: --format needs a value.');
+      flags.format = next;
+      i += 1;
+      continue;
+    }
+    if (value.startsWith('--')) fail(`autorun: unknown flag ${value}.${NEWLINE}${NEWLINE}${usage()}`);
+    positional.push(value);
+  }
+  if (positional.length > 1) fail(`autorun: one directory at a time, not ${positional.length}.`);
+  if (json) {
+    if (argv.includes('--format') && flags.format !== 'json') {
+      fail(`autorun: --json and --format ${flags.format} ask for two outputs; give one (--json is --format json).`);
+    }
+    flags.format = 'json';
+  }
+  if (!['text', 'json', 'markdown'].includes(flags.format)) {
+    fail(`autorun: --format must be text, json or markdown, not ${JSON.stringify(flags.format)}.`);
+  }
+  const target = path.resolve(positional[0] ?? '.');
+  if (!fs.existsSync(target)) fail(`No such directory: ${target}`);
+  if (!fs.statSync(target).isDirectory()) fail(`autorun: not a directory: ${target}`);
+  const [{ autorunForRepository }, { renderAutorunText, renderAutorunMarkdown, autorunFailures }] = await Promise.all(
+    ['autorun-repo', 'autorun-view'].map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
+  const { report, warnings } = await autorunForRepository(target, { blame: !flags.noBlame });
+  for (const warning of warnings) process.stderr.write(`mirofy autorun: warning: ${warning}${NEWLINE}`);
+  if (flags.format === 'json') console.log(JSON.stringify(report, null, 2));
+  else if (flags.format === 'markdown') console.log(renderAutorunMarkdown(report));
+  else console.log(renderAutorunText(report, { name: path.basename(target) }));
+  if (flags.ci) {
+    const failures = autorunFailures(report);
+    for (const line of failures) process.stderr.write(`mirofy autorun: --ci: ${line}${NEWLINE}`);
+    process.exitCode = failures.length ? 1 : 0;
+  }
+}
+
+/**
  * `receipt --format html`: the receipt as one offline page, its delta drawn
  * exactly as `delta` draws it. Nothing is drawn when the architecture did
  * not change: the page says so and still holds every table. Throws
@@ -3841,6 +3895,9 @@ switch (command) {
     break;
   case 'receipt':
     await commandReceipt(args);
+    break;
+  case 'autorun':
+    await commandAutorun(args);
     break;
   case 'drift':
     // Takes two explicit graph paths and reads no scan of its own, so it has
