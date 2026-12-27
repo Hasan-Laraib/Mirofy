@@ -17,6 +17,12 @@ stops being one.
 
 ## 2026-12-27
 
+### Autorun names, and what its documentation says about the walk (unreleased)
+
+The autorun reader named its settings readers after products (a settings-file list, a reader option, three dispatch kinds and a function); they are now named for what the file carries: `PERMISSION_SETTINGS`, `readAgentSettings(r, root, { permissions })`, the kinds `agent-settings`, `agent-settings-with-servers` and `rule`, and `readRuleFrontMatter`. Paths the reader opens keep their names. The doc comment on `linkState` described another method and now says what it returns. No behaviour change.
+
+`docs/autorun.md` and the comment on `isInstructionFile` in `packages/scanner/src/hidden-unicode.mjs` said instruction files are searched "at any depth"; they now say which directories the walk enters (every one but a dot directory, `node_modules`, `coverage`, `preview` and `scan`, plus `.cursor/rules`, `.github/instructions` and the dot directory of agent settings, each by its own pattern). The paragraph on `pull_request_target` and `workflow_run` said the tool links GitHub's pages, which no output does; the page that links them is the documentation. The bullet on links now says which links are a gap and that a linked directory the walk meets elsewhere is neither entered nor reported, and why it is left so. No packages/core change.
+
 ### Autorun reads what it skipped, and says what it cannot read (unreleased)
 
 The final review found commands that run with nothing on the map and no gap, the class of the `- parallel:` step fixed earlier today. An agent hook entry with neither `command` nor `prompt` is now a gap at its line. Lefthook's `<hook>.scripts.<file>` (lefthook runs `.lefthook/<hook>/<file>`, through `runner` when one is named) and a job's `script:` are read as git-hook triggers naming that path; a job with neither `run` nor `script`, such as one holding a `group` of jobs, is a gap. In `packages/scanner/src/yaml-lines.mjs` a `...` document-end marker dropped whatever followed it; content after one is now a `second document` gap, as after a second `---`.

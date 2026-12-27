@@ -63,7 +63,8 @@ const LIFECYCLE_SCRIPTS = ['preinstall', 'install', 'postinstall', 'prepublish',
 const TEST_SCRIPTS = ['pretest', 'test', 'posttest'];
 const DEVCONTAINER_COMMANDS = ['onCreateCommand', 'updateContentCommand', 'postCreateCommand', 'postStartCommand', 'postAttachCommand'];
 const LEFTHOOK_FILES = ['lefthook.yml', 'lefthook.yaml', '.lefthook.yml', '.lefthook.yaml'];
-const CLAUDE_SETTINGS = ['.claude/settings.json', '.claude/settings.local.json'];
+// Agent settings files that carry permissions and session commands as well as hooks.
+const PERMISSION_SETTINGS = ['.claude/settings.json', '.claude/settings.local.json'];
 
 const DIRECTORY_LANES = Object.freeze({
   '.husky': ['commit-push'],
@@ -187,7 +188,7 @@ class Reading {
     return ok ? String(ok.value) : null;
   }
 
-  /** Is `rel` a symbolic link, or is some directory above it inside the repository? */
+  /** The lstat of `rel` (a link is seen as a link, never followed), or null when nothing is there. */
   linkState(rel) {
     let st;
     try {
@@ -273,8 +274,12 @@ function stringItems(r, node, what) {
   return out;
 }
 
-function readAgentSettings(r, root, { claude }) {
-  if (claude) {
+/**
+ * Hooks, and, in a settings file that carries them (`permissions`), the
+ * allow-list, the mode, MCP auto-enabling and the session commands.
+ */
+function readAgentSettings(r, root, { permissions }) {
+  if (permissions) {
     const perms = r.expect(get(root, 'permissions'), 'map', 'permissions');
     if (perms) {
       for (const item of stringItems(r, get(perms, 'allow'), 'permissions.allow')) {
@@ -596,7 +601,7 @@ function readWorkflow(r, root) {
  * YAML reader), so `alwaysApply` is read by a scan of the lines between the
  * opening `---` and the next one.
  */
-function readCursorRule(r, text) {
+function readRuleFrontMatter(r, text) {
   const lines = text.replace(/^\uFEFF/, '').split('\n').map((l) => l.replace(/\r$/, ''));
   if (lines[0]?.trim() !== '---') return;
   const close = lines.findIndex((l, i) => i > 0 && l.trim() === '---');
@@ -622,15 +627,15 @@ function readCursorRule(r, text) {
 function dispatch(r, kind, rel, text) {
   r.file = rel;
   switch (kind) {
-    case 'claude': {
+    case 'agent-settings': {
       const root = parseJsonFile(r, text);
-      if (root) readAgentSettings(r, root, { claude: true });
+      if (root) readAgentSettings(r, root, { permissions: true });
       break;
     }
-    case 'gemini': {
+    case 'agent-settings-with-servers': {
       const root = parseJsonFile(r, text);
       if (root) {
-        readAgentSettings(r, root, { claude: false });
+        readAgentSettings(r, root, { permissions: false });
         readMcpServers(r, root);
       }
       break;
@@ -677,8 +682,8 @@ function dispatch(r, kind, rel, text) {
       if (root) readPreCommit(r, root);
       break;
     }
-    case 'cursor':
-      readCursorRule(r, text);
+    case 'rule':
+      readRuleFrontMatter(r, text);
       break;
     case 'instruction':
       break;
@@ -697,8 +702,8 @@ function candidatesOf(r, walked) {
     if (ancestors && !r.ancestorsOk(rel)) return;
     found.set(rel, kind);
   };
-  for (const rel of CLAUDE_SETTINGS) add(rel, 'claude');
-  add('.gemini/settings.json', 'gemini');
+  for (const rel of PERMISSION_SETTINGS) add(rel, 'agent-settings');
+  add('.gemini/settings.json', 'agent-settings-with-servers');
   add('.mcp.json', 'mcp');
   add('.vscode/tasks.json', 'tasks');
   add('.vscode/settings.json', 'editor-settings');
@@ -734,7 +739,7 @@ function candidatesOf(r, walked) {
       }
     }
   };
-  collect('.cursor/rules', () => true, (name) => (name.endsWith('.mdc') ? 'cursor' : 'instruction'));
+  collect('.cursor/rules', () => true, (name) => (name.endsWith('.mdc') ? 'rule' : 'instruction'));
   collect('.claude', (name) => name.endsWith('.md'), () => 'instruction');
   collect('.github/instructions', (name) => name.endsWith('.md'), () => 'instruction');
   for (const rel of ['.cursorrules', '.windsurfrules', '.github/copilot-instructions.md']) add(rel, 'instruction');

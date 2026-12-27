@@ -111,9 +111,13 @@ export function hiddenUnicodeIn(text) {
 
 /**
  * Is this repository-relative path a file a coding agent reads as instructions?
- * AGENTS.md, CLAUDE.md, GEMINI.md and SKILL.md at any depth, the root
+ * AGENTS.md, CLAUDE.md, GEMINI.md and SKILL.md in any directory, the root
  * .cursorrules and .windsurfrules, .cursor/rules/**, .github/copilot-instructions.md,
- * .github/instructions/**\/*.md and .claude/**\/*.md.
+ * .github/instructions/**\/*.md and .claude/**\/*.md. This is a test of a path;
+ * what the autorun reader offers it is the repository walk (which skips every
+ * dot directory) and the files under .claude, .cursor/rules and
+ * .github/instructions, so an AGENTS.md under another dot directory is never
+ * offered.
  *
  * @param {string} relPath
  * @returns {boolean}

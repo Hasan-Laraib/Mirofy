@@ -64,8 +64,15 @@ that sources `_/husky.sh`.
   listed under "not read (git ignores them)", so it cannot show up as a
   trigger the change added.
 - **Links.** A symbolic link or junction, to a file or to a directory, is never
-  followed. It is a [gap](#gaps), and it counts against the lanes of the files
-  under it.
+  followed. At a known path (a settings file, `.husky`, `.github/workflows`, a
+  dev container directory, anything under `.cursor/rules`, `.claude` or
+  `.github/instructions`), and for a `package.json` or an instruction file the
+  repository walk finds, it is a [gap](#gaps), and it counts against the lanes
+  of the files under it. A link to a directory that the repository walk meets
+  elsewhere is not entered and is not a gap: a `package.json` or an
+  instruction file behind it is neither read nor reported. Such a link is
+  rare, and gapping every one would make a gap of each linked build or vendor
+  directory.
 - **Composite actions and reusable workflows.** `uses: ./.github/actions/x` is
   listed as a `uses`; the `action.yml` it points at is not opened.
 - **A root `.devcontainer.json`.** Only `.devcontainer/` is read.
@@ -120,8 +127,8 @@ the pull request, and that a `workflow_run` workflow can access secrets and
 write tokens even when the workflow that triggered it could not. Those pages
 are [`pull_request_target`](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target)
 and [`workflow_run`](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run).
-Mirofy links them and adds nothing to what they say: the rows for those events
-are listed like every other event.
+This page links them; the output adds nothing to what they say, and the rows
+for those events are listed like every other event.
 
 ## Gaps
 
@@ -184,10 +191,17 @@ An agent reads an instruction file as part of its prompt, and a reviewer reads
 the same file rendered. Characters that render as nothing, or reorder the text
 around them, make those two readings differ. Autorun reports them in:
 
-`AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and `SKILL.md` at any depth,
-`.cursorrules`, `.windsurfrules`, `.cursor/rules/**`,
+`AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and `SKILL.md` wherever the repository
+walk finds them, root `.cursorrules` and `.windsurfrules`, `.cursor/rules/**`,
 `.github/copilot-instructions.md`, `.github/instructions/**/*.md`,
 `.claude/**/*.md`, and every file the reader read for triggers.
+
+The repository walk (the one that finds every `package.json`) enters every
+directory except one whose name starts with a dot and `node_modules`,
+`coverage`, `preview` and `scan`, and drops what git ignores. Of the dot
+directories, only `.claude/`, `.cursor/rules/` and `.github/instructions/` are
+walked, each by its own pattern above, so an `AGENTS.md` under any other dot
+directory (`.github/AGENTS.md`, say) is not searched.
 
 | Class | Code points |
 | --- | --- |

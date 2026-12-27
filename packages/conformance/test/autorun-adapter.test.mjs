@@ -293,9 +293,9 @@ test('[6.106] what autorun cannot read is a gap with its line: unsupported YAML,
       row('trigger:workflow-event', 1, { event: 'push' }),
       row('trigger:workflow-run', 8, { name: 'a', command: 'make' }),
     ]);
-    const gemini = read.gaps.filter((g) => g.path === '.gemini/settings.json');
-    assert.equal(gemini.length, 1);
-    assert.match(gemini[0].reason, /JSON syntax error at line 4/);
+    const settingsGaps = read.gaps.filter((g) => g.path === '.gemini/settings.json');
+    assert.equal(settingsGaps.length, 1);
+    assert.match(settingsGaps[0].reason, /JSON syntax error at line 4/);
     assert.deepEqual(pick(read, '.gemini/settings.json'), []);
     assert.ok(read.inventory.includes('.gemini/settings.json'));
     const root = read.gaps.filter((g) => g.path === '.github/workflows/root.yml');
