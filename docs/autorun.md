@@ -40,7 +40,7 @@ These files, and only these. A path outside the table is not read.
 | `.pre-commit-config.yaml` | `repos[].hooks[]`, with the stages they run at | commit-push | `entry` for a local hook, else the `id` |
 | `.github/workflows/*.yml`, `*.yaml` | the `on` events (each cron on its own line), every `run` step, every `uses` (step and job) | ci | the key |
 | `.claude/settings.json`, `.claude/settings.local.json`, `.gemini/settings.json` | `hooks.<Event>[].hooks[]` with their matcher | agent | the `command` (or `prompt`) key |
-| `.claude/settings.json`, `.claude/settings.local.json` | `statusLine.command` and `apiKeyHelper`, commands a session runs while it is open (`trigger:agent-session-command`) | agent | the `command` key, or `apiKeyHelper` |
+| `.claude/settings.json`, `.claude/settings.local.json` | `statusLine.command`, `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport` and `otelHeadersHelper`, commands a session runs while it is open (`trigger:agent-session-command`) | agent | the `command` key, or the helper's key |
 | `.mcp.json`, `.gemini/settings.json` | `mcpServers.<name>` with its command or URL | agent | the server's key |
 | `.cursor/rules/**/*.mdc` | front matter `alwaysApply: true` | agent | the `alwaysApply` line |
 | `.claude/settings*.json` | `permissions.allow[]`, `permissions.defaultMode` other than `default` and `plan`, `enableAllProjectMcpServers: true`, `enabledMcpjsonServers[]` | permission | the item or key |
@@ -223,10 +223,12 @@ Output never holds the character itself. Text and Markdown write each invisible
 character, in a hidden-Unicode finding or anywhere else a repository string
 holds one (a command, a path, a name), as `\u{XXXX}`. In text, repository
 strings are also JSON-quoted, so a control character is an escape such as
-`\u001b`; Markdown writes a control character as `\u{001B}`. JSON
-(`--format json` and the second item of the MCP answer) writes each invisible
-character as a JSON escape such as `\u202e`, so it parses back to the same
-text. The page writes each invisible or control character as boxed text. A
+`\u001b` (DEL and the C1 controls too: `\u009b`, an 8-bit CSI, is never
+passed on); Markdown writes a control character as `\u{001B}`. JSON
+(`--format json`, the second item of the MCP answer, and the JSON of
+`assert`, `receipt` and their MCP tools, which carry autorun commands) writes
+each invisible character, DEL and C1 control as a JSON escape such as
+`\u202e`, so it parses back to the same text. The page writes each invisible or control character as boxed text. A
 gap reason writes a key from the repository as it is when it is only letters,
 digits, `_` and `-`, and otherwise JSON-quoted with the same escapes. `--ci`
 exits 1 when there is any finding.

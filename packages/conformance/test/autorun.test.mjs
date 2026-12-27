@@ -19,13 +19,13 @@ import { checkClaims } from '../../explain/src/claims.mjs';
 import { impactForRepository } from '../../explain/src/impact-repo.mjs';
 import { receiptForRepository } from '../../explain/src/receipt-repo.mjs';
 import { renderReceiptMarkdown, renderReceiptText } from '../../explain/src/receipt-view.mjs';
-import { autorunMarkdown, prReport } from '../../explain/src/pr-report.mjs';
+import { autorunMarkdown, code as markdownCode, prReport, text as markdownText } from '../../explain/src/pr-report.mjs';
 import { evidenceDrift } from '../../explain/src/drift.mjs';
 import { handleMessage, TOOLS } from '../../mcp/src/server.mjs';
 import { MAX_BODY } from '../../explain/src/pr-report.mjs';
 import { AUTORUN_CLAIM, inert as inertOf } from '../../explain/src/autorun.mjs';
 import { AUTORUN_MARKER, LANE_WHEN, autorunFailures, renderAutorunMarkdown, renderAutorunText } from '../../explain/src/autorun-view.mjs';
-import { describeRule } from '../../explain/src/sarif.mjs';
+import { describeRule, toSarif } from '../../explain/src/sarif.mjs';
 import { parseBlamePorcelain } from '../../explain/src/git-history.mjs';
 import { ADAPTERS, CONFIG_ADAPTERS, scanRepository } from '../../scanner/src/scan-repository.mjs';
 import { AUTORUN_LANES, readAutorun } from '../../scanner/src/adapters/autorun.mjs';
@@ -345,7 +345,14 @@ test('[6.109] no-new-autorun is unproven without an autorun scan or with an auto
 
   const install = { kind: 'no-new-autorun', lanes: ['install'] };
   const gapped = (gaps) => ({ inventory: [], entries: [], gaps });
-  assert.equal(evaluateRule(install, EMPTY_INDEX, COMPLETE, [], gapped([packageGap])).outcome, 'unproven');
+  const held = evaluateRule(install, EMPTY_INDEX, COMPLETE, [], gapped([packageGap, workflowGap]));
+  assert.equal(held.outcome, 'unproven');
+  // the result carries the gaps that hold it back (its own lanes only), and SARIF points at them
+  assert.deepEqual(held.gaps, [{ path: 'package.json', reason: packageGap.reason }]);
+  const heldSarif = toSarif(assertRules({ index: EMPTY_INDEX, incompleteness: incompletenessFor({ gaps: [packageGap, workflowGap] }),
+    rules: [install], autorun: gapped([packageGap, workflowGap]) }), { rules: [install] });
+  const unprovenResult = heldSarif.runs[0].results.find((r) => r.properties?.outcome === 'unproven');
+  assert.deepEqual(unprovenResult.relatedLocations.map((l) => l.physicalLocation.artifactLocation.uri), ['package.json']);
   const elsewhere = evaluateRule(install, EMPTY_INDEX, COMPLETE, [], gapped([workflowGap]));
   assert.equal(elsewhere.outcome, 'pass');
   const acknowledged = evaluateRule(install, EMPTY_INDEX, COMPLETE, [{ path: 'package.json', reasonContains: 'JSON syntax error',
@@ -674,12 +681,14 @@ test('[6.110] commands and payloads from the repository stay inert: control char
   const row = md.stdout.split('\n').find((l) => l.includes('tee'));
   assert.ok(row.includes("echo 'id' \\| tee @org/team`"), `the pipe is escaped in its cell and the mention sits in a code span: ${row}`);
 
-  // A hostile repository: ESC, U+202E and tag characters in a hook command, an install script, a JSON key
-  // and a file name (no ESC in the name on Windows, which refuses it). None of them reaches any output raw.
-  const RAW = /[\u001b\u202E\u{E0000}-\u{E007F}]/u;
+  // A hostile repository: ESC, DEL, an 8-bit CSI (U+009B), U+202E and tag characters in a hook command, an
+  // install script, a JSON key and a file name (no control character in the name on Windows, which refuses
+  // them). None of them reaches any output raw.
+  const RAW = /[\u001b\u007f-\u009f\u202E\u{E0000}-\u{E007F}]/u;
   const inertIn = (label, value) => assert.ok(!RAW.test(String(value)), `${label} holds a raw character: ${JSON.stringify(String(value)).slice(0, 600)}`);
   const tags = [...'run'].map((c) => String.fromCodePoint(0xE0000 + c.codePointAt(0))).join('');
-  const nasty = `\u001b[2J\u202E${tags}`;
+  const nasty = `\u001b[2J\u009b2J\u007f\u202E${tags}`;
+  const EMOJI_NAME = 'docs/\u{1F469}\u200D\u{1F4BB} warn\u26A0\uFE0F.md';
   const hostileDir = path.join(tmp, 'autorun-hostile');
   fs.mkdirSync(hostileDir);
   const env = { ...process.env, GIT_AUTHOR_NAME: 'x', GIT_AUTHOR_EMAIL: 'x@example.invalid', GIT_COMMITTER_NAME: 'x', GIT_COMMITTER_EMAIL: 'x@example.invalid' };
@@ -697,6 +706,8 @@ test('[6.110] commands and payloads from the repository stay inert: control char
       [`Bad${nasty}`]: 'not a list',
     } }, null, 2)}\n`,
     [`.github/workflows/w${process.platform === 'win32' ? `\u202E${tags}` : nasty}.yml`]: 'on: push\njobs:\n  a:\n    steps:\n      - run: make\n',
+    // an ordinary name with emoji: its presentation selector and joiner are not hidden text, and stay as they are
+    [EMOJI_NAME]: '# notes\n',
   });
   git('add', '-A');
   git('commit', '-q', '-m', 'hostile');
@@ -732,6 +743,24 @@ test('[6.110] commands and payloads from the repository stay inert: control char
   assert.deepEqual(receipt.rules.crossed.map((r) => r.id), ['no-new-autorun']);
   inertIn('receipt text', renderReceiptText(receipt));
   inertIn('receipt markdown', renderReceiptMarkdown(receipt));
+  assert.ok(renderReceiptText(receipt).includes(EMOJI_NAME), 'an emoji name prints as it is in text');
+  assert.ok(renderReceiptMarkdown(receipt).includes(`\`${EMOJI_NAME}\``), 'and in Markdown');
+  assert.equal(markdownCode('warn\u26A0\uFE0F'), '`warn\u26A0\uFE0F`');
+  assert.equal(markdownCode('\u{1F469}\u200D\u{1F4BB}'), '`\u{1F469}\u200D\u{1F4BB}`');
+  // (prose also backslash-escapes the backslash, so the rendered text reads \u{200D})
+  assert.equal(markdownText('a\u200Db \u202E'), 'a\\\\u{200D}b \\\\u{202E}', 'a joiner between letters, and a bidi control, are spelled out');
+  // a long value is cut before it is escaped, so the cut never lands inside an escape
+  assert.equal(markdownCode(`${'a'.repeat(298)}\u202Ebb`), `\`${'a'.repeat(298)}\\u{202E}b…\``);
+  // the receipt and assert JSON, over the CLI and MCP, parse back and hold nothing raw
+  const receiptJson = runCli(['receipt', hostileDir, '--range', 'main..hostile', '--format', 'json']);
+  assert.equal(receiptJson.status === 0 || receiptJson.status === 1, true, receiptJson.stderr);
+  inertIn('receipt --format json', receiptJson.stdout);
+  assert.deepEqual(JSON.parse(receiptJson.stdout).rules, JSON.parse(JSON.stringify(receipt.rules)));
+  const mcpReceipt = (await handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'receipt', arguments: { range: 'main..hostile' } } },
+    { model: { components: [], relationships: [] }, graph: null, receiptFor: (options) => receiptForRepository(hostileDir, options) })).result;
+  assert.equal(mcpReceipt.isError, false);
+  mcpReceipt.content.forEach((item, i) => inertIn(`MCP receipt, item ${i}`, item.text));
+  assert.deepEqual(JSON.parse(mcpReceipt.content[1].text).rules, JSON.parse(JSON.stringify(receipt.rules)));
 
   // explain, the query tools, assert with a baseline, and SARIF, over a graph scanned with --autorun
   const assertRoot = path.join(tmp, 'autorun-hostile-assert');
@@ -763,6 +792,15 @@ test('[6.110] commands and payloads from the repository stay inert: control char
   assert.equal(asserted.status, 1, asserted.stderr);
   assert.ok(asserted.stdout.includes('(new  )') && /not found|fixed:/.test(asserted.stdout), asserted.stdout);
   inertIn('assert text', asserted.stdout);
+  const assertJson = spawnSync(process.execPath, [ASSERT, '--root', assertRoot, '--baseline', baselineFile, '--format', 'json'], { encoding: 'utf8' });
+  assert.equal(assertJson.status, 1, assertJson.stderr);
+  inertIn('assert --format json', assertJson.stdout);
+  const assertReport = JSON.parse(assertJson.stdout);
+  assert.ok(assertReport.results[0].violations.some((v) => RAW.test(v.command ?? '')), 'the JSON parses back to the raw command');
+  const mcpAssert = handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'assert', arguments: {} } },
+    { model, graph: changed, rules: [{ kind: 'no-new-autorun' }] }).result;
+  mcpAssert.content.forEach((item, i) => inertIn(`MCP assert, item ${i}`, item.text));
+  assert.ok(JSON.parse(mcpAssert.content[1].text).results[0].violations.some((v) => RAW.test(v.command ?? '')));
   const sarif = spawnSync(process.execPath, [ASSERT, '--root', assertRoot, '--baseline', baselineFile, '--format', 'sarif'], { encoding: 'utf8' });
   assert.equal(sarif.status, 1, sarif.stderr);
   inertIn('SARIF', sarif.stdout);

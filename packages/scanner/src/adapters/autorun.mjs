@@ -65,6 +65,8 @@ const DEVCONTAINER_COMMANDS = ['onCreateCommand', 'updateContentCommand', 'postC
 const LEFTHOOK_FILES = ['lefthook.yml', 'lefthook.yaml', '.lefthook.yml', '.lefthook.yaml'];
 // Agent settings files that carry permissions and session commands as well as hooks.
 const PERMISSION_SETTINGS = ['.claude/settings.json', '.claude/settings.local.json'];
+// Top-level keys of those files whose value is a command a session runs.
+const SESSION_HELPERS = ['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport', 'otelHeadersHelper'];
 
 const DIRECTORY_LANES = Object.freeze({
   '.husky': ['commit-push'],
@@ -298,14 +300,17 @@ function readAgentSettings(r, root, { permissions }) {
     for (const item of stringItems(r, get(root, 'enabledMcpjsonServers'), 'enabledMcpjsonServers')) {
       r.permission('mcp-auto-enable', item.line, { detail: item.value });
     }
-    // Commands a session runs while it is open: the status line, and the helper that prints an API key.
+    // Commands a session runs while it is open: the status line, and the helpers that print an API key,
+    // refresh or export cloud credentials, and make telemetry headers.
     const statusLine = r.expect(get(root, 'statusLine'), 'map', 'statusLine');
     const statusCommand = statusLine ? ent(statusLine, 'command') : null;
     const status = statusCommand ? r.text(statusCommand.value, 'statusLine.command') : null;
     if (status) r.trigger('agent-session-command', statusCommand.line, { event: 'statusLine', command: status });
-    const helper = ent(root, 'apiKeyHelper');
-    const helperCommand = helper ? r.text(helper.value, 'apiKeyHelper') : null;
-    if (helperCommand) r.trigger('agent-session-command', helper.line, { event: 'apiKeyHelper', command: helperCommand });
+    for (const key of SESSION_HELPERS) {
+      const helper = ent(root, key);
+      const helperCommand = helper ? r.text(helper.value, key) : null;
+      if (helperCommand) r.trigger('agent-session-command', helper.line, { event: key, command: helperCommand });
+    }
   }
   const hooks = r.expect(get(root, 'hooks'), 'map', 'hooks');
   if (!hooks) return;

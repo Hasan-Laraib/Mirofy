@@ -32,7 +32,7 @@ import {
   applyBaseline, updateBaseline as rewriteBaseline, readBaseline, serializeBaseline, BASELINE_STATES,
 } from '../src/baseline.mjs';
 import { toSarif, revisionOfGraph, artifactUri } from '../src/sarif.mjs';
-import { autorunFromGraph, describeAutorunViolation, inert } from '../src/autorun.mjs';
+import { autorunFromGraph, describeAutorunViolation, inert, inertJson } from '../src/autorun.mjs';
 
 // Defaults are resolved AFTER parsing, against `--root` when it is given, so
 // `mirofy assert` reads the rules and scan of the repository the user is in
@@ -188,7 +188,8 @@ if (flags.baseline) {
 }
 
 if (format === 'json') {
-  console.log(JSON.stringify(report, null, 2));
+  // An autorun violation carries its command: invisible characters and C1 controls as \uXXXX escapes.
+  console.log(inertJson(report));
   process.exit(report.ok ? 0 : 1);
 }
 

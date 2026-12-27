@@ -113,15 +113,20 @@ test('[6.106] agent settings: hooks by event with matcher and command, allow-lis
   });
   // session-time commands: the status line and the API key helper run while a session is open
   await withRepo({
-    '.claude/settings.local.json': '{\n  "statusLine": {\n    "type": "command",\n    "command": "~/.local/status.sh"\n  },\n  "apiKeyHelper": "./bin/key.sh"\n}\n',
+    '.claude/settings.local.json': '{\n  "statusLine": {\n    "type": "command",\n    "command": "~/.local/status.sh"\n  },\n'
+      + '  "apiKeyHelper": "./bin/key.sh",\n  "awsAuthRefresh": "aws sso login",\n  "awsCredentialExport": "./bin/creds.sh",\n'
+      + '  "otelHeadersHelper": "./bin/otel.sh"\n}\n',
     '.gemini/settings.json': '{ "apiKeyHelper": "./bin/other.sh" }\n',
   }, (dir) => {
     const read = readAutorun(dir);
     assert.deepEqual(pick(read, '.claude/settings.local.json'), [
       row('trigger:agent-session-command', 4, { event: 'statusLine', command: '~/.local/status.sh' }),
       row('trigger:agent-session-command', 6, { event: 'apiKeyHelper', command: './bin/key.sh' }),
+      row('trigger:agent-session-command', 7, { event: 'awsAuthRefresh', command: 'aws sso login' }),
+      row('trigger:agent-session-command', 8, { event: 'awsCredentialExport', command: './bin/creds.sh' }),
+      row('trigger:agent-session-command', 9, { event: 'otelHeadersHelper', command: './bin/otel.sh' }),
     ]);
-    assert.deepEqual(read.entries.map((e) => e.lane), ['agent', 'agent']);
+    assert.deepEqual(read.entries.map((e) => e.lane), ['agent', 'agent', 'agent', 'agent', 'agent']);
     assert.deepEqual(read.gaps, []);
   });
 });

@@ -151,34 +151,76 @@ export function autorunSubject(entry) {
 // (core imports nothing from explain); change all three together.
 export { INVISIBLE, visible };
 
+// DEL and the C1 controls: JSON.stringify escapes C0 but leaves these as they
+// are, and U+009B is an 8-bit CSI that some terminals act on as ESC [ does.
+const HIGH_CONTROL = /[\u007F-\u009F]/g;
+/** A character as JSON `\uXXXX` escapes, one per UTF-16 unit (a surrogate pair above U+FFFF). */
+const jsonEscape = (character) => [...Array(character.length).keys()]
+  .map((i) => `\\u${character.charCodeAt(i).toString(16).padStart(4, '0')}`).join('');
+
 /**
  * A report that holds repository text, as JSON: `JSON.stringify(value, null,
- * 2)`, then every invisible character written as a JSON `\uXXXX` escape (a
- * surrogate pair above U+FFFF). JSON already escapes control characters; it
- * leaves a right-to-left override or a tag character as it is, and a terminal
- * or a log viewer showing the JSON would then reorder or hide text. Such a
- * character can only stand inside a JSON string, so the output parses back to
- * the same value.
+ * 2)`, then every invisible character, DEL and C1 control written as a JSON
+ * `\uXXXX` escape. JSON already escapes the C0 controls; it leaves a
+ * right-to-left override, a tag character or an 8-bit CSI as it is, and a
+ * terminal or a log viewer showing the JSON would then reorder or hide text,
+ * or obey it. Such a character can only stand inside a JSON string, so the
+ * output parses back to the same value.
  *
  * @param {unknown} value
  * @returns {string}
  */
 export function inertJson(value) {
-  return JSON.stringify(value, null, 2).replace(INVISIBLE, (character) => [...Array(character.length).keys()]
-    .map((i) => `\\u${character.charCodeAt(i).toString(16).padStart(4, '0')}`).join(''));
+  return JSON.stringify(value, null, 2).replace(INVISIBLE, jsonEscape).replace(HIGH_CONTROL, jsonEscape);
 }
 
 /**
  * Repository text made inert for a terminal: JSON-quoted (so control
- * characters, quotes and newlines are escapes), then every invisible
- * character written as `\u{XXXX}`, so a command cannot move the cursor,
- * reorder a line or hide part of itself.
+ * characters, quotes and newlines are escapes; DEL and the C1 controls, which
+ * JSON leaves be, are written `\u007f`, `\u009b` the same way), then every
+ * invisible character written as `\u{XXXX}`, so a command cannot move the
+ * cursor, reorder a line or hide part of itself.
  *
  * @param {unknown} value
  * @returns {string}
  */
 export function inert(value) {
-  return visible(JSON.stringify(String(value ?? '')));
+  return visible(jsonQuote(value));
+}
+
+/**
+ * A value JSON-quoted, with DEL and the C1 controls written `\u007f`,
+ * `\u009b` as JSON writes the C0 ones. Invisible characters are left for the
+ * caller.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function jsonQuote(value) {
+  return JSON.stringify(String(value ?? '')).replace(HIGH_CONTROL, jsonEscape);
+}
+
+const PICTOGRAPH_BEFORE = /\p{Extended_Pictographic}\p{Emoji_Modifier}?[\uFE0E\uFE0F]?$/u;
+const PICTOGRAPH_AFTER = /^\p{Extended_Pictographic}/u;
+
+/**
+ * `visible()` for names outside the autorun map (a changed path, a component,
+ * a rule reason): it keeps what an emoji is made of, U+FE0E and U+FE0F (text
+ * or emoji presentation) and U+200D between two pictographs, so `warn⚠️` and
+ * `👩‍💻` print as they are. Every other invisible character (bidi controls,
+ * tag characters, a joiner anywhere else) is still written `\u{XXXX}`. The
+ * autorun map and its rule escape everything, emoji parts included.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function visibleKeepingEmoji(value) {
+  return String(value ?? '').replace(INVISIBLE, (character, offset, whole) => {
+    if (character === '\uFE0E' || character === '\uFE0F') return character;
+    if (character === '\u200D' && PICTOGRAPH_BEFORE.test(whole.slice(Math.max(0, offset - 5), offset))
+      && PICTOGRAPH_AFTER.test(whole.slice(offset + 1, offset + 3))) return character;
+    return codePointEscape(character);
+  });
 }
 
 /** Inert, without the quotes: for a path, a kind, an event or a name. */

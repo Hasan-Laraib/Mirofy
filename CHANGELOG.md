@@ -17,6 +17,12 @@ stops being one.
 
 ## 2026-12-27
 
+### Autorun follow-up: C1 controls, every JSON that carries a command, unproven gaps, session helpers, emoji (unreleased)
+
+A scoped re-review found five things. `inert()` and `inertJson` in `packages/explain/src/autorun.mjs` left DEL and the C1 controls raw, because `JSON.stringify` escapes only C0; U+009B is an 8-bit CSI that some terminals obey as ESC [ is. Both now write them as JSON `\u009b` escapes, and the receipt text's plain test and control pattern (`packages/explain/src/receipt-view.mjs`) include them. The JSON of `mirofy assert --format json`, `mirofy receipt --format json` and the second item of the MCP `assert` and `receipt` tools carried an autorun violation's command raw; all four now go through `inertJson` and still parse back to the same value. An unproven `no-new-autorun` result in SARIF took its related locations from the scan's gaps, which no longer hold autorun's, so it listed none; an unproven result now carries its own outstanding gaps as `gaps` (`packages/explain/src/assert.mjs`) and SARIF uses them. The session commands read from the permission-carrying agent settings files add `awsAuthRefresh`, `awsCredentialExport` and `otelHeadersHelper` beside `apiKeyHelper`, decided before release for the same reason as the rest of that list.
+
+The earlier escaping made the pull-request report and receipt print an emoji name as `warn⚠\u{FE0F}` for users who never use autorun. Outside the autorun rows, `visibleKeepingEmoji` keeps U+FE0E, U+FE0F and a joiner between two pictographs (`👩‍💻`); bidi controls, tag characters and every other zero-width character are still spelled out, and the autorun map escapes everything as before. `clip` in `packages/explain/src/pr-report.mjs` now cuts before it escapes, and drops a half-cut escape from a value escaped earlier. packages/core drift re-baselined for `packages/core/bin/mirofy.mjs` (the receipt JSON).
+
 ### Autorun names, and what its documentation says about the walk (unreleased)
 
 The autorun reader named its settings readers after products (a settings-file list, a reader option, three dispatch kinds and a function); they are now named for what the file carries: `PERMISSION_SETTINGS`, `readAgentSettings(r, root, { permissions })`, the kinds `agent-settings`, `agent-settings-with-servers` and `rule`, and `readRuleFrontMatter`. Paths the reader opens keep their names. The doc comment on `linkState` described another method and now says what it returns. No behaviour change.

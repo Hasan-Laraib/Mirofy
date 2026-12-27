@@ -334,7 +334,8 @@ function autorunViolations(autorun, lanes) {
  * @param {{inventory: string[], entries: object[], gaps: object[]}|null} [autorun]
  *   what the autorun reader read (autorunFromGraph); null when it did not run
  * @returns {{id: string, kind: string, outcome: string, violations: Array<object>,
- *            reason: string, restsOnAcknowledgements?: number, outstandingGaps?: number}}
+ *            reason: string, restsOnAcknowledgements?: number, outstandingGaps?: number,
+ *            gaps?: Array<{path: string|null, reason: string|null}>}}
  */
 export function evaluateRule(rule, index, incompleteness, acknowledgements = [], autorun = null) {
   if (!RULE_KINDS.includes(rule.kind)) {
@@ -484,6 +485,9 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [],
         reason: `No violation found, but ${outstanding.length} file(s) could not be analysed and are `
           + 'not acknowledged, so this rule has not been shown to hold.',
         outstandingGaps: outstanding.length,
+        // Which ones: this rule's own (for no-new-autorun, the autorun gaps in
+        // its lanes), so a reader such as SARIF points at them, not at the scan's.
+        gaps: outstanding.map((gap) => ({ path: gap?.path ?? null, reason: gap?.reason ?? null })),
       };
     }
     // Every gap is acknowledged. This passes, and says what it rests on: a

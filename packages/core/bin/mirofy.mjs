@@ -3457,7 +3457,7 @@ async function commandReceipt(argv) {
   // One loop, so the scan's record of computed import specifiers grows by one
   // site, not seven. The page's drawing modules load only for the page.
   const [{ parseRange }, { ChangeSetError }, { ClaimError }, { receiptForRepository },
-    { renderReceiptText, renderReceiptMarkdown, receiptFailures }, ...drawing] = await Promise.all(
+    { renderReceiptText, renderReceiptMarkdown, renderReceiptJson, receiptFailures }, ...drawing] = await Promise.all(
     ['receipt', 'git-history', 'claims', 'receipt-repo', 'receipt-view', ...(flags.format === 'html' ? ['repo-delta'] : [])]
       .map((name) => `explain/src/${name}.mjs`)
       .concat(flags.format === 'html' ? ['layout/src/document.mjs'] : [])
@@ -3510,7 +3510,7 @@ async function commandReceipt(argv) {
   }
   const { receipt, warnings } = analysed;
   for (const warning of warnings) process.stderr.write(`mirofy receipt: warning: ${warning}${NEWLINE}`);
-  if (flags.format === 'json') console.log(JSON.stringify(receipt, null, 2));
+  if (flags.format === 'json') console.log(renderReceiptJson(receipt));
   else if (flags.format === 'markdown') console.log(renderReceiptMarkdown(receipt));
   else if (flags.format === 'html') {
     let failure = null;

@@ -225,7 +225,8 @@ export function toSarif(report, {
         results.push(entry);
       }
     } else if (result.outcome === 'unproven') {
-      const gaps = asArray(report.incompleteness?.gaps);
+      // The gaps that hold this rule back, as it carries them; older reports carry none.
+      const gaps = Array.isArray(result.gaps) ? result.gaps : asArray(report.incompleteness?.gaps);
       const entry = withRule(result.id, {
         level: 'note',
         message: {

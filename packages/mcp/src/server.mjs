@@ -41,6 +41,7 @@ import { revisionOfGraph } from '../../explain/src/sarif.mjs';
 import { RECEIPT_NO_COMMANDS, renderReceiptMarkdown, renderReceiptText } from '../../explain/src/receipt-view.mjs';
 import { text as markdownText } from '../../explain/src/pr-report.mjs';
 import { inertJson, renderAutorunMarkdown, renderAutorunText } from '../../explain/src/autorun-view.mjs';
+// inertJson: the assert and receipt reports carry autorun commands, so their JSON item is written as the autorun one is.
 
 /** The MCP revision this server implements. */
 export const PROTOCOL_VERSION = '2024-11-05';
@@ -448,7 +449,7 @@ function assertTool(args, context) {
   return {
     content: [
       { type: 'text', text: lines.join(NEWLINE) },
-      { type: 'text', text: JSON.stringify(report, null, 2) },
+      { type: 'text', text: inertJson(report) },
     ],
     isError: false,
   };
@@ -720,7 +721,7 @@ function receiptTool(args, context) {
     return {
       content: [
         { type: 'text', text: `${body}\n${RECEIPT_NO_COMMANDS}` },
-        { type: 'text', text: JSON.stringify(receipt, null, 2) },
+        { type: 'text', text: inertJson(receipt) },
       ],
       isError: false,
     };

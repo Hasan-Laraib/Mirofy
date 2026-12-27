@@ -40,7 +40,7 @@
 import { OUTCOMES } from './assert.mjs';
 import { deltaChanged, deltaMermaid, STATUS_MARK } from './repo-delta.mjs';
 import { BASELINE_STATES } from './baseline.mjs';
-import { visible } from './autorun.mjs';
+import { visible, visibleKeepingEmoji } from './autorun.mjs';
 
 /** The first line of every report. The action finds its own comment by it. */
 export const PR_REPORT_MARKER = '<!-- mirofy:pr-report -->';
@@ -60,11 +60,16 @@ const importsWord = (n) => `${n} ${Number(n) === 1 ? 'import' : 'imports'}`;
 // Control characters other than tab and the line breaks clip makes spaces:
 // written `\u{XXXX}`, as visible() writes invisible ones, so an escape
 // sequence or a right-to-left override in a scanned name is shown, not obeyed.
+// What an emoji is made of is kept (visibleKeepingEmoji); the autorun rows
+// arrive already through visible(), so nothing in them is kept.
 const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
 const clip = (value, max = MAX_VALUE) => {
-  const flat = visible(String(value ?? '').replace(/[\r\n]+/g, ' '))
+  const flat = String(value ?? '').replace(/[\r\n]+/g, ' ');
+  // Cut first, then escape, so the cut never lands inside an escape; a value
+  // escaped before it got here (an autorun row) loses a half-cut escape whole.
+  const cut = flat.length > max ? `${flat.slice(0, max).replace(/\\u\{[0-9A-F]{0,6}$/, '')}…` : flat;
+  return visibleKeepingEmoji(cut)
     .replace(CONTROL, (character) => `\\u{${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}}`);
-  return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 };
 
 /**
