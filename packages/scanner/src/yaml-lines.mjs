@@ -156,7 +156,11 @@ function run(text, gaps) {
   const rawBlank = (k) => /^[ \t]*$/.test(src[k]);
 
   /** Index of the next line that carries content, or -1. Never consumes content. */
+  // The first tab-indented line the latest peek skipped: where a value would sit.
+  let skippedTab = null;
+
   function peek() {
+    skippedTab = null;
     while (pos < end) {
       const l = L[pos];
       if (l.blank) { pos += 1; continue; }
@@ -167,7 +171,12 @@ function run(text, gaps) {
         end = pos;
         return -1;
       }
-      if (l.tab) { gap(l.n, 'tab'); pos += 1; continue; }
+      if (l.tab) {
+        gap(l.n, 'tab');
+        skippedTab ??= l;
+        pos += 1;
+        continue;
+      }
       sawContent = true;
       return pos;
     }
@@ -364,7 +373,9 @@ function run(text, gaps) {
         if (error.eof) {
           const last = flowSpansLines(t);
           gap(l.n, last === -1 ? 'flow collection that never closes' : 'flow collection over several lines');
-          pos = last === -1 ? pos + 1 : last + 1;
+          // An unclosed collection swallows the rest of the document, as it does
+          // in YAML: one gap, and no rescan from every later line (linear time).
+          pos = last === -1 ? end : last + 1;
         } else {
           gap(l.n, error.message);
           pos += 1;
@@ -417,12 +428,13 @@ function run(text, gaps) {
     if (t === '' || t[0] === '#') {
       pos += 1;
       const p = peek();
+      const tab = skippedTab;
       if (p >= 0) {
         const next = L[p];
         if (next.indent > ind) return parseBlock(ind, depth + 1);
         if (next.indent === ind && isSeqItem(next.text)) return parseSeq(ind, depth + 1);
       }
-      return { kind: 'empty', line: l.n };
+      return tab ? { kind: 'unsupported', line: tab.n } : { kind: 'empty', line: l.n };
     }
     depthNow = depth + 1;
     return parseInline(t, ind);
@@ -450,6 +462,7 @@ function run(text, gaps) {
       }
       if (/^\?(?:[ \t]|$)/.test(l.text)) {
         gap(l.n, 'complex key');
+        node.entries.push({ key: '?', line: l.n, value: { kind: 'unsupported', line: l.n } });
         pos += 1;
         skipDeeper(ind);
         const q = peek();

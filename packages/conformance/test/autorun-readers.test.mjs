@@ -83,6 +83,19 @@ test('[6.105] anchors, aliases, merge keys, tags, a second document and a flow c
   assert.ok(reasonsOf('a:\n\tb: 1\n').some((r) => /tab at line 2/.test(r)));
   assert.ok(reasonsOf('a: *x\n').some((r) => /alias at line 1/.test(r)));
 
+  // Each unsupported construct is an unsupported node where a value would sit.
+  const tabbed = parseYamlLines('a:\n\tb: 1\n');
+  assert.deepEqual(yamlGet(tabbed.root, 'a'), { kind: 'unsupported', line: 2 });
+  const complex = parseYamlLines('? k\n: v\nz: 1\n');
+  assert.deepEqual(complex.root.entries.map((e) => [e.key, e.value.kind]), [['?', 'unsupported'], ['z', 'scalar']]);
+  assert.equal(parseYamlLines('a: !!str x').root.entries[0].value.kind, 'unsupported');
+
+  // An unclosed flow collection is one gap and linear time, not a rescan per line.
+  const began = Date.now();
+  const unclosed = parseYamlLines('a: [\n'.repeat(20000));
+  assert.ok(Date.now() - began < 2000, `took ${Date.now() - began} ms`);
+  assert.ok(unclosed.gaps.length <= 2, String(unclosed.gaps.length));
+
   const dup = parseYamlLines('a: 1\na: 2\n');
   assert.ok(dup.gaps.some((g) => /line 1/.test(g.reason) && /line 2/.test(g.reason)));
   assert.equal(yamlScalar(yamlGet(dup.root, 'a')), '2');
