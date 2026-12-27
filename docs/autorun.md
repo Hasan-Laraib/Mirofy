@@ -205,8 +205,13 @@ Output never holds the character itself. Text and Markdown write each invisible
 character, in a hidden-Unicode finding or anywhere else a repository string
 holds one (a command, a path, a name), as `\u{XXXX}`. In text, repository
 strings are also JSON-quoted, so a control character is an escape such as
-`\u001b`. The page writes each code point as boxed text. `--ci` exits 1 when
-there is any finding.
+`\u001b`; Markdown writes a control character as `\u{001B}`. JSON
+(`--format json` and the second item of the MCP answer) writes each invisible
+character as a JSON escape such as `\u202e`, so it parses back to the same
+text. The page writes each invisible or control character as boxed text. A
+gap reason writes a key from the repository as it is when it is only letters,
+digits, `_` and `-`, and otherwise JSON-quoted with the same escapes. `--ci`
+exits 1 when there is any finding.
 
 ## The rule
 
@@ -225,8 +230,11 @@ has no opinion on any trigger. Its use is with a baseline, which accepts the
 triggers that exist today so a new one fails.
 
 **The fingerprint.** A violation is identified by the file, kind, event, name,
-detail and command, with line endings and runs of whitespace made one space
-and a text over 200 characters cut to its first 200 plus a digest of the whole.
+detail and command, with every invisible character and every control character
+that is not whitespace written `\u{XXXX}` (so a fingerprint is inert wherever
+it is printed: `assert`, the pull-request report, SARIF, the baseline file),
+line endings and runs of whitespace made one space, and a text over 200
+characters cut to its first 200 plus a digest of the whole.
 There is no line number in it. So:
 
 - moving a line, reflowing a command or checking the file out with CRLF keeps
@@ -278,9 +286,11 @@ subject. Autorun is not one of the default adapters, so a scan without the
 flag is byte-identical to before.
 
 Autorun's gaps are in `gaps` with `adapter: "autorun"`. Only
-`no-new-autorun` reads them. Every other rule ignores them, because a YAML
-anchor autorun could not follow in a workflow hides no import: without that,
-adopting the rule would turn every other rule unproven. A baseline likewise
+`no-new-autorun` reads them. Every other rule ignores them, and so do
+`mirofy explain` and the MCP query tools (an answer is not incomplete for them, and the
+`gaps` query does not list them), because a YAML anchor autorun could not
+follow in a workflow hides no import: without that, adopting the rule would
+turn every other rule unproven and every answer incomplete. A baseline likewise
 confirms an old violation of one rule fixed on that rule's own gaps, never on
 another rule's.
 

@@ -40,7 +40,7 @@ import { renderClaimsAnswer } from '../../explain/src/claims-view.mjs';
 import { revisionOfGraph } from '../../explain/src/sarif.mjs';
 import { RECEIPT_NO_COMMANDS, renderReceiptMarkdown, renderReceiptText } from '../../explain/src/receipt-view.mjs';
 import { text as markdownText } from '../../explain/src/pr-report.mjs';
-import { renderAutorunMarkdown, renderAutorunText } from '../../explain/src/autorun-view.mjs';
+import { inertJson, renderAutorunMarkdown, renderAutorunText } from '../../explain/src/autorun-view.mjs';
 
 /** The MCP revision this server implements. */
 export const PROTOCOL_VERSION = '2024-11-05';
@@ -751,7 +751,8 @@ function autorunTool(args, context) {
       { type: 'text', text: args.format === 'markdown'
         ? [renderAutorunMarkdown(report), ...(warnings ?? []).map((warning) => `> warning: ${markdownText(warning)}`)].join('\n')
         : [...(warnings ?? []).map((warning) => `warning: ${warning}`), renderAutorunText(report)].join('\n') },
-      { type: 'text', text: JSON.stringify(report, null, 2) },
+      // The report as JSON, with invisible characters as \uXXXX escapes: it parses to the same value.
+      { type: 'text', text: inertJson(report) },
     ],
     isError: false,
   }));

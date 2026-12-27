@@ -22,7 +22,7 @@ import { posixPath } from '../adapter.mjs';
 import { gitIgnored, repositoryFiles } from '../files.mjs';
 import { parseYamlLines } from '../yaml-lines.mjs';
 import { parseJsoncLines } from '../jsonc-lines.mjs';
-import { hiddenUnicodeIn, isInstructionFile } from '../hidden-unicode.mjs';
+import { hiddenUnicodeIn, isInstructionFile, visible } from '../hidden-unicode.mjs';
 
 export const AUTORUN_ADAPTER_ID = 'autorun';
 export const AUTORUN_LANES = Object.freeze(['open', 'install', 'commit-push', 'ci', 'agent', 'on-request', 'permission']);
@@ -109,11 +109,18 @@ const str = (node) => (isStr(node) ? String(node.value) : null);
 const trimEnd = (text) => text.replace(/\n+$/, '');
 const quoteArg = (value) => (value === '' || /[\s"'\\]/.test(value) ? JSON.stringify(value) : value);
 const WORD = { map: 'mapping', seq: 'sequence', str: 'string' };
+/**
+ * A key from the repository as a gap reason names it: as it is when it is
+ * letters, digits, `_` and `-`, else JSON-quoted with every invisible
+ * character written `\u{XXXX}`, so a reason is inert wherever it is printed.
+ */
+const keyText = (key) => (/^[A-Za-z0-9_-]+$/.test(String(key)) ? String(key) : visible(JSON.stringify(String(key))));
 
 const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const orEmpty = (v) => v ?? '';
+// A quoted key is the repository's text, so an "at line" inside one is not the gap's line.
 const lineOfReason = (reason) => {
-  const m = /at line (\d+)/.exec(reason);
+  const m = /at line (\d+)/.exec(String(reason).replace(/"(?:[^"\\]|\\.)*"/g, '""'));
   return m ? Number(m[1]) : 0;
 };
 
@@ -284,16 +291,16 @@ function readAgentSettings(r, root, { claude }) {
   const hooks = r.expect(get(root, 'hooks'), 'map', 'hooks');
   if (!hooks) return;
   for (const event of hooks.entries) {
-    const groups = r.expect(event.value, 'seq', `hooks.${event.key}`);
+    const groups = r.expect(event.value, 'seq', `hooks.${keyText(event.key)}`);
     if (!groups) continue;
     for (const groupNode of itemsOf(groups)) {
-      const group = r.expect(groupNode, 'map', `hooks.${event.key} item`);
+      const group = r.expect(groupNode, 'map', `hooks.${keyText(event.key)} item`);
       if (!group) continue;
       const matcher = str(get(group, 'matcher'));
-      const inner = r.expect(get(group, 'hooks'), 'seq', `hooks.${event.key} hooks`);
+      const inner = r.expect(get(group, 'hooks'), 'seq', `hooks.${keyText(event.key)} hooks`);
       if (!inner) continue;
       for (const hookNode of itemsOf(inner)) {
-        const hook = r.expect(hookNode, 'map', `hooks.${event.key} hook`);
+        const hook = r.expect(hookNode, 'map', `hooks.${keyText(event.key)} hook`);
         if (!hook) continue;
         const type = str(get(hook, 'type')) ?? 'command';
         const body = ent(hook, 'command') ?? ent(hook, 'prompt');
@@ -310,7 +317,7 @@ function readMcpServers(r, root) {
   const servers = r.expect(get(root, 'mcpServers'), 'map', 'mcpServers');
   if (!servers) return;
   for (const server of servers.entries) {
-    const body = r.expect(server.value, 'map', `mcpServers.${server.key}`);
+    const body = r.expect(server.value, 'map', `mcpServers.${keyText(server.key)}`);
     if (!body) continue;
     const command = str(get(body, 'command'));
     const args = isSeq(get(body, 'args')) ? itemsOf(get(body, 'args')).map(str).filter((a) => a !== null) : [];
@@ -366,7 +373,7 @@ function readDevcontainer(r, root) {
     const value = entry.value;
     if (isMap(value)) {
       for (const sub of value.entries) {
-        const command = devcontainerCommand(r, sub.value, `${property}.${sub.key}`);
+        const command = devcontainerCommand(r, sub.value, `${property}.${keyText(sub.key)}`);
         if (command) r.trigger(kind, sub.line, { event: property, name: sub.key, command });
       }
       return;
@@ -412,9 +419,9 @@ function readLefthook(r, root) {
     const commands = r.expect(get(node, 'commands'), 'map', `${hook}.commands`);
     if (commands) {
       for (const cmd of commands.entries) {
-        const body = r.expect(cmd.value, 'map', `${hook}.commands.${cmd.key}`);
+        const body = r.expect(cmd.value, 'map', `${hook}.commands.${keyText(cmd.key)}`);
         const run = body ? ent(body, 'run') : null;
-        const command = run ? r.text(run.value, `${hook}.commands.${cmd.key}.run`) : null;
+        const command = run ? r.text(run.value, `${hook}.commands.${keyText(cmd.key)}.run`) : null;
         if (command) r.trigger('git-hook', run.line, { event: hook, name: cmd.key, command: trimEnd(command) });
       }
     }
@@ -512,16 +519,16 @@ function readWorkflow(r, root) {
   const jobs = r.expect(get(root, 'jobs'), 'map', 'jobs');
   if (!jobs) return;
   for (const job of jobs.entries) {
-    const body = r.expect(job.value, 'map', `jobs.${job.key}`);
+    const body = r.expect(job.value, 'map', `jobs.${keyText(job.key)}`);
     if (!body) continue;
     readPermissions(r, body, job.key);
     const uses = ent(body, 'uses');
-    const jobUses = uses ? r.text(uses.value, `jobs.${job.key}.uses`) : null;
+    const jobUses = uses ? r.text(uses.value, `jobs.${keyText(job.key)}.uses`) : null;
     if (jobUses) r.trigger('workflow-uses', uses.line, { name: job.key, detail: jobUses });
-    const steps = r.expect(get(body, 'steps'), 'seq', `jobs.${job.key}.steps`);
+    const steps = r.expect(get(body, 'steps'), 'seq', `jobs.${keyText(job.key)}.steps`);
     if (!steps) continue;
     for (const stepNode of itemsOf(steps)) {
-      const step = r.expect(stepNode, 'map', `jobs.${job.key}.steps item`);
+      const step = r.expect(stepNode, 'map', `jobs.${keyText(job.key)}.steps item`);
       if (!step) continue;
       const stepUses = ent(step, 'uses');
       const action = stepUses ? r.text(stepUses.value, 'uses') : null;
@@ -529,7 +536,7 @@ function readWorkflow(r, root) {
       const run = ent(step, 'run');
       if (!stepUses && !run) {
         // a nested group of steps (or anything else) can hold commands autorun does not read
-        r.gap(r.file, `jobs.${job.key}.steps item at line ${step.line} has neither run nor uses; autorun does not guess what it means`);
+        r.gap(r.file, `jobs.${keyText(job.key)}.steps item at line ${step.line} has neither run nor uses; autorun does not guess what it means`);
         continue;
       }
       const text = run ? r.text(run.value, 'run') : null;

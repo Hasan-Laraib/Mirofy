@@ -7,10 +7,10 @@
 // file says runs, and which commit wrote the line.
 
 import { AUTORUN_LANES } from '../../scanner/src/adapters/autorun.mjs';
-import { AUTORUN_CLAIM, inert, visible } from './autorun.mjs';
+import { AUTORUN_CLAIM, inert, inertJson, visible } from './autorun.mjs';
 import { MAX_BODY, code, text } from './pr-report.mjs';
 
-export { inert };
+export { inert, inertJson };
 
 /** The first line of every Markdown autorun map, so a tool can find its own comment. */
 export const AUTORUN_MARKER = '<!-- mirofy:autorun -->';

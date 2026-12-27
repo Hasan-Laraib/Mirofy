@@ -465,9 +465,13 @@ export function hidesImports(reason) {
   return !NEVER_HIDES_IMPORTS.some((pattern) => pattern.test(text));
 }
 
-/** The line a scan gap names in its reason, when it names one. */
+/**
+ * The line a scan gap names in its reason, when it names one. A quoted string
+ * in a reason is the repository's text (a key, a specifier), so an "at line"
+ * inside one is not the gap's line.
+ */
 export const lineOfReason = (reason) => {
-  const match = /\bat line (\d+)\b/.exec(String(reason ?? ''));
+  const match = /\bat line (\d+)\b/.exec(String(reason ?? '').replace(/"(?:[^"\\]|\\.)*"/g, '""'));
   return match ? Number(match[1]) : null;
 };
 

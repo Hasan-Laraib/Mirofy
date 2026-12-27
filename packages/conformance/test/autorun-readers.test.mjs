@@ -107,6 +107,9 @@ test('[6.105] anchors, aliases, merge keys, tags, a second document and a flow c
   const dup = parseYamlLines('a: 1\na: 2\n');
   assert.ok(dup.gaps.some((g) => /line 1/.test(g.reason) && /line 2/.test(g.reason)));
   assert.equal(yamlScalar(yamlGet(dup.root, 'a')), '2');
+  // a repeated key from the repository is quoted with its invisible characters spelled out
+  const hostileDup = parseYamlLines('"k\u202E": 1\n"k\u202E": 2\n').gaps.map((g) => g.reason);
+  assert.deepEqual(hostileDup, [`repeated key "k\\u{202E}" at line 2, first at line 1; ${SUFFIX}`]);
 
   const deep = Array.from({ length: 300 }, (_, i) => `${'  '.repeat(i)}a:`).join('\n');
   assert.equal(YAML_MAX_DEPTH, 256);

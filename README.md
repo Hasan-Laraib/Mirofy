@@ -420,7 +420,7 @@ npm run layout                  # view        → positioned document
 node packages/core/bin/mirofy.mjs render architecture scan/diagram.json out.html --repo-root .
 ```
 
-Against **this repository** it records **1,997 facts** across **307 files**,
+Against **this repository** it records **2,066 facts** across **342 files**,
 with **43 gaps** it could not read; derives **19 components and 32
 relationships** — every one citing the file and line it came from — and draws
 **twelve**, recording what it left out and why.

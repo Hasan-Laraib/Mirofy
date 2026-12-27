@@ -34,7 +34,7 @@
 
 import { BASELINE_STATES, fingerprintHash } from './baseline.mjs';
 import { ruleIds } from './assert.mjs';
-import { describeAutorunViolation } from './autorun.mjs';
+import { describeAutorunViolation, inert } from './autorun.mjs';
 
 export const SARIF_SCHEMA = 'https://json.schemastore.org/sarif-2.1.0.json';
 export const FINGERPRINT_KEY = 'mirofyViolation/v1';
@@ -186,8 +186,10 @@ export function toSarif(report, {
       for (const violation of violations) {
         const sites = asArray(violation.sites);
         const [primary, ...rest] = sites;
+        // An autorun site is a repository path, written as describeAutorunViolation writes it.
+        const cited = (site) => (violation.trigger ? inert(citation(site, revision)).slice(1, -1) : citation(site, revision));
         let text = violationText(result.id, violation);
-        if (primary) text += ` Evidence: ${citation(primary, revision)}.`;
+        if (primary) text += ` Evidence: ${cited(primary)}.`;
         if (violation.baselineState === BASELINE_STATES.UNCHANGED) text += ' Known violation, listed in the baseline.';
         if (violation.baselineState === BASELINE_STATES.UPDATED) {
           const recorded = violation.baselineMembers ? `{${violation.baselineMembers.join(', ')}}`
@@ -205,7 +207,7 @@ export function toSarif(report, {
           entry.relatedLocations = rest.slice(0, MAX_RELATED).map((site, i) => ({
             id: i + 1,
             ...physical(site.path, site.startLine, site.endLine),
-            message: { text: `evidence: ${citation(site, revision)}` },
+            message: { text: `evidence: ${cited(site)}` },
           }));
         }
         if (violation.fingerprint) entry.partialFingerprints = { [FINGERPRINT_KEY]: fingerprintHash(violation.fingerprint) };

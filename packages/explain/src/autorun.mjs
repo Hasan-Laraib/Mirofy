@@ -7,6 +7,7 @@
 
 import { createHash } from 'node:crypto';
 import { AUTORUN_LANES } from '../../scanner/src/adapters/autorun.mjs';
+import { INVISIBLE, visible } from '../../scanner/src/hidden-unicode.mjs';
 import { lineOfReason } from './impact.mjs';
 
 export const AUTORUN_CLAIM = 'What these files say runs by itself, and when, read without running anything. '
@@ -99,18 +100,28 @@ export function autorunFromGraph(graph) {
 
 const MAX_SUBJECT_TEXT = 200;
 
+// Control characters that are not whitespace (whitespace is folded below):
+// C0 but tab, line feed, vertical tab, form feed and carriage return; DEL; C1.
+const CONTROL = /[\u0000-\u0008\u000E-\u001F\u007F-\u009F]/g;
+const codePointEscape = (character) => `\\u{${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}}`;
+
 /**
- * Repository text as a fingerprint holds it: line endings and runs of
- * whitespace made one space, ends trimmed, so reflowing a command or checking
- * it out with CRLF keeps its identity. Over 200 characters it is the first
- * 200 and the first 12 hex digits of the SHA-256 of the whole, so a baseline
- * stays readable and two long commands that differ after the cut stay apart.
+ * Repository text as a fingerprint holds it: every invisible character and
+ * every control character that is not whitespace written as `\u{XXXX}` (as
+ * `visible()` writes them), then line endings and runs of whitespace made one
+ * space and the ends trimmed, so reflowing a command or checking it out with
+ * CRLF keeps its identity, and a fingerprint is inert wherever it is printed
+ * (assert, the pull-request report, SARIF, the baseline file). Over 200
+ * characters it is the first 200 and the first 12 hex digits of the SHA-256 of
+ * the whole, so a baseline stays readable and two long commands that differ
+ * after the cut stay apart.
  *
  * @param {unknown} value
  * @returns {string}
  */
 export function normaliseAutorunText(value) {
-  const flat = String(value ?? '').replace(/\r\n/g, '\n').trim().replace(/\s+/g, ' ');
+  const flat = visible(String(value ?? '').replace(/\r\n/g, '\n')).replace(CONTROL, codePointEscape)
+    .trim().replace(/\s+/g, ' ');
   const characters = [...flat];
   if (characters.length <= MAX_SUBJECT_TEXT) return flat;
   const digest = createHash('sha256').update(flat).digest('hex').slice(0, 12);
@@ -132,23 +143,29 @@ export function autorunSubject(entry) {
     .join(' · ');
 }
 
-// Characters that change how a line is shown without showing themselves:
-// format characters (bidi controls, zero-width, tags), variation selectors,
-// and the line and paragraph separators. packages/core/receipt/receipt-view.mjs
-// keeps its own copy of this pattern (core imports nothing from explain); change
-// both together.
-export const INVISIBLE = /[\p{Cf}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}\u2028\u2029]/gu;
+// Characters that change how a line is shown without showing themselves, and
+// `visible()`, which writes each as `\u{XXXX}` (for Markdown, where `code()`
+// then makes the value inert). Defined in the scanner, which quotes repository
+// keys in its gap reasons with them; packages/core/autorun/autorun-view.mjs and
+// packages/core/receipt/receipt-view.mjs keep their own copies of the pattern
+// (core imports nothing from explain); change all three together.
+export { INVISIBLE, visible };
 
 /**
- * Every invisible character written as `\u{XXXX}`, nothing else changed: for
- * Markdown, where `code()` then makes the value inert.
+ * A report that holds repository text, as JSON: `JSON.stringify(value, null,
+ * 2)`, then every invisible character written as a JSON `\uXXXX` escape (a
+ * surrogate pair above U+FFFF). JSON already escapes control characters; it
+ * leaves a right-to-left override or a tag character as it is, and a terminal
+ * or a log viewer showing the JSON would then reorder or hide text. Such a
+ * character can only stand inside a JSON string, so the output parses back to
+ * the same value.
  *
  * @param {unknown} value
  * @returns {string}
  */
-export function visible(value) {
-  return String(value ?? '')
-    .replace(INVISIBLE, (character) => `\\u{${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}}`);
+export function inertJson(value) {
+  return JSON.stringify(value, null, 2).replace(INVISIBLE, (character) => [...Array(character.length).keys()]
+    .map((i) => `\\u${character.charCodeAt(i).toString(16).padStart(4, '0')}`).join(''));
 }
 
 /**

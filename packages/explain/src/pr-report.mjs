@@ -57,8 +57,13 @@ const asArray = (value) => (Array.isArray(value) ? value : []);
 /** `1 import`, `2 imports`. */
 const importsWord = (n) => `${n} ${Number(n) === 1 ? 'import' : 'imports'}`;
 
+// Control characters other than tab and the line breaks clip makes spaces:
+// written `\u{XXXX}`, as visible() writes invisible ones, so an escape
+// sequence or a right-to-left override in a scanned name is shown, not obeyed.
+const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
 const clip = (value, max = MAX_VALUE) => {
-  const flat = String(value ?? '').replace(/[\r\n]+/g, ' ');
+  const flat = visible(String(value ?? '').replace(/[\r\n]+/g, ' '))
+    .replace(CONTROL, (character) => `\\u{${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}}`);
   return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 };
 

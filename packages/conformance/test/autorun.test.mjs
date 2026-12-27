@@ -14,7 +14,7 @@ import {
 } from '../../explain/src/autorun.mjs';
 import { assertRules, derivedRuleId, evaluateRule } from '../../explain/src/assert.mjs';
 import { applyBaseline, buildBaseline, readBaseline } from '../../explain/src/baseline.mjs';
-import { indexModel, incompletenessFor } from '../../explain/src/query.mjs';
+import { explain, indexModel, incompletenessFor } from '../../explain/src/query.mjs';
 import { checkClaims } from '../../explain/src/claims.mjs';
 import { impactForRepository } from '../../explain/src/impact-repo.mjs';
 import { receiptForRepository } from '../../explain/src/receipt-repo.mjs';
@@ -321,6 +321,13 @@ test('[6.109] a baseline accepts today\'s triggers by file, kind and command, no
   assert.equal(autorunSubject({ ...entry, command: long.replace(/ && /g, '  &&\r\n  ') }), subject, 'reflowed, the same subject');
   assert.equal(autorunSubject(entry), subject, 'stable');
   assert.equal(normaliseAutorunText('  a\r\n\tb  '), 'a b');
+  // Control and invisible characters are spelled out as \u{XXXX}: a fingerprint is inert wherever it is
+  // printed (assert, the pull-request report, SARIF, the baseline file), and stable.
+  const hostile = { ...entry, command: 'echo \u001b[2J\u202Eok\u0085 x\uFEFF' };
+  const hostileSubject = autorunSubject(hostile);
+  assert.ok(!/[\u0000-\u001f\u007f-\u009f\u202E\uFEFF]/.test(hostileSubject), hostileSubject);
+  assert.ok(hostileSubject.endsWith(' · echo \\u{001B}[2J\\u{202E}ok\\u{0085} x\\u{FEFF}'), hostileSubject);
+  assert.equal(autorunSubject({ ...hostile }), hostileSubject, 'the same on a second run');
 });
 
 test('[6.109] no-new-autorun is unproven without an autorun scan or with an autorun gap in its lanes, and autorun gaps never make another rule unproven', async () => {
@@ -374,7 +381,14 @@ test('[6.109] no-new-autorun is unproven without an autorun scan or with an auto
     relationships: [{ id: 'r1', from: 'web', to: 'api' }, { id: 'r2', from: 'api', to: 'db' }],
   });
   const onlyAutorun = incompletenessFor({ gaps: [packageGap, workflowGap] });
-  assert.equal(onlyAutorun.complete, false);
+  assert.equal(onlyAutorun.complete, true, 'autorun gaps are read by no-new-autorun only');
+  // explain and the query tools read past them too: an answer about components is not short for a workflow anchor
+  for (const verb of ['summary', 'gaps']) {
+    const answer = explain({ model: { components: [], relationships: [] }, graph: { gaps: [packageGap, workflowGap] }, verb });
+    assert.equal(answer.incompleteness.complete, true, verb);
+    if (verb === 'gaps') assert.equal(answer.count, 0);
+  }
+  assert.equal(incompletenessFor({ gaps: [packageGap, { path: 'x.js', reason: 'r', adapter: 'imports' }] }).gaps.length, 1);
   for (const rule of [{ kind: 'forbid-dependency', from: 'db', to: 'web' }, { kind: 'no-cycles' }]) {
     const result = evaluateRule(rule, index, onlyAutorun);
     assert.equal(result.outcome, 'pass', rule.kind);
@@ -642,7 +656,7 @@ test('[6.110] --ci exits 1 on hidden Unicode only, never on triggers alone, and 
   assert.equal(fs.existsSync(written), false);
 });
 
-test('[6.110] commands and payloads from the repository stay inert: control characters, ANSI escapes and bidi controls are escaped in text and markdown', () => {
+test('[6.110] commands and payloads from the repository stay inert: control characters, ANSI escapes and bidi controls are escaped in text and markdown', async () => {
   const root = path.join(tmp, 'autorun-inert');
   writeFiles(root, {
     '.claude/settings.json': JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command',
@@ -659,6 +673,99 @@ test('[6.110] commands and payloads from the repository stay inert: control char
   assert.ok(md.stdout.includes('\\u{202E}gnp.exe'), md.stdout);
   const row = md.stdout.split('\n').find((l) => l.includes('tee'));
   assert.ok(row.includes("echo 'id' \\| tee @org/team`"), `the pipe is escaped in its cell and the mention sits in a code span: ${row}`);
+
+  // A hostile repository: ESC, U+202E and tag characters in a hook command, an install script, a JSON key
+  // and a file name (no ESC in the name on Windows, which refuses it). None of them reaches any output raw.
+  const RAW = /[\u001b\u202E\u{E0000}-\u{E007F}]/u;
+  const inertIn = (label, value) => assert.ok(!RAW.test(String(value)), `${label} holds a raw character: ${JSON.stringify(String(value)).slice(0, 600)}`);
+  const tags = [...'run'].map((c) => String.fromCodePoint(0xE0000 + c.codePointAt(0))).join('');
+  const nasty = `\u001b[2J\u202E${tags}`;
+  const hostileDir = path.join(tmp, 'autorun-hostile');
+  fs.mkdirSync(hostileDir);
+  const env = { ...process.env, GIT_AUTHOR_NAME: 'x', GIT_AUTHOR_EMAIL: 'x@example.invalid', GIT_COMMITTER_NAME: 'x', GIT_COMMITTER_EMAIL: 'x@example.invalid' };
+  const git = (...args) => execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false', ...args],
+    { cwd: hostileDir, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  git('init', '-q', '-b', 'main');
+  writeFiles(hostileDir, { 'package.json': '{"name": "hostile"}\n', 'architecture-rules.json': '{"rules": [{"kind": "no-new-autorun"}]}\n' });
+  git('add', '-A');
+  git('commit', '-q', '-m', 'base');
+  git('checkout', '-q', '-b', 'hostile');
+  writeFiles(hostileDir, {
+    'package.json': `${JSON.stringify({ name: 'hostile', scripts: { postinstall: `node x.js ${nasty}` } }, null, 2)}\n`,
+    '.claude/settings.json': `${JSON.stringify({ hooks: {
+      [`Session${nasty}`]: [{ hooks: [{ type: 'command', command: `echo ${nasty}` }] }],
+      [`Bad${nasty}`]: 'not a list',
+    } }, null, 2)}\n`,
+    [`.github/workflows/w${process.platform === 'win32' ? `\u202E${tags}` : nasty}.yml`]: 'on: push\njobs:\n  a:\n    steps:\n      - run: make\n',
+  });
+  git('add', '-A');
+  git('commit', '-q', '-m', 'hostile');
+  const { report: hostileReport } = await autorunForRepository(hostileDir);
+  assert.ok(hostileReport.entries.some((e) => RAW.test(e.command ?? '')), 'the report itself holds the raw text');
+  assert.ok(hostileReport.entries.some((e) => RAW.test(e.path)), 'and the raw file name');
+  assert.ok(hostileReport.gaps.length > 0, 'and a gap naming a hostile key');
+
+  // text, Markdown, JSON and the page
+  for (const format of ['text', 'markdown', 'json']) {
+    const run = runCli(['autorun', hostileDir, '--format', format]);
+    assert.equal(run.status, 0, run.stderr);
+    inertIn(`autorun --format ${format}`, run.stdout);
+    inertIn(`autorun --format ${format} warnings`, run.stderr);
+    if (format === 'json') assert.deepEqual(JSON.parse(run.stdout), JSON.parse(JSON.stringify(hostileReport)), 'the JSON parses back to the report');
+  }
+  const page = path.join(tmp, 'autorun-hostile.html');
+  assert.equal(runCli(['autorun', hostileDir, '--format', 'html', '--out', page]).status, 0);
+  inertIn('the page', fs.readFileSync(page, 'utf8'));
+
+  // both MCP items, in both formats
+  const hostileContext = { model: { components: [], relationships: [] }, graph: null, autorunFor: () => autorunForRepository(hostileDir) };
+  for (const format of ['text', 'markdown']) {
+    const { result } = await handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'autorun', arguments: { format } } },
+      hostileContext);
+    assert.equal(result.isError, false);
+    result.content.forEach((item, i) => inertIn(`MCP autorun ${format}, item ${i}`, item.text));
+    assert.deepEqual(JSON.parse(result.content[1].text), JSON.parse(JSON.stringify(hostileReport)));
+  }
+
+  // a receipt that adds them
+  const { receipt } = await receiptForRepository(hostileDir, { range: 'main..hostile' });
+  assert.deepEqual(receipt.rules.crossed.map((r) => r.id), ['no-new-autorun']);
+  inertIn('receipt text', renderReceiptText(receipt));
+  inertIn('receipt markdown', renderReceiptMarkdown(receipt));
+
+  // explain, the query tools, assert with a baseline, and SARIF, over a graph scanned with --autorun
+  const assertRoot = path.join(tmp, 'autorun-hostile-assert');
+  const scanned = spawnSync(process.execPath, [SCAN, hostileDir, '--out', path.join(assertRoot, 'scan'), '--autorun'], { encoding: 'utf8' });
+  assert.equal(scanned.status, 0, scanned.stderr);
+  const graphFile = path.join(assertRoot, 'scan', 'evidence-graph.json');
+  const graph = JSON.parse(fs.readFileSync(graphFile, 'utf8'));
+  assert.ok(graph.gaps.some((g) => g.adapter === 'autorun'), 'the scan holds autorun gaps');
+  const model = deriveFromGraph(graph);
+  fs.writeFileSync(path.join(assertRoot, 'scan', 'model.json'), `${JSON.stringify(model, null, 2)}\n`);
+  for (const verb of ['summary', 'gaps']) {
+    const answer = explain({ model, graph, verb });
+    assert.equal(answer.incompleteness.complete, true, `${verb}: autorun gaps leave an answer complete`);
+    inertIn(`explain ${verb}`, JSON.stringify(answer));
+    const { result } = handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: verb, arguments: {} } }, { model, graph });
+    result.content.forEach((item, i) => inertIn(`MCP ${verb}, item ${i}`, item.text));
+  }
+  fs.writeFileSync(path.join(assertRoot, 'architecture-rules.json'), '{"rules": [{"kind": "no-new-autorun"}]}\n');
+  const adopted = spawnSync(process.execPath, [ASSERT, '--root', assertRoot, '--update-baseline'], { encoding: 'utf8' });
+  assert.equal(adopted.status, 0, adopted.stderr);
+  inertIn('assert --update-baseline', adopted.stdout);
+  const baselineFile = path.join(assertRoot, 'architecture-baseline.json');
+  inertIn('the baseline file', fs.readFileSync(baselineFile, 'utf8'));
+  // the hook's command changes: one new violation and one recorded one no longer found, both printed
+  const changed = { ...graph, autorun: { ...graph.autorun, entries: graph.autorun.entries
+    .map((e) => (e.object === 'trigger:agent-hook' ? { ...e, command: `${e.command} again` } : e)) } };
+  fs.writeFileSync(graphFile, `${JSON.stringify(changed, null, 2)}\n`);
+  const asserted = spawnSync(process.execPath, [ASSERT, '--root', assertRoot, '--baseline', baselineFile], { encoding: 'utf8' });
+  assert.equal(asserted.status, 1, asserted.stderr);
+  assert.ok(asserted.stdout.includes('(new  )') && /not found|fixed:/.test(asserted.stdout), asserted.stdout);
+  inertIn('assert text', asserted.stdout);
+  const sarif = spawnSync(process.execPath, [ASSERT, '--root', assertRoot, '--baseline', baselineFile, '--format', 'sarif'], { encoding: 'utf8' });
+  assert.equal(sarif.status, 1, sarif.stderr);
+  inertIn('SARIF', sarif.stdout);
 });
 
 test('[6.110] autorun over MCP reads through the host, refuses a command argument, and answers text or markdown with the JSON', async () => {

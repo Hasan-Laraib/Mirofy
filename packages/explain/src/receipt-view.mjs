@@ -6,13 +6,14 @@
 // Almost every string here came from the repository or from a claim: paths,
 // component ids, rule reasons, a claim's id, the tail of the user's own
 // command. In text each such value is either plain (a conservative character
-// set) or JSON-quoted, and never carries a control character. In Markdown each
+// set) or JSON-quoted, and never carries a control character, nor an invisible
+// one (a bidi control, a tag character), which is written `\u{XXXX}`. In Markdown each
 // goes through pr-report's code() or text(), so none is markup, HTML or a
 // mention, and the body is re-rendered with shorter lists until it fits a
 // pull-request description, as the pull-request report is.
 
 import { MAX_BODY, autorunMarkdown, code, deltaSection, text } from './pr-report.mjs';
-import { describeAutorunViolation, visible } from './autorun.mjs';
+import { INVISIBLE, describeAutorunViolation, visible } from './autorun.mjs';
 import { STATUS_MARK, deltaChanged } from './repo-delta.mjs';
 import { CLAIMS_UNPROVEN_LINE, claimsSummary, renderClaimsMarkdown, renderClaimsText } from './claims-view.mjs';
 import { proofNotRunReason } from './receipt.mjs';
@@ -37,12 +38,17 @@ const NO_TESTS = 'no-tests';
 const asArray = (value) => (Array.isArray(value) ? value : []);
 const count = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0);
 const CONTROL = /[\u0000-\u0008\u000a-\u001f\u007f]/g;
-/** Untrusted prose on one line: control characters become spaces. */
-const flat = (value) => String(value ?? '').replace(CONTROL, ' ');
+/** Untrusted prose on one line: control characters become spaces, invisible ones `\u{XXXX}`. */
+const flat = (value) => visible(String(value ?? '').replace(CONTROL, ' '));
 // A value that cannot be mistaken for anything but itself prints as it is;
-// anything else prints JSON-quoted, so a quote, a backtick or markup is visibly data.
+// anything else prints JSON-quoted, so a quote, a backtick or markup is visibly
+// data, with invisible characters written `\u{XXXX}` (JSON leaves them be).
 const PLAIN = /^[^\u0000-\u001f\u007f"`<\\|]*$/;
-const shown = (value) => (PLAIN.test(String(value ?? '')) ? String(value ?? '') : JSON.stringify(String(value ?? '')));
+const HAS_INVISIBLE = new RegExp(INVISIBLE.source, 'u');
+const shown = (value) => {
+  const string = String(value ?? '');
+  return PLAIN.test(string) && !HAS_INVISIBLE.test(string) ? string : visible(JSON.stringify(string));
+};
 const short = (value) => (/^[0-9a-f]{40,64}$/.test(String(value)) ? String(value).slice(0, 12) : String(value ?? ''));
 const shortCite = (cite) => String(cite ?? '').replace(/@([0-9a-f]{40,64})$/, (match, sha) => `@${sha.slice(0, 12)}`);
 const more = (total, shownCount) => (total > shownCount ? `…and ${total - shownCount} more` : null);

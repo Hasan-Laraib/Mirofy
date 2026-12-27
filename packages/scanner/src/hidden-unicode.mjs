@@ -19,6 +19,27 @@ const VARIATION = [[0xFE00, 0xFE0D], [0xE0100, 0xE01EF]];
 
 const inRanges = (cp, ranges) => ranges.some(([lo, hi]) => cp >= lo && cp <= hi);
 
+// Characters that change how a line is shown without showing themselves:
+// format characters (bidi controls, zero-width, tags), variation selectors,
+// and the line and paragraph separators. Wider than what is reported above on
+// purpose: this is what output never holds raw. The scanner quotes repository
+// keys in gap reasons with it, and packages/explain/src/autorun.mjs re-exports
+// it as INVISIBLE. packages/core/autorun/autorun-view.mjs and
+// packages/core/receipt/receipt-view.mjs keep their own copies (core imports
+// nothing from explain or the scanner); a test pins that the three agree.
+export const INVISIBLE = /[\p{Cf}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}\u2028\u2029]/gu;
+
+/**
+ * Every invisible character written as `\u{XXXX}`, nothing else changed.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function visible(value) {
+  return String(value ?? '')
+    .replace(INVISIBLE, (character) => `\\u{${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}}`);
+}
+
 /** The class of a code point, or null when it is not one autorun reports. */
 function classOf(cp) {
   if (cp < 0x061C) return null;

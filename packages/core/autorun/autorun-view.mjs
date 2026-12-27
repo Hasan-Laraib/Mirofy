@@ -38,6 +38,9 @@ const MAX_LISTED_CODE_POINTS = 64;
 // in packages/core/receipt/receipt-view.mjs (visible); core imports nothing
 // from explain, so change all three together.
 export const INVISIBLE = /[\p{Cf}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}\u2028\u2029]/gu;
+// Control characters other than tab, line feed and carriage return (a command
+// keeps its lines in <pre>): an escape sequence is shown, not passed on.
+const CONTROL_CHARACTERS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
 const escapeCodePoint = (character) => `\\u{${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}}`;
 const FULL_SHA = /^[0-9a-f]{40,64}$/;
 const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -118,10 +121,11 @@ export function renderAutorunHtml({ report, css = '', title = 'repository', loca
   const lang = resolveLocale(locale);
   const t = (key, values) => translateMessage(lang, key, values);
   const rtl = localeDirection(lang) === 'rtl';
-  /** Text: escaped, then every invisible character as a boxed `\u{XXXX}`. */
-  const h = (value) => esc(value).replace(INVISIBLE, (character) => `<span class="autorun-cp">${escapeCodePoint(character)}</span>`);
-  /** An attribute value: escaped, invisible characters as plain `\u{XXXX}` text. */
-  const attr = (value) => esc(value).replace(INVISIBLE, escapeCodePoint);
+  const boxed = (character) => `<span class="autorun-cp">${escapeCodePoint(character)}</span>`;
+  /** Text: escaped, then every invisible or control character as a boxed `\u{XXXX}`. */
+  const h = (value) => esc(value).replace(INVISIBLE, boxed).replace(CONTROL_CHARACTERS, boxed);
+  /** An attribute value: escaped, invisible and control characters as plain `\u{XXXX}` text. */
+  const attr = (value) => esc(value).replace(INVISIBLE, escapeCodePoint).replace(CONTROL_CHARACTERS, escapeCodePoint);
   /** A translated sentence with HTML put in its placeholders; the sentence itself is escaped. */
   const tHtml = (key, html) => t(key).split(/(\{[a-zA-Z0-9_]+\})/).map((part) => {
     const name = /^\{([a-zA-Z0-9_]+)\}$/.exec(part)?.[1];

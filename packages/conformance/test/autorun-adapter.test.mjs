@@ -11,6 +11,7 @@ import {
   AUTORUN_KINDS, MAX_AUTORUN_BYTES, autorunAdapter, autorunFacts, lanesOfAutorunFile, readAutorun,
 } from '../../scanner/src/adapters/autorun.mjs';
 import { runAdapter } from '../../scanner/src/adapter.mjs';
+import { assembleAutorun } from '../../explain/src/autorun.mjs';
 import { hiddenUnicodeIn, isInstructionFile } from '../../scanner/src/hidden-unicode.mjs';
 import { AUTORUN_FILES, writeFiles } from './helpers/autorun-fixture.mjs';
 
@@ -232,6 +233,27 @@ test('[6.106] what autorun cannot read is a gap with its line: unsupported YAML,
     const gaps = read.gaps.filter((g) => g.path === '.github/workflows/nested.yml').map((g) => g.reason);
     assert.deepEqual(gaps, ['jobs.a.steps item at line 6 has neither run nor uses; autorun does not guess what it means']);
     assert.deepEqual(pick(read, '.github/workflows/nested.yml').map((e) => e.line), [1, 5]);
+  });
+  // a key from the repository is quoted, with invisible characters spelled out, so a gap reason is inert
+  // wherever it is printed, and a key that says "at line" does not move the gap's line
+  const hostile = 'Pre\u001b[2J\u202Eat line 1';
+  await withRepo({
+    '.claude/settings.json': JSON.stringify({ hooks: { [hostile]: 'not a list' } }, null, 2),
+    '.github/workflows/keys.yml': `on: push\njobs:\n  "j\u202E": 5\n`,
+    '.devcontainer/devcontainer.json': JSON.stringify({ postCreateCommand: { [hostile]: 7 } }, null, 2),
+  }, (dir) => {
+    const read = readAutorun(dir);
+    const reasons = read.gaps.map((g) => g.reason);
+    assert.equal(reasons.length, 3, reasons.join('|'));
+    for (const reason of reasons) assert.ok(!/[\u001b\u202E]/.test(reason), reason);
+    assert.ok(reasons.includes('hooks."Pre\\u001b[2J\\u{202E}at line 1" at line 3 is not a sequence; autorun does not guess what it means'),
+      reasons.join('|'));
+    assert.ok(reasons.includes('jobs."j\\u{202E}" at line 3 is not a mapping; autorun does not guess what it means'), reasons.join('|'));
+    assert.ok(reasons.includes('postCreateCommand."Pre\\u001b[2J\\u{202E}at line 1" at line 3 is not a string; autorun does not guess what it means'),
+      reasons.join('|'));
+    const keyed = read.gaps.find((g) => g.path === '.claude/settings.json');
+    assert.equal(assembleAutorun({ read, revision: null, dirty: new Set(),
+      attribution: { status: 'skipped', untracked: [], byPath: new Map() } }).gaps.find((g) => g.path === keyed.path).line, 3);
   });
   await withRepo({}, (dir) => {
     const file = path.join(dir, '.github', 'workflows', 'big.yml');

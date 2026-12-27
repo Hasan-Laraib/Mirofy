@@ -3587,11 +3587,12 @@ async function commandAutorun(argv) {
   if (outFile && fs.existsSync(outFile) && fs.statSync(outFile).isDirectory()) {
     fail(`autorun: --out names a directory: ${outFile}. Name a file, such as autorun.html.`);
   }
-  const [{ autorunForRepository }, { renderAutorunText, renderAutorunMarkdown, autorunFailures }] = await Promise.all(
+  const [{ autorunForRepository }, { renderAutorunText, renderAutorunMarkdown, autorunFailures, inertJson }] = await Promise.all(
     ['autorun-repo', 'autorun-view'].map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
   const { report, warnings } = await autorunForRepository(target, { blame: !flags.noBlame });
   for (const warning of warnings) process.stderr.write(`mirofy autorun: warning: ${warning}${NEWLINE}`);
-  if (flags.format === 'json') console.log(JSON.stringify(report, null, 2));
+  // JSON leaves a right-to-left override or a tag character as it is; inertJson writes each as a \uXXXX escape.
+  if (flags.format === 'json') console.log(inertJson(report));
   else if (flags.format === 'markdown') console.log(renderAutorunMarkdown(report));
   else if (flags.format === 'html') {
     try {

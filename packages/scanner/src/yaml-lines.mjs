@@ -17,6 +17,7 @@
 // YAML_MAX_DEPTH are each a gap naming their line, and the rest of the file is
 // still read. A repeated key is a gap naming both lines. Nothing is guessed,
 // and nothing here throws.
+import { visible } from './hidden-unicode.mjs';
 
 export const YAML_MAX_DEPTH = 256;
 
@@ -490,7 +491,7 @@ function run(text, gaps) {
         continue;
       }
       if (seen.has(k.key)) {
-        gaps.push({ line: l.n, reason: `repeated key ${JSON.stringify(k.key)} at line ${l.n}, first at line ${seen.get(k.key)}; ${SUFFIX}` });
+        gaps.push({ line: l.n, reason: `repeated key ${visible(JSON.stringify(k.key))} at line ${l.n}, first at line ${seen.get(k.key)}; ${SUFFIX}` });
       } else {
         seen.set(k.key, l.n);
       }
