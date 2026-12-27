@@ -65,12 +65,23 @@ ids you wrote that collide are refused.
 
 Three outcomes, and unproven is never counted as passing. A gap is a file the
 scan could not read or an import it could not resolve; only a gap that could
-hide an import, in a file the claim is about, holds a claim back. A file no
-import reader reads (a `.lua` or `.sh` file, say) is such a gap when a
-`file:` endpoint names it: what it imports is not known, so a claim about its
-imports is `unproven` and names it, never a fail. In a receipt "read" means
-analysed by the head's own scan; `mirofy claims` and `check_claims` go by the
-file's extension.
+hide an import, in a file the claim is about, holds a claim back.
+
+**Files no reader reads.** A source file no import reader opens (a `.vue`,
+`.svelte`, `.lua` or `.sh` file, or an extension Mirofy does not know) is
+such a gap: what it imports is not known. It holds back an `imports` claim
+from a `file:` endpoint that matches it, a `path-exists` or `no-path` walk
+that reaches it (by an import into it, or as a file of either end), and a
+`uses-package` claim whose scope holds it, whether that scope is a `file:`
+glob, a component or the whole repository; for `uses-package` only source in
+a language that imports packages counts, so a shell script does not. Each such
+answer is `unproven` and names the files, never a fail. Stylesheets, images,
+fonts, data and documents (`.css`, `.scss`, `.svg`, `.png`, `.json`,
+`.yaml`, `.md`, `.html`, `.wasm`, `.map`, lock files, files with no
+extension, and the like) hold no import a reader models: they count as read,
+importing nothing, so `view.js` importing `./view.css` does not hold a walk
+back. In a receipt "read" means analysed by the head's own scan;
+`mirofy claims` and `check_claims` go by the file's extension.
 
 | kind | fields | pass | fail | unproven |
 |---|---|---|---|---|
@@ -94,7 +105,14 @@ also held back by a gap in a Compose file, though no component owns that file.
 requires (`yaml`, `active_support`), not the name it is installed as
 (`pyyaml`, `activesupport`), and the two often differ. A `uses-package` for a
 name those readers did not record is `unproven` with that reason, as for Java
-and PHP, never a fail.
+and PHP, never a fail, when the claim's scope holds a Python or Ruby file that
+imports a package and the name could be a distribution or gem name. A file
+importing only Python's standard library imports no distribution, and a name
+no distribution can have (`@vue/reactivity`, `lodash/fp`, `com.example:lib`)
+is compared as written. So one Python script with a third-party import makes
+a repository-wide `uses-package moment` unproven; scope the claim with
+`from` (a component or a `file:` glob without the script) for a definite
+answer.
 
 ### Endpoints and globs
 
@@ -200,19 +218,27 @@ output, so an acceptance is visible where it is read. `--baseline` with no rule
 file at the head is said not to have been applied.
 
 **A change that edits its own gate.** The rule file and the baseline beside it
-are compared between the base and the head. Every format warns when the change
-adds, edits or removes either. `--ci` stops on three of them unless
-`--allow-gate-changes`, since each lets a change pass the gate by editing what
-defines it:
+are compared between the base and the head, each side reading its own copy
+(an absolute `--rules` inside the repository included). Every format warns
+when the change adds, edits or removes either. `--ci` stops on three of them
+unless `--allow-gate-changes`, since each lets a change pass the gate by
+editing what defines it:
 
 - the base had a rule file and the head has none;
 - a rule id at the base is gone at the head (or the base's rule file cannot be
   read, so that cannot be told);
-- the baseline applied at the head (the default one beside the rules) is
-  added, edited or removed by the change.
+- the baseline that judges the change is added, edited or removed by it: the
+  default one beside the rules, or a `--baseline` file inside the repository
+  that the change touches (named in any spelling: relative, absolute, another
+  case on Windows).
 
-A `--baseline` from outside the change judges it instead: the edit to the
-default one is then only named. Over MCP there is no such allowance.
+A `--baseline` from outside the change, or one in the repository the change
+leaves alone, judges it instead: an edit to the default one is then only
+named. A change that adds the rule file where the base had none (adopting
+rules, with the baseline `assert --update-baseline` wrote for them) had no gate
+to switch off: it is named, and does not stop `--ci`. Over MCP the receipt
+has no `--ci` and no such allowance: it reports the same warnings and the
+same `gateChanges` in its JSON.
 
 A rule whose selector matches nothing at the head, but evaluated at the base,
 is crossed with "the rule no longer applies at the head": the change removed
@@ -328,8 +354,9 @@ Two tools give an agent the structural answer.
   the repository's file list. Over MCP an unproven claim is never tolerated.
 - `receipt` takes `staged`, `range`, `claims`, `format` (`text` or `markdown`),
   `top` and `testPatterns`, and answers the same receipt `mirofy receipt`
-  prints, its warnings included. It takes no `allowGateChanges`: a change that edits
-  its own gate is never tolerated there. Over MCP it caps the walk at 2,000 files and writes no file.
+  prints, its warnings and `gateChanges` included. It has no gate of its own,
+  so it takes no `allowGateChanges`: an agent reads a change that edits its own
+  gate as the warning says. Over MCP it caps the walk at 2,000 files and writes no file.
 
 Both answer text, then the JSON as a second text item.
 

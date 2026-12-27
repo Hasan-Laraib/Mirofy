@@ -641,7 +641,7 @@ fits GitHub's limit, `--format html` writes one offline page with the delta
 drawn and every section tabled, in any of the 12 locales, and `--ci` exits 1 on a failed claim, a new or grown rule violation no
 baseline accepts, a rule that no longer applies, a failing run at the head,
 `--prove` with no result at the head unless `--allow-unproven`, or a change
-that removes its rule file or a rule, or edits the baseline applied to it, unless
+that removes its rule file or a rule, or adds, edits or removes the baseline that judges it, unless
 `--allow-gate-changes`; a change that reaches no test, or a base that did not
 complete, does not stop it when nothing failed at the head.
 
