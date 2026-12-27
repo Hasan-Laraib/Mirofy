@@ -47,6 +47,7 @@ import { indexModel, incompletenessFor } from '../src/query.mjs';
 import { prReport, code } from '../src/pr-report.mjs';
 import { applyBaseline, readBaseline } from '../src/baseline.mjs';
 import { toSarif, revisionOfGraph } from '../src/sarif.mjs';
+import { autorunFromGraph } from '../src/autorun.mjs';
 
 const flags = {};
 const argv = process.argv.slice(2);
@@ -101,6 +102,8 @@ function evaluate(source, baselineSource = null) {
         // Shown as unproven either way; whether that is tolerated is not
         // this command's question.
         allowUnproven: true,
+        // What runs automatically, when the head was scanned with --autorun.
+        autorun: autorunFromGraph(headGraph),
       });
     if (baselineSource !== null) {
       let parsed;

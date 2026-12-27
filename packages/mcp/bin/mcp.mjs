@@ -21,6 +21,7 @@ import { impactForRepository } from '../../explain/src/impact-repo.mjs';
 import { lanesForRepository } from '../../explain/src/lanes-repo.mjs';
 import { filesOfState } from '../../explain/src/git-history.mjs';
 import { receiptForRepository } from '../../explain/src/receipt-repo.mjs';
+import { autorunForRepository } from '../../explain/src/autorun-repo.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -56,6 +57,8 @@ const context = {
   // Never Proof, and bounded. The delta names no repository here; `mirofy mcp` names
   // it for a range, as `mirofy receipt` does.
   receiptFor: (options) => receiptForRepository(repoRoot, { ...options, prove: null, maxFiles: MCP_MAX_IMPACT_FILES }),
+  // What the repository runs by itself, read on demand; nothing is run.
+  autorunFor: () => autorunForRepository(repoRoot),
   // The repository's file list, for claims that need to know a file was never there.
   files: (() => { try { return filesOfState(repoRoot, { worktree: true }); } catch { return null; } })(),
 };

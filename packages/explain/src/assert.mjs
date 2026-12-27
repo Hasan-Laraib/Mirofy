@@ -22,13 +22,15 @@
 
 /** Rule kinds `assert` understands. */
 export const RULE_KINDS = Object.freeze([
-  'forbid-dependency', 'require-dependency', 'no-cycles', 'max-fan-in', 'max-fan-out',
+  'forbid-dependency', 'require-dependency', 'no-cycles', 'max-fan-in', 'max-fan-out', 'no-new-autorun',
 ]);
 
 /** Outcomes. `unproven` is deliberately not a synonym for either of the others. */
 export const OUTCOMES = Object.freeze({ PASS: 'pass', FAIL: 'fail', UNPROVEN: 'unproven' });
 
 import { fingerprintViolation } from './baseline.mjs';
+import { AUTORUN_NOT_SCANNED, autorunSubject } from './autorun.mjs';
+import { AUTORUN_LANES, lanesOfAutorunFile } from '../../scanner/src/adapters/autorun.mjs';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
@@ -265,17 +267,86 @@ export function partitionGaps(gaps, acknowledgements) {
 }
 
 /**
+ * The lanes a `no-new-autorun` rule watches: every lane when it names none,
+ * else the ones it names, each a lane autorun knows. An empty list, or a word
+ * that is no lane, is refused: a rule watching nothing passes forever.
+ *
+ * @param {Record<string, any>} rule
+ * @returns {string[]}
+ */
+function autorunLanesOf(rule) {
+  if (rule.lanes === undefined || rule.lanes === null) return [...AUTORUN_LANES];
+  const lanes = rule.lanes;
+  const unknown = Array.isArray(lanes) ? lanes.find((lane) => !AUTORUN_LANES.includes(lane)) : lanes;
+  if (!Array.isArray(lanes) || lanes.length === 0 || unknown !== undefined) {
+    throw new TypeError(`assert: no-new-autorun lanes must name lanes from ${AUTORUN_LANES.join(', ')}; `
+      + `got ${JSON.stringify(unknown === undefined ? lanes : unknown)}`);
+  }
+  return lanes;
+}
+
+/**
+ * The violations of `no-new-autorun`: every autorun entry in the rule's
+ * lanes, one violation per fingerprint subject (file, kind, event, name,
+ * detail, command), `count` the entries that share it and `sites` every line
+ * they stand on. The line is the first of them; it is never the identity.
+ */
+function autorunViolations(autorun, lanes) {
+  const bySubject = new Map();
+  for (const entry of asArray(autorun.entries)) {
+    if (!lanes.includes(entry.lane)) continue;
+    const subject = autorunSubject(entry);
+    const site = { path: entry.path, startLine: entry.line, endLine: entry.line };
+    const known = bySubject.get(subject);
+    if (known) {
+      known.count += 1;
+      known.line = Math.min(known.line, entry.line);
+      if (!known.sites.some((s) => s.startLine === site.startLine)) known.sites.push(site);
+      continue;
+    }
+    bySubject.set(subject, {
+      trigger: entry.object,
+      lane: entry.lane,
+      path: entry.path,
+      line: entry.line,
+      event: entry.event ?? null,
+      name: entry.name ?? null,
+      detail: entry.detail ?? null,
+      command: entry.command ?? null,
+      count: 1,
+      sites: [site],
+      evidence: [entry.path],
+    });
+  }
+  const violations = [...bySubject.values()];
+  for (const violation of violations) violation.sites.sort((a, b) => a.startLine - b.startLine);
+  return violations;
+}
+
+/**
  * Evaluate one rule.
  *
+ * Gaps the autorun reader left are read by `no-new-autorun` alone, and only
+ * those in a file that can hold one of its lanes. Every other rule reads past
+ * them: a workflow anchor autorun could not follow hides no import.
+ *
  * @param {Array<object>} [acknowledgements] gaps a human has examined
+ * @param {{inventory: string[], entries: object[], gaps: object[]}|null} [autorun]
+ *   what the autorun reader read (autorunFromGraph); null when it did not run
  * @returns {{id: string, kind: string, outcome: string, violations: Array<object>,
- *            reason: string, restsOnAcknowledgements?: number}}
+ *            reason: string, restsOnAcknowledgements?: number, outstandingGaps?: number,
+ *            gaps?: Array<{path: string|null, reason: string|null}>}}
  */
-export function evaluateRule(rule, index, incompleteness, acknowledgements = []) {
+export function evaluateRule(rule, index, incompleteness, acknowledgements = [], autorun = null) {
   if (!RULE_KINDS.includes(rule.kind)) {
     throw new TypeError(`assert: unknown rule kind ${JSON.stringify(rule.kind)}; expected one of ${RULE_KINDS.join(', ')}`);
   }
   const id = rule.id ?? derivedRuleId(rule);
+  const lanes = rule.kind === 'no-new-autorun' ? autorunLanesOf(rule) : null;
+  if (lanes && !autorun) {
+    // Nothing was read, so nothing was found: that is not a pass.
+    return { id, kind: rule.kind, outcome: OUTCOMES.UNPROVEN, violations: [], reason: AUTORUN_NOT_SCANNED };
+  }
   /** @type {Array<Record<string, any>>} */
   const violations = [];
   // Every rule reads through its own scope, so a dependency rule is not
@@ -362,6 +433,8 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [])
         sites: sitesOf([...edges.flatMap(relationshipRefs), ...cycle.flatMap((node) => citations(index, node))]),
       });
     }
+  } else if (rule.kind === 'no-new-autorun') {
+    violations.push(...autorunViolations(autorun, lanes));
   } else if (rule.kind === 'max-fan-in' || rule.kind === 'max-fan-out') {
     const limit = Number(rule.limit);
     if (!Number.isFinite(limit)) throw new TypeError(`assert: ${rule.kind} needs a numeric limit`);
@@ -374,14 +447,33 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [])
     }
   }
 
+  // The gaps that could hide this rule's violation. For no-new-autorun, the
+  // autorun reader's own, in a file that can hold one of its lanes; for every
+  // other rule, the scan's gaps less the autorun reader's.
+  let complete;
+  let gaps;
+  if (lanes) {
+    gaps = asArray(autorun.gaps).filter((gap) => lanesOfAutorunFile(String(gap?.path ?? '')).some((lane) => lanes.includes(lane)));
+    complete = gaps.length === 0;
+  } else {
+    const all = asArray(incompleteness.gaps);
+    gaps = all.filter((gap) => gap?.adapter !== 'autorun');
+    complete = incompleteness.complete || (all.length > 0 && gaps.length === 0);
+  }
+  const { acknowledged, outstanding } = complete ? { acknowledged: [], outstanding: [] } : partitionGaps(gaps, acknowledgements);
+  // `outstandingGaps`, on every result: the unacknowledged gaps that could
+  // hide THIS rule's violation. A baseline confirms a recorded violation of
+  // this rule fixed only when it is 0, so a gap no other rule reads (an
+  // autorun gap, for a dependency rule) never holds that back.
+
   if (violations.length > 0) {
     // A stable identity per violation, for baselines and code scanning. It
     // names what is violated, never a line, so an unrelated edit leaves it be.
     for (const violation of violations) violation.fingerprint = fingerprintViolation(id, rule.kind, violation);
-    return { id, kind: rule.kind, outcome: OUTCOMES.FAIL, violations, reason: `${violations.length} violation(s)` };
+    return { id, kind: rule.kind, outcome: OUTCOMES.FAIL, violations, reason: `${violations.length} violation(s)`,
+      outstandingGaps: outstanding.length };
   }
-  if (!incompleteness.complete) {
-    const { acknowledged, outstanding } = partitionGaps(incompleteness.gaps, acknowledgements);
+  if (!complete) {
     if (outstanding.length > 0) {
       // The heart of this module. No violations found is not the same as no
       // violations, and the difference is exactly the unread files.
@@ -392,6 +484,10 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [])
         violations: [],
         reason: `No violation found, but ${outstanding.length} file(s) could not be analysed and are `
           + 'not acknowledged, so this rule has not been shown to hold.',
+        outstandingGaps: outstanding.length,
+        // Which ones: this rule's own (for no-new-autorun, the autorun gaps in
+        // its lanes), so a reader such as SARIF points at them, not at the scan's.
+        gaps: outstanding.map((gap) => ({ path: gap?.path ?? null, reason: gap?.reason ?? null })),
       };
     }
     // Every gap is acknowledged. This passes, and says what it rests on: a
@@ -405,16 +501,18 @@ export function evaluateRule(rule, index, incompleteness, acknowledgements = [])
       restsOnAcknowledgements: acknowledged.length,
       reason: `No violation. ${acknowledged.length} unread file(s) are acknowledged as unable to hide `
         + 'one; this rests on that judgement, not on a complete scan.',
+      outstandingGaps: 0,
     };
   }
-  return { id, kind: rule.kind, outcome: OUTCOMES.PASS, violations: [], reason: 'No violation, over a complete scan.' };
+  return { id, kind: rule.kind, outcome: OUTCOMES.PASS, violations: [], reason: 'No violation, over a complete scan.', outstandingGaps: 0 };
 }
 
 /**
  * The id a rule is known by when its file gives none, derived from what it
  * says rather than where it sits: `forbid-dependency:web->kind:database`,
  * `max-fan-out:kind:external`, `no-cycles` (plus `@<diagramType>` when
- * scoped). Reordering the file never changes it, so a baseline keyed on it
+ * scoped), `no-new-autorun` or `no-new-autorun:ci,install` (its lanes,
+ * sorted). Reordering the file never changes it, so a baseline keyed on it
  * survives a reorder. A rule file that never wrote ids keeps working: two
  * id-less rules of one kind are two ids, not a collision.
  *
@@ -430,6 +528,9 @@ export function derivedRuleId(rule) {
     return `${kind}:${rule.from ?? '*'}->${rule.to ?? '*'}${except}${scope}`;
   }
   if (kind === 'max-fan-in' || kind === 'max-fan-out') return `${kind}:${rule.select ?? '*'}${scope}`;
+  if (kind === 'no-new-autorun') {
+    return Array.isArray(rule.lanes) && rule.lanes.length ? `${kind}:${[...rule.lanes].map(String).sort().join(',')}` : kind;
+  }
   return `${kind}${scope}`;
 }
 
@@ -476,14 +577,15 @@ export function ruleIds(rules) {
  * @param {Array<object>} options.rules
  * @param {Array<object>} [options.acknowledgements] gaps a human has examined
  * @param {boolean} [options.allowUnproven] treat unproven as tolerable
+ * @param {{inventory: string[], entries: object[], gaps: object[]}|null} [options.autorun] for no-new-autorun
  * @returns {object}
  */
-export function assertRules({ index, incompleteness, rules, acknowledgements = [], allowUnproven = false }) {
+export function assertRules({ index, incompleteness, rules, acknowledgements = [], allowUnproven = false, autorun = null }) {
   if (!Array.isArray(rules) || rules.length === 0) {
     throw new TypeError('assert: at least one rule is required; a rule file with no rules asserts nothing');
   }
   const ids = ruleIds(rules);
-  const results = rules.map((rule, i) => evaluateRule({ ...rule, id: ids[i] }, index, incompleteness, acknowledgements));
+  const results = rules.map((rule, i) => evaluateRule({ ...rule, id: ids[i] }, index, incompleteness, acknowledgements, autorun));
   const counted = (outcome) => results.filter((r) => r.outcome === outcome).length;
   const failed = counted(OUTCOMES.FAIL);
   const unproven = counted(OUTCOMES.UNPROVEN);

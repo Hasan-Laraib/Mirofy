@@ -276,7 +276,10 @@ within('Node builtin imports not drawn', /([\d,]+) imports of Node builtins/, bu
 // that nobody adds to the README is a capability users never learn about; a
 // removed one is a lie.
 const adapterFiles = fs.readdirSync(path.join(repoRoot, 'packages/scanner/src/adapters'))
-  .filter((name) => name.endsWith('.mjs')).map((name) => name.replace(/\.mjs$/, ''));
+  .filter((name) => name.endsWith('.mjs')).map((name) => name.replace(/\.mjs$/, ''))
+  // autorun is read on request and is not one of the scan's ADAPTERS, so it is
+  // not part of what a default scan or an empty `map` note promises.
+  .filter((name) => name !== 'autorun');
 // Plain substrings, not regexes: a pattern written across a line break lost its
 // escape on the way into this file and became an unterminated literal. There is
 // nothing here that needs a regex.

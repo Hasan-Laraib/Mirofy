@@ -36,9 +36,17 @@
 //     cycles are not the identity, because which ones a search reports depends
 //     on edge order.
 //   * require-dependency: one missing dependency.
+//   * no-new-autorun: one trigger or grant, by its file, kind, event, name,
+//     detail and command (autorunSubject: whitespace and line endings
+//     normalised, no line), with the number of entries that share it. A
+//     moved or reflowed line passes; one more copy fails (`updated`).
 // Legacy debt is allowed to stay, not to grow.
 
 import { createHash } from 'node:crypto';
+// An import cycle: assert -> baseline -> autorun -> impact -> assert. It is
+// safe only because no imported binding is used at module top level here or
+// in any module of the cycle; keep it that way (use imports inside functions).
+import { autorunSubject } from './autorun.mjs';
 
 /** Baseline file schema version this module reads and writes. */
 export const BASELINE_SCHEMA_VERSION = 1;
@@ -88,6 +96,7 @@ export function fingerprintViolation(ruleId, kind, violation) {
   if (kind === 'no-cycles') subject = `cycle among {${cycleMembers(violation).join(', ')}}`;
   else if (kind === 'require-dependency') subject = `${violation.from} -/-> ${violation.to}`;
   else if (FAN_KINDS.has(kind)) subject = String(violation.component);
+  else if (kind === 'no-new-autorun') subject = autorunSubject(violation);
   else subject = `${violation.from} -> ${violation.to}`;
   return `${ruleId} | ${kind} | ${subject}`;
 }
@@ -102,6 +111,7 @@ function measure(kind, violation) {
   if (FAN_KINDS.has(kind) && Number.isFinite(Number(violation.degree))) return { degree: Number(violation.degree) };
   if (kind === 'forbid-dependency' && Number.isFinite(Number(violation.imports))) return { imports: Number(violation.imports) };
   if (kind === 'no-cycles') return { members: cycleMembers(violation) };
+  if (kind === 'no-new-autorun' && Number.isFinite(Number(violation.count))) return { count: Number(violation.count) };
   return {};
 }
 
@@ -159,6 +169,7 @@ export function updateBaseline(report, { previous = null, reason = null } = {}) 
       const earlier = entries.get(fingerprint);
       if (earlier?.degree !== undefined) entry.degree = Math.max(entry.degree ?? 0, earlier.degree);
       if (earlier?.imports !== undefined) entry.imports = Math.max(entry.imports ?? 0, earlier.imports);
+      if (earlier?.count !== undefined) entry.count = Math.max(entry.count ?? 0, earlier.count);
       const kept = reasonFor(fingerprint, result.kind, entry.members ?? [], result.id);
       if (kept) entry.reason = kept;
       entries.set(fingerprint, entry);
@@ -248,6 +259,10 @@ export function readBaseline(document) {
       warnings.push(`baseline entry ${index} (${JSON.stringify(entry.fingerprint)}) has no numeric "imports", `
         + 'so more imports along this dependency cannot be detected. Rerun --update-baseline.');
     }
+    if (entry.kind === 'no-new-autorun' && !Number.isFinite(Number(entry.count))) {
+      warnings.push(`baseline entry ${index} (${JSON.stringify(entry.fingerprint)}) has no numeric "count", `
+        + 'so another copy of this trigger cannot be detected. Rerun --update-baseline.');
+    }
     if (entry.kind === 'no-cycles' && !Array.isArray(entry.members)) {
       warnings.push(`baseline entry ${index} (${JSON.stringify(entry.fingerprint)}) has no "members"; `
         + 'they are read from its fingerprint. Rerun --update-baseline to record them.');
@@ -263,8 +278,9 @@ export function readBaseline(document) {
  * Every violation gets a `baselineState`:
  *   unchanged  recorded, and no bigger than recorded
  *   updated    recorded, and grown: more imports along a forbidden pair, a
- *              higher fan-in or fan-out, or a cycle component that gained
- *              members. Gates like a new violation.
+ *              higher fan-in or fan-out, a cycle component that gained
+ *              members, or more copies of an autorun trigger. Gates like a
+ *              new violation.
  *   new        not recorded
  * Recorded entries that are no longer found are returned as `fixed`, each
  * saying whether the scan was complete enough to CONFIRM it. A cycle entry is
@@ -290,6 +306,10 @@ export function applyBaseline(report, baseline, { path = null } = {}) {
   const results = asArray(report.results);
   const ruleKinds = new Map(results.map((result) => [result.id, result.kind]));
   const outcomes = new Map(results.map((result) => [result.id, result.outcome]));
+  // Each rule's own outstanding gaps (evaluateRule), so a gap that cannot
+  // hide this rule's violation does not stop its absence being confirmed.
+  const ownGaps = new Map(results.filter((result) => Number.isFinite(result.outstandingGaps))
+    .map((result) => [result.id, result.outstandingGaps]));
   const matched = new Set();
   let newCount = 0;
   let unchangedCount = 0;
@@ -353,17 +373,23 @@ export function applyBaseline(report, baseline, { path = null } = {}) {
         && Number(violation.imports) > Number(entry.imports)) {
         return grown(violation, { baselineImports: Number(entry.imports) });
       }
+      if (result.kind === 'no-new-autorun' && Number.isFinite(Number(entry.count))
+        && Number(violation.count) > Number(entry.count)) {
+        return grown(violation, { baselineCount: Number(entry.count) });
+      }
       return known(violation, entry);
     });
     return { ...result, violations, newViolations: fresh };
   });
 
-  // Confirmed only over a scan whose every gap is acknowledged: an absent
-  // violation could otherwise be inside a file the scan did not read.
+  // Confirmed only when no unacknowledged gap could hide it: an absent
+  // violation could otherwise be inside a file the scan did not read. The
+  // rule's own count when its result carries one, else the report's (a report
+  // from before results carried it).
   const outstanding = Number.isFinite(report.outstandingGaps)
     ? report.outstandingGaps
     : (report.incompleteness?.complete === false ? 1 : 0);
-  const complete = outstanding === 0;
+  const completeFor = (rule) => (ownGaps.has(rule) ? ownGaps.get(rule) === 0 : outstanding === 0);
   const fixed = [];
   const stale = [];
   for (const entry of entries) {
@@ -388,7 +414,7 @@ export function applyBaseline(report, baseline, { path = null } = {}) {
       rule: entry.rule,
       kind: entry.kind ?? ruleKinds.get(entry.rule),
       fingerprint: entry.fingerprint,
-      confirmed: complete && outcomes.get(entry.rule) !== 'unproven',
+      confirmed: completeFor(entry.rule) && outcomes.get(entry.rule) !== 'unproven',
     });
   }
 

@@ -32,6 +32,7 @@ import {
   applyBaseline, updateBaseline as rewriteBaseline, readBaseline, serializeBaseline, BASELINE_STATES,
 } from '../src/baseline.mjs';
 import { toSarif, revisionOfGraph, artifactUri } from '../src/sarif.mjs';
+import { autorunFromGraph, describeAutorunViolation, inert, inertJson } from '../src/autorun.mjs';
 
 // Defaults are resolved AFTER parsing, against `--root` when it is given, so
 // `mirofy assert` reads the rules and scan of the repository the user is in
@@ -120,6 +121,9 @@ try {
     rules,
     acknowledgements: ruleFile.acknowledgedGaps ?? [],
     allowUnproven,
+    // What runs automatically, when the scan read it (--autorun, or a
+    // no-new-autorun rule in the root rule file); null otherwise.
+    autorun: autorunFromGraph(graph),
   });
 } catch (error) {
   // The library's messages already say `assert:`; one prefix is enough.
@@ -184,7 +188,8 @@ if (flags.baseline) {
 }
 
 if (format === 'json') {
-  console.log(JSON.stringify(report, null, 2));
+  // An autorun violation carries its command: invisible characters and C1 controls as \uXXXX escapes.
+  console.log(inertJson(report));
   process.exit(report.ok ? 0 : 1);
 }
 
@@ -232,7 +237,10 @@ for (const result of report.results) {
     : result.violations;
   for (const violation of shown.slice(0, 10)) {
     const state = violation.baselineState ? `(${STATE_MARK[violation.baselineState]}) ` : '';
-    if (violation.cycle) {
+    if (violation.trigger) {
+      console.log(`         ${state}${describeAutorunViolation(violation)}`
+        + `${violation.baselineCount !== undefined ? ` (baseline: \u00D7${violation.baselineCount})` : ''}`);
+    } else if (violation.cycle) {
       const among = violation.members ? `cycle among {${violation.members.join(', ')}}: ` : 'cycle: ';
       console.log(`         ${state}${among}${violation.cycle.join(' -> ')}`
         + `${violation.baselineMembers ? ` (baseline: {${violation.baselineMembers.join(', ')}})` : ''}`);
@@ -246,7 +254,9 @@ for (const result of report.results) {
       const imports = violation.imports ? ` (${importsWord(violation.imports)}${recorded})` : '';
       console.log(`         ${state}${violation.from} -> ${violation.to}${imports}`);
     }
-    const where = violation.sites?.length ? violation.sites.map(cite) : (violation.evidence ?? []).map(cite);
+    const cited = violation.sites?.length ? violation.sites.map(cite) : (violation.evidence ?? []).map(cite);
+    // An autorun site is a repository path, printed as describeAutorunViolation prints it.
+    const where = violation.trigger ? cited.map((text) => inert(text).slice(1, -1)) : cited;
     if (where.length) console.log(`         evidence: ${where.slice(0, 3).join(', ')}`);
   }
   if (shown.length > 10) console.log(`         …and ${shown.length - 10} more`);

@@ -40,6 +40,7 @@
 import { OUTCOMES } from './assert.mjs';
 import { deltaChanged, deltaMermaid, STATUS_MARK } from './repo-delta.mjs';
 import { BASELINE_STATES } from './baseline.mjs';
+import { visible, visibleKeepingEmoji } from './autorun.mjs';
 
 /** The first line of every report. The action finds its own comment by it. */
 export const PR_REPORT_MARKER = '<!-- mirofy:pr-report -->';
@@ -56,9 +57,19 @@ const asArray = (value) => (Array.isArray(value) ? value : []);
 /** `1 import`, `2 imports`. */
 const importsWord = (n) => `${n} ${Number(n) === 1 ? 'import' : 'imports'}`;
 
+// Control characters other than tab and the line breaks clip makes spaces:
+// written `\u{XXXX}`, as visible() writes invisible ones, so an escape
+// sequence or a right-to-left override in a scanned name is shown, not obeyed.
+// What an emoji is made of is kept (visibleKeepingEmoji); the autorun rows
+// arrive already through visible(), so nothing in them is kept.
+const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
 const clip = (value, max = MAX_VALUE) => {
   const flat = String(value ?? '').replace(/[\r\n]+/g, ' ');
-  return flat.length > max ? `${flat.slice(0, max)}…` : flat;
+  // Cut first, then escape, so the cut never lands inside an escape; a value
+  // escaped before it got here (an autorun row) loses a half-cut escape whole.
+  const cut = flat.length > max ? `${flat.slice(0, max).replace(/\\u\{[0-9A-F]{0,6}$/, '')}…` : flat;
+  return visibleKeepingEmoji(cut)
+    .replace(CONTROL, (character) => `\\u{${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}}`);
 };
 
 /**
@@ -93,7 +104,25 @@ export function text(value) {
 
 const number = (value) => (Number.isFinite(Number(value)) ? Number(value) : '?');
 
+/**
+ * A `no-new-autorun` violation in Markdown: its file and line, kind, event,
+ * name and command, each a code span, and `×n` for more than one copy.
+ *
+ * @param {Record<string, any>} violation
+ */
+export function autorunMarkdown(violation) {
+  const given = (value) => value !== null && value !== undefined;
+  // Repository text: invisible characters made visible, then a code span.
+  const shown = (value) => code(visible(value));
+  return `${shown(`${violation.path}:${violation.line}`)} ${shown(violation.trigger)}`
+    + `${given(violation.event) ? ` ${shown(violation.event)}` : ''}${given(violation.name) ? ` (${shown(violation.name)})` : ''}`
+    + `: ${shown(violation.command ?? violation.detail ?? '-')}`
+    + `${Number(violation.count) > 1 ? ` \u00D7${number(violation.count)}` : ''}`
+    + `${violation.baselineCount !== undefined ? `, baseline \u00D7${number(violation.baselineCount)}` : ''}`;
+}
+
 function describeViolation(violation) {
+  if (violation.trigger) return autorunMarkdown(violation);
   if (violation.cycle) {
     const among = Array.isArray(violation.members) ? ` among ${violation.members.map((id) => code(id)).join(', ')}` : '';
     return `cycle${among}: ${asArray(violation.cycle).map((id) => code(id)).join(' → ')}`;
@@ -152,7 +181,9 @@ function ruleLines(assertResult, limit) {
       const sites = asArray(violation.sites);
       const evidence = (sites.length ? sites.map(cite) : asArray(violation.evidence).map(cite)).slice(0, 3);
       const state = violation.baselineState ? `${STATE_LABEL[violation.baselineState] ?? ''} ` : '';
-      lines.push(`- ${state}${describeViolation(violation)}${evidence.length ? ` — evidence: ${evidence.map((e) => code(e)).join(', ')}` : ''}`);
+      // An autorun violation's file names are repository text too: invisible characters made visible.
+      const quoted = (e) => code(violation.trigger ? visible(e) : e);
+      lines.push(`- ${state}${describeViolation(violation)}${evidence.length ? ` — evidence: ${evidence.map(quoted).join(', ')}` : ''}`);
     }
     if (violations.length > shown) lines.push(`- …and ${violations.length - shown} more`);
   }

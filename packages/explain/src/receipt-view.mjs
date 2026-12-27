@@ -6,12 +6,14 @@
 // Almost every string here came from the repository or from a claim: paths,
 // component ids, rule reasons, a claim's id, the tail of the user's own
 // command. In text each such value is either plain (a conservative character
-// set) or JSON-quoted, and never carries a control character. In Markdown each
+// set) or JSON-quoted, and never carries a control character, nor an invisible
+// one (a bidi control, a tag character), which is written `\u{XXXX}`. In Markdown each
 // goes through pr-report's code() or text(), so none is markup, HTML or a
 // mention, and the body is re-rendered with shorter lists until it fits a
 // pull-request description, as the pull-request report is.
 
-import { MAX_BODY, code, deltaSection, text } from './pr-report.mjs';
+import { MAX_BODY, autorunMarkdown, code, deltaSection, text } from './pr-report.mjs';
+import { describeAutorunViolation, inertJson, jsonQuote, visible, visibleKeepingEmoji } from './autorun.mjs';
 import { STATUS_MARK, deltaChanged } from './repo-delta.mjs';
 import { CLAIMS_UNPROVEN_LINE, claimsSummary, renderClaimsMarkdown, renderClaimsText } from './claims-view.mjs';
 import { proofNotRunReason } from './receipt.mjs';
@@ -35,13 +37,18 @@ const NO_TESTS = 'no-tests';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 const count = (value) => (Number.isFinite(Number(value)) ? Number(value) : 0);
-const CONTROL = /[\u0000-\u0008\u000a-\u001f\u007f]/g;
-/** Untrusted prose on one line: control characters become spaces. */
-const flat = (value) => String(value ?? '').replace(CONTROL, ' ');
+const CONTROL = /[\u0000-\u0008\u000a-\u001f\u007f-\u009f]/g;
+/** Untrusted prose on one line: control characters become spaces, invisible ones `\u{XXXX}` (emoji parts kept). */
+const flat = (value) => visibleKeepingEmoji(String(value ?? '').replace(CONTROL, ' '));
 // A value that cannot be mistaken for anything but itself prints as it is;
-// anything else prints JSON-quoted, so a quote, a backtick or markup is visibly data.
-const PLAIN = /^[^\u0000-\u001f\u007f"`<\\|]*$/;
-const shown = (value) => (PLAIN.test(String(value ?? '')) ? String(value ?? '') : JSON.stringify(String(value ?? '')));
+// anything else prints JSON-quoted, so a quote, a backtick or markup is visibly
+// data, with DEL and C1 controls as JSON escapes and invisible characters
+// written `\u{XXXX}` (JSON leaves both be); what an emoji is made of is kept.
+const PLAIN = /^[^\u0000-\u001f\u007f-\u009f"`<\\|]*$/;
+const shown = (value) => {
+  const string = String(value ?? '');
+  return PLAIN.test(string) && visibleKeepingEmoji(string) === string ? string : visibleKeepingEmoji(jsonQuote(string));
+};
 const short = (value) => (/^[0-9a-f]{40,64}$/.test(String(value)) ? String(value).slice(0, 12) : String(value ?? ''));
 const shortCite = (cite) => String(cite ?? '').replace(/@([0-9a-f]{40,64})$/, (match, sha) => `@${sha.slice(0, 12)}`);
 const more = (total, shownCount) => (total > shownCount ? `…and ${total - shownCount} more` : null);
@@ -87,8 +94,17 @@ function siteCites(violation, revision) {
   return cites;
 }
 
-/** What a violation is, its names passed through `name` (plain or quoted in text, code in Markdown). */
-function violationWords(violation, name) {
+/**
+ * What a violation is, its names passed through `name` (plain or quoted in
+ * text, code in Markdown). An autorun violation is written by `autorun`:
+ * describeAutorunViolation in text (inert), autorunMarkdown in Markdown.
+ */
+function violationWords(violation, name, autorun = describeAutorunViolation) {
+  if (violation.trigger) {
+    const before = Number.isFinite(Number(violation.baseCount)) && violation.baseCount !== undefined
+      ? ` (${count(violation.baseCount)} at the base)` : '';
+    return `${autorun(violation)}${before}`;
+  }
   if (violation.cycle) {
     const members = asArray(violation.members);
     return `cycle${members.length ? ` among ${members.map(name).join(', ')}` : ''}: ${asArray(violation.cycle).map(name).join(' -> ')}`;
@@ -276,7 +292,8 @@ export function renderReceiptText(receipt, { top = 40 } = {}) {
       const violations = asArray(rule.violations);
       for (const violation of violations.slice(0, 10)) {
         const state = violation.baselineState ? `${STATE_WORD[violation.baselineState] ?? flat(violation.baselineState)}  ` : '';
-        const cites = siteCites(violation, revision).slice(0, 3).map(shown);
+        // An autorun site is the autorun map's text: every invisible character spelled out, emoji parts too.
+        const cites = siteCites(violation, revision).slice(0, 3).map((cite) => (violation.trigger ? visible(shown(cite)) : shown(cite)));
         out.push(`      ${state}${violationWords(violation, shown)}${cites.length ? `  ${cites.join(', ')}` : ''}`);
       }
       if (violations.length > 10) out.push(`      …and ${violations.length - 10} more`);
@@ -412,8 +429,9 @@ function rulesSection(receipt, limit) {
       for (const violation of violations.slice(0, room)) {
         const word = STATE_WORD[violation.baselineState] ?? text(violation.baselineState);
         const state = violation.baselineState ? `${violation.baselineState === 'unchanged' ? word : `**${word}**`} ` : '';
-        const cites = siteCites(violation, headRevision(change)).slice(0, 3).map((cite) => code(cite));
-        lines.push(`- ${state}${violationWords(violation, (value) => code(value))}${cites.length ? ` — ${cites.join(', ')}` : ''}`);
+        const cites = siteCites(violation, headRevision(change)).slice(0, 3)
+          .map((cite) => code(violation.trigger ? visible(cite) : cite));
+        lines.push(`- ${state}${violationWords(violation, (value) => code(value), autorunMarkdown)}${cites.length ? ` — ${cites.join(', ')}` : ''}`);
       }
       const rest = more(violations.length, Math.min(violations.length, room));
       if (rest) lines.push(`- ${rest}`);
@@ -511,4 +529,16 @@ export function renderReceiptMarkdown(receipt) {
   return [RECEIPT_MARKER, '## Change receipt', '',
     'This receipt is too large for a pull-request description even with every list cut to its count. '
     + 'Run `mirofy receipt --format json` for all of it.', '', '---', `> ${receipt.claim}`].join(NEWLINE);
+}
+
+/**
+ * The receipt as JSON. It can carry autorun commands, so it is written as the
+ * autorun map's JSON is: invisible characters, DEL and C1 controls as `\uXXXX`
+ * escapes. It parses back to the same receipt.
+ *
+ * @param {object} receipt
+ * @returns {string}
+ */
+export function renderReceiptJson(receipt) {
+  return inertJson(receipt);
 }

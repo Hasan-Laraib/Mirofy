@@ -2191,6 +2191,151 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.105',
+    name: 'line-keeping readers: a YAML subset and JSON with comments, every key and value with its line, anything outside the subset a gap at its line',
+    // Autorun cites a line for every fact. `JSON.parse` and a YAML library both
+    // throw the line away, and neither reads what editors and workflow authors
+    // actually write (comments, trailing commas, anchors), so two positional
+    // readers keep it. They read a subset on purpose, with no dependency, and
+    // turn what they cannot read into a gap naming its line rather than guess.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'autorun-readers.test.mjs',
+    testTitle: [
+      "[6.105] the YAML reader keeps every node's line: block mappings and sequences, quoted and plain scalars, flow collections on one line",
+      '[6.105] literal and folded block scalars keep their text exactly, a hash sign inside them included, with chomping and indentation indicators',
+      '[6.105] anchors, aliases, merge keys, tags, a second document and a flow collection over several lines are gaps naming the line, and the rest is read',
+      '[6.105] the JSONC reader reads comments and trailing commas and gives every key and value its line',
+      '[6.105] malformed JSON, CRLF files, a byte-order mark and 10,000 levels of nesting give a line, never a crash',
+    ],
+  },
+  {
+    id: '6.106',
+    name: 'the autorun reader: hooks, MCP servers, tasks, devcontainer commands, install scripts, git hooks, workflow events and steps, and permission grants as cited facts, anything unread a gap with its line',
+    // A checkout starts things nobody typed. Each is a statement in a file with
+    // a line, so each is one config-derived fact; what the reader cannot read
+    // (a YAML construct outside its subset, broken JSON, an oversized file, a
+    // link) is a gap naming its line, and the rest of the file is still read.
+    // The adapter is not in ADAPTERS: autorun is asked for, so every default
+    // scan and digest stays byte-identical.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'autorun-adapter.test.mjs',
+    testTitle: [
+      '[6.106] agent settings: hooks by event with matcher and command, allow-lists, modes and MCP servers, each on its own line',
+      '[6.106] workflows: pull_request_target, schedule crons, write permissions, every run step and every action reference',
+      '[6.106] devcontainer string, array and object commands, initializeCommand marked as running on the host, folder-open tasks and automatic-task settings',
+      '[6.106] git hooks from husky, .githooks, lefthook and pre-commit, and package lifecycle scripts at every package the walk finds',
+      '[6.106] what autorun cannot read is a gap with its line: unsupported YAML, broken JSON, an oversized file, a symbolic link',
+      '[6.106] facts are config-derived runs-automatically and grants-permission statements with the file and line, nothing else, in a stable order',
+      '[6.106] files git ignores are not read and are listed as ignored, and node_modules is never walked',
+    ],
+  },
+  {
+    id: '6.107',
+    name: 'hidden Unicode in agent instruction files and autorun files: bidi, zero-width, tag and variation-selector code points with line, column, and tag payloads decoded',
+    // An instruction file is part of an agent's prompt, and a reviewer reads
+    // it rendered. Tag characters spell ASCII no editor shows; bidi controls
+    // reorder what is displayed; zero-width characters and variation selectors
+    // hide inside words. Reported per run with line, column and code points,
+    // a tag run with the text it spells. U+FE0E and U+FE0F (emoji
+    // presentation) and a leading byte-order mark are ordinary and not reported.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'autorun-adapter.test.mjs',
+    testTitle: [
+      '[6.107] bidirectional controls, zero-width characters, tag characters and variation selectors are found with line, column and code point',
+      '[6.107] a tag-character payload is decoded to the ASCII it spells, a leading byte-order mark and emoji presentation selectors are not reported',
+      '[6.107] instruction files are searched wherever agents read them, plus every file the autorun reader read',
+    ],
+  },
+  {
+    id: '6.108',
+    name: 'autorun attribution by git blame and the opt-in autorun scan: commit, author and date per cited line, uncommitted lines said, default scans byte-identical, the model unchanged',
+    // Each cited line is attributed by one `git blame --porcelain` call per
+    // file, dated in the author's own time zone, never carrying an e-mail
+    // address; a line not committed yet says so rather than showing the
+    // wall-clock time git fills in. The reader is opt-in for the scan
+    // (`scanRepository({autorun})`, `scan --autorun`, `map --autorun`, or a
+    // `no-new-autorun` rule in the root rule file), so every default scan,
+    // graph and coverage file is byte-identical and the derived model is
+    // unchanged.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'autorun.test.mjs',
+    testTitle: [
+      '[6.108] each cited line is attributed to its commit, author, date and summary by git blame, and an uncommitted line says not committed',
+      '[6.108] attribution is skipped with --no-blame, said once outside a git repository, and said once for an untracked file',
+      '[6.108] scanRepository adds autorun only when asked: the default scan, its graph and its coverage are byte-identical',
+      '[6.108] scan --autorun writes the facts, the gaps and the autorun inventory into the evidence graph, and the derived model is unchanged',
+    ],
+  },
+  {
+    id: '6.109',
+    name: 'rule no-new-autorun: every trigger and grant a violation, fingerprinted by file, kind and command so a baseline adopts it, unproven without an autorun scan, and crossed in a receipt',
+    // Every automatic trigger and permission grant in the rule's lanes is a
+    // violation, one per fingerprint (file, kind, event, name, detail and
+    // command, whitespace normalised, no line), so a baseline adopts today's
+    // and a moved, reflowed or CRLF line does not churn it, while a new
+    // trigger fails and another copy of a known one grows. Without an autorun
+    // scan, or over an autorun gap that can hold one of its lanes, the rule is
+    // unproven; autorun gaps never make any other rule or claim unproven. The
+    // receipt scans autorun on both sides when the head's rule file asks, and
+    // every printer shows the violation as its file, line, trigger and command.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'autorun.test.mjs',
+    testTitle: [
+      '[6.109] no-new-autorun fails on every trigger and permission grant, restricted to the lanes named, each violation cited',
+      "[6.109] a baseline accepts today's triggers by file, kind and command, not by line, so moving or reflowing a line does not churn it and a new trigger fails",
+      '[6.109] no-new-autorun is unproven without an autorun scan or with an autorun gap in its lanes, and autorun gaps never make another rule unproven',
+      '[6.109] a receipt reports a postinstall the change adds as a crossed no-new-autorun rule, scanning autorun on both sides because the rule asks',
+      '[6.109] assert, SARIF, MCP assert and the pull-request report print an autorun violation as its file, line, trigger and command',
+    ],
+  },
+  {
+    id: '6.110',
+    name: 'mirofy autorun as text, JSON and Markdown with --ci on hidden Unicode, and autorun over MCP: lanes, citations, attribution, every repository string inert',
+    // The command prints each lane's triggers with the line that makes them
+    // true, the commit that wrote it and what the file says it runs, then the
+    // hidden Unicode and the gaps; JSON is the report itself, deterministic,
+    // and Markdown fits a pull-request body. --ci fails only on hidden Unicode.
+    // A command, an escape sequence or a bidi control in the repository is
+    // written out as an escape in every format. Over MCP the host reads, a
+    // command argument is refused, and the answer is text or Markdown plus JSON.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'autorun.test.mjs',
+    testTitle: [
+      "[6.110] mirofy autorun prints each lane's triggers with citation, command and attribution, then hidden Unicode and gaps",
+      '[6.110] --format json is deterministic and sorted, and markdown starts with its marker and fits a pull-request body',
+      '[6.110] --ci exits 1 on hidden Unicode only, never on triggers alone, and flags are checked',
+      '[6.110] commands and payloads from the repository stay inert: control characters, ANSI escapes and bidi controls are escaped in text and markdown',
+      '[6.110] autorun over MCP reads through the host, refuses a command argument, and answers text or markdown with the JSON',
+    ],
+  },
+  {
+    id: '6.111',
+    name: 'mirofy autorun --format html: one offline map of the lanes, hidden Unicode first and shown as code points, translated, escaped, glyph and word',
+    // The page is the report, laid out: the hidden Unicode first with each code
+    // point written as text, a strip of triggers per lane, the seven lanes in
+    // order with every trigger cited, its command and who wrote it, then the
+    // gaps, the ignored files and the claim. It loads nothing, adds no colour
+    // token, writes a glyph beside every word, is translated in all 12 locales
+    // (Arabic right to left, code left to right) and escapes every string the
+    // repository supplied, a long command collapsing to its first 200 characters.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'autorun.test.mjs',
+    testTitle: [
+      '[6.111] mirofy autorun --format html writes one offline page: lanes in order, each trigger cited with its command and attribution',
+      '[6.111] hidden Unicode leads the page and shows each code point as text, never the character',
+      '[6.111] every autorun string is translated in all 12 locales, and Arabic reads right to left with code left to right',
+      '[6.111] commands, paths and names on the autorun page are escaped everywhere, and long commands are collapsed',
+      '[6.111] repository names stay left to right in Arabic cells, cites break only before the revision, and the three invisible-character patterns agree',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

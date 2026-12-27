@@ -15,14 +15,16 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { coverageReport, renderCoverage } from '../../evidence/src/coverage.mjs';
 import { repositoryFiles } from '../src/files.mjs';
-import { scanRepository } from '../src/scan-repository.mjs';
+import { rulesAskForAutorun, scanRepository } from '../src/scan-repository.mjs';
 
 function parseArgs(argv) {
-  const args = { repoRoot: process.cwd(), out: null };
+  const args = { repoRoot: process.cwd(), out: null, autorun: false };
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--out') {
       args.out = argv[i + 1];
       i += 1;
+    } else if (argv[i] === '--autorun') {
+      args.autorun = true;
     } else if (!argv[i].startsWith('-')) {
       args.repoRoot = argv[i];
     }
@@ -32,7 +34,7 @@ function parseArgs(argv) {
   return args;
 }
 
-const { repoRoot, out } = parseArgs(process.argv.slice(2));
+const { repoRoot, out, autorun: autorunFlag } = parseArgs(process.argv.slice(2));
 
 let revision;
 try {
@@ -44,9 +46,13 @@ try {
 
 // The adapter list lives in src/scan-repository.mjs, shared with `mirofy
 // hotspots`, so both read a repository with exactly the same adapters.
-const { graph, inventories } = await scanRepository({
+// The autorun reader is opt-in: the flag, or a root rule file holding a
+// `no-new-autorun` rule, which cannot be checked without it.
+const autorun = autorunFlag || rulesAskForAutorun(path.join(repoRoot, 'architecture-rules.json'));
+const { graph, inventories, autorun: autorunRead } = await scanRepository({
   repoRoot,
   revision,
+  autorun,
   onAdapter: ({ id, facts, gaps, files, ms }) => console.log(`scan: ${id.padEnd(10)} ${String(facts).padStart(5)} facts  ${String(gaps).padStart(3)} gaps  ${String(files).padStart(4)} files  ${ms} ms`),
 });
 const allFiles = new Set();
@@ -61,7 +67,11 @@ for (const file of repositoryFiles(repoRoot)) allFiles.add(file);
 const report = coverageReport(graph, { inventories, allFiles: [...allFiles] });
 
 fs.mkdirSync(out, { recursive: true });
-fs.writeFileSync(path.join(out, 'evidence-graph.json'), JSON.stringify(graph.toJSON(), null, 2) + '\n');
+const document = autorunRead
+  ? { ...graph.toJSON(), autorun: { schemaVersion: 1, inventory: inventories.autorun, entries: autorunRead.entries,
+    unicode: autorunRead.unicode, ignored: autorunRead.ignored } }
+  : graph.toJSON();
+fs.writeFileSync(path.join(out, 'evidence-graph.json'), JSON.stringify(document, null, 2) + '\n');
 fs.writeFileSync(path.join(out, 'coverage.md'), renderCoverage(report));
 
 console.log(`scan: ${graph.facts({}).length} facts, ${graph.gaps().length} gaps at ${revision.slice(0, 7)}`);

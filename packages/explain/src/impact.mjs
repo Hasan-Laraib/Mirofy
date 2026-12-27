@@ -197,6 +197,8 @@ export function compileGlob(glob) {
  * @property {(file: string) => string|null} componentOf
  * @property {(file: string) => {name: string, line: number}|null} [goPackageClause] a Go file's package clause
  * @property {{components: object[], relationships: object[]}} [model] the derived model, for rules and component edges
+ * @property {{inventory: string[], entries: object[], gaps: object[]}|null} [autorun] what the autorun reader read,
+ *   for no-new-autorun; null (or absent) when the side was scanned without it
  */
 
 /** Edges indexed for walking backwards: who imports this file. */
@@ -463,9 +465,13 @@ export function hidesImports(reason) {
   return !NEVER_HIDES_IMPORTS.some((pattern) => pattern.test(text));
 }
 
-/** The line a scan gap names in its reason, when it names one. */
+/**
+ * The line a scan gap names in its reason, when it names one. A quoted string
+ * in a reason is the repository's text (a key, a specifier), so an "at line"
+ * inside one is not the gap's line.
+ */
 export const lineOfReason = (reason) => {
-  const match = /\bat line (\d+)\b/.exec(String(reason ?? ''));
+  const match = /\bat line (\d+)\b/.exec(String(reason ?? '').replace(/"(?:[^"\\]|\\.)*"/g, '""'));
   return match ? Number(match[1]) : null;
 };
 
@@ -512,7 +518,8 @@ function outcomeOfRule(rule, side, ruleFile) {
   if (!side?.model) return null;
   try {
     const index = indexModel(side.model);
-    const result = evaluateRule(rule, index, incompletenessFor({ gaps: asArray(side.scanGaps) }), asArray(ruleFile.acknowledgedGaps));
+    const result = evaluateRule(rule, index, incompletenessFor({ gaps: asArray(side.scanGaps) }), asArray(ruleFile.acknowledgedGaps),
+      side.autorun ?? null);
     return { outcome: result.outcome, reason: result.reason, violations: result.violations.length };
   } catch (error) {
     return { outcome: 'not-evaluable', reason: String(/** @type {any} */ (error).message ?? error), violations: 0 };

@@ -34,6 +34,7 @@
 
 import { BASELINE_STATES, fingerprintHash } from './baseline.mjs';
 import { ruleIds } from './assert.mjs';
+import { describeAutorunViolation, inert } from './autorun.mjs';
 
 export const SARIF_SCHEMA = 'https://json.schemastore.org/sarif-2.1.0.json';
 export const FINGERPRINT_KEY = 'mirofyViolation/v1';
@@ -107,11 +108,15 @@ export function describeRule(rule) {
     case 'no-cycles': return 'No dependency cycles between components.';
     case 'max-fan-in': return `No component matching ${rule.select ?? '*'} may have more than ${rule.limit} incoming dependencies.`;
     case 'max-fan-out': return `No component matching ${rule.select ?? '*'} may have more than ${rule.limit} outgoing dependencies.`;
+    case 'no-new-autorun':
+      return 'No new automatic trigger or permission grant: hooks, install scripts, CI events and steps, editor and agent settings.'
+        + `${asArray(rule.lanes).length ? ` Lanes: ${asArray(rule.lanes).join(', ')}.` : ''}`;
     default: return `Architecture rule of kind ${rule.kind}.`;
   }
 }
 
 function violationText(ruleId, violation) {
+  if (violation.trigger) return `${describeAutorunViolation(violation)} is an automatic trigger or grant rule ${ruleId} does not accept.`;
   if (violation.cycle) {
     const among = violation.members ? ` among {${violation.members.join(', ')}}` : '';
     return `Dependency cycle${among} violates rule ${ruleId}: ${asArray(violation.cycle).join(' -> ')}.`;
@@ -181,13 +186,16 @@ export function toSarif(report, {
       for (const violation of violations) {
         const sites = asArray(violation.sites);
         const [primary, ...rest] = sites;
+        // An autorun site is a repository path, written as describeAutorunViolation writes it.
+        const cited = (site) => (violation.trigger ? inert(citation(site, revision)).slice(1, -1) : citation(site, revision));
         let text = violationText(result.id, violation);
-        if (primary) text += ` Evidence: ${citation(primary, revision)}.`;
+        if (primary) text += ` Evidence: ${cited(primary)}.`;
         if (violation.baselineState === BASELINE_STATES.UNCHANGED) text += ' Known violation, listed in the baseline.';
         if (violation.baselineState === BASELINE_STATES.UPDATED) {
           const recorded = violation.baselineMembers ? `{${violation.baselineMembers.join(', ')}}`
             : violation.baselineImports !== undefined ? importsWord(violation.baselineImports)
-              : violation.baselineDegree;
+              : violation.baselineCount !== undefined ? `${violation.baselineCount} ${violation.baselineCount === 1 ? 'copy' : 'copies'}`
+                : violation.baselineDegree;
           text += ` Listed in the baseline at ${recorded}; it has grown, so it counts as new.`;
         }
         const entry = withRule(result.id, {
@@ -199,7 +207,7 @@ export function toSarif(report, {
           entry.relatedLocations = rest.slice(0, MAX_RELATED).map((site, i) => ({
             id: i + 1,
             ...physical(site.path, site.startLine, site.endLine),
-            message: { text: `evidence: ${citation(site, revision)}` },
+            message: { text: `evidence: ${cited(site)}` },
           }));
         }
         if (violation.fingerprint) entry.partialFingerprints = { [FINGERPRINT_KEY]: fingerprintHash(violation.fingerprint) };
@@ -217,7 +225,8 @@ export function toSarif(report, {
         results.push(entry);
       }
     } else if (result.outcome === 'unproven') {
-      const gaps = asArray(report.incompleteness?.gaps);
+      // The gaps that hold this rule back, as it carries them; older reports carry none.
+      const gaps = Array.isArray(result.gaps) ? result.gaps : asArray(report.incompleteness?.gaps);
       const entry = withRule(result.id, {
         level: 'note',
         message: {

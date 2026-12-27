@@ -28,6 +28,7 @@
 import { explain, VERBS, indexModel, incompletenessFor } from '../../explain/src/query.mjs';
 import { assertRules, OUTCOMES } from '../../explain/src/assert.mjs';
 import { applyBaseline, readBaseline } from '../../explain/src/baseline.mjs';
+import { autorunFromGraph, describeAutorunViolation } from '../../explain/src/autorun.mjs';
 import { buildTimeline } from '../../explain/src/timeline.mjs';
 import { renderHotspotsText } from '../../explain/src/hotspots-view.mjs';
 import { renderImpactText } from '../../explain/src/impact-view.mjs';
@@ -38,6 +39,9 @@ import { CLAIM_KINDS, MAX_CLAIMS, checkClaims } from '../../explain/src/claims.m
 import { renderClaimsAnswer } from '../../explain/src/claims-view.mjs';
 import { revisionOfGraph } from '../../explain/src/sarif.mjs';
 import { RECEIPT_NO_COMMANDS, renderReceiptMarkdown, renderReceiptText } from '../../explain/src/receipt-view.mjs';
+import { text as markdownText } from '../../explain/src/pr-report.mjs';
+import { inertJson, renderAutorunMarkdown, renderAutorunText } from '../../explain/src/autorun-view.mjs';
+// inertJson: the assert and receipt reports carry autorun commands, so their JSON item is written as the autorun one is.
 
 /** The MCP revision this server implements. */
 export const PROTOCOL_VERSION = '2024-11-05';
@@ -176,7 +180,9 @@ export const TOOLS = Object.freeze([
           type: 'array',
           description: 'Rules to check. Omit to use the repository\'s architecture-rules.json. '
             + 'Each is {id, kind, ...}; kind is one of forbid-dependency, require-dependency, '
-            + 'no-cycles, max-fan-in, max-fan-out.',
+            + 'no-cycles, max-fan-in, max-fan-out, no-new-autorun (every automatic trigger or permission grant '
+            + 'is a violation, optionally only in `lanes` from open, install, commit-push, ci, agent, on-request, '
+            + 'permission; unproven unless the scan read them with --autorun).',
         },
         baseline: {
           type: 'object',
@@ -324,6 +330,21 @@ export const TOOLS = Object.freeze([
       },
     },
   },
+  {
+    name: 'autorun',
+    description: 'What the repository says runs by itself, and when, read without running anything: agent hooks and MCP '
+      + 'servers, editor tasks, dev container commands, install scripts, git hooks, CI events and steps and permission '
+      + 'grants, in seven lanes (open, install, commit-push, ci, agent, on-request, permission), each cited '
+      + 'path:line@sha and attributed by git blame to the commit that added it, plus hidden Unicode in instruction files. '
+      + 'Every line is a statement of the file it cites, not a judgement of it. This tool never runs anything.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        format: { enum: ['text', 'markdown'], description: 'text (default), or markdown for a pull-request description.' },
+      },
+    },
+  },
 ]);
 
 const result = (id, value) => ({ jsonrpc: JSONRPC, id, result: value });
@@ -385,6 +406,8 @@ function assertTool(args, context) {
     incompleteness: incompletenessFor(context.graph),
     rules,
     acknowledgements: context.acknowledgedGaps ?? [],
+    // What runs automatically, when the session's scan read it.
+    autorun: autorunFromGraph(context.graph),
     // Never silently tolerated over MCP. The caller sees `unproven` in the
     // result and decides; a server that quietly accepted it would be handing
     // an agent a green light it did not earn.
@@ -412,7 +435,8 @@ function assertTool(args, context) {
     lines.push(`[${mark}] ${outcome.id} — ${outcome.reason}`);
     for (const violation of outcome.violations.slice(0, 5)) {
       const state = violation.baselineState ? `(${violation.baselineState}) ` : '';
-      if (violation.cycle) lines.push(`    ${state}cycle: ${violation.cycle.join(' -> ')}`);
+      if (violation.trigger) lines.push(`    ${state}${describeAutorunViolation(violation)}`);
+      else if (violation.cycle) lines.push(`    ${state}cycle: ${violation.cycle.join(' -> ')}`);
       else if (violation.missing) lines.push(`    ${state}${violation.from} reaches nothing matching ${violation.to}`);
       else if (violation.component) lines.push(`    ${state}${violation.component}: ${violation.degree} > ${violation.limit}`);
       else lines.push(`    ${state}${violation.from} -> ${violation.to}`);
@@ -425,7 +449,7 @@ function assertTool(args, context) {
   return {
     content: [
       { type: 'text', text: lines.join(NEWLINE) },
-      { type: 'text', text: JSON.stringify(report, null, 2) },
+      { type: 'text', text: inertJson(report) },
     ],
     isError: false,
   };
@@ -697,11 +721,42 @@ function receiptTool(args, context) {
     return {
       content: [
         { type: 'text', text: `${body}\n${RECEIPT_NO_COMMANDS}` },
-        { type: 'text', text: JSON.stringify(receipt, null, 2) },
+        { type: 'text', text: inertJson(receipt) },
       ],
       isError: false,
     };
   });
+}
+
+/**
+ * `autorun` over the repository the host stands in, through
+ * `context.autorunFor`. It reads files and asks git who wrote each line; no
+ * command an agent sends is accepted, and nothing is run.
+ */
+function autorunTool(args, context) {
+  const sent = COMMAND_ARGUMENTS.filter((name) => Object.hasOwn(args, name));
+  if (sent.length) {
+    return unavailable(`autorun: ${sent.join(', ')} not accepted. autorun never runs a command. A command sent over MCP is not one the user typed.`);
+  }
+  if (typeof context.autorunFor !== 'function') {
+    return unavailable('autorun: this session has no access to the repository. Start the server from inside the '
+      + 'repository the model was built from.');
+  }
+  const unknown = Object.keys(args).filter((name) => name !== 'format');
+  if (unknown.length) return unavailable(`autorun: unknown argument(s) ${unknown.map((name) => JSON.stringify(name)).join(', ')}; it takes format.`);
+  if (args.format !== undefined && args.format !== 'text' && args.format !== 'markdown') {
+    return unavailable('autorun: `format` is text or markdown.');
+  }
+  return Promise.resolve(context.autorunFor()).then(({ report, warnings }) => ({
+    content: [
+      { type: 'text', text: args.format === 'markdown'
+        ? [renderAutorunMarkdown(report), ...(warnings ?? []).map((warning) => `> warning: ${markdownText(warning)}`)].join('\n')
+        : [...(warnings ?? []).map((warning) => `warning: ${warning}`), renderAutorunText(report)].join('\n') },
+      // The report as JSON, with invisible characters as \uXXXX escapes: it parses to the same value.
+      { type: 'text', text: inertJson(report) },
+    ],
+    isError: false,
+  }));
 }
 
 /**
@@ -721,6 +776,7 @@ export function callTool(name, args, context) {
   if (name === 'lanes_plan') return lanesPlanTool(args, context);
   if (name === 'check_claims') return checkClaimsTool(args, context);
   if (name === 'receipt') return receiptTool(args, context);
+  if (name === 'autorun') return autorunTool(args, context);
   return toolContent(runTool(name, args, context));
 }
 
@@ -769,6 +825,7 @@ function runTool(name, args, context) {
  *            testPatterns?: string[]}) => Promise<{report: object, warnings: string[]}>,
  *          receiptFor?: (options: {staged?: boolean, range?: string, claims?: unknown[], testPatterns?: string[],
  *            maxFiles: number}) => Promise<{receipt: object, warnings: string[]}>,
+ *          autorunFor?: () => Promise<{report: object, warnings: string[]}>,
  *          files?: string[]|null}} context
  * @returns {object|null|Promise<object>} the response, null for a notification, or a
  *   promise of the response for a tool that answers asynchronously (`hotspots`)

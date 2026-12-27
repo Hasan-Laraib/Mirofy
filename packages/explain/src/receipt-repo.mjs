@@ -79,6 +79,9 @@ function rulesReports(baseSide, headSide, ruleFile) {
     index: indexModel(side.model),
     incompleteness: incompletenessFor({ gaps: asArray(side.scanGaps) }),
     acknowledgements: asArray(ruleFile.acknowledgedGaps),
+    // What the autorun reader read on this side, for no-new-autorun; null
+    // when the side was scanned without it.
+    autorun: side.autorun ?? null,
   });
   const inputs = { base: inputOf(baseSide), head: inputOf(headSide) };
   const results = { base: [], head: [] };
@@ -89,7 +92,7 @@ function rulesReports(baseSide, headSide, ruleFile) {
     for (const side of ['base', 'head']) {
       const input = inputs[side];
       try {
-        answers[side] = evaluateRule({ ...rule, id }, input.index, input.incompleteness, input.acknowledgements);
+        answers[side] = evaluateRule({ ...rule, id }, input.index, input.incompleteness, input.acknowledgements, input.autorun);
       } catch (error) {
         const missing = error instanceof TypeError ? SELECTOR_MATCHES_NOTHING.exec(message(error)) : null;
         if (!missing) throw new ChangeSetError(`rule ${JSON.stringify(id)} in ${where} cannot be evaluated: ${message(error)}`);

@@ -37,6 +37,8 @@ export const DEPRECATED_VERBS = Object.freeze({
 });
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
+/** The graph's gaps less the autorun reader's, which only `no-new-autorun` reads. */
+const scanGaps = (graph) => asArray(graph?.gaps).filter((gap) => gap?.adapter !== 'autorun');
 
 /** Index a model once; every verb reads this rather than re-scanning. */
 export function indexModel(model) {
@@ -65,9 +67,14 @@ export function indexModel(model) {
  *
  * When there are no gaps this says so explicitly rather than staying silent --
  * "complete" is information, and a missing field reads as an oversight.
+ *
+ * The autorun reader's gaps are not here. They are read by the rule
+ * `no-new-autorun` only, from the graph's autorun section: a YAML anchor in a
+ * workflow hides no component and no import, so it does not make an answer
+ * about them incomplete.
  */
 export function incompletenessFor(graph, { relevantPaths = null } = {}) {
-  const gaps = asArray(graph?.gaps);
+  const gaps = scanGaps(graph);
   // A gap records its path at the top level; `location` is the fact shape, not
   // the gap shape. Reading the wrong one made every gap report a null path,
   // which is a report nobody can act on.
@@ -274,7 +281,7 @@ export function explain({ model, graph = null, verb, args = [], depth = 3 }) {
       return { ...base, count: results.length, results };
     }
     case 'gaps': {
-      const gaps = asArray(graph?.gaps);
+      const gaps = scanGaps(graph);
       return { ...base, count: gaps.length, results: gaps };
     }
     case 'summary':

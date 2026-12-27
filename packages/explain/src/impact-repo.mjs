@@ -12,7 +12,8 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { ADAPTERS, scanRepository, CONFIG_ADAPTERS } from '../../scanner/src/scan-repository.mjs';
+import { ADAPTERS, scanRepository, CONFIG_ADAPTERS, rulesAskForAutorun } from '../../scanner/src/scan-repository.mjs';
+import { AUTORUN_ADAPTER_ID } from '../../scanner/src/adapters/autorun.mjs';
 import { componentIndex, deriveFromGraph, ownerOf } from '../../model/src/derive.mjs';
 import {
   ChangeSetError, defaultBranchRef, diffChanges, filesOfState, mergeBase, repositoryTop, resolveCommit,
@@ -115,11 +116,15 @@ export function goPackageClause(text) {
   return null;
 }
 
+/** The rule file a side reads: inside the checkout, however it was named, or the one file outside it. */
+const rulesFileOf = (root, { rulesPath, rulesShown = rulesPath ?? RULE_FILE, rulesOutside = null }) => (!rulesPath
+  ? path.join(root, RULE_FILE) : rulesOutside ?? path.resolve(root, rulesShown));
+
 /**
  * Read one scanned state into the shape analyseImpact takes. Runs while the
  * checkout exists: manifests and the rule file are read from it.
  */
-function sideFrom({ graph, inventories }, { root, state, files, rulesPath, rulesShown = rulesPath ?? RULE_FILE, rulesOutside = null, withRules }) {
+function sideFrom({ graph, inventories, autorun }, { root, state, files, rulesPath, rulesShown = rulesPath ?? RULE_FILE, rulesOutside = null, withRules }) {
   const facts = graph.facts({});
   const inTree = new Set(files);
   const analysed = new Set();
@@ -156,7 +161,7 @@ function sideFrom({ graph, inventories }, { root, state, files, rulesPath, rules
   // own copy, however it was named (an absolute --rules into the checkout
   // would otherwise read the working tree's file on both sides, and the change
   // could remove it unseen). Outside, it is the one file, as given.
-  const rulesFull = !rulesPath ? path.join(root, RULE_FILE) : rulesOutside ?? path.resolve(root, rulesShown);
+  const rulesFull = rulesFileOf(root, { rulesPath, rulesShown, rulesOutside });
   // Only the head's rules judge the change, so only the head's file is read:
   // a malformed rule file at the base must not abort an answer that never uses it.
   if (withRules && fs.existsSync(rulesFull)) {
@@ -179,6 +184,8 @@ function sideFrom({ graph, inventories }, { root, state, files, rulesPath, rules
     ruleFile.baseline = readBaselineBeside(rulesFull, rulesShown);
   }
 
+  const gaps = graph.gaps().map((gap) => ({ path: gap.path ?? null, reason: gap.reason, adapter: gap.adapter }));
+  const isAutorun = (gap) => gap.adapter === AUTORUN_ADAPTER_ID;
   return {
     side: {
       state,
@@ -186,7 +193,14 @@ function sideFrom({ graph, inventories }, { root, state, files, rulesPath, rules
       analysed: [...analysed],
       dependencies,
       unresolved,
-      scanGaps: graph.gaps().map((gap) => ({ path: gap.path ?? null, reason: gap.reason, adapter: gap.adapter })),
+      // The autorun reader's gaps stay with what it read: they hide no import,
+      // and every reader of scanGaps would otherwise call itself unproven over
+      // a workflow anchor.
+      scanGaps: gaps.filter((gap) => !isAutorun(gap)),
+      // What the autorun reader read, for no-new-autorun; null when it did not run.
+      autorun: autorun
+        ? { inventory: [...(inventories[AUTORUN_ADAPTER_ID] ?? [])], entries: autorun.entries, gaps: gaps.filter(isAutorun) }
+        : null,
       linkageOf: (file) => linkage.get(file) ?? null,
       componentOf: (file) => ownerOf(file, packages)?.name ?? null,
       goPackageClause: (file) => clauses.get(file) ?? null,
@@ -199,9 +213,21 @@ function sideFrom({ graph, inventories }, { root, state, files, rulesPath, rules
   };
 }
 
-/** Scan a checkout and read it into an impact side: the one scan path every caller shares. */
-async function scanSide(root, state, files, { rulesPath, rulesShown, rulesOutside, withRules }) {
-  const scanned = await scanRepository({ repoRoot: root, revision: state.revision });
+/**
+ * Scan a checkout and read it into an impact side: the one scan path every caller shares.
+ * `autorun`: `'rules'` reads what runs automatically when this side's rule file
+ * holds a no-new-autorun rule; a boolean decides outright (the base follows the head).
+ *
+ * @param {string} root
+ * @param {{kind: string, revision: string, label: string}} state
+ * @param {string[]} files
+ * @param {{rulesPath?: string, rulesShown?: string, rulesOutside?: string|null, withRules: boolean, autorun?: 'rules'|boolean}} options
+ */
+async function scanSide(root, state, files, { rulesPath, rulesShown, rulesOutside, withRules, autorun = 'rules' }) {
+  const asked = autorun === 'rules'
+    ? rulesAskForAutorun(rulesFileOf(root, { rulesPath, rulesShown, rulesOutside }))
+    : Boolean(autorun);
+  const scanned = await scanRepository({ repoRoot: root, revision: state.revision, autorun: asked });
   return sideFrom(scanned, { root, state, files, rulesPath, rulesShown, rulesOutside, withRules });
 }
 
@@ -312,8 +338,9 @@ export async function impactForRepository(dir, {
     }
     return withRevisionCheckout(dir, revision, (root) => fn(root, 'a temporary checkout of the revision'), warnings);
   };
-  const read = (state, fileList, withRules = true) => async (root, scannedAt) => {
-    return { ...await scanSide(root, state, fileList, { rulesPath, rulesShown, rulesOutside, withRules }), scannedAt };
+  /** @param {'rules'|boolean} [autorun] */
+  const read = (state, fileList, withRules = true, autorun = 'rules') => async (root, scannedAt) => {
+    return { ...await scanSide(root, state, fileList, { rulesPath, rulesShown, rulesOutside, withRules, autorun }), scannedAt };
   };
 
   let headRead;
@@ -329,7 +356,9 @@ export async function impactForRepository(dir, {
   let baseRead = null;
   if (scanBase && baseRevision && changes.length) {
     const baseState = { kind: /** @type {'revision'} */ ('revision'), revision: baseRevision, label: baseRevision };
-    baseRead = await scanRevision(baseRevision, read(baseState, filesOfState(dir, { revision: baseRevision }), false));
+    // Read with autorun exactly when the head was: the head's rules judge both sides.
+    baseRead = await scanRevision(baseRevision, read(baseState, filesOfState(dir, { revision: baseRevision }), false,
+      Boolean(headRead.side.autorun)));
   }
 
   const report = analyseImpact({
