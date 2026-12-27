@@ -2115,6 +2115,31 @@ export const IMPORTED_ROWS = [
       '[6.102] a rule the receipt cannot evaluate is refused naming it: an unknown kind, a missing limit, or a selector that matches nothing on either side',
       '[6.102] the Proof snapshot writes nothing beside the index with core.splitIndex on, leaves the receipt\'s own outputs out as literal paths, and names no scratch path when cleanup fails',
       '[6.102] the Proof verdict compares two completed runs only, and rules cross and improve in the order pass, unproven, fail',
+      '[6.102] a rule about a component the change adds is crossed when the head does not show it holds, and stays unchanged with a note only when it passes there',
+      '[6.102] the receipt\'s own output and a shared directory whose names start with two dots are still inside the repository',
+      '[6.102] a baseline applied at the head leaves a rule about a removed component crossed as not-evaluable, and --ci stops on it',
+    ],
+  },
+  {
+    // The receipt as a command and as an MCP tool. Text by default, JSON as the
+    // engine returns it, and Markdown for a pull-request description, which is
+    // re-rendered with shorter lists until it fits a body and stays inert with
+    // hostile names. --ci exits 1 on a failed claim, a new rule violation, a rule
+    // that no longer applies or a failing Proof run at the head. Over MCP the
+    // receipt is structural only: a command an agent sends is refused before
+    // the host is called, and the host forces Proof off.
+    id: '6.103',
+    name: 'mirofy receipt as text, JSON and a pull-request description with --ci gating, and receipt over MCP structural only',
+    origin: 'N',
+    phase: 'P5',
+    proof: 'receipt.test.mjs',
+    testTitle: [
+      '[6.103] mirofy receipt prints the change as text by default and as a pull-request description with --format markdown',
+      '[6.103] --ci exits 1 on a failed claim, a new rule violation or a failing Proof run at the head, and 0 when every check holds',
+      '[6.103] the markdown receipt fits a pull-request body however large the change, and stays inert with hostile names',
+      '[6.103] receipt flags are checked: html-only flags, --staged with --range, --setup without --prove, and unknown flags exit 2',
+      '[6.103] receipt over MCP is structural only: it refuses a command, never passes one to the host, and says how to run Proof',
+      '[6.103] the same change gives the same receipt from the CLI and over MCP',
     ],
   },
   {

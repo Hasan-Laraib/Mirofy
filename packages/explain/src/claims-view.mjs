@@ -80,8 +80,9 @@ const GLYPH = { pass: '✓ pass', fail: '✗ FAIL', unproven: '? UNPROVEN' };
 /**
  * The Markdown view: a table, at most `limit` claims (failures and unproven
  * first), and a summary. Every claim-supplied or scan-supplied string is escaped.
+ * `glyphs` spells each outcome; the receipt writes them as its page does.
  */
-export function renderClaimsMarkdown(report, { limit = 20 } = {}) {
+export function renderClaimsMarkdown(report, { limit = 20, glyphs = GLYPH } = {}) {
   const results = asArray(report.results);
   const rank = { fail: 0, unproven: 1, pass: 2 };
   const ordered = results.map((result, at) => ({ result, at }))
@@ -93,7 +94,7 @@ export function renderClaimsMarkdown(report, { limit = 20 } = {}) {
     const more = asArray(result.citations).length > 3 ? ` …and ${asArray(result.citations).length - 3} more` : '';
     const blocked = asArray(result.blockedBy).slice(0, 2).map((gap) => `blocked by ${text(gapText(gap))}`);
     const why = [text(result.reason), ...blocked].join('<br>');
-    lines.push(`| ${GLYPH[result.outcome] ?? '?'} | ${text(result.id)} | ${why} | ${cites.join(', ')}${more} |`);
+    lines.push(`| ${glyphs[result.outcome] ?? '?'} | ${text(result.id)} | ${why} | ${cites.join(', ')}${more} |`);
   }
   if (ordered.length > limit) lines.push('', `…and ${ordered.length - limit} more claims.`);
   const summary = claimsSummary(report);

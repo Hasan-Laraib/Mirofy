@@ -14,12 +14,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { handleLine } from '../src/server.mjs';
+import { MCP_MAX_IMPACT_FILES, handleLine } from '../src/server.mjs';
 import { commitsForRepo } from '../../explain/src/git-log.mjs';
 import { hotspotsForRepository } from '../../explain/src/hotspots-repo.mjs';
 import { impactForRepository } from '../../explain/src/impact-repo.mjs';
 import { lanesForRepository } from '../../explain/src/lanes-repo.mjs';
 import { filesOfState } from '../../explain/src/git-history.mjs';
+import { receiptForRepository } from '../../explain/src/receipt-repo.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -52,6 +53,9 @@ const context = {
   hotspotsFor: async ({ since, maxCommits }) => (await hotspotsForRepository(repoRoot, { since, maxCommits })).report,
   impactFor: async (options) => (await impactForRepository(repoRoot, options)).report,
   lanesFor: (options) => lanesForRepository(repoRoot, { ...options, prove: null }),
+  // Never Proof, and bounded. The delta names no repository here; `mirofy mcp` names
+  // it for a range, as `mirofy receipt` does.
+  receiptFor: (options) => receiptForRepository(repoRoot, { ...options, prove: null, maxFiles: MCP_MAX_IMPACT_FILES }),
   // The repository's file list, for claims that need to know a file was never there.
   files: (() => { try { return filesOfState(repoRoot, { worktree: true }); } catch { return null; } })(),
 };

@@ -295,6 +295,13 @@ try {
         ["lanes", "--base", "HEAD", "--scope", "api=src/api/**", "--scope", "store=src/store/**"],
         ["lanes", "left", "right", "--repo", lanesRepo, "--base", "main", "--format", "html", "--out", path.join(probe, "lanes.html")],
       ] },
+    // One receipt for one change, from the installed package: a range on the
+    // two-branch repository (right adds an import, so the delta is not empty)
+    // as a pull-request description, then the probe's dirty working tree (map
+    // left its outputs there, untracked) and its index, which reach the
+    // temporary-index and in-place scan paths.
+    receipt: { mode: "runs", argv: ["receipt", "--range", "main..right", "--format", "markdown"], cwd: lanesRepo,
+      expect: /<!-- mirofy:receipt -->/, alsoCwd: repo, also: [["receipt"], ["receipt", "--staged", "--format", "json"]] },
     // Explicit output paths: by default tree writes into <repo>/scan/, which
     // drift below reads as its evidence graph.
     tree: { mode: "runs", argv: ["tree", ".", path.join(probe, "t.html"),

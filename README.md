@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-151%20rows%20proved-3b82f6?style=flat-square" alt="151 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-152%20rows%20proved-3b82f6?style=flat-square" alt="152 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -421,7 +421,7 @@ node packages/core/bin/mirofy.mjs render architecture scan/diagram.json out.html
 ```
 
 Against **this repository** it records **1,785 facts** across **307 files**,
-with **41 gaps** it could not read; derives **19 components and 32
+with **42 gaps** it could not read; derives **19 components and 32
 relationships** — every one citing the file and line it came from — and draws
 **twelve**, recording what it left out and why.
 
@@ -598,7 +598,7 @@ is the opposite of what a change to it affects. For that, ask `upstream`, or
 
 ### Your agent can ask too
 
-The same queries over MCP — 17 tools, the same engine, not a second
+The same queries over MCP — 18 tools, the same engine, not a second
 implementation that could disagree with the CLI. `assert`, `timeline`,
 `hotspots` and `change_impact` are there too, because "is this change allowed",
 "what has been moving here" and "what does my edit reach" are questions an agent
@@ -624,6 +624,18 @@ cited `path:line@sha`, and an unproven claim is not a true one. `calls` is never
 checked (there is no call graph), and a claim naming a component that does not
 exist is an error, not a pass. `mirofy claims --ci` exits 1 on a failed claim and
 on an unproven one unless `--allow-unproven`.
+
+The `receipt` tool gives one receipt for one change, as `mirofy receipt` does in
+a terminal: the working tree against HEAD (untracked files included), the index
+(`staged`), or a range `base..head`. It holds the architecture delta between
+the two sides, what the change reaches by imports, the rules it crossed (the
+head's rule file judged on both sides, with the baseline beside it applied and
+named) and the claims you pass, checked at the head, every item cited. Over MCP
+it is structural only: it never runs a command, and `prove` is refused. In a
+terminal, `mirofy receipt --prove "npm test"` runs your command on both sides in
+temporary checkouts, `--format markdown` writes a pull-request description that
+fits GitHub's limit, and `--ci` exits 1 on a failed claim, a rule violation no
+baseline accepts, a rule that no longer applies, or a failing run at the head.
 
 The incompleteness warning is in the **prose** an agent reads, not only the
 JSON. Most clients feed the text to the model and drop the rest.
@@ -878,7 +890,7 @@ project's own README states. Where archify is ahead, it says so.
 | change impact (blast radius) | ✅ | partial | archify is ahead on granularity: its Code Analysis PR mode fingerprints changed definitions and lists their direct, bound call sites, symbol by symbol. Mirofy follows file imports and does not identify the callers of a changed function. archify's walk stops at direct callers, bounded to 32 changed files, and its usage notes call it "not complete transitive impact". Mirofy's `impact` follows imports transitively, cites every link with `file:line@revision`, lists the tests and rules it reaches, and names what it could not resolve, with no risk score. |
 | pull-request walkthrough on the diagram | ✅ | ✅ | Both mark added, removed and changed elements on the diagram with a Before / Delta / After view. Mirofy's marks cite `file:line@revision` from the side each change came from, never infer a rename, are measured for WCAG AA in both themes (conformance rows 6.40 to 6.43), and its page is translated into 12 locales. Mirofy's delta covers the architecture diagram derived from a repository; archify's covers every diagram type. archify also attaches to GitLab MRs, and its Action puts light and dark SVGs in the PR comment. Mirofy's comment draws the delta as Mermaid, which GitHub renders from text, and ships the SVGs as a workflow artifact, because showing an image in a comment needs hosting its token is not trusted with. |
 | one-page explainer answers | — | ✅ | archify answers a question as a page in four styles. |
-| MCP server | ✅ | — | 17 tools over the same engine as the CLI. |
+| MCP server | ✅ | — | 18 tools over the same engine as the CLI. |
 | UI locales | ✅ 12 | ✅ 10 | Mirofy: `en`, `zh-CN`, `ja`, `ko`, `es`, `de`, `fr`, `pt-BR`, `ar`, `zh-TW`, `ru`, `th`. archify: `en`, `zh-CN`, `zh-TW`, `es`, `ko`, `ar`, `ru`, `th`, `ja`, `pt-BR`, and any other language through `meta.translations`. archify has no locale Mirofy lacks; only Mirofy has `de` and `fr`. |
 | WCAG-audited palette | ✅ | partial | Mirofy: every preset's diagram colours meet WCAG AA in both themes, proved by conformance row 4.18, and the delta marks against every preset's canvas by row 6.41. Viewer chrome, print and static export are not covered. archify's changelog reports that some light-preset text meets 4.5:1. Its README makes no WCAG claim. |
 | right-to-left chrome | ✅ | — | archify's Arabic catalogue translates the copy. Its locale notes say full RTL support is tracked as an open issue. |
@@ -1021,8 +1033,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **173 rows**. **151 are proved without a browser**;
-21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 172.
+The conformance matrix has **174 rows**. **152 are proved without a browser**;
+21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 173.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit

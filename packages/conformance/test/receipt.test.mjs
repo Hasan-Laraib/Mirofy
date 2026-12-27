@@ -8,13 +8,18 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { fixtureEnv, makeReceiptFixture, MATH, MATH_IMPORTING_APP } from './helpers/receipt-fixture.mjs';
 import { impactForRepository } from '../../explain/src/impact-repo.mjs';
 import { ChangeSetError } from '../../explain/src/git-history.mjs';
-import { parseRange, proofNotRunReason, proofVerdict, rulesCrossed } from '../../explain/src/receipt.mjs';
+import { RECEIPT_CLAIM, assembleReceipt, parseRange, proofNotRunReason, proofVerdict, rulesCrossed } from '../../explain/src/receipt.mjs';
 import { snapshotCommit } from '../../explain/src/git-history.mjs';
 import { receiptForRepository } from '../../explain/src/receipt-repo.mjs';
+import { RECEIPT_MARKER, RECEIPT_NO_COMMANDS, receiptFailures, renderReceiptMarkdown, renderReceiptText } from '../../explain/src/receipt-view.mjs';
+import { MAX_BODY } from '../../explain/src/pr-report.mjs';
+import { resolveShares } from '../../explain/src/proof.mjs';
+import { MCP_MAX_IMPACT_FILES, TOOLS, handleMessage } from '../../mcp/src/server.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-receipt-test-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
@@ -400,4 +405,262 @@ test('[6.102] the Proof verdict compares two completed runs only, and rules cros
   assert.deepEqual(rules.unchanged, ['pass-pass', 'fail-same']);
   assert.deepEqual(rules.base, { passed: 3, failed: 4, unproven: 2, notEvaluable: 0 });
   assert.deepEqual(rules.head, { passed: 3, failed: 4, unproven: 2, notEvaluable: 0 });
+});
+
+test('[6.102] a rule about a component the change adds is crossed when the head does not show it holds, and stays unchanged with a note only when it passes there', () => {
+  const absent = (id) => ({ id, kind: 'forbid-dependency', outcome: 'not-evaluable', selector: 'src/plugins', violations: [],
+    reason: 'src/plugins matches no component at the base' });
+  const base = { total: 3, results: [absent('added-pass'), absent('added-unproven'), absent('added-fail-bare')] };
+  const head = { total: 3, results: [
+    { id: 'added-pass', kind: 'forbid-dependency', outcome: 'pass', reason: 'No violation, over a complete scan.', violations: [] },
+    { id: 'added-unproven', kind: 'forbid-dependency', outcome: 'unproven', reason: 'No violation found, but 1 file was not read.', violations: [] },
+    { id: 'added-fail-bare', kind: 'forbid-dependency', outcome: 'fail', reason: 'fails with no violation listed', violations: [] },
+  ] };
+  const rules = rulesCrossed({ base, head, path: 'architecture-rules.json' });
+  assert.deepEqual(rules.crossed.map((entry) => [entry.id, entry.base, entry.head]),
+    [['added-unproven', 'not-evaluable', 'unproven'], ['added-fail-bare', 'not-evaluable', 'fail']]);
+  assert.match(rules.crossed[0].reason, /^src\/plugins matches nothing at the base, so this rule is judged at the head only, where it is unproven/);
+  assert.deepEqual(rules.unchanged, ['added-pass']);
+  assert.deepEqual(rules.notes.map((entry) => entry.id), ['added-pass']);
+  assert.deepEqual(rules.improved, []);
+
+  // And the gate sees both: unproven unless --allow-unproven, a failure always.
+  const receipt = assembleReceipt({ change: { mode: 'staged' }, delta: {}, reach: {}, rules });
+  const failures = receiptFailures(receipt);
+  assert.ok(failures.some((line) => line.includes('added-unproven')), JSON.stringify(failures));
+  assert.ok(failures.some((line) => line.includes('added-fail-bare')), JSON.stringify(failures));
+  assert.ok(!failures.some((line) => line.includes('added-pass')), JSON.stringify(failures));
+  const allowed = receiptFailures(receipt, { allowUnproven: true });
+  assert.ok(!allowed.some((line) => line.includes('added-unproven')), JSON.stringify(allowed));
+  assert.ok(allowed.some((line) => line.includes('added-fail-bare')), JSON.stringify(allowed));
+});
+
+test('[6.102] the receipt\'s own output and a shared directory whose names start with two dots are still inside the repository', async () => {
+  const clone = cloneAtMain();
+  write(clone, '..x.html', '<!doctype html><title>an earlier receipt</title>\n');
+  write(clone, 'src/app/extra.js', 'export const extra = 1;\n');
+  fs.mkdirSync(path.join(clone, '..cache'));
+  write(clone, '..cache/kept.txt', 'shared\n');
+  settle(clone);
+  const before = checkoutState(clone);
+
+  const { receipt } = await receiptForRepository(clone, { prove: { command: 'node check-extra.mjs' }, ownOutputs: [path.join(clone, '..x.html')] });
+  assert.ok(!receipt.reach.changed.some((entry) => entry.path === '..x.html'), JSON.stringify(receipt.reach.changed.map((entry) => entry.path)));
+  assert.ok(receipt.reach.changed.some((entry) => entry.path === 'src/app/extra.js'));
+  const tree = git(clone, ['ls-tree', '-r', '--name-only', receipt.proof.runs[1].sha]).split('\n');
+  assert.ok(tree.includes('src/app/extra.js'));
+  assert.ok(!tree.includes('..x.html'), 'the receipt\'s own output is not in the snapshot');
+  assert.deepEqual(checkoutState(clone), before);
+
+  assert.deepEqual(resolveShares(clone, ['..cache']).map((share) => share.rel), ['..cache']);
+  assert.throws(() => resolveShares(clone, ['../outside']), (error) => error instanceof ChangeSetError && /outside the repository/.test(error.message));
+});
+
+test('[6.102] a baseline applied at the head leaves a rule about a removed component crossed as not-evaluable, and --ci stops on it', async () => {
+  const clone = cloneAtMain();
+  write(clone, 'architecture-rules.json', RULES_WITH([{ id: 'server-not-app', kind: 'forbid-dependency', from: 'src/server', to: 'src/app' }]));
+  write(clone, 'architecture-baseline.json', git(dir, ['show', 'known:architecture-baseline.json']));
+  fs.rmSync(path.join(clone, 'src/server/routes.js'));
+  settle(clone);
+
+  const { receipt } = await receiptForRepository(clone, {});
+  const { rules } = receipt;
+  assert.deepEqual(rules.baseline, { path: 'architecture-baseline.json', source: 'default' });
+  assert.deepEqual(rules.head, { passed: 2, failed: 0, unproven: 0, notEvaluable: 1 });
+  const removed = rules.crossed.find((entry) => entry.id === 'server-not-app');
+  assert.deepEqual({ base: removed?.base, head: removed?.head, violations: removed?.violations },
+    { base: 'pass', head: 'not-evaluable', violations: [] });
+  for (const allowUnproven of [false, true]) {
+    const failures = receiptFailures(receipt, { allowUnproven });
+    assert.ok(failures.some((line) => line.includes('server-not-app') && /no longer applies/.test(line)), JSON.stringify(failures));
+  }
+});
+
+// ---- Row 6.103: the command and the MCP tool ----
+
+const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../core/bin/mirofy.mjs');
+/** `mirofy receipt ...` in `cwd`, with the fixture's git environment. */
+function runReceipt(cwd, args, input = '') {
+  return spawnSync(process.execPath, [cli, 'receipt', ...args], { cwd, env, encoding: 'utf8', input });
+}
+const claimsFile = (name, claims) => {
+  const file = path.join(tmp, name);
+  fs.writeFileSync(file, JSON.stringify(claims));
+  return file;
+};
+
+test('[6.103] mirofy receipt prints the change as text by default and as a pull-request description with --format markdown', async () => {
+  const text = runReceipt(dir, ['--range', 'main..feature']);
+  assert.equal(text.status, 0, text.stderr);
+  assert.ok(text.stdout.includes('lib-is-a-leaf'), text.stdout);
+  assert.ok(text.stdout.includes('src/lib/math.js:1@'), text.stdout);
+  assert.ok(text.stdout.includes(RECEIPT_CLAIM), text.stdout);
+
+  const markdown = runReceipt(dir, ['--range', 'main..feature', '--format', 'markdown']);
+  assert.equal(markdown.status, 0, markdown.stderr);
+  assert.equal(markdown.stdout.split('\n')[0].trim(), RECEIPT_MARKER);
+  for (const heading of ['### Architecture delta', '### Reach', '### Rules crossed']) assert.ok(markdown.stdout.includes(heading), heading);
+  assert.ok(!markdown.stdout.includes('### Proof'));
+  assert.ok(!markdown.stdout.includes('### Claims'));
+
+  const claims = claimsFile('receipt-claims.json', [{ kind: 'imports', from: 'src/lib', to: 'src/app' }, { kind: 'no-cycle' }]);
+  const withClaims = runReceipt(dir, ['--range', 'main..feature', '--format', 'markdown', '--claims', claims]);
+  assert.equal(withClaims.status, 0, withClaims.stderr);
+  assert.ok(withClaims.stdout.includes('### Claims'));
+  assert.ok(withClaims.stdout.includes('✗ fail'), withClaims.stdout);
+  // The same claims from stdin.
+  const piped = runReceipt(dir, ['--range', 'main..feature', '--format', 'markdown', '--claims', '-'], fs.readFileSync(claims, 'utf8'));
+  assert.equal(piped.stdout, withClaims.stdout);
+
+  const json = runReceipt(dir, ['--range', 'main..feature', '--format', 'json']);
+  assert.equal(json.status, 0, json.stderr);
+  const { receipt } = await receiptForRepository(dir, { range: 'main..feature' });
+  assert.deepEqual(JSON.parse(json.stdout), receipt);
+});
+
+test('[6.103] --ci exits 1 on a failed claim, a new rule violation or a failing Proof run at the head, and 0 when every check holds', () => {
+  const tidy = runReceipt(dir, ['--range', 'main..tidy', '--ci']);
+  assert.equal(tidy.status, 0, tidy.stderr);
+  const feature = runReceipt(dir, ['--range', 'main..feature', '--ci']);
+  assert.equal(feature.status, 1, feature.stderr);
+  assert.match(feature.stderr, /lib-is-a-leaf/);
+  const known = runReceipt(dir, ['--range', 'main..known', '--ci']);
+  assert.equal(known.status, 0, known.stderr);
+
+  const calls = claimsFile('receipt-calls.json', [{ kind: 'calls', from: 'src/app', to: 'src/lib' }]);
+  const unproven = runReceipt(dir, ['--range', 'main..tidy', '--claims', calls, '--ci']);
+  assert.equal(unproven.status, 1, unproven.stderr);
+  assert.match(unproven.stderr, /calls:/);
+  assert.equal(runReceipt(dir, ['--range', 'main..tidy', '--claims', calls, '--ci', '--allow-unproven']).status, 0);
+
+  const clone = cloneAtMain();
+  write(clone, 'src/app/extra.js', 'export const extra = 1;\n');
+  settle(clone);
+  const proved = runReceipt(clone, ['--prove', 'node check-extra.mjs', '--ci']);
+  assert.equal(proved.status, 1, proved.stderr);
+  assert.match(proved.stderr, /Proof/);
+
+  // Without --ci the command reports and exits 0.
+  assert.equal(runReceipt(dir, ['--range', 'main..feature']).status, 0);
+  assert.equal(runReceipt(dir, ['--range', 'main..tidy', '--claims', calls]).status, 0);
+  const reported = runReceipt(clone, ['--prove', 'node check-extra.mjs']);
+  assert.equal(reported.status, 0, reported.stderr);
+  assert.match(reported.stdout, /broken-by-change/);
+});
+
+/** A receipt far larger than any pull-request body, with a hostile claim id. */
+async function hugeReceipt() {
+  const claims = [{ kind: 'imports', from: 'src/lib', to: 'src/app' }, { kind: 'no-cycle' }];
+  const big = JSON.parse(JSON.stringify((await receiptForRepository(dir, { range: 'main..feature', claims })).receipt));
+  big.reach.changed = Array.from({ length: 5000 }, (_, at) => ({
+    path: `src/generated/module-${String(at).padStart(4, '0')}/index.js`, status: 'added', component: 'src/generated', analysed: true, test: false,
+  }));
+  big.reach.summary.changed = 5000;
+  big.change.files.changed = 5000;
+  big.delta.components.push(...Array.from({ length: 300 }, (_, at) => ({
+    id: `src/generated/module-${String(at).padStart(4, '0')}`, status: 'added', changes: [], base: null,
+    head: { label: `module-${at}`, kind: 'module', evidence: [{ path: `src/generated/module-${at}/index.js`, line: 1, side: 'head',
+      revision: refs.feature, ref: `src/generated/module-${at}/index.js:1@${refs.feature.slice(0, 12)}` }] },
+  })));
+  big.delta.summary.components.added += 300;
+  big.claims.results[1].id = '`<script>x</script>`@org/team|';
+  return big;
+}
+
+test('[6.103] the markdown receipt fits a pull-request body however large the change, and stays inert with hostile names', async () => {
+  const big = await hugeReceipt();
+  const markdown = renderReceiptMarkdown(big);
+  assert.ok(markdown.length <= MAX_BODY, `${markdown.length} characters`);
+  assert.ok(markdown.startsWith(`${RECEIPT_MARKER}\n`));
+  assert.ok(markdown.includes('…and'), 'a cut list says how many more');
+  assert.ok(!markdown.includes('<script'), 'no raw HTML from a claim');
+  assert.ok(markdown.includes('@\u200Dorg'), 'the mention is broken');
+  assert.ok(markdown.includes(`> ${RECEIPT_CLAIM}`));
+  assert.equal(renderReceiptMarkdown(big), markdown, 'deterministic');
+
+  const text = renderReceiptText(big, { top: 40 });
+  assert.ok(text.includes(`…and ${5000 - 40} more`), 'the changed files stop at top');
+  assert.ok(!text.includes('src/generated/module-0040/index.js'));
+  assert.ok(text.includes(JSON.stringify(big.claims.results[1].id)), 'a hostile id prints JSON-quoted');
+});
+
+test('[6.103] receipt flags are checked: html-only flags, --staged with --range, --setup without --prove, and unknown flags exit 2', () => {
+  const clone = cloneAtMain();
+  settle(clone);
+  const before = checkoutState(clone);
+  /** @type {Array<[string[], RegExp]>} */
+  const cases = [
+    [['--out', 'x.html'], /receipt: --out only applies with --format html/],
+    [['--staged', '--range', 'a..b'], /receipt: .*--staged.*--range/],
+    [['--setup', 'x'], /receipt: --setup only applies with --prove/],
+    [['--baseline', 'f', '--no-baseline'], /receipt: .*--baseline.*--no-baseline/],
+    [['--range', 'main'], /receipt: --range "main"/],
+    [['--frobnicate'], /receipt: unknown flag --frobnicate/],
+  ];
+  for (const [args, pattern] of cases) {
+    const ran = runReceipt(clone, args);
+    assert.equal(ran.status, 2, `${args.join(' ')}: ${ran.stderr}`);
+    assert.match(ran.stderr, pattern, args.join(' '));
+    assert.equal(ran.stdout, '', args.join(' '));
+  }
+  assert.equal(fs.existsSync(path.join(clone, 'x.html')), false);
+  assert.deepEqual(checkoutState(clone), before);
+});
+
+/** A tools/call of `receipt` against a session whose host reads the fixture, recording every call. */
+function receiptSession() {
+  const calls = [];
+  const context = {
+    model: { components: [], relationships: [] },
+    graph: null,
+    receiptFor: (options) => {
+      calls.push(options);
+      return receiptForRepository(dir, { ...options, prove: null });
+    },
+  };
+  const call = (args) => Promise.resolve(handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'receipt', arguments: args } }, context)).then((response) => response.result);
+  return { calls, call };
+}
+
+test('[6.103] receipt over MCP is structural only: it refuses a command, never passes one to the host, and says how to run Proof', async () => {
+  const tool = TOOLS.find((entry) => entry.name === 'receipt');
+  assert.ok(tool, 'receipt is advertised');
+  assert.equal(tool.inputSchema.additionalProperties, false);
+  for (const name of ['prove', 'setup', 'share', 'timeout', 'command']) {
+    assert.equal(Object.hasOwn(tool.inputSchema.properties, name), false, name);
+  }
+  assert.match(tool.description, /never runs a command/);
+
+  const { calls, call } = receiptSession();
+  const refusedCommand = await call({ range: 'main..feature', prove: 'npm test' });
+  assert.equal(refusedCommand.isError, true);
+  assert.ok(refusedCommand.content[0].text.includes(RECEIPT_NO_COMMANDS), refusedCommand.content[0].text);
+  const both = await call({ staged: true, range: 'main..feature' });
+  assert.equal(both.isError, true);
+  const long = await call({ range: `${'a'.repeat(300)}..${'b'.repeat(298)}` });
+  assert.equal(long.isError, true);
+  assert.deepEqual(calls, [], 'no refused call reached the host');
+
+  const good = await call({ range: 'main..feature' });
+  assert.equal(good.isError, false, good.content[0].text);
+  assert.ok(good.content[0].text.endsWith(RECEIPT_NO_COMMANDS));
+  assert.ok(good.content[0].text.includes('lib-is-a-leaf'));
+  assert.deepEqual(calls, [{ range: 'main..feature', maxFiles: MCP_MAX_IMPACT_FILES }]);
+
+  const markdown = await call({ range: 'main..feature', format: 'markdown' });
+  assert.ok(markdown.content[0].text.startsWith(RECEIPT_MARKER), markdown.content[0].text.slice(0, 80));
+
+  const nothing = await call({ range: 'main..feature', claims: [{ kind: 'imports', from: 'src/nope', to: 'src/app' }] });
+  assert.equal(nothing.isError, true);
+  assert.match(nothing.content[0].text, /matches no component/);
+});
+
+test('[6.103] the same change gives the same receipt from the CLI and over MCP', async () => {
+  const ran = runReceipt(dir, ['--range', 'main..feature', '--max-files', String(MCP_MAX_IMPACT_FILES), '--format', 'json']);
+  assert.equal(ran.status, 0, ran.stderr);
+  const { call } = receiptSession();
+  const answer = await call({ range: 'main..feature' });
+  assert.equal(answer.isError, false, answer.content[0].text);
+  assert.deepEqual(JSON.parse(ran.stdout), JSON.parse(answer.content[1].text));
 });

@@ -38,7 +38,8 @@ export function ownOutputPaths(dir, ownOutputs) {
   let root = path.resolve(dir);
   try { root = fs.realpathSync.native(root); } catch { /* compared as given */ }
   return new Set(ownOutputs.map((entry) => path.relative(root, real(entry)).split(path.sep).join('/'))
-    .filter((entry) => entry && !entry.startsWith('..') && !path.isAbsolute(entry)));
+    // Outside `dir` is `..` or `../...`; a file named `..x.html` is inside it.
+    .filter((entry) => entry && entry !== '..' && !entry.startsWith('../') && !path.isAbsolute(entry)));
 }
 
 /**

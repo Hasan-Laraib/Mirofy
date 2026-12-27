@@ -85,6 +85,7 @@ function usage() {
   ${SELF} hotspots [directory] [output.html] [--repo path] [--since 12.months] [--max-commits N] [--top 10] [--format text|json|html] [--json] [--out dir] [--min-revs 2] [--min-coupling-revs 5] [--min-shared 5] [--min-coupling 30] [--max-changeset 30]   churn × complexity × fan-in, and change coupling, from git history
   ${SELF} lanes [ref...] [--repo path] [--base ref] [--scope name=glob,glob]... [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]] [--test-pattern glob]... [--format text|json|markdown|html] [--out file] [--budget 24] [--theme light|dark] [--lang en] [--json] [--ci]   (html: one offline page of the base architecture with each lane lettered) which parallel branches (or planned scopes) collide, break together or must merge in order, every finding cited; --prove runs your command on each side and on the merge in temporary checkouts ({tests} expands to the tests each side reaches, by impact's test patterns unless --test-pattern names others; --share links a directory such as node_modules into each; --timeout default 600); --ci exits 1 on a conflict or a pair that breaks together
   ${SELF} impact [directory] [output.html] [--repo path] [--base ref] [--head ref] [--files a,b | --files -] [--staged | --working-tree] [--depth N] [--max-files 5000] [--test-pattern glob] [--rules path] [--no-base-scan] [--top 40] [--format text|json|markdown|html] [--json] [--out dir]   what a change reaches by imports: files, components, tests, cycles and rules, every link cited
+  ${SELF} receipt [directory] [--repo path] [--staged | --range base..head] [--claims file|-] [--rules path] [--baseline file | --no-baseline] [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]] [--test-pattern glob]... [--max-files 5000] [--top 40] [--format text|json|markdown|html] [--out file] [--budget 24] [--theme light|dark] [--lang en] [--ci] [--allow-unproven]   one receipt for a change (default: the working tree against HEAD): the architecture delta, what it reaches, the rules it crosses, the claims checked, and Proof only when you pass --prove
   ${SELF} timeline --diagram <out.timeline.json> [--title text] [--events 60]   tags and hotfix/revert/incident commits as a timeline
   ${SELF} drift --base <graph.json> --head <graph.json> [--json] [--markdown]
   ${SELF} delta --base <rev> --head <rev> [--repo path] [--format html|svg|json|markdown] [--out file | --out-dir dir] [--theme light|dark] [--lang en] [--budget 24]   draw what changed between two revisions
@@ -1496,11 +1497,12 @@ async function commandMcp(argv) {
     process.exit(2);
   }
 
-  const { handleLine } = await import(bundledModule('mcp/src/server.mjs'));
+  const { handleLine, MCP_MAX_IMPACT_FILES } = await import(bundledModule('mcp/src/server.mjs'));
   const { commitsForRepo } = await import(bundledModule('explain/src/git-log.mjs'));
   const { hotspotsForRepository } = await import(bundledModule('explain/src/hotspots-repo.mjs'));
   const { impactForRepository } = await import(bundledModule('explain/src/impact-repo.mjs'));
-  const { lanesForRepository } = await import(bundledModule('explain/src/lanes-repo.mjs'));
+  const [{ lanesForRepository }, { receiptForRepository }] = await Promise.all(['lanes-repo', 'receipt-repo']
+    .map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
   const graphPath = path.resolve(flags.graph);
 
   // `assert` and `timeline` need more than the model: rules to check, and a
@@ -1538,6 +1540,13 @@ async function commandMcp(argv) {
     hotspotsFor: async ({ since, maxCommits }) => (await hotspotsForRepository(process.cwd(), { since, maxCommits })).report,
     impactFor: async (options) => (await impactForRepository(process.cwd(), options)).report,
     lanesFor: (options) => lanesForRepository(process.cwd(), { ...options, prove: null }),
+    // Never Proof: a command an agent sends is not one the user typed. Bounded as
+    // change_impact is, and naming the repository for a range as `mirofy receipt` does,
+    // so the same change gives the same receipt from both.
+    receiptFor: async (options) => receiptForRepository(process.cwd(), {
+      ...options, prove: null, maxFiles: MCP_MAX_IMPACT_FILES,
+      repository: options.range ? await originWithoutCredentials(process.cwd()).catch(() => null) : null,
+    }),
     // The repository's file list, read once: `check_claims` needs it to say a service is absent.
     files,
   };
@@ -3356,6 +3365,125 @@ async function commandImpact(argv) {
     + `${report.gaps.length} gap(s) -> ${htmlOutput}`);
 }
 
+/**
+ * `mirofy receipt`: one receipt for one change, in this process. Everything
+ * the user passed is checked before anything is scanned. Without --ci it
+ * reports and exits 0; with --ci it exits 1 when receiptFailures names a
+ * reason (printed to stderr); 2 is input it cannot read.
+ */
+async function commandReceipt(argv) {
+  const positional = [];
+  const flags = { format: 'text' };
+  const VALUED = new Set(['--repo', '--range', '--claims', '--rules', '--baseline', '--prove', '--setup', '--share', '--timeout',
+    '--test-pattern', '--max-files', '--top', '--format', '--out', '--budget', '--theme', '--lang']);
+  const share = [];
+  const testPatterns = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const value = argv[i];
+    if (value === '--staged') { flags.staged = true; continue; }
+    if (value === '--no-baseline') { flags.noBaseline = true; continue; }
+    if (value === '--ci') { flags.ci = true; continue; }
+    if (value === '--allow-unproven') { flags.allowUnproven = true; continue; }
+    if (VALUED.has(value)) {
+      const next = argv[i + 1];
+      // `--claims -` reads the claims from stdin, so a lone dash is a value here.
+      if (next === undefined || (next.startsWith('--') && next !== '-')) fail(`receipt: ${value} needs a value.`);
+      if (value === '--share') share.push(next);
+      else if (value === '--test-pattern') testPatterns.push(next);
+      else flags[value.slice(2)] = next;
+      i += 1;
+      continue;
+    }
+    if (value.startsWith('--')) fail(`receipt: unknown flag ${value}.${NEWLINE}${NEWLINE}${usage()}`);
+    positional.push(value);
+  }
+  if (positional.length > 1) fail(`receipt: one directory at a time, not ${positional.length}.`);
+  if (!['text', 'json', 'markdown', 'html'].includes(flags.format)) {
+    fail(`receipt: --format must be text, json, markdown or html, not ${JSON.stringify(flags.format)}.`);
+  }
+  if (flags.format !== 'html') {
+    for (const name of ['out', 'budget', 'theme', 'lang']) if (flags[name] !== undefined) fail(`receipt: --${name} only applies with --format html.`);
+  } else {
+    fail('receipt: --format html is not in this build yet; use text, json or markdown.');
+  }
+  if (flags.staged && flags.range !== undefined) {
+    fail('receipt: --staged reads the index against HEAD and --range reads history; give one, not both.');
+  }
+  if (flags.baseline !== undefined && flags.noBaseline) {
+    fail('receipt: --baseline names a baseline and --no-baseline turns it off; give one, not both.');
+  }
+  if (flags.prove === undefined) {
+    for (const name of ['setup', 'timeout']) if (flags[name] !== undefined) fail(`receipt: --${name} only applies with --prove.`);
+    if (share.length) fail('receipt: --share only applies with --prove.');
+  } else if (!flags.prove.trim()) fail('receipt: --prove needs a command to run.');
+  let timeoutSeconds;
+  if (flags.timeout !== undefined) {
+    timeoutSeconds = /^[0-9]+$/.test(flags.timeout) ? Number(flags.timeout) : 0;
+    if (!(timeoutSeconds > 0)) fail(`receipt: --timeout wants a positive whole number of seconds, not ${JSON.stringify(flags.timeout)}.`);
+  }
+  const whole = (name, minimum) => {
+    if (flags[name] === undefined) return undefined;
+    const number = /^[0-9]+$/.test(flags[name]) ? Number(flags[name]) : NaN;
+    if (!Number.isInteger(number) || number < minimum) {
+      fail(`receipt: --${name} must be a whole number of at least ${minimum}, not ${JSON.stringify(flags[name])}.`);
+    }
+    return number;
+  };
+  const maxFiles = whole('max-files', 1);
+  const top = whole('top', 1) ?? 40;
+  // One loop, so the scan's record of computed import specifiers grows by one site, not five.
+  const [{ parseRange }, { ChangeSetError }, { ClaimError }, { receiptForRepository },
+    { renderReceiptText, renderReceiptMarkdown, receiptFailures }] = await Promise.all(
+    ['receipt', 'git-history', 'claims', 'receipt-repo', 'receipt-view'].map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
+  if (flags.range !== undefined) {
+    try { parseRange(flags.range); } catch (error) { fail(`receipt: ${error.message}`); }
+  }
+  const target = path.resolve(flags.repo ?? positional[0] ?? '.');
+  if (!fs.existsSync(target)) fail(`No such directory: ${target}`);
+
+  let claims = null;
+  if (flags.claims !== undefined) {
+    try {
+      claims = JSON.parse(flags.claims === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(flags.claims, 'utf8'));
+    } catch (error) {
+      fail(`receipt: could not read ${flags.claims === '-' ? 'the claims on stdin' : `the claims at ${flags.claims}`}: ${error.message}`);
+    }
+  }
+  const prove = flags.prove === undefined ? null : { command: flags.prove, setup: flags.setup ?? null, share, timeoutSeconds };
+
+  // The delta names the repository only for a range, whose head is a commit anyone can fetch.
+  const repository = flags.range !== undefined ? await originWithoutCredentials(target).catch(() => null) : null;
+  let analysed;
+  try {
+    analysed = await receiptForRepository(target, {
+      staged: Boolean(flags.staged),
+      range: flags.range ?? null,
+      claims,
+      baseline: flags.noBaseline ? false : flags.baseline,
+      prove,
+      maxFiles,
+      testPatterns,
+      rulesPath: flags.rules,
+      repository,
+    });
+  } catch (error) {
+    if (error instanceof ChangeSetError || error instanceof ClaimError || error instanceof TypeError) fail(`receipt: ${error.message}`);
+    const detail = String(error.stderr || error.message || error).split(NEWLINE)[0];
+    fail(`receipt: could not read the change at ${target}: ${detail}${NEWLINE}`
+      + 'A change is read from git, so the directory must be a git repository with at least one commit.');
+  }
+  const { receipt, warnings } = analysed;
+  for (const warning of warnings) process.stderr.write(`mirofy receipt: warning: ${warning}${NEWLINE}`);
+  if (flags.format === 'json') console.log(JSON.stringify(receipt, null, 2));
+  else if (flags.format === 'markdown') console.log(renderReceiptMarkdown(receipt));
+  else console.log(renderReceiptText(receipt, { top }));
+  if (flags.ci) {
+    const failures = receiptFailures(receipt, { allowUnproven: Boolean(flags.allowUnproven) });
+    for (const line of failures) process.stderr.write(`mirofy receipt: --ci: ${line}${NEWLINE}`);
+    process.exitCode = failures.length ? 1 : 0;
+  }
+}
+
 async function commandLanes(argv) {
   const refs = [];
   const scopes = [];
@@ -3600,6 +3728,9 @@ switch (command) {
     break;
   case 'lanes':
     await commandLanes(args);
+    break;
+  case 'receipt':
+    await commandReceipt(args);
     break;
   case 'drift':
     // Takes two explicit graph paths and reads no scan of its own, so it has

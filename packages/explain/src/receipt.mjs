@@ -74,8 +74,9 @@ const tally = (report) => {
  * else, as `assert` does). At the head, after a result at the base, the rule
  * no longer applies: crossed, with that reason, so a gate stops on it unless
  * someone accepts it. At the base only, the rule is about something the change
- * adds: it is judged at the head alone -- crossed when the head has
- * violations, else unchanged with a note -- and never counted as improved.
+ * adds: it is judged at the head alone -- crossed when the head does not show
+ * it holds (a violation, a fail, or unproven), unchanged with a note only when
+ * it passes there -- and never counted as improved.
  * Rules keep the rule file's order.
  *
  * @param {object} input
@@ -102,6 +103,7 @@ export function rulesCrossed({ base, head, path = null, baseline = null }) {
     if (was.outcome === NOT_EVALUABLE && now.outcome !== NOT_EVALUABLE) {
       const at = `${was.selector ?? 'its selector'} matches nothing at the base, so this rule is judged at the head only`;
       if (fresh.length) crossed.push(entry(`${at}, where it has ${fresh.length} violation(s). ${now.reason}`));
+      else if (now.outcome !== 'pass') crossed.push(entry(`${at}, where it is ${now.outcome}. ${now.reason}`));
       else {
         unchanged.push(now.id);
         notes.push({ id: now.id, note: `${at}: ${now.outcome}. ${now.reason}` });

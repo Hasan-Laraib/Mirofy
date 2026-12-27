@@ -707,7 +707,8 @@ function excludedPathspecs(dir, files) {
   const specs = new Set();
   for (const file of files) {
     const relative = path.relative(top, canonicalPath(path.resolve(dir, String(file))));
-    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) continue;
+    // Outside the repository is `..` or `../...`; a file named `..x.html` is inside it.
+    if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) continue;
     specs.add(`:(top,literal,exclude)${relative.split(path.sep).join('/')}`);
   }
   return [...specs].sort();

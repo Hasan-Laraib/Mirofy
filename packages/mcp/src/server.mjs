@@ -37,6 +37,7 @@ import { renderLanesText } from '../../explain/src/lanes-view.mjs';
 import { CLAIM_KINDS, MAX_CLAIMS, checkClaims } from '../../explain/src/claims.mjs';
 import { renderClaimsAnswer } from '../../explain/src/claims-view.mjs';
 import { revisionOfGraph } from '../../explain/src/sarif.mjs';
+import { RECEIPT_NO_COMMANDS, renderReceiptMarkdown, renderReceiptText } from '../../explain/src/receipt-view.mjs';
 
 /** The MCP revision this server implements. */
 export const PROTOCOL_VERSION = '2024-11-05';
@@ -297,6 +298,29 @@ export const TOOLS = Object.freeze([
         testPatterns: { type: 'array', items: { type: 'string', maxLength: MAX_GLOB_LENGTH }, description: 'Globs naming test files, in place of the defaults.' },
       },
       required: ['scopes'],
+    },
+  },
+  {
+    name: 'receipt',
+    description: 'One receipt for one change: the working tree against HEAD (untracked files included), the index '
+      + '(`staged`), or a range `base..head` (from their merge base). It holds the architecture delta between the two '
+      + 'sides, what the change reaches by imports (files, components, tests), the architecture rules it crossed '
+      + '(the head\'s rule file on both sides, the baseline beside it applied and named), and the claims you pass, '
+      + 'checked at the head, every item cited path:line@sha. This is import reachability, not behaviour: no risk '
+      + 'score and no merge recommendation. This tool never runs a command: Proof runs only when the user types '
+      + '`mirofy receipt --prove "<command>"` in a terminal.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        staged: { type: 'boolean', description: 'The index against HEAD, instead of the working tree. Not with `range`.' },
+        range: { type: 'string', maxLength: MAX_GLOB_LENGTH, description: 'base..head (or base...head): from their merge base to the head.' },
+        claims: { type: 'array', maxItems: MAX_CLAIMS, items: { type: 'object' },
+          description: `Up to ${MAX_CLAIMS} claims to check at the head, as check_claims takes them.` },
+        format: { enum: ['text', 'markdown'], description: 'text (default), or markdown for a pull-request description.' },
+        top: { type: 'number', description: 'How many items each list shows in the text. Defaults to 40.' },
+        testPatterns: { type: 'array', items: { type: 'string', maxLength: MAX_GLOB_LENGTH }, description: 'Globs naming test files, in place of the defaults.' },
+      },
     },
   },
 ]);
@@ -619,6 +643,66 @@ function checkClaimsTool(args, context) {
   };
 }
 
+const RECEIPT_ARGUMENTS = new Set(['staged', 'range', 'claims', 'format', 'top', 'testPatterns']);
+
+/**
+ * `receipt` over the repository the host stands in, through
+ * `context.receiptFor`; structural only. Everything an agent sends is checked
+ * here, before the host is called: a command is refused, never passed on.
+ */
+function receiptTool(args, context) {
+  if (typeof context.receiptFor !== 'function') {
+    return unavailable('receipt: this session has no access to the repository. Start the server from inside the '
+      + 'repository the model was built from.');
+  }
+  const sent = COMMAND_ARGUMENTS.filter((name) => Object.hasOwn(args, name));
+  if (sent.length) {
+    return unavailable(`receipt: ${sent.join(', ')} not accepted. ${RECEIPT_NO_COMMANDS} A command sent over MCP is not one the user typed.`);
+  }
+  const unknown = Object.keys(args).filter((name) => !RECEIPT_ARGUMENTS.has(name));
+  if (unknown.length) {
+    return unavailable(`receipt: unknown argument(s) ${unknown.map((name) => JSON.stringify(name)).join(', ')}; it takes `
+      + `${[...RECEIPT_ARGUMENTS].join(', ')}.`);
+  }
+  if (args.staged !== undefined && typeof args.staged !== 'boolean') return unavailable('receipt: `staged` is true or false.');
+  if (args.range !== undefined && (typeof args.range !== 'string' || !args.range || args.range.length > MAX_GLOB_LENGTH)) {
+    return unavailable(`receipt: \`range\` is base..head, a string of at most ${MAX_GLOB_LENGTH} characters.`);
+  }
+  if (args.staged === true && args.range !== undefined) {
+    return unavailable('receipt: `staged` reads the index against HEAD and `range` reads history; give one, not both.');
+  }
+  if (args.claims !== undefined && (!Array.isArray(args.claims) || args.claims.length > MAX_CLAIMS)) {
+    return unavailable(`receipt: \`claims\` must be an array of at most ${MAX_CLAIMS} claims.`);
+  }
+  if (args.format !== undefined && args.format !== 'text' && args.format !== 'markdown') {
+    return unavailable('receipt: `format` is text or markdown.');
+  }
+  if (args.testPatterns !== undefined && (!Array.isArray(args.testPatterns) || !args.testPatterns.every((glob) => typeof glob === 'string'))) {
+    return unavailable('receipt: `testPatterns` is an array of glob strings.');
+  }
+  const long = longGlob('receipt', args.testPatterns ?? []);
+  if (long) return long;
+  const top = Number.isInteger(Number(args.top)) && Number(args.top) > 0 ? Number(args.top) : 40;
+  return Promise.resolve(context.receiptFor(definedOnly({
+    staged: args.staged === true ? true : undefined,
+    range: args.range,
+    claims: args.claims,
+    testPatterns: args.testPatterns,
+    // Bounded as change_impact is: a range over years of history would otherwise hold the session.
+    maxFiles: MCP_MAX_IMPACT_FILES,
+  }))).then(({ receipt, warnings }) => {
+    const body = args.format === 'markdown' ? renderReceiptMarkdown(receipt)
+      : [...(warnings ?? []).map((warning) => `warning: ${warning}`), renderReceiptText(receipt, { top })].join('\n');
+    return {
+      content: [
+        { type: 'text', text: `${body}\n${RECEIPT_NO_COMMANDS}` },
+        { type: 'text', text: JSON.stringify(receipt, null, 2) },
+      ],
+      isError: false,
+    };
+  });
+}
+
 /**
  * Run one tool and return MCP content.
  *
@@ -635,6 +719,7 @@ export function callTool(name, args, context) {
   if (name === 'lanes') return lanesTool(args, context);
   if (name === 'lanes_plan') return lanesPlanTool(args, context);
   if (name === 'check_claims') return checkClaimsTool(args, context);
+  if (name === 'receipt') return receiptTool(args, context);
   return toolContent(runTool(name, args, context));
 }
 
@@ -681,6 +766,8 @@ function runTool(name, args, context) {
  *            maxFiles: number}) => Promise<object>|object,
  *          lanesFor?: (options: {refs?: string[], scopes?: Array<{name: string, globs: string[]}>, base?: string,
  *            testPatterns?: string[]}) => Promise<{report: object, warnings: string[]}>,
+ *          receiptFor?: (options: {staged?: boolean, range?: string, claims?: unknown[], testPatterns?: string[],
+ *            maxFiles: number}) => Promise<{receipt: object, warnings: string[]}>,
  *          files?: string[]|null}} context
  * @returns {object|null|Promise<object>} the response, null for a notification, or a
  *   promise of the response for a tool that answers asynchronously (`hotspots`)

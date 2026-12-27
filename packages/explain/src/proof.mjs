@@ -115,7 +115,8 @@ export function resolveShares(dir, share = []) {
     const text = String(entry);
     const target = path.resolve(root, text);
     const rel = path.relative(root, target);
-    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    // Outside is `..` or `../...`; a directory named `..cache` is inside.
+    if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
       throw new ChangeSetError(`--share ${JSON.stringify(text)} is outside the repository and is refused`);
     }
     if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {
