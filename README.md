@@ -619,8 +619,9 @@ command an agent sends is not one you typed, so `--prove` stays in the CLI.
 The `check_claims` tool checks structured claims against the session's scan, as
 `mirofy claims <file.json|->` does in a terminal: `imports`, `depends-on`,
 `path-exists`, `no-path`, `no-cycle`, `route-exists`, `uses-package`,
-`service-exists` and `calls`. Each answers pass, fail or unproven, every answer
-cited `path:line@sha`, and an unproven claim is not a true one. `calls` is never
+`service-exists` and `calls`. Each answers pass, fail or unproven, every pass
+cited `path:line@sha` and every unproven naming what stands in the way, and an
+unproven claim is not a true one. `calls` is never
 checked (there is no call graph), and a claim naming a component that does not
 exist is an error, not a pass. `mirofy claims --ci` exits 1 on a failed claim and
 on an unproven one unless `--allow-unproven`.
@@ -637,11 +638,12 @@ it is structural only: it never runs a command, and `prove` is refused. In a
 terminal, `mirofy receipt --prove "npm test"` runs your command on both sides in
 temporary checkouts, `--format markdown` writes a pull-request description that
 fits GitHub's limit, `--format html` writes one offline page with the delta
-drawn and every section tabled, in any of the 12 locales, and `--ci` exits 1 on a failed claim, a rule violation no
-baseline accepts, a rule that no longer applies, a failing run at the head, or
-`--prove` with no result at the head (no run, or skipped) unless
-`--allow-unproven`; a base that did not complete does not stop it when the head
-passed.
+drawn and every section tabled, in any of the 12 locales, and `--ci` exits 1 on a failed claim, a new or grown rule violation no
+baseline accepts, a rule that no longer applies, a failing run at the head,
+`--prove` with no result at the head unless `--allow-unproven`, or a change
+that removes its rule file or a rule, or edits the baseline applied to it, unless
+`--allow-gate-changes`; a change that reaches no test, or a base that did not
+complete, does not stop it when nothing failed at the head.
 
 The incompleteness warning is in the **prose** an agent reads, not only the
 JSON. Most clients feed the text to the model and drop the rest.
