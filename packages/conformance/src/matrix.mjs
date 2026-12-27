@@ -2191,6 +2191,25 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.105',
+    name: 'line-keeping readers: a YAML subset and JSON with comments, every key and value with its line, anything outside the subset a gap at its line',
+    // Autorun cites a line for every fact. `JSON.parse` and a YAML library both
+    // throw the line away, and neither reads what editors and workflow authors
+    // actually write (comments, trailing commas, anchors), so two positional
+    // readers keep it. They read a subset on purpose, with no dependency, and
+    // turn what they cannot read into a gap naming its line rather than guess.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'autorun-readers.test.mjs',
+    testTitle: [
+      "[6.105] the YAML reader keeps every node's line: block mappings and sequences, quoted and plain scalars, flow collections on one line",
+      '[6.105] literal and folded block scalars keep their text exactly, a hash sign inside them included, with chomping and indentation indicators',
+      '[6.105] anchors, aliases, merge keys, tags, a second document and a flow collection over several lines are gaps naming the line, and the rest is read',
+      '[6.105] the JSONC reader reads comments and trailing commas and gives every key and value its line',
+      '[6.105] malformed JSON, CRLF files, a byte-order mark and 10,000 levels of nesting give a line, never a crash',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

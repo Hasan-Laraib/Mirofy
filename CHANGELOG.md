@@ -17,6 +17,10 @@ stops being one.
 
 ## 2026-12-27
 
+### Line-keeping YAML and JSONC readers (unreleased)
+
+Two readers for the autorun map that keep the 1-based line of every key and value: `packages/scanner/src/yaml-lines.mjs` (block mappings and sequences, plain, quoted, literal and folded scalars with chomping and indentation indicators, flow collections on one line, comments, one leading `---`) and `packages/scanner/src/jsonc-lines.mjs` (JSON with `//` and `/* */` comments, trailing commas, a byte-order mark and CRLF). They are positional because every fact autorun reports cites a line, and `JSON.parse` and a YAML library both throw the line away. They read a subset because the repository has no runtime dependencies: anchors, aliases, merge keys, tags, a second document, a flow collection over several lines, complex keys, tab indentation, a repeated key and nesting past 256 levels are each a gap naming their line, the rest of the file is still read, and nothing is guessed. Neither throws on any string; a JSON syntax error is one error with its line, and nesting is counted iteratively so ten thousand `[` cannot overflow the stack. Nothing reads them yet. Conformance row 6.105; the README totals move to 176 rows, 154 proved.
+
 ### Released as 0.14.0: receipts and claims
 
 `mirofy-cli` 0.14.0 ships what landed on 2026-12-27: `mirofy claims` and the
