@@ -22,6 +22,7 @@ import { posixPath } from '../adapter.mjs';
 import { gitIgnored, repositoryFiles } from '../files.mjs';
 import { parseYamlLines } from '../yaml-lines.mjs';
 import { parseJsoncLines } from '../jsonc-lines.mjs';
+import { hiddenUnicodeIn, isInstructionFile } from '../hidden-unicode.mjs';
 
 export const AUTORUN_ADAPTER_ID = 'autorun';
 export const AUTORUN_LANES = Object.freeze(['open', 'install', 'commit-push', 'ci', 'agent', 'on-request', 'permission']);
@@ -60,10 +61,26 @@ const DEVCONTAINER_COMMANDS = ['onCreateCommand', 'updateContentCommand', 'postC
 const LEFTHOOK_FILES = ['lefthook.yml', 'lefthook.yaml', '.lefthook.yml', '.lefthook.yaml'];
 const CLAUDE_SETTINGS = ['.claude/settings.json', '.claude/settings.local.json'];
 
+const DIRECTORY_LANES = Object.freeze({
+  '.husky': ['commit-push'],
+  '.githooks': ['commit-push'],
+  '.github': ['ci', 'permission'],
+  '.github/workflows': ['ci', 'permission'],
+  '.claude': ['agent', 'permission'],
+  '.gemini': ['agent', 'permission'],
+  '.devcontainer': ['open'],
+  '.vscode': ['open', 'permission'],
+  '.cursor': ['agent'],
+  '.cursor/rules': ['agent'],
+});
+
 /** Which lanes a file can hold entries of (a gap in it may hide one of these). */
 export function lanesOfAutorunFile(relPath) {
   const rel = posixPath(String(relPath));
   const base = rel.split('/').pop();
+  // a gap on a linked DIRECTORY hides every file under it
+  const dirLanes = DIRECTORY_LANES[rel] ?? (/^\.devcontainer\/[^/.]+$/.test(rel) ? ['open'] : null);
+  if (dirLanes) return [...dirLanes];
   if (/^\.github\/workflows\/[^/]+\.ya?ml$/.test(rel)) return ['ci', 'permission'];
   if (base === 'package.json') return ['install', 'on-request'];
   if (/^\.claude\/settings[^/]*\.json$/.test(rel) || rel === '.gemini/settings.json') return ['agent', 'permission'];
@@ -515,6 +532,11 @@ function readWorkflow(r, root) {
   }
 }
 
+/**
+ * Cursor rule front matter is not strict YAML (`globs: *.ts` is an alias to a
+ * YAML reader), so `alwaysApply` is read by a scan of the lines between the
+ * opening `---` and the next one.
+ */
 function readCursorRule(r, text) {
   const lines = text.replace(/^\uFEFF/, '').split('\n').map((l) => l.replace(/\r$/, ''));
   if (lines[0]?.trim() !== '---') return;
@@ -523,12 +545,17 @@ function readCursorRule(r, text) {
     r.gap(r.file, 'front matter at line 1 is not closed; autorun does not guess what it means');
     return;
   }
-  const { root, gaps } = parseYamlLines(lines.slice(1, close).join('\n'));
-  for (const g of gaps) {
-    r.gap(r.file, g.reason.replace(/at line (\d+)/, (_, n) => `at line ${Number(n) + 1}`));
+  let flag = null;
+  for (let i = 1; i < close; i += 1) {
+    const m = /^alwaysApply[ \t]*:(.*)$/.exec(lines[i]);
+    if (m) flag = { line: i + 1, value: m[1].replace(/(?:^|[ \t])#.*$/, '').trim().replace(/^(['"])(.*)\1$/, '$2') };
   }
-  const flag = isMap(root) ? ent(root, 'alwaysApply') : null;
-  if (flag && str(flag.value) === 'true') r.trigger('always-applied-rule', flag.line + 1);
+  if (!flag) return;
+  if (/^(?:true|false)$/i.test(flag.value)) {
+    if (flag.value.toLowerCase() === 'true') r.trigger('always-applied-rule', flag.line);
+    return;
+  }
+  r.gap(r.file, `alwaysApply at line ${flag.line} is not a boolean; autorun does not guess what it means`);
 }
 
 // ---- the read -----------------------------------------------------------------
@@ -594,6 +621,8 @@ function dispatch(r, kind, rel, text) {
     case 'cursor':
       readCursorRule(r, text);
       break;
+    case 'instruction':
+      break;
     default: {
       // a git hook file: the kind is `hook:<name>`
       readHookFile(r, text, kind.slice('hook:'.length));
@@ -628,23 +657,25 @@ function candidatesOf(r, walked) {
     }
     if (st.isDirectory()) add(`${dir}/devcontainer.json`, 'devcontainer');
   }
-  const cursor = (dir) => {
+  // a directory read recursively: a link is a gap, a directory is entered
+  const collect = (dir, accept, kindOf) => {
     for (const name of r.list(dir)) {
       const rel = `${dir}/${name}`;
       const st = r.linkState(rel);
       if (!st) continue;
       if (st.isSymbolicLink()) {
-        if (name.endsWith('.mdc') || fs.existsSync(r.abs(rel))) {
-          r.gap(rel, LINK_REASON);
-        }
+        if (accept(name) || fs.existsSync(r.abs(rel))) r.gap(rel, LINK_REASON);
       } else if (st.isDirectory()) {
-        cursor(rel);
-      } else if (name.endsWith('.mdc')) {
-        add(rel, 'cursor');
+        collect(rel, accept, kindOf);
+      } else if (accept(name)) {
+        add(rel, kindOf(name));
       }
     }
   };
-  cursor('.cursor/rules');
+  collect('.cursor/rules', () => true, (name) => (name.endsWith('.mdc') ? 'cursor' : 'instruction'));
+  collect('.claude', (name) => name.endsWith('.md'), () => 'instruction');
+  collect('.github/instructions', (name) => name.endsWith('.md'), () => 'instruction');
+  for (const rel of ['.cursorrules', '.windsurfrules', '.github/copilot-instructions.md']) add(rel, 'instruction');
   for (const name of r.list('.github/workflows')) {
     if (/\.ya?ml$/.test(name)) add(`.github/workflows/${name}`, 'workflow');
   }
@@ -656,6 +687,7 @@ function candidatesOf(r, walked) {
   add('.pre-commit-config.yaml', 'pre-commit');
   for (const rel of walked) {
     if (rel === 'package.json' || rel.endsWith('/package.json')) add(rel, 'package', { ancestors: false });
+    else if (isInstructionFile(rel)) add(rel, 'instruction', { ancestors: false });
   }
   return found;
 }
@@ -686,6 +718,7 @@ export function readAutorun(repoRoot) {
 
   // A known-path file git ignores is the user's machine, not the repository:
   // it is listed, not read. (Walked package.json files are never ignored.)
+  const unicode = [];
   const ignoredSet = gitIgnored(repoRoot, present.map((p) => p.rel));
   for (const { rel, kind, size } of present) {
     if (ignoredSet.has(rel)) {
@@ -704,6 +737,7 @@ export function readAutorun(repoRoot) {
       r.gap(rel, `could not read: ${error.message}`);
       continue;
     }
+    for (const run of hiddenUnicodeIn(text)) unicode.push({ path: rel, ...run });
     dispatch(r, kind, rel, text);
   }
 
@@ -720,7 +754,7 @@ export function readAutorun(repoRoot) {
   }).sort((a, b) => compare(a.path, b.path) || lineOfReason(a.reason) - lineOfReason(b.reason) || compare(a.reason, b.reason));
   return {
     entries,
-    unicode: [],
+    unicode: unicode.sort((a, b) => compare(a.path, b.path) || a.line - b.line || a.column - b.column),
     gaps,
     inventory: [...r.inventory].sort(),
     ignored: r.ignored.sort(),
@@ -736,7 +770,13 @@ export function autorunFacts(read) {
       object: e.object,
       provenance: 'config-derived',
       location: { path: e.path, lines: [e.line, e.line] },
-    })),
+    })).concat(read.unicode.map((u) => ({
+      subject: u.path,
+      predicate: 'contains-hidden-unicode',
+      object: `unicode:${u.codePoints[0]}`,
+      provenance: 'config-derived',
+      location: { path: u.path, lines: [u.line, u.line] },
+    }))),
     gaps: read.gaps.map((g) => ({ path: g.path, reason: g.reason })),
     inventory: [...read.inventory],
   };

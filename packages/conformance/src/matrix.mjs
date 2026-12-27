@@ -2232,6 +2232,24 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.107',
+    name: 'hidden Unicode in agent instruction files and autorun files: bidi, zero-width, tag and variation-selector code points with line, column, and tag payloads decoded',
+    // An instruction file is part of an agent's prompt, and a reviewer reads
+    // it rendered. Tag characters spell ASCII no editor shows; bidi controls
+    // reorder what is displayed; zero-width characters and variation selectors
+    // hide inside words. Reported per run with line, column and code points,
+    // a tag run with the text it spells. U+FE0E and U+FE0F (emoji
+    // presentation) and a leading byte-order mark are ordinary and not reported.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'autorun-adapter.test.mjs',
+    testTitle: [
+      '[6.107] bidirectional controls, zero-width characters, tag characters and variation selectors are found with line, column and code point',
+      '[6.107] a tag-character payload is decoded to the ASCII it spells, a leading byte-order mark and emoji presentation selectors are not reported',
+      '[6.107] instruction files are searched wherever agents read them, plus every file the autorun reader read',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is
