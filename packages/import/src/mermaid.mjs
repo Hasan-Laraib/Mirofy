@@ -241,6 +241,22 @@ function withoutStatementEnd(text) {
   return quoted || depth > 0 ? text : text.slice(0, -1).trimEnd();
 }
 
+/**
+ * Whether a node line's quotes read as Mermaid reads them: an even number of
+ * `"`, and a label that is one quoted string or holds no quote at all. Text
+ * that pairs its quotes otherwise (`x["a\"q"] --> y["b"]`) can hide a link
+ * inside what looks like one label.
+ */
+function quotesRead(text) {
+  let count = 0;
+  for (const ch of text) if (ch === '"') count += 1;
+  if (count === 0) return true;
+  if (count % 2 === 1) return false;
+  const open = text.search(/[[({]/);
+  const inner = text.slice(open).replace(/^[[({]+/, '').replace(/[\])}]+$/, '').trim();
+  return /^"[^"]*"$/.test(inner);
+}
+
 /** The most links one line may draw: `&` groups multiply, and a pasted line must not run the reader out of memory. */
 export const MAX_LINE_LINKS = 1000;
 
@@ -354,7 +370,7 @@ function parseFlowchart(lines, gaps, direction) {
     if (!scanned) {
       // A standalone node declaration is fine; anything else is a Gap.
       if (/^[A-Za-z_][\w-]*\s*[[({]/.test(text) || /^[A-Za-z_][\w-]*$/.test(text)) {
-        const id = parseNode(text, nodes, order, nodeLines, line);
+        const id = quotesRead(text) ? parseNode(text, nodes, order, nodeLines, line) : null;
         if (id) {
           mention(id);
         } else {

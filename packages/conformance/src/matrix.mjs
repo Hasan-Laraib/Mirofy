@@ -2356,6 +2356,7 @@ export const IMPORTED_ROWS = [
       '[6.112] a 200,000-character line of unclosed labelled openers is read in linear time',
       '[6.112] & groups are bounded: a line drawing over 1,000 links, and every link line past 20,000 links in a block, is a gap with the reason, in bounded time',
       '[6.112] a trailing statement ; is read as Mermaid reads it, a shaped node whose id holds a space is a gap, and text after an accDescr block is a gap',
+      '[6.112] a node line whose quotes do not pair, or whose label holds quotes around a link, is a gap, never one box swallowing a link',
     ],
   },
   {

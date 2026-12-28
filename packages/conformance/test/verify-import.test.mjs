@@ -175,3 +175,19 @@ test('[6.112] a trailing statement ; is read as Mermaid reads it, a shaped node 
   }
   assert.deepEqual(importMermaid('flowchart TD\naccDescr { the shop }  \na --> b\n').gaps, []);
 });
+
+// Re-review: an odd number of `"` hid a link inside a node label, so
+// `x["a\"q"] --> y["b"]` became one box with no edge and no gap.
+test('[6.112] a node line whose quotes do not pair, or whose label holds quotes around a link, is a gap, never one box swallowing a link', async () => {
+  const importMermaid = await load();
+  for (const text of ['x["a\\"q"] --> y["b"]', 'x[a "] --> y[" b]', 'x["a"q"]', 'x(say "hi" --> there)']) {
+    const read = importMermaid(`flowchart TD\n${text}\na --> b\n`);
+    assert.deepEqual(read.gaps.map((g) => g.line), [2], text);
+    assert.deepEqual(read.flow.nodes.map((n) => n.id), ['a', 'b'], text);
+    assert.deepEqual(read.flow.edges.map((e) => [e.from, e.to]), [['a', 'b']], text);
+  }
+  for (const [text, label] of [['A["x --> y"]', 'x --> y'], ['B{{"bus"}}', 'bus'], ['C[(store)]', 'store'], ['D[plain words]', 'plain words']]) {
+    const read = importMermaid(`flowchart TD\n${text}\n`);
+    assert.deepEqual([read.gaps, read.flow.nodes[0]?.label], [[], label], text);
+  }
+});
