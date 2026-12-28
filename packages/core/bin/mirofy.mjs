@@ -1557,7 +1557,7 @@ async function commandVerify(argv) {
   }
   const diagram = positional[0];
   const settings = { diagram, depth, mappingPath: flags.mapping === undefined ? undefined : path.resolve(flags.mapping),
-    rulesPath: flags.rules === undefined ? undefined : path.resolve(flags.rules) };
+    rulesPath: flags.rules === undefined ? undefined : path.resolve(flags.rules), out: outFile, badge: badgeFile };
 
   let result;
   let output;
@@ -1565,8 +1565,7 @@ async function commandVerify(argv) {
   try {
     result = flags.model !== undefined
       ? verifyForScan(dir, { ...settings, modelPath: flags.model, graphPath: flags.graph })
-      : await verifyForRepository(dir, { ...settings, ownOutputs: [path.resolve(diagram), ...(settings.mappingPath ? [settings.mappingPath] : []),
-        ...(outFile ? [outFile] : []), ...(badgeFile ? [badgeFile] : [])] });
+      : await verifyForRepository(dir, settings);
     const { report } = result;
     // JSON leaves a right-to-left override or a tag character as it is; inertJson writes each as a \uXXXX escape.
     output = format === 'json' ? inertJson(report)
@@ -1582,18 +1581,21 @@ async function commandVerify(argv) {
   }
 
   const { report, warnings } = result;
-  if (outFile) {
-    fs.mkdirSync(path.dirname(outFile), { recursive: true });
-    fs.writeFileSync(outFile, output);
+  // Both parents first, so a place that cannot be written stops the command
+  // before either file is; a failed write is input it cannot use (2), never
+  // a stack trace that --ci would read as a contradiction (1).
+  const writes = [[outFile, output], [badgeFile, badge]].filter(([file]) => file);
+  const unwritable = (file, error) => stop(`verify: could not write ${inert(file)}: ${inert(String(error.code ?? error.message))}`);
+  for (const [file] of writes) {
+    try { fs.mkdirSync(path.dirname(file), { recursive: true }); } catch (error) { unwritable(file, error); }
   }
-  if (badgeFile) {
-    fs.mkdirSync(path.dirname(badgeFile), { recursive: true });
-    fs.writeFileSync(badgeFile, badge);
+  for (const [file, text] of writes) {
+    try { fs.writeFileSync(file, text); } catch (error) { unwritable(file, error); }
   }
   for (const warning of warnings) process.stderr.write(`mirofy verify: warning: ${printable(warning)}${NEWLINE}`);
   if (outFile) {
     const { proven = 0, contradicted = 0, unproven = 0, omitted = 0 } = report.counts ?? {};
-    console.log(`mirofy verify: ${proven} proven, ${contradicted} contradicted, ${unproven} unproven, ${omitted} omitted -> ${printable(outFile)}`);
+    console.log(`mirofy verify: ${proven} proven, ${contradicted} contradicted, ${unproven} unproven, ${omitted} omitted -> ${inert(outFile)}`);
   } else {
     process.stdout.write(output);
   }

@@ -191,6 +191,9 @@ function sideFrom({ graph, inventories, autorun }, { root, state, files, rulesPa
       state,
       files,
       analysed: [...analysed],
+      // Every file any reader opened, the config readers' too, before the
+      // change set is applied: the files a command must never write over.
+      inventoried: [...new Set(Object.values(inventories).flat())].sort(),
       dependencies,
       unresolved,
       // The autorun reader's gaps stay with what it read: they hide no import,
@@ -256,10 +259,12 @@ export async function readRevisionSide(dir, revision, { rulesPath, warnings = []
  * as it stands.
  *
  * The side is labelled with the HEAD commit when the working tree differs
- * from it only in the files this command reads or writes (`ownOutputs`: a
- * diagram, a mapping file, a report, a badge; none of them is code), and
- * `working-tree` otherwise, so a citation never names a commit that does not
- * hold the line it cites. Those files are never part of the scanned list.
+ * from it only in the files this command reads or writes (`ownOutputs`,
+ * relative to `dir` or absolute: a diagram, a mapping file, a report, a
+ * badge), and `working-tree` otherwise, so a citation never names a commit
+ * that does not hold the line it cites. Those files are never part of the
+ * scanned list. The exemption is only sound for files that are not code: the
+ * caller must refuse to write over a file the scan reads (verify-repo does).
  *
  * @param {string} dir the repository, or a directory inside it
  * @param {{rulesPath?: string, ownOutputs?: string[]}} [settings]

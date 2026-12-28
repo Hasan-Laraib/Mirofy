@@ -666,6 +666,15 @@ test('[6.116] mirofy verify scans the repository in place and prints each arrow 
   assert.equal(json.status, 'contradicted');
   assert.deepEqual(jsonOf(runVerify(dir, 'docs/architecture.md', '--json')), json);
 
+  // A diagram outside the directory is cited from the working directory, never by a home path.
+  const outside = path.join(path.dirname(dir), 'notes', 'arch.md');
+  fs.mkdirSync(path.dirname(outside), { recursive: true });
+  fs.writeFileSync(outside, ARCHITECTURE_MD);
+  const away = jsonOf(runVerify(dir, outside, '--format', 'json'));
+  assert.equal(away.source, '../notes/arch.md');
+  assert.equal(arrowAt(away, 9).cite, '../notes/arch.md:9');
+  assert.equal(away.revision, refs.main);
+
   // The mapping file in the directory is read with no flag, and is not a change to the code.
   fs.writeFileSync(path.join(dir, 'mirofy-verify.json'), JSON.stringify(MAPPING));
   const mapped = jsonOf(runVerify(dir, 'docs/architecture.md', '--format', 'json'));
@@ -699,7 +708,7 @@ test('[6.116] --out, --badge and --format mermaid write their files without chan
   const args = ['docs/architecture.md', '--format', 'mermaid', '--out', 'docs/out/arch.mmd', '--badge', 'docs/arch.svg'];
   const first = runVerify(dir, ...args);
   assert.equal(first.status, 0, first.stderr);
-  assert.match(first.stdout, /^mirofy verify: 2 proven, 1 contradicted, 3 unproven, 0 omitted -> .*arch\.mmd\n$/);
+  assert.match(first.stdout, /^mirofy verify: 2 proven, 1 contradicted, 3 unproven, 0 omitted -> ".*arch\.mmd"\n$/);
   const mermaid = fs.readFileSync(path.join(dir, 'docs', 'out', 'arch.mmd'));
   const badge = fs.readFileSync(path.join(dir, 'docs', 'arch.svg'));
   assert.ok(String(mermaid).startsWith(`%% mirofy verify: docs/architecture.md:6 @ ${refs.main}, depth 1\n`), String(mermaid));
@@ -747,6 +756,11 @@ test('[6.116] --model and --graph check against an existing scan, and every bad 
   const stale = path.join(work, 'stale.json');
   fs.writeFileSync(stale, JSON.stringify({ schemaVersion: 1, boxes: { api: 'src/gone' } }));
   const out = path.join(work, 'never.txt');
+  const blocker = path.join(work, 'blocker');
+  fs.writeFileSync(blocker, 'a file, not a directory\n');
+  const mappingFile = path.join(work, 'mapping.json');
+  fs.writeFileSync(mappingFile, JSON.stringify(MAPPING));
+  const appBefore = fs.readFileSync(path.join(dir, 'src', 'web', 'app.js'));
   /** @type {Array<[string[], RegExp]>} */
   const refused = [
     [['docs/architecture.md', '--model', model], /--model and --graph/],
@@ -762,15 +776,32 @@ test('[6.116] --model and --graph check against an existing scan, and every bad 
     [['docs/plain.md'], /no mermaid block/],
     [['docs/architecture.md', '--mapping', stale], /matches no component/],
     [[path.join(plain, 'd.mmd'), plain], /not a git repository with a commit/],
+    // A place that cannot be written is input it cannot use: exit 2, never a stack trace --ci reads as 1.
+    [['docs/architecture.md', '--out', path.join(blocker, 'out.txt')], /could not write .*blocker.*out\.txt/],
+    [['docs/architecture.md', '--ci', '--badge', path.join(blocker, 'b.svg')], /could not write/],
+    // An output never replaces the code it is checked against, the diagram, the mapping file or the other output.
+    [['docs/architecture.md', '--badge', 'src/web/app.js'], /--badge names "src\/web\/app\.js", a file the scan reads as code/],
+    [['docs/architecture.md', '--out', 'src/api/new.ts'], /a file the scan reads as code/],
+    [['docs/architecture.md', '--out', 'package.json'], /a file the scan reads as code/],
+    [['docs/architecture.md', '--model', model, '--graph', graph, '--out', 'src/store/repo.js'], /a file the scan reads as code/],
+    [['docs/architecture.md', '--out', 'docs/architecture.md'], /--out names the diagram itself/],
+    [['docs/architecture.md', '--mapping', mappingFile, '--badge', mappingFile], /--badge names the mapping file/],
+    [['docs/architecture.md', '--out', 'docs/x.svg', '--badge', 'docs/x.svg'], /--out and --badge name the same file/],
+    // A rule file named on the command line must exist; the default one is read only when present.
+    [['docs/architecture.md', '--rules', 'nope.json'], /no rule file at "nope\.json"/],
+    [['docs/architecture.md', '--model', model, '--graph', graph, '--rules', 'nope.json'], /no rule file at/],
   ];
   for (const [args, reason] of refused) {
-    const ran = runVerify(dir, ...args, '--out', out, '--badge', `${out}.svg`);
+    const ran = runVerify(dir, '--out', out, '--badge', `${out}.svg`, ...args);
     assert.equal(ran.status, 2, `${args.join(' ')}: ${ran.stderr}`);
     assert.match(ran.stderr, reason, args.join(' '));
     assert.match(ran.stderr, /^verify: |^mirofy verify: /, args.join(' '));
     assert.equal(ran.stdout, '', args.join(' '));
     assert.ok(!fs.existsSync(out) && !fs.existsSync(`${out}.svg`), args.join(' '));
   }
+  assert.ok(fs.readFileSync(path.join(dir, 'src', 'web', 'app.js')).equals(appBefore));
+  assert.ok(!fs.existsSync(path.join(dir, 'src', 'api', 'new.ts')) && !fs.existsSync(path.join(dir, 'docs', 'x.svg')));
+  assert.equal(fs.readFileSync(mappingFile, 'utf8'), JSON.stringify(MAPPING));
 
   // A name the caller gives is written out in every message: no escape, C1 control or bidi override reaches the terminal raw.
   const hostile = 'x\u001b[2J\u009b\u202e';

@@ -813,8 +813,8 @@ arrow is **proven** when a dependency path takes at most `--depth` hops (default
 boxes match code, no path exists at any length and no unread file could hide
 one (an arrow drawn backwards names the path that runs the other way); and
 **unproven** otherwise, with the reason: a box that matches nothing or several
-components, both boxes on one component, a path longer than `--depth`, or
-unread files in the way. Boxes are matched to components by the mapping file
+components, both boxes on one component, a component id a claim cannot name,
+a path longer than `--depth`, or unread files in the way. Boxes are matched to components by the mapping file
 `mirofy-verify.json` first, then by exact component id, normalised name and
 directory segment; a box several components match is never guessed. Undirected
 and bidirectional links claim no direction and are listed, not judged, and the
