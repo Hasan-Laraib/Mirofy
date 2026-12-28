@@ -288,3 +288,14 @@ text, not a path, so an agent cannot point it at a file it was not given.
 - Dynamic imports with a computed specifier and similar import-hiding
   constructs are gaps of the scan; an arrow they could affect is `blocked`
   rather than contradicted.
+- **What holds a contradiction back.** Besides those scan gaps, an arrow is
+  `blocked`, never contradicted, by an unread source file (`.vue`, `.svelte`,
+  `.astro`, `.mdx` and the like) or an import the scan could not resolve
+  (`@/lib/x`, `~/lib/x`, `#lib/x`, or on the repository path a bare name no
+  manifest declares) in a component the tail reaches, the tail included. The
+  same file in a component the tail does not reach cannot hide the path, so
+  it changes nothing, and `--ci` can still fail in such a repository.
+- **Over `--model/--graph` and MCP** there is no manifest list, so an
+  undeclared import whose name could be a package (a tsconfig `baseUrl`
+  import such as `components/Button`) is not counted as a gap; there, a
+  contradiction over one is possible. Scan the directory to count it.

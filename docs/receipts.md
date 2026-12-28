@@ -73,8 +73,14 @@ does not know, a script with no extension such as `bin/www`, or any file
 under a dot directory the scanner skips, such as `.storybook/main.js`) is
 such a gap: what it imports is not known. It holds back an `imports` claim
 from a `file:` endpoint that matches it, a `path-exists` or `no-path` walk
-that reaches it (by an import into it, or as a file of either end), and a
-`uses-package` claim whose scope holds it. In a `file:` scope every such file
+from a `file:` end that reaches it (by an import into it, or as a file of
+either end), and a `uses-package` claim whose scope holds it. Between
+components, a `path-exists`, `no-path` or `no-cycle` claim is held back by
+such source (`.vue`, `.svelte`, `.astro`, `.mdx` and the like), and by an
+import the scan could not resolve (`@/lib/x`, `~/lib/x`, `#lib/x`), only in a
+component the tail reaches over the model, the tail included (for `no-cycle`,
+what `among` reaches): a hidden import can only add an edge out of a
+component already reached, so one anywhere else changes nothing. In a `file:` scope every such file
 counts but a shell script; over a component or the whole repository only
 source in a language that imports packages counts (`.vue`, `.svelte`,
 `.astro`, `.mdx`, notebooks and the like), so a script or a dot-directory
