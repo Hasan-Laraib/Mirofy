@@ -2377,6 +2377,28 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.114',
+    name: 'verify judges each arrow through the claims engine: proven within --depth hops with cited hops, contradicted only with no path and nothing unread, unproven with the reason, and the dependencies the diagram leaves out',
+    // An arrow `A --> B` is the claim "A depends on B", checked by the claims
+    // engine's own path-exists: within --depth hops it is proven, with the
+    // chain and one citation per hop; a longer path is unproven (indirect),
+    // never contradicted; contradicted needs both boxes matched, no path at
+    // any length and no unread file in reach, and names the reverse path when
+    // the arrow is drawn backwards. Undirected and bidirectional links are
+    // listed, never judged. Model relationships between drawn boxes that no
+    // arrow shows are listed as omitted, with their citations.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'verify.test.mjs',
+    testTitle: [
+      '[6.114] an arrow is proven by a dependency path within --depth hops, with the chain and one citation per hop, and a longer path is indirect, never contradicted',
+      '[6.114] an arrow is contradicted only with both ends matched, no path at any length and nothing unread in reach, and one drawn backwards names the reverse path',
+      '[6.114] unmatched, ambiguous and same-component ends are unproven with their candidates, and undirected, bidirectional and outside links are listed, never judged',
+      '[6.114] real dependencies between drawn boxes that the diagram leaves out are listed with their citations',
+      '[6.114] every block is reported with its starting line: a sequence diagram is not checkable, unread lines carry their file line, styling lines are display only',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

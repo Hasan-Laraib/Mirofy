@@ -139,7 +139,8 @@ const REQUIRED = Object.freeze({
   'service-exists': ['service'],
   calls: ['from', 'to'],
 });
-const MAX_HOPS = 64;
+/** The longest path a `path-exists` or `no-path` claim may bound itself to. */
+export const MAX_HOPS = 64;
 
 // C0 controls and DEL. A newline in a selector would forge a line in the text
 // report; nothing a claim names needs one.

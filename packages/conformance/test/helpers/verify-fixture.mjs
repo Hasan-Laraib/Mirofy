@@ -1,5 +1,9 @@
 // The files and model the verify tests read (rows 6.113 onward). Line numbers
 // the tests cite are these files' lines; keep them exactly.
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { isolatedGitEnv, writeFiles } from './autorun-fixture.mjs';
 
 const lines = (...rows) => `${rows.join('\n')}\n`;
 
@@ -60,3 +64,42 @@ export const SYNTHETIC_MODEL = {
   ],
   relationships: [],
 };
+
+/** What branch `gapped` adds: a computed import specifier, a gap that can hide an import. */
+export const LAZY_FILE = { 'src/web/lazy.js': 'export const load = (name) => import(name);\n' };
+
+/**
+ * A git repository of the verify files: commit `main` (Ada Lovelace, +01:00)
+ * holds them all; branch `gapped` (Grace Hopper, -05:00, 23:30 local) adds
+ * `src/web/lazy.js`, whose computed import could hide a dependency. `main`
+ * is left checked out.
+ *
+ * @param {string} tmpDir an existing directory to build under
+ * @returns {{dir: string, refs: {main: string, gapped: string}}}
+ */
+export function makeVerifyFixture(tmpDir) {
+  const dir = path.join(tmpDir, 'verify-repo');
+  fs.mkdirSync(dir, { recursive: true });
+  const env = { ...process.env, ...isolatedGitEnv(tmpDir) };
+  const git = (args, extra = {}) => execFileSync('git',
+    ['-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false', ...args],
+    { cwd: dir, env: { ...env, ...extra }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const commit = (message, name, date) => {
+    const email = `${name.split(' ')[0].toLowerCase()}@example.invalid`;
+    git(['add', '-A']);
+    git(['commit', '-q', '-m', message], {
+      GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email,
+      GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date,
+    });
+    return git(['rev-parse', 'HEAD']).trim();
+  };
+  git(['init', '-q', '-b', 'main']);
+  git(['config', 'core.autocrlf', 'false']);
+  writeFiles(dir, VERIFY_FILES);
+  const main = commit('feat: shop modules', 'Ada Lovelace', '2026-01-05T09:00:00+01:00');
+  git(['checkout', '-q', '-b', 'gapped']);
+  writeFiles(dir, LAZY_FILE);
+  const gapped = commit('feat: lazy pages', 'Grace Hopper', '2026-02-10T23:30:00-05:00');
+  git(['checkout', '-q', 'main']);
+  return { dir, refs: { main, gapped } };
+}
