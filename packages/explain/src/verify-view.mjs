@@ -82,6 +82,20 @@ const quoted = (value) => inert(wellFormed(value));
 /** The same without the quotes, for a citation or a path. */
 const bare = (value) => quoted(value).slice(1, -1);
 
+/**
+ * Prose for a terminal: a detail or a reason as written, its quotes and
+ * backslashes kept, every C0 and C1 control (a newline too) written
+ * `\uXXXX` and every invisible or bidirectional character `\u{XXXX}`, so
+ * it stays one line and shows what it holds. A label keeps going through
+ * `quoted()`.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function terminalText(value) {
+  return visible(wellFormed(value).replace(CONTROLS, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`));
+}
+
 const labelOf = (block) => {
   const labels = new Map(asArray(block?.boxes).map((box) => [box.id, box.label]));
   return (id) => (labels.has(id) ? labels.get(id) : id);
@@ -124,13 +138,13 @@ export function renderVerifyText(report, { top = 40 } = {}) {
   const lines = [];
   const status = report?.status ?? 'unproven';
   lines.push(`Diagram ${quoted(report?.source)} at ${bare(revisionName(report?.revision))}, depth ${Number(report?.depth) || 0}: ${status}`);
-  for (const gap of asArray(report?.gaps)) lines.push(`  not read: ${bare(gap.cite)} ${bare(gap.reason)}`);
+  for (const gap of asArray(report?.gaps)) lines.push(`  not read: ${bare(gap.cite)} ${terminalText(gap.reason)}`);
   const blocks = asArray(report?.blocks);
   for (const [index, block] of blocks.entries()) {
     const where = `${bare(report?.source)}:${Number(block.startLine) || 0}`;
     if (!block.checkable) {
       const reason = block.reason ?? 'not checkable';
-      lines.push(`block ${index + 1} at ${where} ${bare(/^not checkable/.test(reason) ? reason : `not checkable: ${reason}`)}`);
+      lines.push(`block ${index + 1} at ${where} ${terminalText(/^not checkable/.test(reason) ? reason : `not checkable: ${reason}`)}`);
       continue;
     }
     lines.push(`block ${index + 1} at ${where}`);
@@ -142,7 +156,7 @@ export function renderVerifyText(report, { top = 40 } = {}) {
         continue;
       }
       lines.push(`  ${bare(row.cite)}  ${glyphOf(row.verdict)} ${VERDICT_WORDS[row.verdict] ?? row.verdict}  `
-        + `${quoted(name(row.from))} -> ${quoted(name(row.to))}: ${bare(row.detail)}`);
+        + `${quoted(name(row.from))} -> ${quoted(name(row.to))}: ${terminalText(row.detail)}`);
       const evidence = [
         ...asArray(row.citations).map((citation) => `      ${bare(citeOf(citation))}`),
         ...asArray(row.reversed?.citations).map((citation) => `      reverse: ${bare(citeOf(citation))}`),
@@ -157,7 +171,7 @@ export function renderVerifyText(report, { top = 40 } = {}) {
     const notJudged = rowsOf(block).filter((row) => row.verdict === 'not judged');
     for (const row of cut(notJudged, top, (n) => ({ more: n }))) {
       lines.push(row.more !== undefined ? `  \u2026and ${row.more} more not judged`
-        : `  not judged: ${bare(row.cite)}  ${quoted(name(row.from))} -> ${quoted(name(row.to))}: ${bare(row.reason)}`);
+        : `  not judged: ${bare(row.cite)}  ${quoted(name(row.from))} -> ${quoted(name(row.to))}: ${terminalText(row.reason)}`);
     }
     for (const entry of cut(asArray(block.omitted), top, (n) => ({ more: n }))) {
       if (entry.more !== undefined) {
@@ -168,7 +182,7 @@ export function renderVerifyText(report, { top = 40 } = {}) {
       lines.push(`  omitted: ${quoted(name(entry.from))} -> ${quoted(name(entry.to))}  ${cites}`);
     }
     for (const entry of cut(asArray(block.unread), top, (n) => ({ more: n }))) {
-      lines.push(entry.more !== undefined ? `  \u2026and ${entry.more} more not read` : `  not read: ${bare(entry.cite)} ${bare(entry.reason)}`);
+      lines.push(entry.more !== undefined ? `  \u2026and ${entry.more} more not read` : `  not read: ${bare(entry.cite)} ${terminalText(entry.reason)}`);
     }
   }
   const counts = report?.counts ?? {};

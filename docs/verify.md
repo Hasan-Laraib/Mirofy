@@ -190,13 +190,17 @@ docs/architecture.md:7  âœ— contradicted  "import" -> "explain": No path from â€
 `--ci` exits 1 only when an arrow is contradicted, and prints each one to
 stderr. Without `--ci` the exit is 0 whatever the verdicts. Exit 2 means input
 the command cannot use: a usage error, a missing diagram, a file it cannot
-write, or a stale mapping. Nothing is written when it exits 2 before the report
-is complete.
+write, or a stale mapping. `--out` and `--badge` are written together: each
+goes to a temporary file beside its target, and both are renamed into place
+only once both are written. If either cannot be written the command exits 2
+and leaves both targets as they were.
 
 ### What it will not overwrite
 
-`--out` and `--badge` refuse to write over the diagram, the mapping file, each
-other, or a source file the scan reads as code (including a `package.json` or a
+`--out` and `--badge` refuse to write over the diagram, the mapping file, the
+rule file whose `acknowledgedGaps` it reads (`architecture-rules.json` or
+`--rules`, whether or not it exists yet), each other, anything inside `.git`,
+or a source file the scan reads as code (including a `package.json` or a
 Compose file). Name a path outside the code.
 
 ### Citations and the working tree
@@ -211,8 +215,9 @@ cited relative to the working directory (`../notes/arch.md`), and absolute only
 when there is no relative path at all, as across drives.
 
 A badge or `--out` file written into the repository and left uncommitted counts
-as a change, so the next run cites `working-tree`. Commit it, write it outside
-the tree, or write it to an ignored path.
+as a change to a run that does not name it, so that run cites `working-tree`.
+Write it to an ignored path or outside the tree; a run that names the same
+file with `--out` or `--badge` does not count it.
 
 ### Untrusted diagram text
 
@@ -245,11 +250,12 @@ jobs:
 ```
 
 The step fails the pull request when an arrow in the README diagram is
-contradicted. Unproven arrows do not fail it. To publish a badge, add
-`--badge docs/architecture.svg` and commit the file: a committed badge is
-rewritten byte-identically when nothing changed, so it adds no noise to the
-diff. Where the badge is written during the run but not committed, point it
-outside the tree or to an ignored path so the citations keep naming the commit.
+contradicted. Unproven arrows do not fail it. A `matches` badge names the commit
+it was checked at (`matches @<sha7>`), so its bytes change with every commit;
+a committed badge goes stale at the next commit and would need a commit of its
+own each time. Write it to an ignored path, or regenerate it in CI and publish
+it from there (as a build artifact or to a pages branch). Either way the badge
+is not a change to the tree, so the citations keep naming the commit.
 
 ## Over MCP
 

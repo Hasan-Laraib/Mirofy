@@ -1501,7 +1501,7 @@ async function commandClaims(argv) {
  */
 async function commandVerify(argv) {
   // One loop, so the scan's record of computed import specifiers grows by one site.
-  const [{ verifyForRepository, verifyForScan, printable }, view, { VerifyError }, { ClaimError }, { ChangeSetError },
+  const [{ verifyForRepository, verifyForScan, printable, sourceName, writeOutputs }, view, { VerifyError }, { ClaimError }, { ChangeSetError },
     { inert, inertJson }] = await Promise.all(['verify-repo', 'verify-view', 'verify-match', 'claims', 'git-history', 'autorun']
     .map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
   const stop = (message) => fail(printable(message));
@@ -1581,21 +1581,20 @@ async function commandVerify(argv) {
   }
 
   const { report, warnings } = result;
-  // Both parents first, so a place that cannot be written stops the command
-  // before either file is; a failed write is input it cannot use (2), never
-  // a stack trace that --ci would read as a contradiction (1).
-  const writes = [[outFile, output], [badgeFile, badge]].filter(([file]) => file);
-  const unwritable = (file, error) => stop(`verify: could not write ${inert(file)}: ${inert(String(error.code ?? error.message))}`);
-  for (const [file] of writes) {
-    try { fs.mkdirSync(path.dirname(file), { recursive: true }); } catch (error) { unwritable(file, error); }
-  }
-  for (const [file, text] of writes) {
-    try { fs.writeFileSync(file, text); } catch (error) { unwritable(file, error); }
+  // Both or neither: each is written beside its target and renamed into place
+  // only once both are written. A failed write is input it cannot use (2),
+  // never a stack trace that --ci would read as a contradiction (1).
+  try {
+    writeOutputs([[outFile, output], [badgeFile, badge]].filter(([file]) => file));
+  } catch (error) {
+    if (!(error instanceof VerifyError)) throw error;
+    stop(String(error.message));
   }
   for (const warning of warnings) process.stderr.write(`mirofy verify: warning: ${printable(warning)}${NEWLINE}`);
   if (outFile) {
     const { proven = 0, contradicted = 0, unproven = 0, omitted = 0 } = report.counts ?? {};
-    console.log(`mirofy verify: ${proven} proven, ${contradicted} contradicted, ${unproven} unproven, ${omitted} omitted -> ${inert(outFile)}`);
+    // Relative to the directory, as the report cites files, so no home path is printed; prose, so its quotes stay plain.
+    console.log(`mirofy verify: ${proven} proven, ${contradicted} contradicted, ${unproven} unproven, ${omitted} omitted -> "${view.terminalText(sourceName(dir, outFile))}"`);
   } else {
     process.stdout.write(output);
   }

@@ -79,21 +79,33 @@ const sameFile = (a, b) => {
   return process.platform === 'win32' || process.platform === 'darwin' ? x.toLowerCase() === y.toLowerCase() : x === y;
 };
 
+/** Whether a path lies inside a `.git` directory (or is one): git's own files, never an output. */
+const insideGit = (file) => canonical(path.resolve(String(file))).split(/[\\/]/)
+  .some((segment) => (process.platform === 'win32' || process.platform === 'darwin' ? segment.toLowerCase() : segment) === '.git');
+
 /**
  * The files this command will write, checked before anything is scanned: not
- * the diagram, not the mapping file, not each other, and not a file an import
- * reader opens by its name. `codeCited` checks the rest after the scan.
+ * the diagram, not the mapping file, not the rule file it reads, not each
+ * other, nothing inside `.git`, and not a file an import reader opens by its
+ * name. `codeCited` checks the rest after the scan.
  *
  * @param {string} dir
- * @param {{diagram: string, mappingFile: string|null, out?: string|null, badge?: string|null}} files
+ * @param {{diagram: string, mappingFile: string|null, rulesFile: string, out?: string|null, badge?: string|null}} files
  */
-function checkOutputs(dir, { diagram, mappingFile, out = null, badge = null }) {
+function checkOutputs(dir, { diagram, mappingFile, rulesFile, out = null, badge = null }) {
   const outputs = [['--out', out], ['--badge', badge]].filter(([, file]) => file);
   if (out && badge && sameFile(out, badge)) throw new VerifyError(`verify: --out and --badge name the same file, ${inert(sourceName(dir, out))}; name two`);
   for (const [flag, file] of outputs) {
     if (sameFile(file, diagram)) throw new VerifyError(`verify: ${flag} names the diagram itself, ${inert(sourceName(dir, file))}; writing there would replace it`);
     if (mappingFile && sameFile(file, mappingFile)) {
       throw new VerifyError(`verify: ${flag} names the mapping file, ${inert(sourceName(dir, file))}; writing there would replace it`);
+    }
+    // Read whether or not it exists yet: written, it would be the next run's rules.
+    if (sameFile(file, rulesFile)) {
+      throw new VerifyError(`verify: ${flag} names the rule file, ${inert(sourceName(dir, file))}; writing there would replace the rules it reads`);
+    }
+    if (insideGit(file)) {
+      throw new VerifyError(`verify: ${flag} names ${inert(sourceName(dir, file))}, inside .git; git's own files are never an output`);
     }
     const name = within(dir, file);
     if (name !== null && readsByName(name)) throw codeOutput(flag, name);
@@ -165,6 +177,56 @@ function checkRules(dir, rulesPath) {
 }
 
 /**
+ * Write every output, or none: each text goes to a temporary file beside its
+ * target first, and only when all of them are written are they renamed into
+ * place. A rename that fails puts back what the earlier ones replaced (the
+ * file as it was, or no file). Every temporary file is removed, and a failure
+ * is a VerifyError naming the target, so a run that exits 2 leaves the outputs
+ * as they were.
+ *
+ * @param {Array<[string, string]>} writes absolute target paths and their texts
+ */
+export function writeOutputs(writes) {
+  const staged = [];
+  const unwritable = (file, error) => new VerifyError(`verify: could not write ${inert(file)}: ${inert(String(error.code ?? error.message))}`);
+  // An output is small, and only ever this command's own: kept to put back.
+  const before = writes.map(([file]) => {
+    try { return fs.readFileSync(file); } catch { return null; }
+  });
+  const putBack = (count) => {
+    for (let index = 0; index < count; index += 1) {
+      const [file] = writes[index];
+      try {
+        if (before[index] === null) fs.rmSync(file, { force: true }); else fs.writeFileSync(file, before[index]);
+      } catch { /* the first failure is the one reported */ }
+    }
+  };
+  try {
+    for (const [index, [file, text]] of writes.entries()) {
+      try {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        const temporary = path.join(path.dirname(file), `.mirofy-verify-${process.pid}-${index}.tmp`);
+        staged.push(temporary);
+        fs.writeFileSync(temporary, text);
+      } catch (error) {
+        throw unwritable(file, error);
+      }
+    }
+    for (const [index, [file]] of writes.entries()) {
+      try {
+        fs.renameSync(staged[index], file);
+      } catch (error) {
+        putBack(index);
+        throw unwritable(file, error);
+      }
+      staged[index] = null;
+    }
+  } finally {
+    for (const temporary of staged) if (temporary) fs.rmSync(temporary, { force: true });
+  }
+}
+
+/**
  * Check one diagram file against the working tree of `dir`, scanned in place.
  *
  * `diagram`, `mappingPath`, `rulesPath`, `out` and `badge` are as a command
@@ -194,7 +256,8 @@ export async function verifyForRepository(dir, { diagram, depth = DEFAULT_DEPTH,
     throw new VerifyError(`verify: ${inert(dir)} is not a git repository with a commit; scan one, or pass --model and --graph`);
   }
   const mapping = mappingFileOf(dir, mappingPath);
-  checkOutputs(dir, { diagram, mappingFile: mapping.file, out, badge });
+  const rulesFile = rulesPath ? path.resolve(rulesPath) : path.join(dir, RULE_FILE);
+  checkOutputs(dir, { diagram, mappingFile: mapping.file, rulesFile, out, badge });
   // Every path absolute here: readWorkingSide resolves its own against `dir`.
   const own = [diagram, mapping.file, out, badge].filter(Boolean).map((file) => path.resolve(String(file)))
     .concat(ownOutputs.map((file) => path.resolve(dir, file)));
@@ -241,7 +304,7 @@ export function verifyForScan(dir, { diagram, modelPath, graphPath, depth = DEFA
     acknowledgements = Array.isArray(rules) ? [] : rules.acknowledgedGaps ?? [];
   }
   const mapping = mappingFileOf(dir, mappingPath);
-  checkOutputs(dir, { diagram, mappingFile: mapping.file, out, badge });
+  checkOutputs(dir, { diagram, mappingFile: mapping.file, rulesFile, out, badge });
   codeCited(dir, { out, badge }, { facts: graph?.facts, gaps: graph?.gaps });
   let files = null;
   try { files = filesOfState(dir, { worktree: true }); } catch { files = null; }

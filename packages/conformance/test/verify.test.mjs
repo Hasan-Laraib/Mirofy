@@ -576,6 +576,14 @@ test('[6.115] text and markdown list every arrow with its verdict, its diagram l
   const hostile = tweak('a|b @org/team \u202E');
   const textOut = renderVerifyText(hostile);
   assert.ok(textOut.includes('\\u{202E}') && !textOut.includes('\u202E'));
+  // Details and reasons read as written: quotes and backslashes stay, controls (a newline too) and bidi characters are escaped.
+  assert.ok(out.includes('contradicted  "Stores" -> "API": No path from "src/store" to "src/api" in the model.'), out);
+  assert.ok(out.includes('not read: docs/architecture.md:14 line 14 is not a node or edge this reader understands: "api --o store"'), out);
+  const said = { ...report, blocks: report.blocks.map((block) => (block.checkable ? { ...block,
+    arrows: block.arrows.map((arrow) => (arrow.line === 9 ? { ...arrow, detail: 'from "a" C:\\x\nstyle a\u001b\u009b\u202e.' } : arrow)) } : block)) };
+  const saidOut = renderVerifyText(said);
+  assert.ok(saidOut.includes('from "a" C:\\x\\u000astyle a\\u001b\\u009b\\u{202E}.'), saidOut);
+  assert.ok(!/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202e]/.test(saidOut));
   const md = renderVerifyMarkdown(hostile);
   assert.equal(md.split('\n')[0], VERIFY_MARKER);
   assert.ok(md.includes('```mermaid') && md.includes('| Line | Arrow | Verdict | Evidence |'));
@@ -739,7 +747,7 @@ test('[6.116] --out, --badge and --format mermaid write their files without chan
   const args = ['docs/architecture.md', '--format', 'mermaid', '--out', 'docs/out/arch.mmd', '--badge', 'docs/arch.svg'];
   const first = runVerify(dir, ...args);
   assert.equal(first.status, 0, first.stderr);
-  assert.match(first.stdout, /^mirofy verify: 2 proven, 1 contradicted, 3 unproven, 0 omitted -> ".*arch\.mmd"\n$/);
+  assert.equal(first.stdout, 'mirofy verify: 2 proven, 1 contradicted, 3 unproven, 0 omitted -> "docs/out/arch.mmd"\n');
   const mermaid = fs.readFileSync(path.join(dir, 'docs', 'out', 'arch.mmd'));
   const badge = fs.readFileSync(path.join(dir, 'docs', 'arch.svg'));
   assert.ok(String(mermaid).startsWith(`%% mirofy verify: docs/architecture.md:6 @ ${refs.main}, depth 1\n`), String(mermaid));
@@ -791,6 +799,9 @@ test('[6.116] --model and --graph check against an existing scan, and every bad 
   fs.writeFileSync(blocker, 'a file, not a directory\n');
   const mappingFile = path.join(work, 'mapping.json');
   fs.writeFileSync(mappingFile, JSON.stringify(MAPPING));
+  const rulesFile = path.join(work, 'rules.json');
+  fs.writeFileSync(rulesFile, '{"rules": []}\n');
+  const gitConfig = fs.readFileSync(path.join(dir, '.git', 'config'));
   const appBefore = fs.readFileSync(path.join(dir, 'src', 'web', 'app.js'));
   /** @type {Array<[string[], RegExp]>} */
   const refused = [
@@ -818,6 +829,12 @@ test('[6.116] --model and --graph check against an existing scan, and every bad 
     [['docs/architecture.md', '--out', 'docs/architecture.md'], /--out names the diagram itself/],
     [['docs/architecture.md', '--mapping', mappingFile, '--badge', mappingFile], /--badge names the mapping file/],
     [['docs/architecture.md', '--out', 'docs/x.svg', '--badge', 'docs/x.svg'], /--out and --badge name the same file/],
+    // Nor the rule file it reads, present or not, nor anything inside .git.
+    [['docs/architecture.md', '--out', 'architecture-rules.json'], /--out names the rule file, "architecture-rules\.json"/],
+    [['docs/architecture.md', '--rules', rulesFile, '--badge', rulesFile], /--badge names the rule file/],
+    [['docs/architecture.md', '--model', model, '--graph', graph, '--out', 'architecture-rules.json'], /--out names the rule file/],
+    [['docs/architecture.md', '--out', '.git/config'], /--out names "\.git\/config", inside \.git/],
+    [['docs/architecture.md', '--badge', '.git/hooks/x.svg'], /--badge names .*inside \.git/],
     // A rule file named on the command line must exist; the default one is read only when present.
     [['docs/architecture.md', '--rules', 'nope.json'], /no rule file at "nope\.json"/],
     [['docs/architecture.md', '--model', model, '--graph', graph, '--rules', 'nope.json'], /no rule file at/],
@@ -833,6 +850,20 @@ test('[6.116] --model and --graph check against an existing scan, and every bad 
   assert.ok(fs.readFileSync(path.join(dir, 'src', 'web', 'app.js')).equals(appBefore));
   assert.ok(!fs.existsSync(path.join(dir, 'src', 'api', 'new.ts')) && !fs.existsSync(path.join(dir, 'docs', 'x.svg')));
   assert.equal(fs.readFileSync(mappingFile, 'utf8'), JSON.stringify(MAPPING));
+  assert.equal(fs.readFileSync(rulesFile, 'utf8'), '{"rules": []}\n');
+  assert.ok(fs.readFileSync(path.join(dir, '.git', 'config')).equals(gitConfig));
+  assert.ok(!fs.existsSync(path.join(dir, 'architecture-rules.json')) && !fs.existsSync(path.join(dir, '.git', 'hooks', 'x.svg')));
+
+  // Both outputs or neither: a badge that cannot be written leaves --out as it was, absent or not.
+  const tooLong = path.join(work, `${'b'.repeat(300)}.svg`);
+  for (const before of [null, 'an earlier report\n']) {
+    if (before === null) fs.rmSync(out, { force: true }); else fs.writeFileSync(out, before);
+    const ran = runVerify(dir, 'docs/architecture.md', '--out', out, '--badge', tooLong);
+    assert.equal(ran.status, 2, ran.stderr);
+    assert.match(ran.stderr, /^verify: could not write /);
+    assert.equal(fs.existsSync(out) ? fs.readFileSync(out, 'utf8') : null, before);
+    assert.deepEqual(fs.readdirSync(work).filter((name) => name.endsWith('.tmp')), []);
+  }
 
   // A name the caller gives is written out in every message: no escape, C1 control or bidi override reaches the terminal raw.
   const hostile = 'x\u001b[2J\u009b\u202e';
