@@ -204,7 +204,7 @@ export async function verifyForRepository(dir, { diagram, depth = DEFAULT_DEPTH,
     text, source: sourceName(dir, diagram), markdown,
     model: side.model, facts: side.facts, gaps: side.scanGaps, files: side.files, analysed: side.analysed,
     revision: side.state.label, commit, depth, mapping: mapping.document, mappingPath: mapping.name,
-    acknowledgements: ruleFile?.acknowledgedGaps ?? [],
+    acknowledgements: ruleFile?.acknowledgedGaps ?? [], unresolved: side.unresolved,
   });
   return { report, warnings: [] };
 }

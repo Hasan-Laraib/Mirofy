@@ -14,7 +14,7 @@ import {
   DEFAULT_DEPTH, DISPLAY_KEYWORDS, NOT_AN_ARROW, NOT_CHECKABLE, OUTSIDE, VERIFY_CLAIM, verifyDiagram, verifyStatus,
 } from '../../explain/src/verify.mjs';
 import { MAX_CLAIM_TEXT, MAX_CLAIMS, MAX_HOPS } from '../../explain/src/claims.mjs';
-import { readRevisionSide } from '../../explain/src/impact-repo.mjs';
+import { readRevisionSide, readWorkingSide } from '../../explain/src/impact-repo.mjs';
 import { MAX_BODY } from '../../explain/src/pr-report.mjs';
 import { importMermaid } from '../../import/src/mermaid.mjs';
 import {
@@ -814,6 +814,72 @@ test('[6.116] --model and --graph check against an existing scan, and every bad 
     assert.ok(!/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202e]/.test(ran.stderr), JSON.stringify(ran.stderr.slice(0, 300)));
   }
   assert.match(runVerify(dir, `docs/${hostile}.md`).stderr, /^verify: no diagram at "docs\/x\\u001b\[2J\\u009b\\u\{202E\}\.md"/);
+});
+
+// Final review C1 and C2: a file no reader opens, or an import the scan could
+// not resolve, in a component on the way could hide the path an arrow draws.
+
+/** `util --> api` over a fresh fixture with `files` added to the working tree. */
+async function utilToApi(name, files) {
+  const { dir } = freshFixture(name);
+  for (const [file, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+  }
+  fs.writeFileSync(path.join(dir, 'docs', 'up.mmd'), 'flowchart LR\n  util --> api\n');
+  fs.writeFileSync(path.join(dir, 'mirofy-verify.json'), JSON.stringify(MAPPING));
+  const { report } = await verifyForRepository(dir, { diagram: path.join(dir, 'docs', 'up.mmd') });
+  return { dir, report, arrow: arrowAt(report, 2) };
+}
+
+test('[6.114] an unread .vue or .mdx file a component owns holds a contradiction back: the arrow is unproven, blocked, naming the file', async () => {
+  const { arrow: plain } = await utilToApi('owned-none', {});
+  assert.equal(plain.verdict, 'contradicted', plain.detail);
+  for (const [file, body] of [
+    ['src/util/Widget.vue', '<script setup>import { handle } from "../api/routes.js"</script>\n'],
+    ['src/util/notes.mdx', 'import { handle } from "../api/routes.js"\n\n# Notes\n'],
+  ]) {
+    const { dir, report, arrow } = await utilToApi(`owned-${path.extname(file).slice(1)}`, { [file]: body });
+    assert.equal(arrow.verdict, 'unproven', `${file}: ${arrow.detail}`);
+    assert.equal(arrow.reason, 'blocked');
+    assert.deepEqual(arrow.blockedBy.map((gap) => gap.path), [file]);
+    assert.match(arrow.detail, /1 unread file\(s\) could hide one/);
+    assert.notEqual(report.status, 'contradicted');
+    const ran = runVerify(dir, 'docs/up.mmd', '--ci');
+    assert.equal(ran.status, 0, ran.stderr);
+    assert.ok(!ran.stdout.includes('\u2717 contradicted'), ran.stdout);
+    assert.ok(ran.stdout.includes(file), ran.stdout);
+  }
+});
+
+test('[6.114] an import the scan could not resolve, a path alias, holds a contradiction back, cited at its line, over the working tree and over an existing scan', async () => {
+  for (const [name, files, specifier] of [
+    ['alias-at', { 'src/util/a.ts': "import { handle } from '@/api/routes';\nexport const a = handle;\n" }, '@/api/routes'],
+    ['alias-tsconfig', { 'src/util/a.ts': "import { handle } from '@/api/routes';\nexport const a = handle;\n",
+      'tsconfig.json': '{"compilerOptions": {"baseUrl": ".", "paths": {"@/*": ["src/*"]}}}\n' }, '@/api/routes'],
+    ['alias-tilde', { 'src/util/a.ts': "\nimport { handle } from '~/api/routes';\n" }, '~/api/routes'],
+  ]) {
+    const { dir, report, arrow } = await utilToApi(name, files);
+    const line = specifier.startsWith('~') ? 2 : 1;
+    assert.equal(arrow.verdict, 'unproven', `${name}: ${arrow.detail}`);
+    assert.equal(arrow.reason, 'blocked');
+    assert.deepEqual(arrow.blockedBy.map((gap) => gap.cite), [`src/util/a.ts:${line}@working-tree`], name);
+    assert.ok(arrow.blockedBy[0].reason.includes(specifier), arrow.blockedBy[0].reason);
+    assert.notEqual(report.status, 'contradicted');
+
+    // The same facts with no side data, as --model/--graph and MCP read them: the alias still holds it back.
+    const { side } = await readWorkingSide(dir, {});
+    const overScan = verifyDiagram({ text: 'flowchart LR\n  util --> api\n', source: 'up.mmd', markdown: false, model: side.model,
+      facts: side.facts, gaps: side.scanGaps, files: side.files, revision: 'r', mapping: MAPPING });
+    const scanned = arrowAt(overScan, 2);
+    assert.equal(scanned.verdict, 'unproven', `${name} over the scan: ${scanned.detail}`);
+    assert.deepEqual(scanned.blockedBy.map((gap) => gap.cite), [`src/util/a.ts:${line}@r`], name);
+  }
+  // A bare name no manifest declares may be a sibling package imported by name: the scan's side data holds it back too.
+  const { arrow: undeclared } = await utilToApi('undeclared', { 'src/util/b.js': "export { handle } from 'shop-api/routes';\n" });
+  assert.equal(undeclared.verdict, 'unproven', undeclared.detail);
+  assert.deepEqual(undeclared.blockedBy.map((gap) => gap.cite), ['src/util/b.js:1@working-tree']);
+  assert.match(undeclared.blockedBy[0].reason, /^import of "shop-api\/routes" at line 1 was not resolved/);
 });
 
 // Row 6.117: `verify_diagram` over MCP.

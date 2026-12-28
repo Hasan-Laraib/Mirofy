@@ -2397,6 +2397,8 @@ export const IMPORTED_ROWS = [
       '[6.114] unmatched, ambiguous and same-component ends are unproven with their candidates, and undirected, bidirectional and outside links are listed, never judged',
       '[6.114] real dependencies between drawn boxes that the diagram leaves out are listed with their citations',
       '[6.114] every block is reported with its starting line: a sequence diagram is not checkable, unread lines carry their file line, styling lines are display only',
+      '[6.114] an unread .vue or .mdx file a component owns holds a contradiction back: the arrow is unproven, blocked, naming the file',
+      '[6.114] an import the scan could not resolve, a path alias, holds a contradiction back, cited at its line, over the working tree and over an existing scan',
     ],
   },
   {

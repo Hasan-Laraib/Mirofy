@@ -30,7 +30,7 @@
 
 import { checkClaims, MAX_CLAIM_TEXT, MAX_CLAIMS, MAX_HOPS } from './claims.mjs';
 import { inert } from './autorun.mjs';
-import { asArray, relationshipCitations, sortedCitations } from './claims-scan.mjs';
+import { asArray, relationshipCitations, sortedCitations, unresolvedImportReason } from './claims-scan.mjs';
 import { mermaidBlocks } from './verify-source.mjs';
 import { MAPPING_FILE, matchBoxes, readMapping, VerifyError } from './verify-match.mjs';
 import { importMermaid } from '../../import/src/mermaid.mjs';
@@ -317,9 +317,12 @@ export function checkDepth(depth) {
  * @param {Map<string, string|null>|object|null} [input.mapping] readMapping's Map, or the mapping file's document
  * @param {string|null} [input.mappingPath] the mapping file as named in messages and the report
  * @param {object[]} [input.acknowledgements] the rule file's acknowledgedGaps
+ * @param {Array<{path: string, specifier: string, line: number|null, workspace: boolean}>} [input.unresolved]
+ *   imports the scan did not resolve to a file (a scan side's `unresolved`): each one in a file a component
+ *   owns, but a workspace package imported by name, could hide a path, so it holds a contradiction back
  */
 export function verifyDiagram({ text, source, markdown, model, facts, gaps, files = null, analysed = null,
-  revision = null, commit = null, depth = DEFAULT_DEPTH, mapping = null, mappingPath = null, acknowledgements = [] }) {
+  revision = null, commit = null, depth = DEFAULT_DEPTH, mapping = null, mappingPath = null, acknowledgements = [], unresolved = [] }) {
   checkDepth(depth);
   const mapped = mappingOf(mapping, model, mappingPath);
   const mappingName = mappingPath ?? MAPPING_FILE;
@@ -333,7 +336,11 @@ export function verifyDiagram({ text, source, markdown, model, facts, gaps, file
   const readBlocks = read.blocks.map((block) => readBlock(block, { model, mapping: mapped, cite, mappingName, pairs }));
 
   // Two claims per distinct pair, then a reversed one for each pair with no path either way.
-  const scan = { model, facts, gaps, revision, files, analysed, acknowledgements: asArray(acknowledgements) };
+  // An import the scan could not follow is a gap at its line. A workspace
+  // package imported by name is its component, which the model already holds.
+  const unfollowed = asArray(unresolved).filter((entry) => entry && !entry.workspace && entry.path)
+    .map((entry) => ({ path: entry.path, reason: unresolvedImportReason(entry.specifier, entry.line), adapter: 'imports' }));
+  const scan = { model, facts, gaps: [...asArray(gaps), ...unfollowed], revision, files, analysed, acknowledgements: asArray(acknowledgements) };
   const pairList = [...pairs.values()];
   const results = judge(pairList.flatMap((pair) => [
     { id: `d${pair.n}`, kind: 'path-exists', from: pair.from, to: pair.to, maxHops: depth },
