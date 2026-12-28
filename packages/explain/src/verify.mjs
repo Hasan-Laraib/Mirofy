@@ -30,7 +30,7 @@
 
 import { checkClaims, MAX_CLAIM_TEXT, MAX_CLAIMS, MAX_HOPS } from './claims.mjs';
 import { inert } from './autorun.mjs';
-import { asArray, relationshipCitations, sortedCitations, unresolvedImportReason } from './claims-scan.mjs';
+import { asArray, relationshipCitations, sortedCitations } from './claims-scan.mjs';
 import { mermaidBlocks, unreadFenceReason } from './verify-source.mjs';
 import { MAPPING_FILE, matchBoxes, readMapping, VerifyError } from './verify-match.mjs';
 import { AFTER_DESCRIPTION, importMermaid } from '../../import/src/mermaid.mjs';
@@ -340,11 +340,9 @@ export function verifyDiagram({ text, source, markdown, model, facts, gaps, file
   const readBlocks = read.blocks.map((block) => readBlock(block, { model, mapping: mapped, cite, mappingName, pairs }));
 
   // Two claims per distinct pair, then a reversed one for each pair with no path either way.
-  // An import the scan could not follow is a gap at its line. A workspace
-  // package imported by name is its component, which the model already holds.
-  const unfollowed = asArray(unresolved).filter((entry) => entry && !entry.workspace && entry.path)
-    .map((entry) => ({ path: entry.path, reason: unresolvedImportReason(entry.specifier, entry.line), adapter: 'imports' }));
-  const scan = { model, facts, gaps: [...asArray(gaps), ...unfollowed], revision, files, analysed, acknowledgements: asArray(acknowledgements) };
+  // An import the scan could not follow holds an arrow back when it lies in a
+  // component the arrow's tail reaches; the claims engine decides which.
+  const scan = { model, facts, gaps, revision, files, analysed, acknowledgements: asArray(acknowledgements), unresolved: asArray(unresolved) };
   const pairList = [...pairs.values()];
   const results = judge(pairList.flatMap((pair) => [
     { id: `d${pair.n}`, kind: 'path-exists', from: pair.from, to: pair.to, maxHops: depth },

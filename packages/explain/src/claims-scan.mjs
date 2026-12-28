@@ -282,7 +282,7 @@ export function routeKey(route) {
  * files belong to, every import statement with both ends resolved, and the
  * package imports, route registrations and Compose services by name.
  */
-export function indexScan({ model, facts, gaps, files, analysed = null }) {
+export function indexScan({ model, facts, gaps, files, analysed = null, unresolved = [] }) {
   const sortedModel = {
     ...model,
     components: [...asArray(model?.components)].sort((a, b) => byText(String(a.id), String(b.id))),
@@ -457,9 +457,27 @@ export function indexScan({ model, facts, gaps, files, analysed = null }) {
     .sort(byText).map(gapOf);
   // Each import recorded as a package that names none (`@/lib/x`): code the
   // scan did not follow to a file, as a gap at its line.
-  const unresolvedImports = imports.filter((edge) => edge.package !== null && unresolvedPackageImport(edge.package))
-    .map((edge) => ({ path: edge.from, reason: unresolvedImportReason(edge.package.slice('package:'.length), edge.line),
-      adapter: edge.adapter, component: edge.fromComponent }));
+  // The caller's list (a scan side's `unresolved`) adds what the facts cannot
+  // show, a bare name no manifest declares; a workspace package imported by
+  // name is its component, which the model holds. Each import is named once.
+  const unresolvedImports = [];
+  const unresolvedSeen = new Set();
+  const addUnresolved = (gap) => {
+    const key = `${gap.path}\u0000${gap.reason}`;
+    if (unresolvedSeen.has(key)) return;
+    unresolvedSeen.add(key);
+    unresolvedImports.push(gap);
+  };
+  for (const edge of imports) {
+    if (edge.package === null || !unresolvedPackageImport(edge.package)) continue;
+    addUnresolved({ path: edge.from, reason: unresolvedImportReason(edge.package.slice('package:'.length), edge.line),
+      adapter: edge.adapter, component: edge.fromComponent });
+  }
+  for (const entry of asArray(unresolved)) {
+    if (!entry || entry.workspace || !entry.path) continue;
+    const from = String(entry.path).replace(/\\/g, '/');
+    addUnresolved({ path: from, reason: unresolvedImportReason(entry.specifier, entry.line), adapter: 'imports', component: componentOf(from) });
+  }
 
   const filesKnown = files !== null && files !== undefined;
   const universe = filesKnown ? [...files].map((file) => String(file).replace(/\\/g, '/')) : [...named];

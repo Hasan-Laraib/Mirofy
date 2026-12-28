@@ -2051,6 +2051,7 @@ export const IMPORTED_ROWS = [
       '[6.99] asset and data files count as read and importing nothing, so a file walk through an imported stylesheet answers, while a .vue file stays unread',
       '[6.99] a file with no extension is unread unless it is a known non-code name, so a bin script that requires the code holds a walk back',
       '[6.99] a component path-exists or no-path is held back by an unread .vue or .mdx file a component owns and by an import the scan could not resolve, each named',
+      '[6.99] what no reader followed holds a component path or cycle answer back only in the components the tail reaches',
     ],
   },
   {
@@ -2401,6 +2402,7 @@ export const IMPORTED_ROWS = [
       '[6.114] real dependencies between drawn boxes that the diagram leaves out are listed with their citations',
       '[6.114] every block is reported with its starting line: a sequence diagram is not checkable, unread lines carry their file line, styling lines are display only',
       '[6.114] an unread .vue or .mdx file a component owns holds a contradiction back: the arrow is unproven, blocked, naming the file',
+      '[6.114] only what the tail reaches holds a contradiction back: a .vue file or an unresolved import elsewhere leaves the arrow contradicted',
       '[6.114] an import the scan could not resolve, a path alias, holds a contradiction back, cited at its line, over the working tree and over an existing scan',
       '[6.114] the canonical ; style is judged arrow by arrow, and an arrow after an accDescr block is an unread line, never display',
     ],

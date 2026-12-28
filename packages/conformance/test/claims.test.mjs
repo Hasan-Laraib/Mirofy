@@ -623,7 +623,7 @@ test('[6.99] a component path-exists or no-path is held back by an unread .vue o
   // Documents and shell scripts import nothing a path could run through.
   assert.equal(ask(noPath).outcome, 'pass');
   assert.equal(ask(pathExists).outcome, 'fail');
-  for (const file of ['src/util/Widget.vue', 'src/lib/notes.mdx', 'src/app/Page.svelte']) {
+  for (const file of ['src/util/Widget.vue', 'src/util/notes.mdx', 'src/util/Page.svelte']) {
     for (const claim of [noPath, pathExists]) {
       const answer = ask(claim, plain, [...files, file]);
       assert.equal(answer.outcome, 'unproven', `${claim.kind} with ${file}: ${answer.reason}`);
@@ -654,6 +654,45 @@ test('[6.99] a component path-exists or no-path is held back by an unread .vue o
   const twice = one(noPath, { ...given, gaps: [{ path: 'src/util/fmt.js', adapter: 'imports',
     reason: ask(noPath, given).blockedBy[0].reason }] }, { files });
   assert.equal(twice.blockedBy.length, 1);
+});
+
+// Re-review of the verify fixes: one template-only .vue file no tail reaches
+// held back every contradiction in the repository. A hidden import can only
+// leave a component the tail already reaches, so only those are counted.
+test('[6.99] what no reader followed holds a component path or cycle answer back only in the components the tail reaches', () => {
+  const files = ['src/ui/view.js', 'src/app/main.js', 'src/lib/math.js', 'src/util/fmt.js'];
+  const plain = syntheticScan();
+  const ask = (claim, scan = plain, options = {}) => one(claim, scan, { files, ...options });
+  const noPath = { kind: 'no-path', from: 'src/lib', to: 'src/ui' };
+  const pathExists = { kind: 'path-exists', from: 'src/lib', to: 'src/ui' };
+  const withFiles = (...more) => ({ files: [...files, ...more] });
+  // src/lib reaches src/util and nothing else: a .vue file in src/app or src/ui cannot hide its path.
+  for (const claim of [noPath, pathExists]) {
+    const unreached = ask(claim, plain, withFiles('src/app/Page.vue', 'src/ui/Card.svelte'));
+    assert.equal(unreached.outcome, claim.kind === 'no-path' ? 'pass' : 'fail', unreached.reason);
+    assert.deepEqual(unreached.blockedBy, []);
+    assert.match(unreached.reason, /No unread file could hide one/);
+    const reached = ask(claim, plain, withFiles('src/app/Page.vue', 'src/util/Widget.vue', 'src/lib/notes.mdx'));
+    assert.equal(reached.outcome, 'unproven', reached.reason);
+    assert.deepEqual(reached.blockedBy.map((ref) => ref.path), ['src/lib/notes.mdx', 'src/util/Widget.vue']);
+  }
+  // An unresolved import in a reached component holds the answer back; one in an unreached component does not.
+  const aliasIn = (file) => syntheticScan({ extra: [imports(file, 'package:@/ui/view', 9)] });
+  assert.deepEqual(ask(noPath, aliasIn('src/util/fmt.js')).blockedBy.map((ref) => ref.cite), [`src/util/fmt.js:9@${rev}`]);
+  assert.equal(ask(noPath, aliasIn('src/app/main.js')).outcome, 'pass');
+  assert.equal(ask(pathExists, aliasIn('src/app/main.js')).outcome, 'fail');
+  // The same for unresolved imports the caller passes (a scan side's list); a workspace package by name is its component.
+  const given = (path, workspace = false) => ({ unresolved: [{ path, specifier: 'shop-api', line: 7, workspace }] });
+  assert.deepEqual(ask(noPath, plain, given('src/util/fmt.js')).blockedBy.map((ref) => ref.cite), [`src/util/fmt.js:7@${rev}`]);
+  assert.match(ask(noPath, plain, given('src/util/fmt.js')).blockedBy[0].reason, /^import of "shop-api" at line 7 was not resolved/);
+  assert.equal(ask(noPath, plain, given('src/app/main.js')).outcome, 'pass');
+  assert.equal(ask(noPath, plain, given('src/util/fmt.js', true)).outcome, 'pass');
+  // A cycle among src/lib can only close through what src/lib reaches.
+  const cycle = { kind: 'no-cycle', among: 'src/lib' };
+  assert.equal(ask(cycle, plain, withFiles('src/ui/Card.vue')).outcome, 'pass');
+  const held = ask(cycle, plain, withFiles('src/ui/Card.vue', 'src/util/Widget.vue'));
+  assert.equal(held.outcome, 'unproven');
+  assert.deepEqual(held.blockedBy.map((ref) => ref.path), ['src/util/Widget.vue']);
 });
 
 // Re-review 2, R3, R4 and M1: the repository-wide unread set shared its cache

@@ -913,6 +913,30 @@ test('[6.114] an unread .vue or .mdx file a component owns holds a contradiction
   }
 });
 
+// Re-review of those fixes: one template-only .vue file no tail reaches made
+// every contradiction blocked, so --ci could never fail in a Vue repository.
+test('[6.114] only what the tail reaches holds a contradiction back: a .vue file or an unresolved import elsewhere leaves the arrow contradicted', async () => {
+  for (const [name, files] of /** @type {Array<[string, Record<string, string>]>} */ ([
+    ['far-vue', { 'src/web/Page.vue': '<template><p>Shop</p></template>\n' }],
+    ['far-alias', { 'src/web/a.ts': "import { handle } from '@/api/routes';\nexport const a = handle;\n" }],
+    ['far-bare', { 'src/web/b.js': "export { handle } from 'shop-api/routes';\n" }],
+  ])) {
+    const { dir, arrow } = await utilToApi(name, files);
+    assert.equal(arrow.verdict, 'contradicted', `${name}: ${arrow.detail}`);
+    assert.deepEqual(arrow.blockedBy, []);
+    // The whole architecture diagram keeps its contradiction, and --ci fails on it.
+    const ci = runVerify(dir, 'docs/architecture.md', '--ci');
+    assert.equal(ci.status, 1, `${name}: ${ci.stdout}`);
+    assert.match(ci.stderr, /docs\/architecture\.md:9 "Stores" -> "API" contradicted/);
+  }
+  // store reaches util: an alias in util still holds store --> api back, cited at its line.
+  const { dir } = freshFixture('near-alias');
+  fs.writeFileSync(path.join(dir, 'src', 'util', 'a.ts'), "import { handle } from '@/api/routes';\n");
+  const near = arrowAt((await verifyForRepository(dir, { diagram: path.join(dir, 'docs', 'architecture.md') })).report, 9);
+  assert.equal(near.verdict, 'unproven', near.detail);
+  assert.deepEqual(near.blockedBy.map((gap) => gap.cite), ['src/util/a.ts:1@working-tree']);
+});
+
 test('[6.114] an import the scan could not resolve, a path alias, holds a contradiction back, cited at its line, over the working tree and over an existing scan', async () => {
   /** @type {Array<[string, Record<string, string>, string]>} */
   const aliases = [
