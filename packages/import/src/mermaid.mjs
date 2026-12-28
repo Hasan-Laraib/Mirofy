@@ -57,7 +57,8 @@ export function decodeEntities(value) {
 
 const clean = (value) => decodeEntities(String(value ?? '').trim().replace(/^["']|["']$/g, ''));
 
-function parseNode(token, nodes, order) {
+/** Read one endpoint token without touching any state: `{id, type, label}`, or null. */
+function readNode(token) {
   const raw = token.trim();
   if (!raw) return null;
   for (const shape of SHAPES) {
@@ -66,37 +67,127 @@ function parseNode(token, nodes, order) {
     const id = raw.slice(0, start).trim();
     const label = clean(raw.slice(start + shape.open.length, raw.length - shape.close.length));
     if (!id) continue;
-    if (!nodes.has(id)) {
-      nodes.set(id, { id, type: shape.type, label: label || id });
-      order.push(id);
-    } else if (label) {
-      nodes.get(id).label = label;
-    }
-    return id;
+    return { id, type: shape.type, label };
   }
   // A bare id with no shape: legitimate Mermaid, and the node may have been
-  // (or may later be) declared with a shape elsewhere.
-  const id = raw.split(/\s/)[0];
-  if (!/^[A-Za-z_][\w-]*$/.test(id)) return null;
-  if (!nodes.has(id)) {
-    nodes.set(id, { id, type: 'backend', label: id });
-    order.push(id);
-  }
-  return id;
+  // (or may later be) declared with a shape elsewhere. Anything after the id
+  // is text this reader does not understand, so it is not an id.
+  if (!/^[A-Za-z_][\w-]*$/.test(raw)) return null;
+  return { id: raw, type: 'backend', label: '' };
 }
 
-// --> | --- | ==> | -.-> , optionally carrying |label| or `-- label -->`.
-const EDGE_RE = /^(.*?)\s*(-{2,}>|={2,}>|-\.{1,}->|-{3,}|={3,})\s*(?:\|([^|]*)\|)?\s*(.*)$/;
+function parseNode(token, nodes, order, lines, line) {
+  const read = readNode(token);
+  return read ? recordNode(read, nodes, order, lines, line) : null;
+}
+
+function recordNode(read, nodes, order, lines, line) {
+  if (!nodes.has(read.id)) {
+    nodes.set(read.id, { id: read.id, type: read.type, label: read.label || read.id });
+    order.push(read.id);
+    lines.set(read.id, line);
+  } else if (read.label) {
+    nodes.get(read.id).label = read.label;
+  }
+  return read.id;
+}
+
+// Link families, tried longest first at each position outside quotes and node
+// shapes. One regular expression over a whole line cannot do this: it splits at
+// the first arrow it meets, so a chain loses every end but two and an arrow
+// inside a quoted label cuts the label in half.
+const LABELLED = [
+  { re: /-- +(\S[^]*?) +(-{2,}>)/y, link: () => '-->' },
+  { re: /-\. +(\S[^]*?) +(\.+->)/y, link: (m) => `-${m[2]}` },
+  { re: /== +(\S[^]*?) +(={2,}>)/y, link: (m) => m[2] },
+];
+const PLAIN = [/<-{2,}>/y, /<-\.+->/y, /<={2,}>/y, /-{2,}>/y, /={2,}>/y, /-\.+->/y, /-{3,}/y, /={3,}/y, /-\.+-/y, /~{3,}/y];
+const PIPE_LABEL = /\s*\|((?:"[^"]*"|[^|])*)\|/y;
+
+const linkKind = (link) => (link.startsWith('<') ? 'bidirectional' : link.endsWith('>') ? 'directed' : 'undirected');
+
+function matchLink(text, at) {
+  for (const { re, link } of LABELLED) {
+    re.lastIndex = at;
+    const m = re.exec(text);
+    if (m) return { end: re.lastIndex, link: link(m), label: clean(m[1]) };
+  }
+  for (const re of PLAIN) {
+    re.lastIndex = at;
+    const m = re.exec(text);
+    if (!m) continue;
+    let end = re.lastIndex;
+    // `--x` and `--o` (and `---x`) end in a cross or circle this reader does not carry.
+    if (/^[xo](\s|$)/.test(text.slice(end))) return { unreadable: true };
+    PIPE_LABEL.lastIndex = end;
+    const pipe = PIPE_LABEL.exec(text);
+    let label = '';
+    if (pipe) {
+      label = clean(pipe[1]);
+      end = PIPE_LABEL.lastIndex;
+    }
+    return { end, link: m[0], label };
+  }
+  return null;
+}
+
+/**
+ * Split one line into endpoint groups and the links between them, or null
+ * when the line holds no link or one this reader cannot read. Text inside
+ * `"..."` and inside a node's shape brackets is never searched for a link.
+ * Each group is split on `&` the same way.
+ */
+function scanLinks(text) {
+  const groups = [[]];
+  const links = [];
+  let quoted = false;
+  let depth = 0;
+  let piece = 0;
+  const flush = (to) => {
+    groups[groups.length - 1].push(text.slice(piece, to));
+  };
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '"') quoted = !quoted;
+    else if (!quoted) {
+      if ('[({'.includes(ch)) depth += 1;
+      else if ('])}'.includes(ch)) depth = Math.max(0, depth - 1);
+      else if (depth === 0 && ch === '&') {
+        flush(i);
+        piece = i + 1;
+      } else if (depth === 0 && '-=~<'.includes(ch)) {
+        const found = matchLink(text, i);
+        if (found?.unreadable) return null;
+        if (found) {
+          flush(i);
+          links.push(found);
+          groups.push([]);
+          i = found.end;
+          piece = i;
+          continue;
+        }
+      }
+    }
+    i += 1;
+  }
+  flush(text.length);
+  if (!links.length) return null;
+  return { groups: groups.map((g) => g.map((t) => t.trim())), links };
+}
 
 const GRID_COLS = 3;
 
 // `subgraph id[label]`, `subgraph id [label]`, `subgraph "label"`, `subgraph id`.
 const SUBGRAPH_RE = /^subgraph\s+(?:([A-Za-z_][\w-]*)\s*(?:\[(.*)\])?|"(.*)")\s*$/;
 
-function parseFlowchart(lines, gaps) {
+function parseFlowchart(lines, gaps, direction) {
   const nodes = new Map();
   const order = [];
+  const nodeLines = new Map();
   const connections = [];
+  const edges = [];
+  const subgraphs = [];
   // Subgraphs are read as boundaries. `kind` is required by the schema and
   // Mermaid has no counterpart, so every one is a `region`: the general
   // grouping, rather than `security-group`, which would claim a rule the
@@ -106,7 +197,14 @@ function parseFlowchart(lines, gaps) {
   const boundaries = [];
   const mention = (id) => {
     for (const subgraph of open) subgraph.wraps.add(id);
+    if (open.length) open[open.length - 1].direct.add(id);
     return id;
+  };
+  const openSubgraph = (line, label) => {
+    const parent = open.length ? open[open.length - 1].index : null;
+    const entry = { line, label, wraps: new Set(), direct: new Set(), index: subgraphs.length };
+    subgraphs.push({ label, line, parent, nodes: entry.direct });
+    open.push(entry);
   };
 
   for (const { text, line } of lines) {
@@ -117,11 +215,11 @@ function parseFlowchart(lines, gaps) {
       if (!subgraph) {
         gaps.push({ line, text, reason: `line ${line} opens a subgraph this reader cannot name: ${JSON.stringify(text)}` });
         // Still opened, so its `end` closes it rather than reading as a stray.
-        open.push({ line, label: null, wraps: new Set() });
+        openSubgraph(line, null);
         continue;
       }
       const label = clean(subgraph[2] ?? subgraph[3] ?? '') || subgraph[1];
-      open.push({ line, label, wraps: new Set() });
+      openSubgraph(line, label);
       continue;
     }
     if (text === 'end') {
@@ -139,45 +237,47 @@ function parseFlowchart(lines, gaps) {
     // header's own `LR`/`TD`, which the importer does not carry either.
     if (/^direction\s+(TB|TD|BT|RL|LR)$/.test(text)) continue;
 
-    const match = EDGE_RE.exec(text);
-    if (!match) {
+    const scanned = scanLinks(text);
+    if (!scanned) {
       // A standalone node declaration is fine; anything else is a Gap.
-      if (/^[A-Za-z_][\w-]*\s*[[({]/.test(text)) {
-        const id = parseNode(text, nodes, order);
-        if (id) mention(id);
-        continue;
-      }
-      if (/^[A-Za-z_][\w-]*$/.test(text)) {
-        const id = parseNode(text, nodes, order);
+      if (/^[A-Za-z_][\w-]*\s*[[({]/.test(text) || /^[A-Za-z_][\w-]*$/.test(text)) {
+        const id = parseNode(text, nodes, order, nodeLines, line);
         if (id) mention(id);
         continue;
       }
       gaps.push({ line, text, reason: `line ${line} is not a node or edge this reader understands: ${JSON.stringify(text)}` });
       continue;
     }
-    let [, left, , pipeLabel, right] = match;
-    let label = clean(pipeLabel ?? '');
-    // `A -- label --> B`: the label sits before the arrow.
-    const inlineLabel = /^(.*?)\s+--\s*(.+)$/.exec(left);
-    if (!label && inlineLabel) {
-      left = inlineLabel[1];
-      label = clean(inlineLabel[2]);
-    }
-    const from = parseNode(left, nodes, order);
-    const to = parseNode(right, nodes, order);
-    if (!from || !to) {
+    // Every endpoint is read before any is recorded, so a line that turns out
+    // to be a gap leaves no half-read node behind.
+    const reads = scanned.groups.map((group) => group.map((token) => readNode(token)));
+    if (reads.some((group) => group.some((read) => !read))) {
       gaps.push({ line, text, reason: `line ${line} has an edge whose endpoints could not be read: ${JSON.stringify(text)}` });
       continue;
     }
-    mention(from);
-    mention(to);
-    connections.push({ from, to, ...(label ? { label } : {}) });
+    const groups = reads.map((group) => group.map((read) => mention(recordNode(read, nodes, order, nodeLines, line))));
+    scanned.links.forEach((link, index) => {
+      for (const from of groups[index]) {
+        for (const to of groups[index + 1]) {
+          connections.push({ from, to, ...(link.label ? { label: link.label } : {}) });
+          edges.push({ from, to, label: link.label || null, line, link: link.link, kind: linkKind(link.link) });
+        }
+      }
+    });
   }
   for (const unclosed of open) {
     gaps.push({ line: unclosed.line, text: 'subgraph', reason: `the subgraph opened at line ${unclosed.line} is never closed, so it was not read as a boundary` });
   }
 
+  const flow = {
+    direction,
+    nodes: order.map((id) => ({ ...nodes.get(id), line: nodeLines.get(id) })),
+    edges,
+    subgraphs: subgraphs.map((sub) => ({ ...sub, nodes: [...sub.nodes] })),
+  };
+
   return {
+    flow,
     document: {
       schema_version: 1,
       diagram_type: 'architecture',
@@ -329,7 +429,10 @@ function parseStateDiagram(lines, gaps) {
  * Read Mermaid text into a typed document.
  *
  * @param {string} text
- * @returns {{document: object, gaps: Array<{line: number, text: string, reason: string}>, diagramType: string}}
+ * `flow` is the positional read of a flowchart or graph (nodes, links with
+ * their line and kind, nested subgraphs) and null for every other kind.
+ *
+ * @returns {{document: object, gaps: Array<{line: number, text: string, reason: string}>, diagramType: string, flow: object|null}}
  */
 export function importMermaid(text) {
   const rawLines = String(text ?? '').split(/\r?\n/);
@@ -352,7 +455,7 @@ export function importMermaid(text) {
   const gaps = [];
   const parsed = kind === 'sequenceDiagram' ? parseSequence(body, gaps)
     : kind.toLowerCase().startsWith('statediagram') ? parseStateDiagram(body, gaps)
-      : parseFlowchart(body, gaps);
+      : parseFlowchart(body, gaps, /^\S+\s+(TB|TD|BT|RL|LR)\b/i.exec(header)?.[1].toUpperCase() ?? null);
 
-  return { ...parsed, gaps };
+  return { flow: null, ...parsed, gaps };
 }

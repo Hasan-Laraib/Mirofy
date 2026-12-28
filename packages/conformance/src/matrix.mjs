@@ -2336,6 +2336,23 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.112',
+    name: 'the Mermaid importer reads every flowchart link with its line and kind, chains and & groups expanded, an arrow inside a quoted label not a link, nested subgraphs kept',
+    // `verify` needs to know which line each arrow is on and what kind of link
+    // it is. The importer reads a flowchart character by character, skipping
+    // quoted text and node shapes, so `a --> b --> c` gives two edges, `d & e
+    // --> f` gives two, and `A["x --> y"]` stays one box. Undirected and
+    // bidirectional links are read and kinded; `--x` and `--o` stay gaps.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'verify-import.test.mjs',
+    testTitle: [
+      '[6.112] every flowchart link is read with its line and kind: directed, undirected and bidirectional',
+      '[6.112] chains and & groups give one edge per pair, labels are read in every link form, and an arrow inside a quoted label is not a link',
+      '[6.112] import keeps its document and gaps: links it cannot read stay gaps with their line, subgraphs nest, other diagram kinds have no flow',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is
