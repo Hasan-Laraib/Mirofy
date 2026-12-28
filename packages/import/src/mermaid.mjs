@@ -101,9 +101,9 @@ function recordNode(read, nodes, order, lines, line) {
 // order, so a line of thousands of `-- ` openers costs one pass and not one
 // pass per opener.
 const LABELLED = [
-  { opener: /-- +(?=\S)/y, closer: / +(-{2,}>)/g, link: () => '-->' },
-  { opener: /-\. +(?=\S)/y, closer: / +(\.+->)/g, link: (arrow) => `-${arrow}` },
-  { opener: /== +(?=\S)/y, closer: / +(={2,}>)/g, link: (arrow) => arrow },
+  { opener: /-- +(?=\S)/y, closer: /-{2,}>/g, link: () => '-->' },
+  { opener: /-\. +(?=\S)/y, closer: /\.+->/g, link: (arrow) => `-${arrow}` },
+  { opener: /== +(?=\S)/y, closer: /={2,}>/g, link: (arrow) => arrow },
 ];
 const PLAIN = [/<-{2,}>/y, /<-\.+->/y, /<={2,}>/y, /-{2,}>/y, /={2,}>/y, /-\.+->/y, /-{3,}/y, /={3,}/y, /-\.+-/y, /~{3,}/y];
 
@@ -129,7 +129,14 @@ function pipeLabel(text, from) {
 function closersOf(text, ctx, index) {
   if (!ctx.closers[index]) {
     const list = [];
-    for (const m of text.matchAll(LABELLED[index].closer)) list.push({ at: m.index, end: m.index + m[0].length, arrow: m[1] });
+    // The arrow alone is matched; one space before it is required, and the
+    // label ends where that run of spaces begins (walked back, once per arrow).
+    for (const m of text.matchAll(LABELLED[index].closer)) {
+      if (text[m.index - 1] !== ' ') continue;
+      let at = m.index - 1;
+      while (at > 0 && text[at - 1] === ' ') at -= 1;
+      list.push({ at, end: m.index + m[0].length, arrow: m[0] });
+    }
     ctx.closers[index] = { list, next: 0 };
   }
   return ctx.closers[index];

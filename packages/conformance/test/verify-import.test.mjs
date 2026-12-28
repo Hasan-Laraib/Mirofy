@@ -80,6 +80,16 @@ test('[6.112] a 200,000-character line of unclosed labelled openers is read in l
     importMermaid(`flowchart TD\n${line}`);
     assert.ok(Date.now() - started < 2000, `${JSON.stringify(opener)} took ${Date.now() - started} ms`);
   }
+  const spaces = ' '.repeat(200000);
+  for (const [open, text] of [['--', `a -- x${spaces}y`], ['==', `a == x${spaces}y`], ['-.', `a -. x${spaces}y`], ['--', `a -- ${spaces}x --> b`]]) {
+    const started = Date.now();
+    importMermaid(`flowchart TD\n${text}`);
+    assert.ok(Date.now() - started < 2000, `${open} with a long run of spaces took ${Date.now() - started} ms`);
+  }
+  // A closer that starts exactly where the opener ends has no label text: not a labelled link.
+  const empty = importMermaid('flowchart TD\na -- --> b');
+  assert.equal(empty.flow.edges.length, 0);
+  assert.deepEqual(empty.gaps.map((g) => g.line), [2]);
   const labelled = 'a -- one --> b\n'.repeat(1);
   assert.equal(importMermaid(`flowchart TD\n${labelled}`).flow.edges[0].label, 'one');
 });
