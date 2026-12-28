@@ -260,6 +260,23 @@ export function unresolvedImportReason(specifier, line) {
     + 'file or a declared package, so where it leads is not known';
 }
 
+/**
+ * The specifier and line of a gap unresolvedImportReason wrote, or null for
+ * any other reason.
+ *
+ * @param {unknown} reason
+ * @returns {{specifier: string, line: number|null}|null}
+ */
+export function unresolvedImportOfReason(reason) {
+  const match = /^import of ("(?:[^"\\]|\\.)*")(?: at line (\d+))? was not resolved to a file or a declared package/.exec(String(reason ?? ''));
+  if (!match) return null;
+  try {
+    return { specifier: JSON.parse(match[1]), line: match[2] === undefined ? null : Number(match[2]) };
+  } catch {
+    return null;
+  }
+}
+
 /** Readers that record an import name where the claim names what is installed (pyyaml as yaml). */
 export const INSTALLED_UNDER_ANOTHER_NAME = new Set(['python', 'ruby']);
 

@@ -25,6 +25,7 @@ import { inert, visible } from './autorun.mjs';
 import { code, MAX_BODY, text } from './pr-report.mjs';
 import { VerifyError } from './verify-match.mjs';
 import { NOT_AN_ARROW } from './verify.mjs';
+import { unresolvedImportOfReason } from './claims-scan.mjs';
 import { escapeMermaid, mermaidIds, SHAPE } from '../../import/src/mermaid-syntax.mjs';
 
 /** First line of the Markdown report: what a comment updater looks for. */
@@ -119,6 +120,21 @@ function rowsOf(block) {
 
 const citeOf = (citation) => (typeof citation === 'string' ? citation : citation?.cite ?? '');
 
+/**
+ * What holds an arrow back, as evidence says it: an import no reader resolved
+ * is its file and line and the specifier, an unread file its path.
+ *
+ * @param {any} gap a blockedBy entry
+ * @param {{place: (where: string) => string, spec: (specifier: string) => string, unread: string}} format
+ */
+function blockedEvidence(gap, { place, spec, unread }) {
+  const unresolved = unresolvedImportOfReason(gap?.reason);
+  if (unresolved && gap?.path) {
+    return `${place(`${gap.path}${unresolved.line !== null ? `:${unresolved.line}` : ''}`)} import ${spec(unresolved.specifier)} not resolved`;
+  }
+  return `${unread} ${place(gap?.path ?? 'an unnamed file')}`;
+}
+
 /** Cut a list at `top` entries with an `…and N more` line. */
 function cut(list, top, more) {
   if (list.length <= top) return list;
@@ -160,7 +176,7 @@ export function renderVerifyText(report, { top = 40 } = {}) {
       const evidence = [
         ...asArray(row.citations).map((citation) => `      ${bare(citeOf(citation))}`),
         ...asArray(row.reversed?.citations).map((citation) => `      reverse: ${bare(citeOf(citation))}`),
-        ...asArray(row.blockedBy).map((gap) => `      unread: ${bare(gap?.path ?? 'an unnamed file')}`),
+        ...asArray(row.blockedBy).map((gap) => `      ${blockedEvidence(gap, { place: bare, spec: quoted, unread: 'unread:' })}`),
       ];
       lines.push(...cut(evidence, top, (n) => `      \u2026and ${n} more`));
       if (row.candidates) {
@@ -187,7 +203,7 @@ export function renderVerifyText(report, { top = 40 } = {}) {
   }
   const counts = report?.counts ?? {};
   lines.push(`${counts.proven ?? 0} proven, ${counts.contradicted ?? 0} contradicted, ${counts.unproven ?? 0} unproven, `
-    + `${counts.notJudged ?? 0} not judged, ${counts.omitted ?? 0} omitted, ${counts.unread ?? 0} not read`);
+    + `${counts.notJudged ?? 0} not judged, ${counts.omitted ?? 0} omitted, ${counts.unread ?? 0} line(s) not read, ${counts.fileGaps ?? 0} file gap(s)`);
   lines.push(String(report?.claim ?? ''));
   return `${lines.join('\n')}\n`;
 }
@@ -351,7 +367,7 @@ function markdownWith(report, limit) {
   out.push(`${code(report?.source)} at ${code(revisionName(report?.revision))}, depth ${Number(report?.depth) || 0}: **${text(report?.status)}**`, '');
   out.push(`${VERDICT_GLYPHS.proven} proven ${counts.proven ?? 0} \u00B7 ${VERDICT_GLYPHS.contradicted} contradicted ${counts.contradicted ?? 0} `
     + `\u00B7 ${VERDICT_GLYPHS.unproven} unproven ${counts.unproven ?? 0} \u00B7 not judged ${counts.notJudged ?? 0} `
-    + `\u00B7 ${VERDICT_GLYPHS.omitted} omitted ${counts.omitted ?? 0} \u00B7 not read ${counts.unread ?? 0}`, '');
+    + `\u00B7 ${VERDICT_GLYPHS.omitted} omitted ${counts.omitted ?? 0} \u00B7 lines not read ${counts.unread ?? 0} \u00B7 file gaps ${counts.fileGaps ?? 0}`, '');
   for (const gap of asArray(report?.gaps)) out.push(`- not read: ${code(gap.cite)} ${text(gap.reason)}`);
   if (asArray(report?.gaps).length) out.push('');
   const blocks = asArray(report?.blocks);
@@ -375,7 +391,7 @@ function markdownWith(report, limit) {
         const evidence = [
           ...asArray(row.citations).map((citation) => code(citeOf(citation), { inTable: true })),
           ...asArray(row.reversed?.citations).map((citation) => `reverse ${code(citeOf(citation), { inTable: true })}`),
-          ...asArray(row.blockedBy).map((gap) => `unread ${code(gap?.path ?? 'an unnamed file', { inTable: true })}`),
+          ...asArray(row.blockedBy).map((gap) => blockedEvidence(gap, { place: (value) => code(value, { inTable: true }), spec: (value) => code(value, { inTable: true }), unread: 'unread' })),
         ];
         const side = (label, list) => (asArray(list).length ? [`${label} ${asArray(list).map((id) => code(id, { inTable: true })).join(', ')}`] : []);
         const candidates = row.candidates ? [...side('candidates for the tail:', row.candidates.from), ...side('candidates for the head:', row.candidates.to)] : [];

@@ -110,6 +110,10 @@ test('[6.113] a mermaid fence inside a block quote or indented beyond 3 spaces i
   assert.equal(arrowAt(both, 3).verdict, 'proven');
   assert.deepEqual(both.gaps.map((gap) => [gap.line, gap.cite]), [[7, 'x.md:7']]);
   assert.equal(both.status, 'unproven');
+  // The counts say lines and file gaps apart, the same in every format.
+  assert.deepEqual([both.counts.unread, both.counts.fileGaps], [0, 1]);
+  assert.ok(renderVerifyText(both).includes('0 line(s) not read, 1 file gap(s)\n'), renderVerifyText(both));
+  assert.ok(renderVerifyMarkdown(both).includes('\u00B7 lines not read 0 \u00B7 file gaps 1'), renderVerifyMarkdown(both));
   // With nothing else to read, the refusal says where the unread block is.
   assert.throws(() => verifyDiagram({ ...input, text: quoted }),
     (e) => e instanceof VerifyError && /holds no mermaid block;.*; 3 mermaid block\(s\) inside a block quote or indented beyond 3 spaces were not read: lines 3, 10, 15/.test(e.message));
@@ -448,7 +452,7 @@ test('[6.114] every block is reported with its starting line: a sequence diagram
   assert.equal(report.blocks[0].nodes.find((node) => node.id === 'Browser').line, 12);
   assert.equal(report.blocks[0].edges[4].line, 11);
 
-  assert.deepEqual(report.counts, { proven: 2, contradicted: 1, unproven: 3, notJudged: 1, omitted: 0, unread: 1, blocks: 2, checkable: 1 });
+  assert.deepEqual(report.counts, { proven: 2, contradicted: 1, unproven: 3, notJudged: 1, omitted: 0, unread: 1, fileGaps: 0, blocks: 2, checkable: 1 });
   assert.deepEqual(report.gaps, []);
   assert.equal(report.status, 'contradicted');
   assert.equal(verifyStatus(report), 'contradicted');
@@ -582,6 +586,19 @@ test('[6.115] text and markdown list every arrow with its verdict, its diagram l
   const said = { ...report, blocks: report.blocks.map((block) => (block.checkable ? { ...block,
     arrows: block.arrows.map((arrow) => (arrow.line === 9 ? { ...arrow, detail: 'from "a" C:\\x\nstyle a\u001b\u009b\u202e.' } : arrow)) } : block)) };
   const saidOut = renderVerifyText(said);
+  // An unresolved import holding an arrow back says so, with its line and specifier; an unread file is named as one.
+  const held = { ...report, blocks: report.blocks.map((block) => (block.checkable ? { ...block,
+    arrows: block.arrows.map((arrow) => (arrow.line === 9 ? { ...arrow, verdict: 'unproven', reason: 'blocked', blockedBy: [
+      { path: 'src/util/a.ts', adapter: 'imports', cite: 'src/util/a.ts:1@r',
+        reason: 'import of "@/api/routes" at line 1 was not resolved to a file or a declared package, so where it leads is not known' },
+      { path: 'src/util/Widget.vue', adapter: null, cite: 'src/util/Widget.vue@r',
+        reason: 'no import reader reads this file (.vue), so what it imports is not known' }] } : arrow)) } : block)) };
+  const heldOut = renderVerifyText(held);
+  assert.ok(heldOut.includes('      src/util/a.ts:1 import "@/api/routes" not resolved\n'), heldOut);
+  assert.ok(heldOut.includes('      unread: src/util/Widget.vue\n') && !heldOut.includes('unread: src/util/a.ts'), heldOut);
+  const heldMd = renderVerifyMarkdown(held);
+  assert.ok(heldMd.includes('`src/util/a.ts:1` import `@/api/routes` not resolved'), heldMd);
+  assert.ok(heldMd.includes('unread `src/util/Widget.vue`') && !heldMd.includes('unread `src/util/a.ts`'), heldMd);
   assert.ok(saidOut.includes('from "a" C:\\x\\u000astyle a\\u001b\\u009b\\u{202E}.'), saidOut);
   assert.ok(!/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202e]/.test(saidOut));
   const md = renderVerifyMarkdown(hostile);

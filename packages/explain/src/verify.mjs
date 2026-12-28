@@ -380,7 +380,7 @@ export function verifyDiagram({ text, source, markdown, model, facts, gaps, file
     status: null,
     counts: {
       proven: count('proven'), contradicted: count('contradicted'), unproven: count('unproven'),
-      notJudged: total('notJudged'), omitted: total('omitted'), unread: total('unread'),
+      notJudged: total('notJudged'), omitted: total('omitted'), unread: total('unread'), fileGaps: read.gaps.length,
       blocks: blocks.length, checkable: blocks.filter((block) => block.checkable).length,
     },
     gaps: read.gaps.map((gap) => ({ line: gap.line, cite: cite(gap.line), reason: gap.reason })),
