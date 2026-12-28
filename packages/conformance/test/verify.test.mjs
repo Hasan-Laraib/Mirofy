@@ -13,6 +13,11 @@ import {
 } from '../../explain/src/verify.mjs';
 import { MAX_CLAIM_TEXT, MAX_CLAIMS, MAX_HOPS } from '../../explain/src/claims.mjs';
 import { readRevisionSide } from '../../explain/src/impact-repo.mjs';
+import { MAX_BODY } from '../../explain/src/pr-report.mjs';
+import { importMermaid } from '../../import/src/mermaid.mjs';
+import {
+  commentText, mermaidText, renderVerifyBadge, renderVerifyMarkdown, renderVerifyMermaid, renderVerifyText, VERIFY_MARKER, verifyFailures,
+} from '../../explain/src/verify-view.mjs';
 import { ARCHITECTURE_MD, makeVerifyFixture, MAPPING, SYNTHETIC_MODEL } from './helpers/verify-fixture.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-verify-test-'));
@@ -438,4 +443,136 @@ test('[6.114] every block is reported with its starting line: a sequence diagram
 
   assert.equal(JSON.stringify(await verified()), JSON.stringify(await verified()));
   assert.equal(JSON.stringify(await verified({ mapping: MAPPING, depth: 3 })), JSON.stringify(await verified({ mapping: MAPPING, depth: 3 })));
+});
+
+// Row 6.115: text, Markdown, the redrawn diagram and the badge.
+
+test('[6.115] the redrawn diagram keeps every node id and label, colours each arrow by its verdict and adds omitted dependencies dashed', async () => {
+  const { refs } = await fixture();
+  const report = await verified({ mapping: MAPPING });
+  const out = renderVerifyMermaid(report);
+  const lines = out.split('\n');
+  assert.equal(lines[0], `%% mirofy verify: docs/architecture.md:6 @ ${refs.main}, depth 1`);
+  for (const expected of ['flowchart LR', 'web["Web"]', 'store[("Stores")]', 'Browser(("Browser"))', 'web -->|"\u2713 proven"| api',
+    'store -->|"\u2717 contradicted"| api', 'api -.-|"not judged"| util', '  linkStyle 0 stroke:#067a50,stroke-width:2px',
+    '  linkStyle 2 stroke:#ca2247,stroke-width:2px', 'api -.->|"+ omitted"| util', '%% not read: line 14']) {
+    assert.ok(out.includes(expected), expected);
+  }
+  const omittedAt = lines.findIndex((line) => line.includes('"+ omitted"'));
+  const omittedIndex = lines.slice(0, omittedAt).filter((line) => /-->|---|-\.-|-\.->/.test(line) && !line.startsWith('%%')).length;
+  assert.ok(out.includes(`linkStyle ${omittedIndex} stroke:#7c3aed,stroke-width:2px,stroke-dasharray:4 3`));
+
+  const read = importMermaid(out);
+  const original = report.blocks[0];
+  assert.deepEqual(read.flow.nodes.map((node) => node.id).sort(), original.nodes.map((node) => node.id).sort());
+  assert.equal(read.flow.edges.length, original.edges.length + original.omitted.length);
+  assert.ok(read.gaps.every((gap) => /linkStyle/.test(gap.text ?? gap.reason ?? '')), JSON.stringify(read.gaps));
+
+  assert.throws(() => renderVerifyMermaid(report, { block: 1 }), (e) => e instanceof VerifyError && /not checkable/.test(e.message));
+  assert.throws(() => renderVerifyMermaid(report, { block: 9 }), (e) => e instanceof VerifyError && /out of range/.test(e.message));
+  assert.equal(renderVerifyMermaid(report, { block: 0 }), out);
+  assert.equal(renderVerifyMermaid(await verified({ mapping: MAPPING })), out);
+
+  const nested = verifyDiagram({ ...inputOf((await fixture()).main, refs.main), source: 'n.mmd', markdown: false,
+    text: 'flowchart TB\nsubgraph one [One]\n  web --> api\n  subgraph two [Two]\n    store\n  end\nend\nweb ==> store\napi <--> store\n' });
+  const drawn = renderVerifyMermaid(nested);
+  const back = importMermaid(drawn);
+  assert.deepEqual(back.flow.subgraphs.map((sg) => [sg.label, sg.parent]), [['One', null], ['Two', 0]]);
+  assert.deepEqual(back.flow.edges.slice(0, 3).map((edge) => edge.kind), ['directed', 'directed', 'bidirectional']);
+  assert.equal(back.flow.edges.length, 3 + nested.blocks[0].omitted.length);
+});
+
+test('[6.115] a hostile label cannot leave its quotes or add a directive, a click or a style to the redrawn diagram', () => {
+  const hostile = 'x"]; click b call alert(1); %%{init: {"theme":"dark"}}%%\nstyle b fill:#f00 `y` \u202E\u001b\u0085';
+  const block = {
+    index: 0, startLine: 3, header: 'flowchart', checkable: true, reason: null, direction: 'LR\nstyle b fill:#f00',
+    boxes: [{ id: 'click', label: 'click', line: 1, cite: 'docs/%%{init}.md:1' }, { id: 'b', label: hostile, line: 2, cite: 'docs/%%{init}.md:2' }],
+    nodes: [{ id: 'click', label: 'click', type: 'backend', line: 1 }, { id: 'b', label: hostile, type: 'backend', line: 2 }],
+    edges: [{ from: 'click', to: 'b', label: hostile, line: 2, link: '-->', kind: 'directed' }],
+    subgraphs: [{ label: hostile, line: 1, parent: null, nodes: ['b'] }],
+    arrows: [{ edge: 0, from: 'click', to: 'b', label: hostile, line: 2, cite: 'docs/%%{init}.md:2', link: '-->', verdict: 'proven',
+      reason: 'path', detail: hostile, chain: null, hops: 1, citations: [], blockedBy: [], candidates: null, reversed: null }],
+    notJudged: [], omitted: [{ from: 'click', to: 'b', fromComponent: 'a', toComponent: 'b', citations: [] }],
+    unread: [{ line: 5, cite: 'x', reason: hostile }], display: 0,
+  };
+  const report = { schemaVersion: 1, kind: 'diagram-verification', source: 'docs/%%{init}.md', revision: `a\n${hostile}`, commit: null, depth: 1,
+    mapping: null, status: 'matches', counts: { proven: 1, contradicted: 0, unproven: 0, notJudged: 0, omitted: 1, unread: 1, blocks: 1, checkable: 1 },
+    gaps: [], blocks: [block], claim: 'c' };
+  const out = renderVerifyMermaid(report);
+  assert.ok(!out.includes('%%{'), '%%{ nowhere');
+  assert.ok(!out.includes('\u202E') && !out.includes('\u001b') && !out.includes('\u0085'));
+  for (const line of out.split('\n')) {
+    const trimmed = line.trim();
+    assert.ok(!/^(click|style|classDef)\s/.test(trimmed) && !trimmed.startsWith('%%{'), trimmed);
+    assert.ok(!/^linkStyle/.test(trimmed) || /^linkStyle \d+ stroke:#[0-9a-f]{6},stroke-width:2px(,stroke-dasharray:4 3)?$/.test(trimmed), trimmed);
+  }
+  const bLine = out.split('\n').find((line) => line.trim().startsWith('b['));
+  assert.equal(bLine.split('"').length - 1, 2, bLine);
+  for (const part of ['\\u{202E}', '#27;', '#96;', '#37;', '#133;']) assert.ok(out.includes(part), part);
+  assert.ok(out.includes('click_["click"]'));
+  assert.equal(commentText('a%{b}\n'), 'a%25%7Bb%7D%0A');
+  assert.equal(mermaidText('a"b\u202E`'), 'a#quot;b\\u{202E}#96;');
+  assert.ok(out.split('\n').every((line) => !line.includes('\n')));
+  assert.ok(importMermaid(out).flow.nodes.length >= 2);
+  const md = renderVerifyMarkdown(report);
+  assert.ok(!md.includes('\u202E') && !md.includes('\u001b'));
+});
+
+test('[6.115] text and markdown list every arrow with its verdict, its diagram line and its code citations, every diagram string inert', async () => {
+  const { refs } = await fixture();
+  const report = await verified();
+  const out = renderVerifyText(report);
+  assert.ok(out.startsWith(`Diagram "docs/architecture.md" at ${refs.main.slice(0, 12)}, depth 1: contradicted\n`));
+  assert.ok(out.includes('docs/architecture.md:9  \u2717 contradicted  "Stores" -> "API"'));
+  assert.ok(out.includes(`src/api/routes.js:1@${refs.main.slice(0, 12)}`));
+  assert.ok(out.includes('not judged'));
+  assert.ok(out.includes('not read: docs/architecture.md:14'));
+  assert.ok(out.includes('block 2 at docs/architecture.md:19 not checkable'));
+  assert.ok(out.includes('VERIFY_CLAIM') || out.includes(VERIFY_CLAIM));
+  assert.equal(renderVerifyText(report), out);
+
+  const tweak = (label) => ({ ...report, blocks: report.blocks.map((block) => (block.checkable
+    ? { ...block, boxes: block.boxes.map((box) => (box.id === 'web' ? { ...box, label } : box)) } : block)) });
+  const hostile = tweak('a|b @org/team \u202E');
+  const textOut = renderVerifyText(hostile);
+  assert.ok(textOut.includes('\\u{202E}') && !textOut.includes('\u202E'));
+  const md = renderVerifyMarkdown(hostile);
+  assert.equal(md.split('\n')[0], VERIFY_MARKER);
+  assert.ok(md.includes('```mermaid') && md.includes('| Line | Arrow | Verdict | Evidence |'));
+  assert.ok(md.includes('a\\|b') && md.includes('@\u200Dorg') && !md.includes('\u202E') && !md.includes('@org'));
+  assert.ok(md.includes('> '));
+
+  const many = Array.from({ length: 3000 }, (_, i) => ({ id: `n${i}`, label: `${'L'.repeat(299)}${i % 10}`, line: i + 1, cite: `big.md:${i + 1}`,
+    status: 'matched', component: 'c', rule: 'id', candidates: [] }));
+  const big = { ...report, blocks: [{ ...report.blocks[0], boxes: many, nodes: many.map((m) => ({ id: m.id, label: m.label, type: 'backend', line: m.line })),
+    edges: many.map((m, i) => ({ from: m.id, to: many[(i + 1) % many.length].id, label: null, line: m.line, link: '-->', kind: 'directed' })),
+    arrows: many.map((m, i) => ({ edge: i, from: m.id, to: many[(i + 1) % many.length].id, label: null, line: m.line, cite: m.cite, link: '-->',
+      verdict: 'proven', reason: 'path', detail: 'd', chain: null, hops: 1, citations: [], blockedBy: [], candidates: null, reversed: null })),
+    notJudged: [], omitted: [], unread: [] }] };
+  const bigMd = renderVerifyMarkdown(big);
+  assert.ok(bigMd.length <= MAX_BODY);
+  assert.ok(bigMd.includes('\u2026and'));
+  assert.ok(renderVerifyText(big, { top: 5 }).includes('\u2026and 2995 more'));
+
+  assert.deepEqual(verifyFailures(report), ['docs/architecture.md:9 "Stores" -> "API" contradicted']);
+});
+
+test('[6.115] the badge names the commit last matched, or how many arrows are contradicted, in the same bytes every time', async () => {
+  const { refs, main } = await fixture();
+  const badge = renderVerifyBadge(await verified());
+  assert.ok(badge.startsWith('<svg xmlns="http://www.w3.org/2000/svg"'));
+  assert.ok(badge.includes('role="img"') && badge.includes('<title>diagram: 1 contradicted</title>') && !badge.includes('<script'));
+  assert.ok(badge.includes('>1 contradicted<') && badge.includes('fill="#ca2247"'));
+  assert.equal(renderVerifyBadge(await verified()), badge);
+
+  const lines = ARCHITECTURE_MD.split('\n');
+  const only = (revision, ...rows) => verifyDiagram({ ...inputOf(main, refs.main), revision, source: 'x.md', markdown: true,
+    text: `\`\`\`mermaid\n${[lines[5], ...rows].join('\n')}\n\`\`\`\n` });
+  const matches = renderVerifyBadge(only(refs.main, lines[6], lines[7]));
+  assert.ok(matches.includes(`matches @${refs.main.slice(0, 7)}<`) && matches.includes('fill="#067a50"'));
+  assert.ok(renderVerifyBadge(only('working-tree', lines[6], lines[7])).includes('matches @working-tree<'));
+  assert.ok(renderVerifyBadge(only(null, lines[6], lines[7])).includes('>matches<'));
+  const unproven = renderVerifyBadge(only(refs.main, lines[11]));
+  assert.ok(unproven.includes('>unproven<') && unproven.includes('fill="#9e5a00"'));
+  assert.equal(renderVerifyBadge(only(refs.main, lines[6], lines[7])), matches);
 });

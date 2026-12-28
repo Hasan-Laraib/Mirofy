@@ -2399,6 +2399,29 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.115',
+    name: 'verify output: text and Markdown with every arrow cited, the diagram redrawn with verdict colours, glyphs and omitted dependencies, a deterministic badge, every diagram string escaped',
+    // The report as text, Markdown, a redrawn flowchart and an SVG badge, all
+    // pure functions of the report. Every arrow is listed with its verdict,
+    // its diagram line and its code citations. The redraw keeps the diagram's
+    // node ids, shapes and subgraphs, labels each arrow with a glyph and a
+    // word, colours it from the viewer's palette and adds the omitted
+    // dependencies dashed. Labels, ids, link text and the source path come
+    // from a repository, so each format escapes them its own way: a label
+    // cannot leave its quotes, add a click, a style or a %%{ directive, or
+    // carry a control or bidirectional character raw. The badge is the same
+    // bytes for the same report.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'verify.test.mjs',
+    testTitle: [
+      '[6.115] the redrawn diagram keeps every node id and label, colours each arrow by its verdict and adds omitted dependencies dashed',
+      '[6.115] a hostile label cannot leave its quotes or add a directive, a click or a style to the redrawn diagram',
+      '[6.115] text and markdown list every arrow with its verdict, its diagram line and its code citations, every diagram string inert',
+      '[6.115] the badge names the commit last matched, or how many arrows are contradicted, in the same bytes every time',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is
