@@ -107,3 +107,69 @@ test('[6.112] a 200,000-character line of unclosed labelled openers is read in l
   const labelled = 'a -- one --> b\n'.repeat(1);
   assert.equal(importMermaid(`flowchart TD\n${labelled}`).flow.edges[0].label, 'one');
 });
+
+// Final verify review I3: `&` groups multiplied without bound, so one long line
+// of `a0&...&a2bf-->b0&...` drew millions of links and ran Node out of memory.
+test('[6.112] & groups are bounded: a line drawing over 1,000 links, and every link line past 20,000 links in a block, is a gap with the reason, in bounded time', async () => {
+  const importMermaid = await load();
+  const group = (prefix, n) => Array.from({ length: n }, (_, i) => `${prefix}${i.toString(16)}`).join('&');
+  const atCap = importMermaid(`flowchart TD\n${group('a', 40)} --> ${group('b', 25)}\n`);
+  assert.equal(atCap.flow.edges.length, 1000);
+  assert.deepEqual(atCap.gaps, []);
+  const over = importMermaid(`flowchart TD\nx --> y\n${group('a', 40)} --> ${group('b', 25)} --> c\n`);
+  assert.deepEqual(over.flow.edges.map((e) => [e.from, e.to]), [['x', 'y']]);
+  assert.deepEqual(over.gaps.map((g) => g.line), [3]);
+  assert.match(over.gaps[0].reason, /^line 3 draws 1025 links through & groups, over the 1,000 one line is read for; it was not read$/);
+  assert.equal(over.flow.nodes.length, 2);
+
+  // A block reads 20,000 links; every link line after that is a gap.
+  const lines = Array.from({ length: 23 }, (_, i) => `${group(`r${i}x`, 40)} --> ${group(`r${i}y`, 25)}`);
+  const full = importMermaid(`flowchart TD\n${lines.join('\n')}\nlast1 --> last2\nalone\n`);
+  assert.equal(full.flow.edges.length, 20000);
+  assert.deepEqual(full.gaps.map((g) => g.line), [22, 23, 24, 25]);
+  assert.match(full.gaps[0].reason, /^line 22 would take this diagram past 20,000 links, the most one diagram is read for; it was not read$/);
+  assert.ok(full.flow.nodes.some((n) => n.id === 'alone'));
+
+  // The lines of the review: 27 KB and 120 KB of & groups, both sides.
+  for (const n of [0x2c0, 0x2c00]) {
+    const line = `${group('a', n)}-->${group('b', n)}`;
+    const started = Date.now();
+    const read = importMermaid(`flowchart TD\n${line}\n`);
+    const elapsed = Date.now() - started;
+    assert.equal(read.flow.edges.length, 0);
+    assert.deepEqual(read.gaps.map((g) => g.line), [2]);
+    assert.ok(elapsed < 2000, `${line.length} characters took ${elapsed} ms`);
+  }
+});
+
+// Final verify review I5, M9, N1: the canonical `;` style, an id with a space
+// before a shape, and text after an accDescr block.
+test('[6.112] a trailing statement ; is read as Mermaid reads it, a shaped node whose id holds a space is a gap, and text after an accDescr block is a gap', async () => {
+  const importMermaid = await load();
+  const canonical = importMermaid('graph TD;\n    A-->B;\n    A-->C;\n    B["x;"] --> D(y;) ;\n    E;\n');
+  assert.equal(canonical.flow.direction, 'TD');
+  assert.deepEqual(canonical.flow.edges.map((e) => [e.from, e.to, e.line]), [['A', 'B', 2], ['A', 'C', 3], ['B', 'D', 4]]);
+  assert.deepEqual(canonical.flow.nodes.map((n) => [n.id, n.label]), [['A', 'A'], ['B', 'x;'], ['C', 'C'], ['D', 'y;'], ['E', 'E']]);
+  assert.deepEqual(canonical.gaps, []);
+  const spaced = importMermaid('flowchart LR;\nA --> B ;\n');
+  assert.equal(spaced.flow.direction, 'LR');
+  assert.deepEqual([spaced.flow.edges.map((e) => [e.from, e.to]), spaced.gaps], [[['A', 'B']], []]);
+  // Only one, and only outside quotes and brackets.
+  assert.deepEqual(importMermaid('flowchart TD\nA --> B;;\n').gaps.map((g) => g.line), [2]);
+  assert.deepEqual(importMermaid('flowchart TD\nA --> B["x"]\n').flow.nodes[1].label, 'x');
+
+  for (const text of ['x --> evil stuff["y"]', 'evil stuff["y"]', 'x --> evil stuff(y)']) {
+    const read = importMermaid(`flowchart TD\n${text}\n`);
+    assert.deepEqual(read.gaps.map((g) => g.line), [2], text);
+    assert.equal(read.flow.edges.length, 0, text);
+    assert.ok(!read.flow.nodes.some((n) => /\s/.test(n.id)), text);
+  }
+
+  for (const [text, line] of [['accDescr { the shop } --> api', 2], ['accDescr {\n the shop\n} --> api', 4], ['accDescr{x}web --> api', 2]]) {
+    const read = importMermaid(`flowchart TD\n${text}\na --> b\n`);
+    assert.deepEqual(read.gaps.map((g) => g.line), [line], text);
+    assert.match(read.gaps[0].reason, new RegExp(`^line ${line} holds text after the accDescr block closes`), text);
+    assert.deepEqual(read.flow.edges.map((e) => [e.from, e.to]), [['a', 'b']], text);
+  }
+  assert.deepEqual(importMermaid('flowchart TD\naccDescr { the shop }  \na --> b\n').gaps, []);
+});

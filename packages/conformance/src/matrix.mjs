@@ -2353,6 +2353,8 @@ export const IMPORTED_ROWS = [
       '[6.112] import keeps its document and gaps: links it cannot read stay gaps with their line, subgraphs nest, other diagram kinds have no flow',
       '[6.112] a link with an arrowhead before x or o is an edge, text after a bare id or a broken node is a gap',
       '[6.112] a 200,000-character line of unclosed labelled openers is read in linear time',
+      '[6.112] & groups are bounded: a line drawing over 1,000 links, and every link line past 20,000 links in a block, is a gap with the reason, in bounded time',
+      '[6.112] a trailing statement ; is read as Mermaid reads it, a shaped node whose id holds a space is a gap, and text after an accDescr block is a gap',
     ],
   },
   {

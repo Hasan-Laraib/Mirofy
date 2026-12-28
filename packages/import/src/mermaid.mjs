@@ -67,6 +67,8 @@ function readNode(token) {
     const id = raw.slice(0, start).trim();
     const label = clean(raw.slice(start + shape.open.length, raw.length - shape.close.length));
     if (!id) continue;
+    // `evil stuff["y"]` is no node Mermaid draws: an id holds no space, as `a b --> c` is no edge.
+    if (/\s/.test(id)) return null;
     return { id, type: shape.type, label };
   }
   // A bare id with no shape: legitimate Mermaid, and the node may have been
@@ -221,7 +223,34 @@ function scanLinks(text) {
   return { groups: groups.map((g) => g.map((t) => t.trim())), links };
 }
 
+/**
+ * A statement with its one trailing `;` removed, as Mermaid ends a statement
+ * (`graph TD;`, `A-->B;`). Only a `;` outside quotes and node shapes, found
+ * by one walk of the line.
+ */
+function withoutStatementEnd(text) {
+  if (!text.endsWith(';')) return text;
+  let quoted = false;
+  let depth = 0;
+  for (let i = 0; i < text.length - 1; i += 1) {
+    const ch = text[i];
+    if (ch === '"') quoted = !quoted;
+    else if (!quoted && '[({'.includes(ch)) depth += 1;
+    else if (!quoted && '])}'.includes(ch)) depth = Math.max(0, depth - 1);
+  }
+  return quoted || depth > 0 ? text : text.slice(0, -1).trimEnd();
+}
+
+/** The most links one line may draw: `&` groups multiply, and a pasted line must not run the reader out of memory. */
+export const MAX_LINE_LINKS = 1000;
+
+/** The most links one diagram is read for; every link line past them is a gap. */
+export const MAX_DIAGRAM_LINKS = 20000;
+
 const GRID_COLS = 3;
+
+/** What a gap says of a line that goes on after an accDescr block closes: never display, though it starts with accDescr. */
+export const AFTER_DESCRIPTION = 'holds text after the accDescr block closes';
 
 // The opener of an accessibility description block: `accDescr {` or `accDescr{`.
 const ACC_DESCR_BLOCK = /^accDescr\s*\{/;
@@ -265,21 +294,33 @@ function parseFlowchart(lines, gaps, direction) {
     nextClose[i] = close;
     if (lines[i].text.includes('}')) close = i;
   }
+  // Text after the `}` that closes a block is not the description; this
+  // reader does not read it, so its line is a gap, never silently display.
+  const trailing = (text, from, line) => {
+    const after = text.slice(text.indexOf('}', from) + 1).trim();
+    if (after === '') return false;
+    gaps.push({ line, text, reason: `line ${line} ${AFTER_DESCRIPTION}, which this reader does not read: ${JSON.stringify(after)}` });
+    return true;
+  };
   let describedUntil = -1;
-  for (const [position, { text, line }] of lines.entries()) {
+  let full = false;
+  for (const [position, { text: raw, line }] of lines.entries()) {
     if (position <= describedUntil) {
+      if (position === describedUntil && trailing(raw, 0, line)) continue;
       display.push(line);
       continue;
     }
-    const described = ACC_DESCR_BLOCK.exec(text);
+    const described = ACC_DESCR_BLOCK.exec(raw);
     if (described) {
-      const end = text.slice(described[0].length).includes('}') ? position : nextClose[position];
+      const end = raw.slice(described[0].length).includes('}') ? position : nextClose[position];
       if (end !== -1) {
-        display.push(line);
         describedUntil = end;
+        if (end === position && trailing(raw, described[0].length, line)) continue;
+        display.push(line);
         continue;
       }
     }
+    const text = withoutStatementEnd(raw);
     // Structure lines first: a subgraph title may hold `-->`, and an `end`
     // read as a bare id was once a component called `end`.
     if (/^subgraph(\s|$)/.test(text)) {
@@ -326,6 +367,19 @@ function parseFlowchart(lines, gaps, direction) {
     }
     // Every endpoint is read before any is recorded, so a line that turns out
     // to be a gap leaves no half-read node behind.
+    // Counted before any endpoint is read: `&` groups multiply, so a line is
+    // weighed by the links it would draw, never by drawing them.
+    let drawn = 0;
+    for (let index = 0; index < scanned.links.length; index += 1) drawn += scanned.groups[index].length * scanned.groups[index + 1].length;
+    if (drawn > MAX_LINE_LINKS) {
+      gaps.push({ line, text, reason: `line ${line} draws ${drawn} links through & groups, over the 1,000 one line is read for; it was not read` });
+      continue;
+    }
+    if (full || edges.length + drawn > MAX_DIAGRAM_LINKS) {
+      full = true;
+      gaps.push({ line, text, reason: `line ${line} would take this diagram past 20,000 links, the most one diagram is read for; it was not read` });
+      continue;
+    }
     const reads = scanned.groups.map((group) => group.map((token) => readNode(token)));
     if (reads.some((group) => group.some((read) => !read))) {
       gaps.push({ line, text, reason: `line ${line} has an edge whose endpoints could not be read: ${JSON.stringify(text)}` });
@@ -520,7 +574,7 @@ export function importMermaid(text) {
 
   if (!numbered.length) throw new TypeError('import mermaid: the input is empty');
 
-  const header = numbered[0].text;
+  const header = withoutStatementEnd(numbered[0].text);
   const kind = SUPPORTED.find((supported) => header.toLowerCase().startsWith(supported.toLowerCase()));
   if (!kind) {
     throw new TypeError(
