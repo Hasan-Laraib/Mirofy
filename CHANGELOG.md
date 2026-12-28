@@ -25,6 +25,12 @@ It also fixes what `mirofy import mermaid` dropped without saying so. A chain (`
 
 The reader is a character scanner and not one regular expression: a single expression splits at the first arrow it meets, which is exactly what loses the later ends of a chain and breaks quoted text, while a scanner can skip text inside quotes and node shapes and then try each link family, longest first, at every other position. Conformance row 6.112; the README totals move to 183 rows, 161 proved.
 
+### Diagram blocks and box matching for verify (unreleased)
+
+`verify-source` reads the Mermaid blocks of a file with the line each starts on, so an arrow can be cited as `<file>:<line>`: a Markdown file gives every fenced block whose info string begins `mermaid` (backtick or tilde fences of at most three spaces of indent, the closer at least as long as the opener, list indentation removed, front matter blanked with line numbers kept), a `.mmd` or `.mermaid` file is one block from line 1, and any other extension is refused. Every fence is tracked, so a mermaid fence quoted inside a `js` block is not a diagram. A fence never closed is read to the end of the file and reported as a gap.
+
+`verify-match` matches each box to a component by the mapping file first (an explicit statement beats an inferred one), then the exact component id, then the normalised name, then a segment of the component's directory. The first rule that finds anything decides; two or more components by that rule is `ambiguous` with every candidate listed, none is `unmatched`, and a box the mapping sets to `null` is `outside` the code. Matching guesses nothing between candidates, because a wrong guess would turn an arrow into a verdict about the wrong module. A mapping file with an unknown field, another schema version, a value that is not a component id or null, or a component the model does not hold is refused by key. Both modules are linear in the input. Conformance row 6.113; the README totals move to 184 rows, 162 proved.
+
 ---
 
 ## 2026-12-27

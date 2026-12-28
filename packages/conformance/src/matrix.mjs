@@ -2355,6 +2355,28 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.113',
+    name: 'verify reads every mermaid block of a file with its starting line and matches each box to a component by mapping, exact id, normalised name or path segment, ambiguity listed with its candidates',
+    // Each arrow of a diagram is cited as `<file>:<line>`, so a Markdown file
+    // is read for its fenced mermaid blocks (CommonMark fences, indentation
+    // and front matter kept out, an unclosed fence read to the end and said)
+    // and a box is matched to a component by the mapping file first, then its
+    // exact id, its normalised name, then a segment of its directory. Two
+    // components by one rule are listed, never guessed between; a stale
+    // mapping is refused by name.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'verify.test.mjs',
+    testTitle: [
+      '[6.113] every mermaid block of a Markdown file is found with its starting line, front matter and list indentation kept out, CRLF read',
+      '[6.113] an unclosed fence is read to the end of the file and said, a .mmd file is one block from line 1, and other files are refused',
+      '[6.113] a large Markdown file is read in linear time',
+      '[6.113] boxes match by the mapping file first, then exact id, then normalised name, then path segment',
+      '[6.113] a box several components match by one rule is ambiguous with every candidate, and a box nothing matches is unmatched',
+      '[6.113] the mapping file is checked: unknown fields, another schema version, a value that is not a component id or null, and a component that does not exist are refused by name',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is
