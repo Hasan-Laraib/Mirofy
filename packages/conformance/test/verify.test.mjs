@@ -21,6 +21,7 @@ import {
   commentText, mermaidText, renderVerifyBadge, renderVerifyMarkdown, renderVerifyMermaid, renderVerifyText, VERIFY_MARKER, verifyFailures,
 } from '../../explain/src/verify-view.mjs';
 import { verifyForRepository } from '../../explain/src/verify-repo.mjs';
+import { callTool, TOOLS } from '../../mcp/src/server.mjs';
 import { ARCHITECTURE_MD, makeVerifyFixture, MAPPING, SYNTHETIC_MODEL } from './helpers/verify-fixture.mjs';
 import { isolatedGitEnv } from './helpers/autorun-fixture.mjs';
 
@@ -813,4 +814,81 @@ test('[6.116] --model and --graph check against an existing scan, and every bad 
     assert.ok(!/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202e]/.test(ran.stderr), JSON.stringify(ran.stderr.slice(0, 300)));
   }
   assert.match(runVerify(dir, `docs/${hostile}.md`).stderr, /^verify: no diagram at "docs\/x\\u001b\[2J\\u009b\\u\{202E\}\.md"/);
+});
+
+// Row 6.117: `verify_diagram` over MCP.
+
+/** The tool's answer, synchronous. */
+const ask = (name, args, context) => /** @type {any} */ (callTool(name, args, context));
+
+/** The session an MCP server holds over the fixture's main commit. */
+async function mcpContext() {
+  const { main } = await fixture();
+  return { model: main.model, graph: { facts: main.facts, gaps: main.scanGaps }, files: main.files, acknowledgedGaps: [] };
+}
+const FIRST_BLOCK = mermaidBlocks(ARCHITECTURE_MD, { markdown: true }).blocks[0].text;
+const mcpVerdicts = (answer) => JSON.parse(answer.content[1].text).blocks[0].arrows.map((arrow) => arrow.verdict);
+
+test('[6.117] verify_diagram checks Mermaid text against the session scan and answers the text and the JSON report', async () => {
+  const tool = TOOLS.find((entry) => entry.name === 'verify_diagram');
+  assert.ok(tool, 'verify_diagram is not advertised');
+  assert.equal(tool.inputSchema.additionalProperties, false);
+  assert.deepEqual(tool.inputSchema.required, ['mermaid']);
+  assert.match(tool.description, /never runs or writes anything/);
+  const context = await mcpContext();
+
+  const answer = ask('verify_diagram', { mermaid: FIRST_BLOCK }, context);
+  assert.equal(answer.isError, false);
+  assert.equal(answer.content.length, 2);
+  assert.match(answer.content[0].text, /contradicted/);
+  const report = JSON.parse(answer.content[1].text);
+  assert.equal(report.source, 'diagram');
+  assert.deepEqual(mcpVerdicts(answer), ['proven', 'proven', 'contradicted', 'unproven', 'unproven', 'unproven']);
+
+  const markdown = ask('verify_diagram', { mermaid: ARCHITECTURE_MD, markdown: true }, context);
+  assert.equal(markdown.isError, false);
+  assert.equal(JSON.parse(markdown.content[1].text).blocks.length, 2);
+
+  const deeper = ask('verify_diagram', { mermaid: FIRST_BLOCK, depth: 2 }, context);
+  const indirect = JSON.parse(deeper.content[1].text).blocks[0].arrows.find((arrow) => arrow.line === 5);
+  assert.equal(indirect.verdict, 'proven');
+
+  const mapped = ask('verify_diagram', { mermaid: FIRST_BLOCK, mapping: { util: 'src/util', Browser: null } }, context);
+  assert.equal(mapped.isError, false);
+  assert.equal(JSON.parse(mapped.content[1].text).counts.contradicted, 2);
+  assert.equal(report.counts.contradicted, 1);
+});
+
+test('[6.117] verify_diagram refuses a command, an unknown argument, a session without an evidence graph and a stale mapping, and keeps diagram text inert', async () => {
+  const context = await mcpContext();
+  const refused = (args, ctx = context) => {
+    const answer = ask('verify_diagram', args, ctx);
+    assert.equal(answer.isError, true, JSON.stringify(args));
+    return answer.content[0].text;
+  };
+  assert.match(refused({ mermaid: FIRST_BLOCK, command: 'npm test' }), /command not accepted/);
+  assert.match(refused({ mermaid: FIRST_BLOCK, prove: true }), /prove not accepted/);
+  assert.match(refused({ mermaid: FIRST_BLOCK, path: 'x' }), /unknown argument/);
+  assert.match(refused({ mermaid: FIRST_BLOCK }, { ...context, graph: null }), /no evidence graph/);
+  assert.match(refused({ mermaid: '' }), /mermaid/);
+  assert.match(refused({ mermaid: 'x'.repeat(200001) }), /200000/);
+  assert.match(refused({ mermaid: FIRST_BLOCK, depth: 0 }), /depth/);
+  assert.match(refused({ mermaid: FIRST_BLOCK, depth: 65 }), /depth/);
+  assert.match(refused({ mermaid: FIRST_BLOCK, mapping: { api: 'src/gone' } }), /matches no component/);
+  assert.match(refused({ mermaid: FIRST_BLOCK, mapping: { api: 5 } }), /mapping/);
+
+  // Labels are untrusted: ESC, a C1 control, a bidi override and a quote that tries to break out show as escapes.
+  const hostile = 'flowchart LR\n  a["web\u202e\u001b[2J\u009b"] --> b["api\\"]; click a call evil()"]';
+  const answer = ask('verify_diagram', { mermaid: hostile }, context);
+  assert.equal(answer.isError, false);
+  for (const part of answer.content) {
+    assert.ok(!/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202e]/.test(part.text), JSON.stringify(part.text.slice(0, 400)));
+  }
+  assert.ok(answer.content[0].text.includes('\\u{202E}'));
+  assert.ok(answer.content[1].text.includes('\\u202e'));
+  assert.ok(!answer.content.some((part) => /^\s*click\b/m.test(part.text)));
+
+  const { dir } = await fixture();
+  const status = spawnSync('git', ['status', '--porcelain'], { cwd: dir, env: gitEnv, encoding: 'utf8' });
+  assert.equal(status.stdout, '');
 });

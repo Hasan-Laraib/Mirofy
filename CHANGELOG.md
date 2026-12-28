@@ -17,6 +17,10 @@ stops being one.
 
 ## 2026-12-28
 
+### verify_diagram over MCP (unreleased)
+
+The `verify_diagram` tool in `packages/mcp` checks Mermaid text an agent sends against the scan the session already holds, with the arrow semantics of `mirofy verify`: `mermaid` (up to 200,000 characters, one diagram or, with `markdown`, a Markdown file's mermaid blocks), an optional `depth` (1 to 64) and an optional `mapping` of box to component id or null. It answers the text report and the JSON report, both with every label, id and link text escaped, so a diagram that carries an escape sequence, a bidi override or a quote meant to close a node cannot reach the reader raw. It is read-only: nothing is written and nothing is run. A command argument and any unknown argument are refused before anything else, a session without an evidence graph is a tool error rather than an answer of unproven arrows, and a mapping naming a component the model does not hold is refused by key, as the mapping file is. The tool takes Mermaid text and not a path, so an agent cannot point it at a file it was not given. Conformance row 6.117; the README totals move to 188 rows, 166 proved, and the MCP tool count to 20.
+
 ### Mermaid import reads every link, with its line (unreleased)
 
 `importMermaid` now also returns `flow`, the positional read of a flowchart or graph that `mirofy verify` will judge: every node with the line it first appears on, every link with its line, its kind (directed, undirected or bidirectional) and the link as written, the direction from the header, and subgraphs nested with the nodes directly inside each. `flow` is `null` for sequence and state diagrams.

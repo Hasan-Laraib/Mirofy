@@ -2447,6 +2447,23 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.117',
+    name: 'verify_diagram over MCP: Mermaid text checked against the session scan, read-only, commands and unknown arguments refused, diagram text inert',
+    // The MCP tool: the arrows of Mermaid text sent by the agent are judged
+    // against the scan the session already holds, and the answer is the text
+    // and the JSON report. A command and an unknown argument are refused
+    // before anything else, a session without an evidence graph and a stale
+    // mapping are tool errors, and nothing is written or run. Labels, ids and
+    // link text come back escaped in both parts.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'verify.test.mjs',
+    testTitle: [
+      '[6.117] verify_diagram checks Mermaid text against the session scan and answers the text and the JSON report',
+      '[6.117] verify_diagram refuses a command, an unknown argument, a session without an evidence graph and a stale mapping, and keeps diagram text inert',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is
