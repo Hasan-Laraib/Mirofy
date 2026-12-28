@@ -408,7 +408,30 @@ const gapInside = (endpoint, gap) => (endpoint.matcher ? endpoint.matcher.test(g
  */
 function gapsFor(scan, acknowledgements, relevant, unread = []) {
   const candidates = scan.gaps.filter((gap) => hidesImports(gap.reason) && (gap.path === null || relevant(gap)));
-  return partitionGaps([...candidates, ...unread], acknowledgements);
+  // A gap the caller gave and the scan found again is one gap, named once.
+  const seen = new Set(candidates.map((gap) => `${gap.path}\u0000${gap.reason}`));
+  const more = unread.filter((gap) => {
+    const key = `${gap.path}\u0000${gap.reason}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return partitionGaps([...candidates, ...more], acknowledgements);
+}
+
+/**
+ * What a walk between components cannot see past, in files a component owns:
+ * source in a language that imports but that no reader opens (a .vue, .svelte
+ * or .mdx file), and imports recorded as a package that names none (`@/lib/x`,
+ * `#lib/x`). Either could be the import that makes the path. A file no
+ * component owns lies on no path between two.
+ */
+function unfollowedOwned(scan) {
+  if (!scan.cache.has('unfollowed-owned')) {
+    scan.cache.set('unfollowed-owned', [...unreadPackageSourceIn(null, scan), ...scan.unresolvedImports]
+      .filter((gap) => gap.component !== null));
+  }
+  return scan.cache.get('unfollowed-owned');
 }
 
 /**
@@ -761,7 +784,8 @@ function fileWalk(entry, scan, { acknowledgements, revision }) {
     found: claim.kind === 'no-path' ? 'pass' : 'fail',
     missing: `No path by imports from ${q(claim.from)} to ${q(claim.to)}${within}, file by file${longer}.`,
     blocked: `No path by imports from ${q(claim.from)} to ${q(claim.to)}${within} was found, file by file${longer}, but` },
-  gapsFor(scan, acknowledgements, (gap) => inReach(gap.path), reach.unread), revision) };
+  gapsFor(scan, acknowledgements, (gap) => inReach(gap.path),
+    [...reach.unread, ...scan.unresolvedImports.filter((gap) => inReach(gap.path))]), revision) };
 }
 
 /**
@@ -803,9 +827,12 @@ const arrow = (chain) => chain.join(' -> ');
 function evaluate(entry, scan, { acknowledgements, revision }) {
   const { claim, ends } = entry;
   const q = (value) => quote(value);
-  // Gaps in any file a component owns: the same for every claim of a call.
+  // Gaps in any file a component owns, and what no reader followed there: the
+  // same for every claim of a call.
   const ownedGaps = () => {
-    if (!scan.cache.has('owned')) scan.cache.set('owned', gapsFor(scan, acknowledgements, (gap) => gap.component !== null));
+    if (!scan.cache.has('owned')) {
+      scan.cache.set('owned', gapsFor(scan, acknowledgements, (gap) => gap.component !== null, unfollowedOwned(scan)));
+    }
     return scan.cache.get('owned');
   };
 
@@ -880,7 +907,7 @@ function evaluate(entry, scan, { acknowledgements, revision }) {
         missing: `No path from ${q(claim.from)} to ${q(claim.to)}${within} in the model${longer}.`,
         blocked: `No path from ${q(claim.from)} to ${q(claim.to)}${within} was found in the model${longer}, but` },
       touchesCompose(scan, ends.from, ends.to)
-        ? gapsFor(scan, acknowledgements, (gap) => gap.component !== null || isComposeGap(gap)) : ownedGaps(), revision) };
+        ? gapsFor(scan, acknowledgements, (gap) => gap.component !== null || isComposeGap(gap), unfollowedOwned(scan)) : ownedGaps(), revision) };
     }
     case 'no-cycle': {
       // assert's own no-cycles rule finds the cycles, one per strongly

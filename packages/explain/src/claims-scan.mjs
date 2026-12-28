@@ -229,6 +229,37 @@ const SCRIPT_EXTENSIONS = Object.freeze(['.sh', '.bash', '.zsh', '.fish', '.ksh'
 /** Whether an unread file is source in a language that imports packages. */
 const importsPackages = (file) => PACKAGE_SOURCE_EXTENSIONS.includes(extensionOf(String(file).split('/').pop() ?? '').toLowerCase());
 
+/**
+ * A specifier recorded as a package that names no package: a path alias
+ * (`@/lib/x`, `~/lib/x`), a subpath import (`#lib/x`), or a path (`/src/x`,
+ * `./x`) the reader could not resolve. Each names code in this repository
+ * the scan did not follow to a file, so it could be any file.
+ */
+const NOT_A_PACKAGE_NAME = /^(?:@\/|[~#/.])/;
+
+/**
+ * Whether a recorded package import names code the scan did not resolve to a
+ * file rather than a package.
+ *
+ * @param {string} object the fact's object, `package:...`
+ */
+export function unresolvedPackageImport(object) {
+  const target = classifyTarget(object);
+  return target.kind === 'external-package' && NOT_A_PACKAGE_NAME.test(target.name);
+}
+
+/**
+ * Why an import no reader resolved is a gap: where it leads is not known. The
+ * line is in the reason, outside the quoted specifier, so a claim cites it.
+ *
+ * @param {string} specifier as the code wrote it
+ * @param {number|null|undefined} line
+ */
+export function unresolvedImportReason(specifier, line) {
+  return `import of ${JSON.stringify(String(specifier))}${Number.isInteger(line) ? ` at line ${line}` : ''} was not resolved to a `
+    + 'file or a declared package, so where it leads is not known';
+}
+
 /** Readers that record an import name where the claim names what is installed (pyyaml as yaml). */
 export const INSTALLED_UNDER_ANOTHER_NAME = new Set(['python', 'ruby']);
 
@@ -421,13 +452,18 @@ export function indexScan({ model, facts, gaps, files, analysed = null }) {
    * names its files), any unread file but a shell script.
    */
   const unreadPackageGaps = (list, { all = false } = {}) => [...new Set(list)]
-    .filter((file) => file && isUnread(file) && (all ? !SCRIPT_EXTENSIONS.includes(extensionOf(file.split('/').pop() ?? '').toLowerCase())
-      : importsPackages(file)))
+    .filter((file) => file && (all ? !SCRIPT_EXTENSIONS.includes(extensionOf(file.split('/').pop() ?? '').toLowerCase())
+      : importsPackages(file)) && isUnread(file))
     .sort(byText).map(gapOf);
+  // Each import recorded as a package that names none (`@/lib/x`): code the
+  // scan did not follow to a file, as a gap at its line.
+  const unresolvedImports = imports.filter((edge) => edge.package !== null && unresolvedPackageImport(edge.package))
+    .map((edge) => ({ path: edge.from, reason: unresolvedImportReason(edge.package.slice('package:'.length), edge.line),
+      adapter: edge.adapter, component: edge.fromComponent }));
 
   const filesKnown = files !== null && files !== undefined;
   const universe = filesKnown ? [...files].map((file) => String(file).replace(/\\/g, '/')) : [...named];
   return { model: sortedModel, modelIndex, componentOf, imports, importsByFile, importsByComponent, importsByPackage,
     shortenedByName, packageReaders, routes, services, declaringFiles, successors, gaps: gapList, files: [...new Set(universe)].sort(byText), filesKnown,
-    isUnread, unreadGaps, unreadPackageGaps, cache: new Map() };
+    isUnread, unreadGaps, unreadPackageGaps, unresolvedImports, cache: new Map() };
 }

@@ -17,6 +17,10 @@ stops being one.
 
 ## 2026-12-28
 
+### Claims: a path between components waits on what no reader followed (unreleased)
+
+A component `path-exists` or `no-path` claim, and `no-cycle`, said "No unread file could hide one" while a component owned a `.vue`, `.svelte`, `.astro` or `.mdx` file: `uses-package` already counted those as unread source, but the walk between components did not, so `mirofy verify` called `util --> api` contradicted when `src/util/Widget.vue` imported `../api/routes.js`. The same answer came over an import the scan recorded as a package that names none: a path alias (`@/api/routes`, `~/api/routes`), a subpath import (`#lib/x`) or a path it could not resolve. `checkClaims` in `packages/explain/src/claims.mjs` now holds those answers back as unproven, naming each file no reader opens that a component owns and each such import at its line; a `file:` walk counts the unresolved imports in its reach. A file no component owns lies on no path between two, so it changes nothing, and a gap the caller passes that the scan finds again is named once.
+
 ### Verify documentation (unreleased)
 
 `docs/verify.md` describes `mirofy verify` as built: what it reads (fences, `.mmd`, front matter, display lines, and the links and diagram kinds it does not), arrows as dependency claims, the matching order (mapping file, exact id, normalised name, path segment) and the `mirofy-verify.json` format with `null` for a box outside the code, every verdict with its reason, the dependencies a diagram leaves out, the four output formats with `--block`, `--badge` and `--out`, the exit codes, the files an output refuses to overwrite, why an uncommitted badge makes the next run cite `working-tree`, how diagram text is escaped, a GitHub Actions step that fails a pull request on a contradicted arrow, `verify_diagram` over MCP, and the limits: imports are not calls, only flowchart and graph diagrams are checked, and several candidates are never reduced to one. The README links it from the verify section. No behaviour change.

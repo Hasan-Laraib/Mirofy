@@ -2050,6 +2050,7 @@ export const IMPORTED_ROWS = [
       '[6.99] a file endpoint or scope over files no import reader reads is unproven and names them, never a fail',
       '[6.99] asset and data files count as read and importing nothing, so a file walk through an imported stylesheet answers, while a .vue file stays unread',
       '[6.99] a file with no extension is unread unless it is a known non-code name, so a bin script that requires the code holds a walk back',
+      '[6.99] a component path-exists or no-path is held back by an unread .vue or .mdx file a component owns and by an import the scan could not resolve, each named',
     ],
   },
   {
