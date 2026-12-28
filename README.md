@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-164%20rows%20proved-3b82f6?style=flat-square" alt="164 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-165%20rows%20proved-3b82f6?style=flat-square" alt="165 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -420,8 +420,8 @@ npm run layout                  # view        → positioned document
 node packages/core/bin/mirofy.mjs render architecture scan/diagram.json out.html --repo-root .
 ```
 
-Against **this repository** it records **2,101 facts** across **342 files**,
-with **43 gaps** it could not read; derives **19 components and 34
+Against **this repository** it records **2,117 facts** across **342 files**,
+with **44 gaps** it could not read; derives **19 components and 34
 relationships** — every one citing the file and line it came from — and draws
 **twelve**, recording what it left out and why.
 
@@ -560,7 +560,7 @@ omission. Every fact is labelled with one of six provenance classes, so
 
 The same rule holds where a decision has to be made that evidence cannot
 settle. A derived component's kind is `package` — the scanner knows a manifest
-exists, not whether something is a "backend". 1,093 imports of Node builtins are
+exists, not whether something is a "backend". 1,218 imports of Node builtins are
 *counted and named*, not drawn and not dropped in silence. In Python a computed
 `importlib.import_module(name)` is a gap with its line, and docstrings are
 blanked before parsing — a docstring full of example imports would otherwise
@@ -796,6 +796,32 @@ reads as instructions, such as tag characters that spell text no editor shows,
 and prints what they spell. Nothing is run: the files are read, and git is asked
 only who wrote each line. `--format html` writes the same map as one offline page
 (hidden Unicode first, each code point written out as text), in any of the 12 languages. What it reads, the lanes, the gaps and the rule `no-new-autorun`: [docs/autorun.md](docs/autorun.md).
+
+### It checks a diagram against the code
+
+```bash
+mirofy verify docs/architecture.md                                              # every arrow, its verdict and its citations
+mirofy verify docs/architecture.md --format mermaid --out docs/architecture.checked.mmd   # the diagram redrawn with its verdicts
+mirofy verify docs/architecture.md --badge docs/architecture.svg                # a badge: matches @<commit>, or how many arrows are contradicted
+mirofy verify docs/architecture.md --ci                                         # exit 1 on a contradicted arrow
+```
+
+Each arrow of a Mermaid flowchart (`A --> B`) is read as "A depends on B" and
+checked against the imports and model relationships of the working tree. An
+arrow is **proven** when a dependency path takes at most `--depth` hops (default
+1), with one citation `path:line@sha` per hop; **contradicted** only when both
+boxes match code, no path exists at any length and no unread file could hide
+one (an arrow drawn backwards names the path that runs the other way); and
+**unproven** otherwise, with the reason: a box that matches nothing or several
+components, both boxes on one component, a path longer than `--depth`, or
+unread files in the way. Boxes are matched to components by the mapping file
+`mirofy-verify.json` first, then by exact component id, normalised name and
+directory segment; a box several components match is never guessed. Undirected
+and bidirectional links claim no direction and are listed, not judged, and the
+real dependencies between drawn boxes that the diagram leaves out are listed
+with their citations. Nothing is run: the files are read and the working tree
+is scanned in place, cited at its commit when it holds no other change.
+`--format json|markdown` and `--model`/`--graph` (an existing scan) are there too.
 
 ### It tells you which parallel branches collide
 
@@ -1096,8 +1122,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **186 rows**. **164 are proved without a browser**;
-21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 185.
+The conformance matrix has **187 rows**. **165 are proved without a browser**;
+21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 186.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit

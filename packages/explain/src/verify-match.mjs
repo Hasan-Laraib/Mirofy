@@ -10,6 +10,7 @@
 // Pure, and linear: each rule is indexed over every component once per call,
 // and a box is then a handful of lookups.
 
+import { inert } from './autorun.mjs';
 import { asArray } from './claims-scan.mjs';
 
 /** A diagram or mapping file the reader refuses: the caller's input, not a fault in the scan. */
@@ -37,7 +38,9 @@ export function normaliseName(value) {
 }
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-const quote = (value) => JSON.stringify(String(value));
+// A key, a value or a path from the caller's file: JSON-quoted, with C1 controls
+// and invisible characters escaped, so a message cannot drive a terminal.
+const quote = (value) => inert(String(value));
 const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
@@ -46,7 +49,7 @@ const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
  * component does. Returns the boxes in key order.
  */
 export function readMapping(document, { model, path = MAPPING_FILE }) {
-  const where = `verify: ${path}`;
+  const where = `verify: the mapping file ${quote(path)}`;
   if (!isObject(document) || !isObject(document.boxes)) {
     throw new VerifyError(`${where}: the mapping file is an object with "boxes": {"<box id or label>": "<component id>" | null}`);
   }

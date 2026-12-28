@@ -9,6 +9,7 @@
 // line 1. One pass over the lines, no backtracking: a large file costs its size.
 
 import path from 'node:path';
+import { inert } from './autorun.mjs';
 import { VerifyError } from './verify-match.mjs';
 
 export const DIAGRAM_EXTENSIONS = Object.freeze({
@@ -16,12 +17,12 @@ export const DIAGRAM_EXTENSIONS = Object.freeze({
   mermaid: Object.freeze(['.mmd', '.mermaid']),
 });
 
-/** 'markdown' or 'mermaid' by extension; anything else is refused. */
+/** 'markdown' or 'mermaid' by extension; anything else is refused, the name inert (it is the caller's input). */
 export function diagramKind(file) {
   const extension = path.extname(String(file)).toLowerCase();
   if (DIAGRAM_EXTENSIONS.markdown.includes(extension)) return 'markdown';
   if (DIAGRAM_EXTENSIONS.mermaid.includes(extension)) return 'mermaid';
-  throw new VerifyError(`verify: ${file} is not a Markdown or Mermaid file; pass .md, .markdown, .mdx, .mmd or .mermaid`);
+  throw new VerifyError(`verify: ${inert(file)} is not a Markdown or Mermaid file; pass .md, .markdown, .mdx, .mmd or .mermaid`);
 }
 
 const OPEN = /^( {0,3})(`{3,}|~{3,})(.*)$/;

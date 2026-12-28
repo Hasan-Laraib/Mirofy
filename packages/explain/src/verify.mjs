@@ -29,6 +29,7 @@
 // sorted, so the same input gives the same report byte for byte.
 
 import { checkClaims, MAX_CLAIM_TEXT, MAX_CLAIMS, MAX_HOPS } from './claims.mjs';
+import { inert } from './autorun.mjs';
 import { asArray, relationshipCitations, sortedCitations } from './claims-scan.mjs';
 import { mermaidBlocks } from './verify-source.mjs';
 import { MAPPING_FILE, matchBoxes, readMapping, VerifyError } from './verify-match.mjs';
@@ -291,6 +292,13 @@ export function verifyStatus(report) {
   return clean ? 'matches' : 'unproven';
 }
 
+/** A depth is a whole number from 1 to MAX_HOPS; anything else is refused before any scan is read. */
+export function checkDepth(depth) {
+  if (!Number.isInteger(depth) || depth < 1 || depth > MAX_HOPS) {
+    throw new VerifyError(`verify: --depth is a whole number from 1 to ${MAX_HOPS}; got ${inert(String(depth))}`);
+  }
+}
+
 /**
  * Verify the Mermaid diagrams of one file against one scan.
  *
@@ -312,14 +320,12 @@ export function verifyStatus(report) {
  */
 export function verifyDiagram({ text, source, markdown, model, facts, gaps, files = null, analysed = null,
   revision = null, commit = null, depth = DEFAULT_DEPTH, mapping = null, mappingPath = null, acknowledgements = [] }) {
-  if (!Number.isInteger(depth) || depth < 1 || depth > MAX_HOPS) {
-    throw new VerifyError(`verify: --depth is a whole number from 1 to ${MAX_HOPS}; got ${quote(depth)}`);
-  }
+  checkDepth(depth);
   const mapped = mappingOf(mapping, model, mappingPath);
   const mappingName = mappingPath ?? MAPPING_FILE;
   const read = mermaidBlocks(text, { markdown: Boolean(markdown) });
   if (read.blocks.length === 0) {
-    throw new VerifyError(`verify: ${source} holds no mermaid block; verify reads fenced blocks whose info string starts with mermaid`);
+    throw new VerifyError(`verify: ${inert(source)} holds no mermaid block; verify reads fenced blocks whose info string starts with mermaid`);
   }
   const cite = (line) => `${source}:${line}`;
 

@@ -251,6 +251,35 @@ export async function readRevisionSide(dir, revision, { rulesPath, warnings = []
 }
 
 /**
+ * Read the working tree, in place, into an impact side: what `mirofy verify`
+ * checks a diagram against. Nothing is checked out; the directory is scanned
+ * as it stands.
+ *
+ * The side is labelled with the HEAD commit when the working tree differs
+ * from it only in the files this command reads or writes (`ownOutputs`: a
+ * diagram, a mapping file, a report, a badge; none of them is code), and
+ * `working-tree` otherwise, so a citation never names a commit that does not
+ * hold the line it cites. Those files are never part of the scanned list.
+ *
+ * @param {string} dir the repository, or a directory inside it
+ * @param {{rulesPath?: string, ownOutputs?: string[]}} [settings]
+ * @returns {Promise<{side: any, ruleFile: any, commit: string, scannedAt: 'the working tree'}>}
+ */
+export async function readWorkingSide(dir, { rulesPath, ownOutputs = [] } = {}) {
+  const commit = resolveCommit(dir, 'HEAD');
+  const own = ownOutputPaths(dir, ownOutputs);
+  const files = filesOfState(dir, { worktree: true }).filter((file) => !own.has(file));
+  const { changed, deleted } = workingTreeChanges(dir);
+  const clean = [...changed, ...deleted].every((file) => own.has(file));
+  const state = clean
+    ? { kind: /** @type {'revision'|'working-tree'} */ ('revision'), revision: commit, label: commit }
+    : { kind: /** @type {'revision'|'working-tree'} */ ('working-tree'), revision: commit, label: 'working-tree' };
+  const where = rulesLocation(dir, rulesPath);
+  const read = await scanSide(dir, state, files, { rulesPath, rulesShown: where.shown, rulesOutside: where.outside, withRules: true });
+  return { ...read, commit, scannedAt: /** @type {'the working tree'} */ ('the working tree') };
+}
+
+/**
  * The impact of a change in a real repository.
  *
  * @param {string} dir the repository, or a directory inside it

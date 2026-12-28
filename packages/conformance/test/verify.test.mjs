@@ -1,9 +1,11 @@
-// Rows 6.113 and 6.114: the Mermaid blocks of a file, with their lines, the
-// boxes of a diagram matched to the components of a model, and each arrow
-// judged through the claims engine.
+// Rows 6.113 to 6.116: the Mermaid blocks of a file, with their lines, the
+// boxes of a diagram matched to the components of a model, each arrow judged
+// through the claims engine, the report's outputs, and `mirofy verify`.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { diagramKind, mermaidBlocks } from '../../explain/src/verify-source.mjs';
@@ -18,7 +20,9 @@ import { importMermaid } from '../../import/src/mermaid.mjs';
 import {
   commentText, mermaidText, renderVerifyBadge, renderVerifyMarkdown, renderVerifyMermaid, renderVerifyText, VERIFY_MARKER, verifyFailures,
 } from '../../explain/src/verify-view.mjs';
+import { verifyForRepository } from '../../explain/src/verify-repo.mjs';
 import { ARCHITECTURE_MD, makeVerifyFixture, MAPPING, SYNTHETIC_MODEL } from './helpers/verify-fixture.mjs';
+import { isolatedGitEnv } from './helpers/autorun-fixture.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-verify-test-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
@@ -63,7 +67,10 @@ test('[6.113] an unclosed fence is read to the end of the file and said, a .mmd 
   assert.equal(diagramKind('a.mermaid'), 'mermaid');
   assert.equal(diagramKind('a.mmd'), 'mermaid');
   assert.throws(() => diagramKind('notes.txt'), (e) => e instanceof VerifyError && e.name === 'VerifyError'
-    && /verify: notes\.txt is not a Markdown or Mermaid file/.test(e.message));
+    && /verify: "notes\.txt" is not a Markdown or Mermaid file/.test(e.message));
+  // The name is the caller's input: an escape, a C1 control or a bidi override is written out, never raw.
+  assert.throws(() => diagramKind('a\u001b[2J\u009b\u202e.txt'), (e) => e instanceof VerifyError
+    && !/[\u001b\u009b\u202e]/.test(e.message) && e.message.includes('a\\u001b[2J\\u009b\\u{202E}.txt'));
 });
 
 test('[6.113] a large Markdown file is read in linear time', () => {
@@ -118,7 +125,7 @@ test('[6.113] the mapping file is checked: unknown fields, another schema versio
   const read = (document, extra = {}) => readMapping(document, { model: SYNTHETIC_MODEL, ...extra });
   const refused = (document, pattern, extra) => assert.throws(() => read(document, extra),
     (e) => e instanceof VerifyError && e.name === 'VerifyError' && e.message.startsWith('verify: ') && pattern.test(e.message), String(pattern));
-  refused({ schemaVersion: 1, boxes: { x: 'src/nope' } }, /verify: mirofy-verify\.json: "x" maps to "src\/nope", which matches no component in the model/);
+  refused({ schemaVersion: 1, boxes: { x: 'src/nope' } }, /verify: the mapping file "mirofy-verify\.json": "x" maps to "src\/nope", which matches no component in the model/);
   refused({ boxes: { x: 3 } }, /"x" maps to a component id or null/);
   refused({ boxes: {}, extra: 1 }, /unknown field "extra"/);
   refused({ schemaVersion: 2, boxes: {} }, /schemaVersion 2 is not supported/);
@@ -126,6 +133,8 @@ test('[6.113] the mapping file is checked: unknown fields, another schema versio
   refused('x', /is an object with "boxes"/);
   refused({ schemaVersion: 1 }, /is an object with "boxes"/);
   refused({ boxes: { x: 3 } }, /conf\/map\.json/, { path: 'conf/map.json' });
+  refused({ boxes: { 'x\u001b[2J\u202e': 'src/nope' } }, /"x\\u001b\[2J\\u\{202E\}" maps to/);
+  assert.throws(() => read({ boxes: { 'x\u009b\u202e': 'src/nope' } }), (e) => e instanceof VerifyError && !/[\u001b\u009b\u202e]/.test(e.message));
 
   const ok = read({ schemaVersion: 1, boxes: { b: 'src/web', a: null } });
   assert.deepEqual([...ok], [['a', null], ['b', 'src/web']]);
@@ -349,7 +358,7 @@ test('[6.114] unmatched, ambiguous and same-component ends are unproven with the
 
   // The mapping is read through readMapping: a stale one is refused by key.
   await assert.rejects(verified({ mapping: { boxes: { util: 'src/nope' } }, mappingPath: 'conf/map.json' }),
-    (e) => e instanceof VerifyError && /conf\/map\.json: "util" maps to "src\/nope"/.test(e.message));
+    (e) => e instanceof VerifyError && /conf\/map\.json": "util" maps to "src\/nope"/.test(e.message));
 });
 
 test('[6.114] real dependencies between drawn boxes that the diagram leaves out are listed with their citations', async () => {
@@ -435,7 +444,7 @@ test('[6.114] every block is reported with its starting line: a sequence diagram
 
   // A Markdown file with no mermaid block is refused.
   assert.throws(() => verifyDiagram({ ...input, text: '# Notes\n\n```js\nx\n```\n' }),
-    (e) => e instanceof VerifyError && /^verify: x\.md holds no mermaid block/.test(e.message));
+    (e) => e instanceof VerifyError && /^verify: "x\.md" holds no mermaid block/.test(e.message));
 
   // Front matter and an empty block are read without a throw.
   const empty = verifyDiagram({ ...input, text: '```mermaid\n```\n' });
@@ -620,4 +629,157 @@ test('[6.115] the Markdown table shows the detail of each arrow, its candidates 
   assert.ok(huge.length <= MAX_BODY);
   assert.ok(huge.startsWith(VERIFY_MARKER) && huge.includes('cut to fit'));
   assert.ok(huge.includes('> Each arrow is read as'));
+});
+
+// Row 6.116: `mirofy verify` over the repository.
+
+const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../core/bin/mirofy.mjs');
+const gitEnv = { ...process.env, ...isolatedGitEnv(tmp) };
+/** `mirofy verify ...` in `cwd`. */
+const runVerify = (cwd, ...args) => spawnSync(process.execPath, [cli, 'verify', ...args], { cwd, env: gitEnv, encoding: 'utf8' });
+/** A fresh fixture repository of its own, for a test that changes its working tree. */
+const freshFixture = (name) => makeVerifyFixture(fs.mkdtempSync(path.join(tmp, `${name}-`)));
+const jsonOf = (ran) => {
+  assert.equal(ran.stderr, '', ran.stderr);
+  return JSON.parse(ran.stdout);
+};
+const verdicts = (report) => report.blocks.flatMap((block) => block.arrows).map((arrow) => [arrow.line, arrow.verdict]);
+
+test('[6.116] mirofy verify scans the repository in place and prints each arrow with its verdict and citations', async () => {
+  const { dir, refs } = freshFixture('cli-text');
+  const ran = runVerify(dir, 'docs/architecture.md');
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.equal(ran.stderr, '');
+  assert.ok(ran.stdout.includes('docs/architecture.md:9  \u2717 contradicted'), ran.stdout);
+  assert.ok(ran.stdout.includes(`src/api/routes.js:1@${refs.main.slice(0, 12)}`), ran.stdout);
+  assert.equal(runVerify(dir, 'docs/architecture.md').stdout, ran.stdout);
+
+  const elsewhere = fs.mkdtempSync(path.join(tmp, 'cwd-'));
+  const diagram = path.join(dir, 'docs', 'architecture.md');
+  assert.equal(runVerify(elsewhere, diagram, '--repo', dir).stdout, ran.stdout);
+  assert.equal(runVerify(elsewhere, diagram, dir).stdout, ran.stdout);
+
+  const json = jsonOf(runVerify(dir, 'docs/architecture.md', '--format', 'json'));
+  assert.deepEqual(json, JSON.parse(JSON.stringify((await verifyForRepository(dir, { diagram })).report)));
+  assert.equal(json.revision, refs.main);
+  assert.equal(json.commit, refs.main);
+  assert.equal(json.status, 'contradicted');
+  assert.deepEqual(jsonOf(runVerify(dir, 'docs/architecture.md', '--json')), json);
+
+  // The mapping file in the directory is read with no flag, and is not a change to the code.
+  fs.writeFileSync(path.join(dir, 'mirofy-verify.json'), JSON.stringify(MAPPING));
+  const mapped = jsonOf(runVerify(dir, 'docs/architecture.md', '--format', 'json'));
+  assert.equal(arrowAt(mapped, 13).verdict, 'contradicted');
+  assert.equal(mapped.mapping, 'mirofy-verify.json');
+  assert.equal(mapped.revision, refs.main);
+});
+
+test('[6.116] --ci exits 1 on a contradicted arrow and 0 when every arrow is proven or unproven', () => {
+  const { dir } = freshFixture('cli-ci');
+  const failed = runVerify(dir, 'docs/architecture.md', '--ci');
+  assert.equal(failed.status, 1, failed.stderr);
+  assert.match(failed.stderr, /mirofy verify: --ci: docs\/architecture\.md:9 "Stores" -> "API" contradicted/);
+  assert.equal(runVerify(dir, 'docs/architecture.md').status, 0);
+
+  fs.writeFileSync(path.join(dir, 'docs', 'ok.mmd'), 'flowchart LR\n  web --> api\n  web --> store\n');
+  const ok = runVerify(dir, 'docs/ok.mmd', '--ci', '--format', 'json');
+  assert.equal(ok.status, 0, ok.stderr);
+  const okReport = JSON.parse(ok.stdout);
+  assert.deepEqual(verdicts(okReport), [[2, 'proven'], [3, 'unproven']]);
+  assert.equal(arrowAt(okReport, 3).reason, 'indirect');
+
+  fs.writeFileSync(path.join(dir, 'docs', 'seq.md'), '# Calls\n\n```mermaid\nsequenceDiagram\n  web->>api: GET /cart\n```\n');
+  const seq = runVerify(dir, 'docs/seq.md', '--ci', '--format', 'json');
+  assert.equal(seq.status, 0, seq.stderr);
+  assert.equal(JSON.parse(seq.stdout).status, 'unproven');
+});
+
+test('[6.116] --out, --badge and --format mermaid write their files without changing what is scanned, and a changed file is cited as the working tree', () => {
+  const { dir, refs } = freshFixture('cli-files');
+  const args = ['docs/architecture.md', '--format', 'mermaid', '--out', 'docs/out/arch.mmd', '--badge', 'docs/arch.svg'];
+  const first = runVerify(dir, ...args);
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /^mirofy verify: 2 proven, 1 contradicted, 3 unproven, 0 omitted -> .*arch\.mmd\n$/);
+  const mermaid = fs.readFileSync(path.join(dir, 'docs', 'out', 'arch.mmd'));
+  const badge = fs.readFileSync(path.join(dir, 'docs', 'arch.svg'));
+  assert.ok(String(mermaid).startsWith(`%% mirofy verify: docs/architecture.md:6 @ ${refs.main}, depth 1\n`), String(mermaid));
+  assert.ok(String(badge).includes('>1 contradicted<'));
+  const second = runVerify(dir, ...args);
+  assert.equal(second.status, 0, second.stderr);
+  assert.equal(second.stdout, first.stdout);
+  assert.ok(fs.readFileSync(path.join(dir, 'docs', 'out', 'arch.mmd')).equals(mermaid));
+  assert.ok(fs.readFileSync(path.join(dir, 'docs', 'arch.svg')).equals(badge));
+  fs.rmSync(path.join(dir, 'docs', 'out'), { recursive: true });
+  fs.rmSync(path.join(dir, 'docs', 'arch.svg'));
+
+  // An untracked diagram and the badge it writes are not changes to the code.
+  fs.writeFileSync(path.join(dir, 'docs', 'ok2.mmd'), 'flowchart LR\n  web --> api\n  api --> store\n');
+  const ok = jsonOf(runVerify(dir, 'docs/ok2.mmd', '--badge', 'docs/ok2.svg', '--format', 'json'));
+  assert.equal(ok.revision, refs.main);
+  assert.equal(ok.status, 'matches');
+  assert.ok(fs.readFileSync(path.join(dir, 'docs', 'ok2.svg'), 'utf8').includes(`matches @${refs.main.slice(0, 7)}`));
+
+  // A change to the code is: the working tree is cited as such, at its commit.
+  fs.appendFileSync(path.join(dir, 'src', 'web', 'app.js'), 'export const ready = true;\n');
+  const changed = jsonOf(runVerify(dir, 'docs/architecture.md', '--format', 'json'));
+  assert.equal(changed.revision, 'working-tree');
+  assert.equal(changed.commit, refs.main);
+  assert.deepEqual(cites(arrowAt(changed, 7).citations), ['src/web/app.js:1@working-tree']);
+});
+
+test('[6.116] --model and --graph check against an existing scan, and every bad input exits 2 with the reason and writes nothing', () => {
+  const { dir } = freshFixture('cli-scan');
+  const work = fs.mkdtempSync(path.join(tmp, 'scan-'));
+  const mapped = spawnSync(process.execPath, [cli, 'map', '.', path.join(work, 'm.html'), '--out', path.join(work, 'scan'), '--quiet'],
+    { cwd: dir, env: gitEnv, encoding: 'utf8' });
+  assert.equal(mapped.status, 0, mapped.stderr);
+  const model = path.join(work, 'scan', 'model.json');
+  const graph = path.join(work, 'scan', 'evidence-graph.json');
+  const scanned = jsonOf(runVerify(dir, 'docs/architecture.md', '--format', 'json'));
+  const fromScan = jsonOf(runVerify(dir, 'docs/architecture.md', '--model', model, '--graph', graph, '--format', 'json'));
+  assert.deepEqual(verdicts(fromScan), verdicts(scanned));
+  assert.equal(fromScan.commit, null);
+
+  const plain = fs.mkdtempSync(path.join(tmp, 'plain-'));
+  fs.writeFileSync(path.join(plain, 'd.mmd'), 'flowchart LR\n  a --> b\n');
+  fs.writeFileSync(path.join(dir, 'notes.txt'), 'flowchart LR\n  a --> b\n');
+  fs.writeFileSync(path.join(dir, 'docs', 'plain.md'), '# No diagram\n\n```js\nconst x = 1;\n```\n');
+  const stale = path.join(work, 'stale.json');
+  fs.writeFileSync(stale, JSON.stringify({ schemaVersion: 1, boxes: { api: 'src/gone' } }));
+  const out = path.join(work, 'never.txt');
+  /** @type {Array<[string[], RegExp]>} */
+  const refused = [
+    [['docs/architecture.md', '--model', model], /--model and --graph/],
+    [['docs/architecture.md', '--depth', '0'], /--depth/],
+    [['docs/architecture.md', '--depth', '65'], /--depth/],
+    [['docs/architecture.md', '--format', 'html'], /--format/],
+    [['docs/architecture.md', '--block', '1'], /--block/],
+    [['docs/architecture.md', '--format', 'mermaid', '--block', '2'], /not checkable/],
+    [['docs/architecture.md', '--format', 'mermaid', '--block', '3'], /out of range/],
+    [['docs/architecture.md', '--frobnicate'], /unknown flag "--frobnicate"/],
+    [['docs/none.md'], /no diagram at/],
+    [['notes.txt'], /not a Markdown or Mermaid file/],
+    [['docs/plain.md'], /no mermaid block/],
+    [['docs/architecture.md', '--mapping', stale], /matches no component/],
+    [[path.join(plain, 'd.mmd'), plain], /not a git repository with a commit/],
+  ];
+  for (const [args, reason] of refused) {
+    const ran = runVerify(dir, ...args, '--out', out, '--badge', `${out}.svg`);
+    assert.equal(ran.status, 2, `${args.join(' ')}: ${ran.stderr}`);
+    assert.match(ran.stderr, reason, args.join(' '));
+    assert.match(ran.stderr, /^verify: |^mirofy verify: /, args.join(' '));
+    assert.equal(ran.stdout, '', args.join(' '));
+    assert.ok(!fs.existsSync(out) && !fs.existsSync(`${out}.svg`), args.join(' '));
+  }
+
+  // A name the caller gives is written out in every message: no escape, C1 control or bidi override reaches the terminal raw.
+  const hostile = 'x\u001b[2J\u009b\u202e';
+  for (const args of [[`docs/${hostile}.md`], [`docs/${hostile}.txt`], ['docs/architecture.md', '--format', hostile],
+    ['docs/architecture.md', `--${hostile}`], ['docs/architecture.md', '--mapping', path.join(work, `${hostile}.json`)],
+    [path.join(plain, 'd.mmd'), path.join(plain)]]) {
+    const ran = runVerify(dir, ...args);
+    assert.equal(ran.status, 2, ran.stderr);
+    assert.ok(!/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202e]/.test(ran.stderr), JSON.stringify(ran.stderr.slice(0, 300)));
+  }
+  assert.match(runVerify(dir, `docs/${hostile}.md`).stderr, /^verify: no diagram at "docs\/x\\u001b\[2J\\u009b\\u\{202E\}\.md"/);
 });

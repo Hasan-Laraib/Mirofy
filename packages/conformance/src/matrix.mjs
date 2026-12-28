@@ -2424,6 +2424,29 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.116',
+    name: 'mirofy verify over the repository: the working tree scanned in place, cited at its commit when clean, text, JSON, Markdown and Mermaid output, a badge, --ci on a contradicted arrow, --model and --graph, bad input refused',
+    // The command: the working tree is scanned in place and the diagram
+    // checked against it. Citations name the HEAD commit only when the tree
+    // differs from it in nothing but the files the command reads or writes
+    // (the diagram, the mapping file, --out, --badge), and say working-tree
+    // otherwise. Every output format, the badge written whatever the format,
+    // files written only once the report is complete and the same bytes on a
+    // second run. --ci exits 1 only on a contradicted arrow. --model and
+    // --graph check against an existing scan. Every input it cannot read exits
+    // 2 with the reason and writes nothing, and no path or diagram string in a
+    // message reaches the terminal raw.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'verify.test.mjs',
+    testTitle: [
+      '[6.116] mirofy verify scans the repository in place and prints each arrow with its verdict and citations',
+      '[6.116] --ci exits 1 on a contradicted arrow and 0 when every arrow is proven or unproven',
+      '[6.116] --out, --badge and --format mermaid write their files without changing what is scanned, and a changed file is cited as the working tree',
+      '[6.116] --model and --graph check against an existing scan, and every bad input exits 2 with the reason and writes nothing',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is
