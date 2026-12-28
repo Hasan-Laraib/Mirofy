@@ -223,6 +223,9 @@ function scanLinks(text) {
 
 const GRID_COLS = 3;
 
+// The opener of an accessibility description block: `accDescr {` or `accDescr{`.
+const ACC_DESCR_BLOCK = /^accDescr\s*\{/;
+
 // `subgraph id[label]`, `subgraph id [label]`, `subgraph "label"`, `subgraph id`.
 const SUBGRAPH_RE = /^subgraph\s+(?:([A-Za-z_][\w-]*)\s*(?:\[(.*)\])?|"(.*)")\s*$/;
 
@@ -252,7 +255,31 @@ function parseFlowchart(lines, gaps, direction) {
     open.push(entry);
   };
 
-  for (const { text, line } of lines) {
+  // A multi-line accessibility description, `accDescr {` ... `}`, is prose
+  // for screen readers: its lines are display text, never nodes. Each opener
+  // is matched to the first later line holding `}`, found by one backward
+  // pass; an opener with no closer is read as any other line, as before.
+  const display = [];
+  const nextClose = new Array(lines.length).fill(-1);
+  for (let i = lines.length - 1, close = -1; i >= 0; i -= 1) {
+    nextClose[i] = close;
+    if (lines[i].text.includes('}')) close = i;
+  }
+  let describedUntil = -1;
+  for (const [position, { text, line }] of lines.entries()) {
+    if (position <= describedUntil) {
+      display.push(line);
+      continue;
+    }
+    const described = ACC_DESCR_BLOCK.exec(text);
+    if (described) {
+      const end = text.slice(described[0].length).includes('}') ? position : nextClose[position];
+      if (end !== -1) {
+        display.push(line);
+        describedUntil = end;
+        continue;
+      }
+    }
     // Structure lines first: a subgraph title may hold `-->`, and an `end`
     // read as a bare id was once a component called `end`.
     if (/^subgraph(\s|$)/.test(text)) {
@@ -323,6 +350,8 @@ function parseFlowchart(lines, gaps, direction) {
     nodes: order.map((id) => ({ ...nodes.get(id), line: nodeLines.get(id) })),
     edges,
     subgraphs: subgraphs.map((sub) => ({ ...sub, nodes: [...sub.nodes] })),
+    // The lines of `accDescr { ... }` blocks: read, and neither a node nor a gap.
+    display,
   };
 
   return {

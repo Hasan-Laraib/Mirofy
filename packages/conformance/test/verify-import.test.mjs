@@ -54,6 +54,20 @@ test('[6.112] import keeps its document and gaps: links it cannot read stay gaps
   ]);
   assert.equal(importMermaid('sequenceDiagram\nA->>B: hi').flow, null);
   assert.equal(importMermaid('stateDiagram-v2\n[*] --> A').flow, null);
+
+  // A multi-line accDescr block is display text: no node, no gap.
+  const described = importMermaid('flowchart TD\naccDescr {\n api\n store\n}\nweb --> api');
+  assert.deepEqual(described.flow.nodes.map((n) => n.id), ['web', 'api']);
+  assert.deepEqual(described.document.components.map((c) => c.id), ['web', 'api']);
+  assert.deepEqual(described.flow.display, [2, 3, 4, 5]);
+  assert.deepEqual(described.gaps, []);
+  const oneLine = importMermaid('flowchart TD\naccDescr{ the shop }\na --> b');
+  assert.deepEqual([oneLine.flow.nodes.map((n) => n.id), oneLine.flow.display, oneLine.gaps], [['a', 'b'], [2], []]);
+  // Unclosed, it is read as any other line; the single-line forms stay as they were.
+  const unclosed = importMermaid('flowchart TD\naccDescr {\na --> b');
+  assert.deepEqual([unclosed.flow.edges.length, unclosed.flow.display, unclosed.gaps.map((g) => g.line)], [1, [], [2]]);
+  const single = importMermaid('flowchart TD\naccTitle: Shop\naccDescr: The shop\na --> b');
+  assert.deepEqual([single.flow.display, single.gaps.map((g) => g.line)], [[], [2, 3]]);
 });
 
 test('[6.112] a link with an arrowhead before x or o is an edge, text after a bare id or a broken node is a gap', async () => {

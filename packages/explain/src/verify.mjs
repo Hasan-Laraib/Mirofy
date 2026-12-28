@@ -28,7 +28,7 @@
 // Pure: it reads no file and runs nothing. Every list is in source order or
 // sorted, so the same input gives the same report byte for byte.
 
-import { checkClaims, MAX_CLAIMS, MAX_HOPS } from './claims.mjs';
+import { checkClaims, MAX_CLAIM_TEXT, MAX_CLAIMS, MAX_HOPS } from './claims.mjs';
 import { asArray, relationshipCitations, sortedCitations } from './claims-scan.mjs';
 import { mermaidBlocks } from './verify-source.mjs';
 import { MAPPING_FILE, matchBoxes, readMapping, VerifyError } from './verify-match.mjs';
@@ -59,6 +59,16 @@ const DISPLAY_LINE = new RegExp(`^(?:${DISPLAY_KEYWORDS.join('|')})(?:[\\s:{]|$)
 const CHECKABLE_HEADER = /^(?:flowchart|graph)/i;
 
 const quote = (value) => JSON.stringify(String(value));
+const CONTROL = /[\u0000-\u001f\u007f]/;
+
+/**
+ * Whether a component id can stand as a claim endpoint naming exactly itself.
+ * A claim reads `label:`, `kind:` and `file:` as selectors and `*` as every
+ * component, and refuses control characters and over-long text: such an id
+ * would be judged as something else, or reject the whole claim set.
+ */
+const selectable = (id) => typeof id === 'string' && id !== '*' && !/^(?:label|kind|file):/.test(id)
+  && !CONTROL.test(id) && id.length > 0 && id.length <= MAX_CLAIM_TEXT;
 const pairKey = (from, to) => `${from}\u0000${to}`;
 const boxName = (node) => (typeof node?.label === 'string' && node.label !== '' ? node.label : node?.id ?? '');
 
@@ -127,7 +137,7 @@ function readBlock(block, { model, mapping, cite, mappingName, pairs }) {
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const boxes = nodes.map((node) => ({ id: node.id, label: node.label, line: node.line, cite: cite(node.line), ...matches.get(node.id) }));
 
-  let display = 0;
+  let display = asArray(flow.display).length;
   const unread = [];
   for (const gap of read.gaps) {
     if (DISPLAY_LINE.test(String(gap.text ?? ''))) { display += 1; continue; }
@@ -151,23 +161,34 @@ function readBlock(block, { model, mapping, cite, mappingName, pairs }) {
       notJudged.push({ ...base, reason: OUTSIDE });
       continue;
     }
+    // Candidates whenever either end is ambiguous, even when the other matches nothing.
+    const ambiguous = ends.some((end) => end.status === 'ambiguous');
+    const candidates = ambiguous
+      ? { from: ends[0].status === 'ambiguous' ? [...ends[0].candidates] : [], to: ends[1].status === 'ambiguous' ? [...ends[1].candidates] : [] }
+      : null;
+    const ambiguity = ends.flatMap((end, i) => (end.status === 'ambiguous'
+      ? [`the box ${quote(names[i])} matches ${end.candidates.length} components (${end.candidates.join(', ')})`] : [])).join('; ');
     const unmatched = [...new Set(names.filter((_, i) => ends[i].status === 'unmatched'))];
     if (unmatched.length) {
       const which = unmatched.length === 1 ? `the box ${quote(unmatched[0])} matches` : `the boxes ${unmatched.map(quote).join(' and ')} match`;
-      arrows.push(unprovenByBoxes(base, 'unmatched', `${which} no component in the model; name it in ${mappingName}.`));
+      arrows.push(unprovenByBoxes(base, 'unmatched', `${which} no component in the model; name it in ${mappingName}.`
+        + (ambiguous ? ` Also, ${ambiguity}.` : ''), candidates));
       continue;
     }
-    if (ends.some((end) => end.status === 'ambiguous')) {
-      const said = ends.flatMap((end, i) => (end.status === 'ambiguous'
-        ? [`the box ${quote(names[i])} matches ${end.candidates.length} components (${end.candidates.join(', ')})`] : []));
-      arrows.push(unprovenByBoxes(base, 'ambiguous', `${said.join('; ')}; name the one meant in ${mappingName}.`,
-        { from: [...ends[0].candidates], to: [...ends[1].candidates] }));
+    if (ambiguous) {
+      arrows.push(unprovenByBoxes(base, 'ambiguous', `${ambiguity}; name the one meant in ${mappingName}.`, candidates));
       continue;
     }
     const [from, to] = ends.map((end) => end.component);
     if (from === to) {
       arrows.push(unprovenByBoxes(base, 'same-component', `both boxes are the component ${quote(from)}; an arrow within one `
         + 'component is not a dependency between two.'));
+      continue;
+    }
+    const unnamed = [from, to].filter((id) => !selectable(id));
+    if (unnamed.length) {
+      arrows.push(unprovenByBoxes(base, 'unselectable', `the component id ${[...new Set(unnamed)].map(quote).join(' and ')} cannot be `
+        + 'named in a claim, so no path was looked for.'));
       continue;
     }
     const key = pairKey(from, to);
@@ -200,10 +221,16 @@ function verdictOf(base, pair, results, depth) {
   if (unbounded.outcome === 'pass') {
     const chain = unbounded.chain;
     const hops = chain.length - 1;
+    // When unread files could hide a path within --depth, the found path is
+    // the shortest known, not the shortest: the gaps are said, never dropped.
+    const blockedBy = bounded.outcome === 'unproven' ? bounded.blockedBy : [];
+    const hidden = blockedBy.length
+      ? `; ${blockedBy.length} unread file(s) could hide a path within --depth: ${blockedBy.map((gap) => gap.path ?? 'an unnamed file').join(', ')}`
+      : '';
     return decided({ verdict: 'unproven', reason: 'indirect',
-      detail: `the shortest path takes ${hops} hops, over --depth ${depth}: ${chain.join(' -> ')}. A longer path is not `
-        + 'what the arrow draws, so it is not proof; it is not a contradiction either.',
-      chain, hops, citations: unbounded.citations });
+      detail: `the shortest ${blockedBy.length ? 'known ' : ''}path takes ${hops} hops, over --depth ${depth}: ${chain.join(' -> ')}${hidden}. `
+        + 'A longer path is not what the arrow draws, so it is not proof; it is not a contradiction either.',
+      chain, hops, citations: unbounded.citations, blockedBy });
   }
   if (unbounded.outcome === 'unproven') {
     return decided({ verdict: 'unproven', reason: 'blocked', detail: unbounded.reason, blockedBy: unbounded.blockedBy });

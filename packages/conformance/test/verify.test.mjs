@@ -11,7 +11,7 @@ import { matchBoxes, normaliseName, readMapping, VerifyError } from '../../expla
 import {
   DEFAULT_DEPTH, DISPLAY_KEYWORDS, NOT_AN_ARROW, NOT_CHECKABLE, OUTSIDE, VERIFY_CLAIM, verifyDiagram, verifyStatus,
 } from '../../explain/src/verify.mjs';
-import { MAX_CLAIMS, MAX_HOPS } from '../../explain/src/claims.mjs';
+import { MAX_CLAIM_TEXT, MAX_CLAIMS, MAX_HOPS } from '../../explain/src/claims.mjs';
 import { readRevisionSide } from '../../explain/src/impact-repo.mjs';
 import { ARCHITECTURE_MD, makeVerifyFixture, MAPPING, SYNTHETIC_MODEL } from './helpers/verify-fixture.mjs';
 
@@ -194,6 +194,16 @@ test('[6.114] an arrow is proven by a dependency path within --depth hops, with 
   assert.equal(tenDeep.citations.length, 2);
   assert.equal(tenDeep.hops, 2);
 
+  // Over the gapped revision the bounded claim is blocked: the longer path is
+  // still indirect, and the unread file that could hide a shorter one is said.
+  const { gapped } = await fixture();
+  const gappedTen = arrowAt(verifyDiagram({ ...inputOf(gapped, refs.gapped), text: ARCHITECTURE_MD }), 10);
+  assert.equal(gappedTen.verdict, 'unproven');
+  assert.equal(gappedTen.reason, 'indirect');
+  assert.equal(gappedTen.hops, 2);
+  assert.deepEqual(gappedTen.blockedBy.map((gap) => gap.path), ['src/web/lazy.js']);
+  assert.match(gappedTen.detail, /the shortest known path takes 2 hops, over --depth 1: .*; 1 unread file\(s\) could hide a path within --depth: src\/web\/lazy\.js/);
+
   for (const depth of [0, 65, 1.5, '2', null, Number.NaN]) {
     await assert.rejects(verified({ depth }), (e) => e instanceof VerifyError
       && /^verify: --depth is a whole number from 1 to 64/.test(e.message), String(depth));
@@ -296,6 +306,31 @@ test('[6.114] unmatched, ambiguous and same-component ends are unproven with the
   assert.equal(same.reason, 'same-component');
   assert.match(same.detail, /src\/api/);
 
+  // One end unmatched, the other ambiguous: unmatched, with the ambiguous end's candidates.
+  const mixed = verifyDiagram({ ...input, text: 'flowchart TD\nBrowser((Browser)) --> util' }).blocks[0].arrows[0];
+  assert.equal(mixed.reason, 'unmatched');
+  assert.deepEqual(mixed.candidates, { from: [], to: ['scripts/util', 'src/util'] });
+  assert.match(mixed.detail, /"Browser" matches no component.*Also, the box "util" matches 2 components \(scripts\/util, src\/util\)/);
+
+  // A component id a claim would read as a selector, or refuse, is never sent as one.
+  const long = `x${'y'.repeat(MAX_CLAIM_TEXT)}`;
+  const selectorModel = {
+    components: [
+      { id: 'label:ui', kind: 'module', labels: ['ui'] }, { id: 'uiapp', kind: 'module', labels: ['ui-app'] },
+      { id: 'src/api', kind: 'module', labels: ['api'] }, { id: '*', kind: 'module', labels: ['all'] },
+      { id: long, kind: 'module', labels: ['long'] }, { id: 'bad\u0001id', kind: 'module', labels: ['bad'] },
+    ],
+    relationships: [{ from: 'uiapp', to: 'src/api' }],
+  };
+  const selectors = verifyDiagram({ text: ['flowchart TD', 'x[label:ui] --> y[src/api]', 's[*] --> y', 'z --> y', 'w --> y', 'u[ui-app] --> y'].join('\n'),
+    source: 's.mmd', markdown: false, model: selectorModel, facts: [], gaps: [],
+    mapping: { schemaVersion: 1, boxes: { z: long, w: 'bad\u0001id' } } });
+  assert.deepEqual(selectors.blocks[0].arrows.map((a) => [a.line, a.verdict, a.reason]), [
+    [2, 'unproven', 'unselectable'], [3, 'unproven', 'unselectable'], [4, 'unproven', 'unselectable'],
+    [5, 'unproven', 'unselectable'], [6, 'proven', 'path'],
+  ]);
+  assert.match(selectors.blocks[0].arrows[0].detail, /the component id "label:ui" cannot be named in a claim/);
+
   const mapped = await verified({ mapping: MAPPING });
   assert.equal(mapped.mapping, 'mirofy-verify.json');
   assert.equal(report.mapping, null);
@@ -380,6 +415,10 @@ test('[6.114] every block is reported with its starting line: a sequence diagram
   assert.equal(verifyDiagram({ ...input, text: oneBlock(lines[11]) }).status, 'unproven');
   assert.equal(verifyDiagram({ ...input, text: oneBlock(lines[6], '  a --o b') }).status, 'unproven');
   assert.equal(verifyDiagram({ ...input, text: oneBlock(lines[6], lines[14]) }).status, 'matches');
+  // A multi-line accDescr block is display text: no phantom box, nothing unread, nothing omitted.
+  const describedBlock = verifyDiagram({ ...input, text: oneBlock('accDescr {', '  api', '  store', '}', lines[6]) });
+  assert.deepEqual([describedBlock.status, describedBlock.blocks[0].display, describedBlock.blocks[0].omitted,
+    describedBlock.blocks[0].boxes.map((box) => box.id)], ['matches', 4, [], ['web', 'api']]);
   assert.equal(verifyDiagram({ ...input, text: `${oneBlock(lines[6])}\n\`\`\`mermaid\npie\n\`\`\`\n` }).status, 'unproven');
 
   // An unclosed fence is a file gap, cited at its line; the block is still judged.
