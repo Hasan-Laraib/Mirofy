@@ -2419,6 +2419,8 @@ export const IMPORTED_ROWS = [
       '[6.115] a hostile label cannot leave its quotes or add a directive, a click or a style to the redrawn diagram',
       '[6.115] text and markdown list every arrow with its verdict, its diagram line and its code citations, every diagram string inert',
       '[6.115] the badge names the commit last matched, or how many arrows are contradicted, in the same bytes every time',
+      '[6.115] a node whose id the flow lexer reads as a keyword is renamed and its label keeps its braces inside the quotes',
+      '[6.115] the Markdown table shows the detail of each arrow, its candidates and the acknowledgements a contradiction rests on, and a huge report still ends with the claim',
     ],
   },
   {

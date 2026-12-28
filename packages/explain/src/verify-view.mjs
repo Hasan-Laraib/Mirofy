@@ -51,13 +51,18 @@ const INVISIBLE_ANY = /[\p{Cf}\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}\u2028\u2029]/
  * A diagram string inside a double-quoted Mermaid label: entity-escaped (so
  * it cannot leave its quotes or open `%%`), whitespace runs one space, C0 and
  * C1 controls `#<decimal>;`, invisible characters `\u{XXXX}`, a backtick
- * `#96;` (it would close a Markdown fence).
+ * `#96;` (it would close a Markdown fence). Braces are `#123;` and `#125;`: Mermaid
+ * reads `accDescr {` up to the first `}` as a description, so a brace in a label
+ * could end it early. Braces are escaped before `visible()`, whose `\u{XXXX}`
+ * form (the written form of an invisible character) keeps its own braces; that
+ * form is only ever produced by this function, never read from the label.
  *
  * @param {unknown} value
  * @returns {string}
  */
 export function mermaidText(value) {
-  return visible(escapeMermaid(wellFormed(value)).replace(CONTROLS, (c) => `#${c.charCodeAt(0)};`)).replace(/`/g, '#96;');
+  return visible(escapeMermaid(wellFormed(value)).replace(/[{}]/g, (c) => `#${c.charCodeAt(0)};`)
+    .replace(CONTROLS, (c) => `#${c.charCodeAt(0)};`)).replace(/`/g, '#96;');
 }
 
 /**
@@ -92,7 +97,7 @@ const glyphOf = (verdict) => VERDICT_GLYPHS[verdict] ?? '\u2013';
 
 /** Every judged arrow and every listed-not-judged link of a block, in the order the diagram draws them. */
 function rowsOf(block) {
-  const judged = asArray(block?.arrows).map((arrow) => ({ ...arrow, verdict: arrow.verdict }));
+  const judged = asArray(block?.arrows);
   const listed = asArray(block?.notJudged).map((entry) => ({ ...entry, verdict: 'not judged', detail: entry.reason ?? NOT_AN_ARROW,
     citations: [], blockedBy: [], reversed: null }));
   return [...judged, ...listed].sort((a, b) => a.edge - b.edge);
@@ -159,7 +164,7 @@ export function renderVerifyText(report, { top = 40 } = {}) {
         lines.push(`  \u2026and ${entry.more} more omitted`);
         continue;
       }
-      const cites = asArray(entry.citations).slice(0, 3).map((citation) => bare(citeOf(citation))).join(' ');
+      const cites = cut(asArray(entry.citations).map((citation) => bare(citeOf(citation))), 3, (n) => `\u2026and ${n} more`).join(' ');
       lines.push(`  omitted: ${quoted(name(entry.from))} -> ${quoted(name(entry.to))}  ${cites}`);
     }
     for (const entry of cut(asArray(block.unread), top, (n) => ({ more: n }))) {
@@ -189,6 +194,8 @@ export function verifyFailures(report) {
 // Mermaid
 
 const DIRECTIONS = new Set(['TB', 'TD', 'BT', 'RL', 'LR']);
+const DIAGRAM_KEYWORDS = new Set(['accdescr', 'acctitle', 'href', 'call', 'interpolate', 'default', 'direction', 'class', 'classdef',
+  'click', 'style', 'linkstyle', 'end', 'subgraph', 'graph', 'flowchart']);
 const ID_CHARACTERS = /[^\p{L}\p{N}_]/gu;
 
 /** The link family at its shortest length: only the structural lead of the link as written is read, never its text. */
@@ -211,6 +218,10 @@ function idsOf(nodes) {
   const final = new Map();
   for (const node of nodes) {
     let id = String(ids.get(node.id)).replace(ID_CHARACTERS, '_') || 'n';
+    // Case-insensitive, with the exporter's `_` suffix: a keyword the flow
+    // lexer reads before an id (`accDescr {` opens a description that the
+    // first `}` closes) must not start a node line.
+    while (DIAGRAM_KEYWORDS.has(id.toLowerCase())) id += '_';
     for (let n = 2; taken.has(id); n += 1) id = `${id.replace(/_\d+$/, '')}_${n}`;
     taken.add(id);
     final.set(node.id, id);
@@ -245,7 +256,10 @@ export function renderVerifyMermaid(report, { block = null } = {}) {
   const { block: chosen } = reportedBlock(report, block);
   const nodes = asArray(chosen.nodes);
   const { ids, taken } = idsOf(nodes);
-  const idOf = (id) => ids.get(id) ?? String(id).replace(ID_CHARACTERS, '_') ?? 'n';
+  const idOf = (id) => {
+    if (!ids.has(id)) throw new VerifyError('verify: an arrow or omitted dependency names a box the block does not hold');
+    return ids.get(id);
+  };
   const verdicts = new Map();
   for (const arrow of asArray(chosen.arrows)) verdicts.set(arrow.edge, arrow.verdict);
   for (const entry of asArray(chosen.notJudged)) verdicts.set(entry.edge, 'not judged');
@@ -297,6 +311,7 @@ export function renderVerifyMermaid(report, { block = null } = {}) {
     const link = linkOf(edge.link, edge.kind);
     const words = verdict === 'not judged' ? 'not judged' : `${glyphOf(verdict)} ${verdict}`;
     const caption = `${words}${edge.label ? ` \u00B7 ${edge.label}` : ''}`;
+    // Mermaid cannot label an invisible link, and one is never judged (it states no direction).
     const label = link === '~~~' ? '' : `|"${mermaidText(caption)}"|`;
     lines.push(`  ${idOf(edge.from)} ${link}${label} ${idOf(edge.to)}`);
     styles.push(`  linkStyle ${index} stroke:${VERDICT_COLOURS[verdict === 'not judged' ? 'notJudged' : verdict]},stroke-width:2px`);
@@ -348,9 +363,11 @@ function markdownWith(report, limit) {
           ...asArray(row.reversed?.citations).map((citation) => `reverse ${code(citeOf(citation), { inTable: true })}`),
           ...asArray(row.blockedBy).map((gap) => `unread ${code(gap?.path ?? 'an unnamed file', { inTable: true })}`),
         ];
-        const shown = evidence.slice(0, 3);
-        if (evidence.length > 3) shown.push(`\u2026and ${evidence.length - 3} more`);
-        const cell = shown.length ? shown.join('<br>') : text(row.reason ?? row.detail);
+        const side = (label, list) => (asArray(list).length ? [`${label} ${asArray(list).map((id) => code(id, { inTable: true })).join(', ')}`] : []);
+        const candidates = row.candidates ? [...side('candidates for the tail:', row.candidates.from), ...side('candidates for the head:', row.candidates.to)] : [];
+        const rests = row.restsOnAcknowledgements
+          ? [`rests on ${Number(row.restsOnAcknowledgements)} acknowledged gap(s): files the rule file says may hide a path`] : [];
+        const cell = [text(row.detail ?? row.reason), ...cut(evidence, 3, (n) => `\u2026and ${n} more`), ...candidates, ...rests].join('<br>');
         out.push(`| ${code(row.cite, { inTable: true })} | ${text(name(row.from))} \u2192 ${text(name(row.to))} `
           + `| ${glyphOf(row.verdict)} ${WORDS[row.verdict] ?? text(row.verdict)} | ${cell} |`);
       }
@@ -361,7 +378,7 @@ function markdownWith(report, limit) {
     if (omitted.length) {
       out.push('Omitted dependencies (in the code, not drawn):', '');
       for (const entry of omitted.slice(0, limit)) {
-        const cites = asArray(entry.citations).slice(0, 3).map((citation) => code(citeOf(citation))).join(' ');
+        const cites = cut(asArray(entry.citations).map((citation) => code(citeOf(citation))), 3, (n) => `\u2026and ${n} more`).join(' ');
         out.push(`- ${text(name(entry.from))} \u2192 ${text(name(entry.to))} ${cites}`);
       }
       if (omitted.length > limit) out.push(`- \u2026and ${omitted.length - limit} more`);
@@ -389,9 +406,12 @@ export function renderVerifyMarkdown(report) {
     const body = markdownWith(report, limit);
     if (body.length <= MAX_BODY) return body;
   }
+  // Even with no rows the body can be over the limit (very many blocks): cut
+  // at a line, say so, and always end with the claim.
   const last = markdownWith(report, 0);
-  const kept = last.slice(0, MAX_BODY - 40);
-  return `${kept.slice(0, kept.lastIndexOf('\n'))}\n\u2026and more, cut to fit.\n`;
+  const tail = `\n\u2026and more, cut to fit.\n\n> ${text(report?.claim)}\n`;
+  const kept = last.slice(0, Math.max(0, MAX_BODY - tail.length));
+  return `${kept.slice(0, kept.lastIndexOf('\n'))}${tail}`;
 }
 
 // ---------------------------------------------------------------------------

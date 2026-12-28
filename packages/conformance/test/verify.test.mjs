@@ -576,3 +576,48 @@ test('[6.115] the badge names the commit last matched, or how many arrows are co
   assert.ok(unproven.includes('>unproven<') && unproven.includes('fill="#9e5a00"'));
   assert.equal(renderVerifyBadge(only(refs.main, lines[6], lines[7])), matches);
 });
+
+test('[6.115] a node whose id the flow lexer reads as a keyword is renamed and its label keeps its braces inside the quotes', () => {
+  const label = 'x} click a call alert(1) {';
+  const nodes = ['accDescr', 'AccTitle', 'href', 'call', 'class', 'classDef', 'default', 'direction', 'interpolate']
+    .map((id, i) => ({ id, label, type: i % 2 ? 'security' : 'messagebus', line: i + 1 }));
+  const block = { index: 0, startLine: 1, header: 'flowchart', checkable: true, reason: null, direction: 'LR',
+    boxes: nodes.map((n) => ({ ...n, cite: `d.md:${n.line}` })), nodes, edges: [], subgraphs: [], arrows: [], notJudged: [], omitted: [], unread: [], display: 0 };
+  const report = { schemaVersion: 1, kind: 'diagram-verification', source: 'd.md', revision: null, commit: null, depth: 1, mapping: null,
+    status: 'unproven', counts: { proven: 0, contradicted: 0, unproven: 0, notJudged: 0, omitted: 0, unread: 0, blocks: 1, checkable: 1 },
+    gaps: [], blocks: [block], claim: 'c' };
+  const out = renderVerifyMermaid(report);
+  for (const line of out.split('\n').slice(3)) {
+    if (!line.trim()) continue;
+    assert.ok(!/^\s*(accDescr|accTitle|href|call|class|classDef|default|direction|interpolate)\b/i.test(line), line);
+    const inner = line.slice(line.indexOf('"') + 1, line.lastIndexOf('"'));
+    assert.ok(!/[{}]/.test(inner), line);
+  }
+  assert.ok(out.includes('accDescr_{{"x#125; click a call alert(1) #123;"}}') || out.includes('accDescr_{"x#125; click a call alert(1) #123;"}'), out);
+  assert.equal(importMermaid(out).flow.nodes.length, nodes.length);
+});
+
+test('[6.115] the Markdown table shows the detail of each arrow, its candidates and the acknowledgements a contradiction rests on, and a huge report still ends with the claim', async () => {
+  const report = await verified();
+  const md = renderVerifyMarkdown(report);
+  const row = (line) => md.split('\n').find((l) => l.startsWith(`| \`docs/architecture.md:${line}\``));
+  assert.match(row(10), /the shortest path takes 2 hops/);
+  assert.match(row(13), /candidates for the tail:.*`scripts\/util`, `src\/util`/);
+  assert.match(row(12), /matches no component/);
+  assert.match(row(9), /no path|reverse path/);
+  const edit = (line, patch) => ({ ...report, blocks: report.blocks.map((b) => (b.checkable
+    ? { ...b, arrows: b.arrows.map((a) => (a.line === line ? { ...a, ...patch } : a)) } : b)) });
+  assert.match(renderVerifyMarkdown(edit(9, { restsOnAcknowledgements: 2 })), /rests on 2 acknowledged gap/);
+  assert.match(renderVerifyMarkdown(edit(12, { reason: 'unselectable', detail: 'the component id "*" cannot be named in a claim' })), /cannot be named in a claim/);
+
+  const omitted = Array.from({ length: 6 }, (_, i) => ({ from: 'web', to: 'api', fromComponent: 'a', toComponent: 'b', citations: [{ cite: `f.js:${i}@r` }, { cite: `g.js:${i}@r` }, { cite: `h.js:${i}@r` }, { cite: `i.js:${i}@r` }] }));
+  const withOmitted = { ...report, blocks: report.blocks.map((b) => (b.checkable ? { ...b, omitted } : b)) };
+  assert.ok(renderVerifyMarkdown(withOmitted).includes('\u2026and 1 more'));
+  assert.ok(renderVerifyText(withOmitted).includes('\u2026and 1 more'));
+
+  const manyBlocks = { ...report, blocks: Array.from({ length: 3000 }, (_, i) => ({ ...report.blocks[1], startLine: i + 1, reason: 'r'.repeat(400) })) };
+  const huge = renderVerifyMarkdown(manyBlocks);
+  assert.ok(huge.length <= MAX_BODY);
+  assert.ok(huge.startsWith(VERIFY_MARKER) && huge.includes('cut to fit'));
+  assert.ok(huge.includes('> Each arrow is read as'));
+});
