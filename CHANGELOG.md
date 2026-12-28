@@ -17,6 +17,10 @@ stops being one.
 
 ## 2026-12-28
 
+### Verify documentation (unreleased)
+
+`docs/verify.md` describes `mirofy verify` as built: what it reads (fences, `.mmd`, front matter, display lines, and the links and diagram kinds it does not), arrows as dependency claims, the matching order (mapping file, exact id, normalised name, path segment) and the `mirofy-verify.json` format with `null` for a box outside the code, every verdict with its reason, the dependencies a diagram leaves out, the four output formats with `--block`, `--badge` and `--out`, the exit codes, the files an output refuses to overwrite, why an uncommitted badge makes the next run cite `working-tree`, how diagram text is escaped, a GitHub Actions step that fails a pull request on a contradicted arrow, `verify_diagram` over MCP, and the limits: imports are not calls, only flowchart and graph diagrams are checked, and several candidates are never reduced to one. The README links it from the verify section. No behaviour change.
+
 ### verify_diagram over MCP (unreleased)
 
 The `verify_diagram` tool in `packages/mcp` checks Mermaid text an agent sends against the scan the session already holds, with the arrow semantics of `mirofy verify`: `mermaid` (up to 200,000 characters, one diagram or, with `markdown`, a Markdown file's mermaid blocks), an optional `depth` (1 to 64) and an optional `mapping` of box to component id or null. It answers the text report and the JSON report, both with every label, id and link text escaped, so a diagram that carries an escape sequence, a bidi override or a quote meant to close a node cannot reach the reader raw. It is read-only: nothing is written and nothing is run. A command argument and any unknown argument are refused before anything else, a session without an evidence graph is a tool error rather than an answer of unproven arrows, and a mapping naming a component the model does not hold is refused by key, as the mapping file is. The tool takes Mermaid text and not a path, so an agent cannot point it at a file it was not given. Conformance row 6.117; the README totals move to 188 rows, 166 proved, and the MCP tool count to 20.

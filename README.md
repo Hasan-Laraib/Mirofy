@@ -827,6 +827,7 @@ real dependencies between drawn boxes that the diagram leaves out are listed
 with their citations. Nothing is run: the files are read and the working tree
 is scanned in place, cited at its commit when it holds no other change.
 `--format json|markdown` and `--model`/`--graph` (an existing scan) are there too.
+What it reads, the matching order, the mapping file, every verdict and its reason, the CI step and the limits (imports are not calls): [docs/verify.md](docs/verify.md).
 
 ### It tells you which parallel branches collide
 
