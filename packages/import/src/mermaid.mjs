@@ -96,35 +96,72 @@ function recordNode(read, nodes, order, lines, line) {
 // shapes. One regular expression over a whole line cannot do this: it splits at
 // the first arrow it meets, so a chain loses every end but two and an arrow
 // inside a quoted label cuts the label in half.
+// The labelled forms carry their text between an opener and a closing arrow.
+// The closers of a line are found once, by one global scan, and consumed in
+// order, so a line of thousands of `-- ` openers costs one pass and not one
+// pass per opener.
 const LABELLED = [
-  { re: /-- +(\S[^]*?) +(-{2,}>)/y, link: () => '-->' },
-  { re: /-\. +(\S[^]*?) +(\.+->)/y, link: (m) => `-${m[2]}` },
-  { re: /== +(\S[^]*?) +(={2,}>)/y, link: (m) => m[2] },
+  { opener: /-- +(?=\S)/y, closer: / +(-{2,}>)/g, link: () => '-->' },
+  { opener: /-\. +(?=\S)/y, closer: / +(\.+->)/g, link: (arrow) => `-${arrow}` },
+  { opener: /== +(?=\S)/y, closer: / +(={2,}>)/g, link: (arrow) => arrow },
 ];
 const PLAIN = [/<-{2,}>/y, /<-\.+->/y, /<={2,}>/y, /-{2,}>/y, /={2,}>/y, /-\.+->/y, /-{3,}/y, /={3,}/y, /-\.+-/y, /~{3,}/y];
-const PIPE_LABEL = /\s*\|((?:"[^"]*"|[^|])*)\|/y;
 
 const linkKind = (link) => (link.startsWith('<') ? 'bidirectional' : link.endsWith('>') ? 'directed' : 'undirected');
 
-function matchLink(text, at) {
-  for (const { re, link } of LABELLED) {
-    re.lastIndex = at;
-    const m = re.exec(text);
-    if (m) return { end: re.lastIndex, link: link(m), label: clean(m[1]) };
+/** `|text|` after a link, or null. Linear: one walk, quotes skipped as a unit. */
+function pipeLabel(text, from) {
+  let i = from;
+  while (i < text.length && /\s/.test(text[i])) i += 1;
+  if (text[i] !== '|') return null;
+  const start = i + 1;
+  for (let j = start; j < text.length; j += 1) {
+    if (text[j] === '"') {
+      const close = text.indexOf('"', j + 1);
+      if (close !== -1) j = close;
+    } else if (text[j] === '|') {
+      return { label: clean(text.slice(start, j)), end: j + 1 };
+    }
+  }
+  return null;
+}
+
+function closersOf(text, ctx, index) {
+  if (!ctx.closers[index]) {
+    const list = [];
+    for (const m of text.matchAll(LABELLED[index].closer)) list.push({ at: m.index, end: m.index + m[0].length, arrow: m[1] });
+    ctx.closers[index] = { list, next: 0 };
+  }
+  return ctx.closers[index];
+}
+
+function matchLink(text, at, ctx) {
+  for (let index = 0; index < LABELLED.length; index += 1) {
+    const { opener, link } = LABELLED[index];
+    opener.lastIndex = at;
+    if (!opener.test(text)) continue;
+    const start = opener.lastIndex;
+    const closers = closersOf(text, ctx, index);
+    // Openers arrive left to right, so closers behind this one are spent.
+    while (closers.next < closers.list.length && closers.list[closers.next].at < start + 1) closers.next += 1;
+    const close = closers.list[closers.next];
+    if (close) return { end: close.end, link: link(close.arrow), label: clean(text.slice(start, close.at)) };
   }
   for (const re of PLAIN) {
     re.lastIndex = at;
     const m = re.exec(text);
     if (!m) continue;
     let end = re.lastIndex;
-    // `--x` and `--o` (and `---x`) end in a cross or circle this reader does not carry.
-    if (/^[xo](\s|$)/.test(text.slice(end))) return { unreadable: true };
-    PIPE_LABEL.lastIndex = end;
-    const pipe = PIPE_LABEL.exec(text);
+    // `--x` and `--o` (and `---x`) end in a cross or circle this reader does
+    // not carry. Only a link with no arrowhead can: `a-->x` is a node `x`.
+    if (!m[0].endsWith('>') && /[xo]/.test(text[end] ?? '') && (end + 1 >= text.length || /\s/.test(text[end + 1]))) {
+      return { unreadable: true };
+    }
+    const pipe = pipeLabel(text, end);
     let label = '';
     if (pipe) {
-      label = clean(pipe[1]);
-      end = PIPE_LABEL.lastIndex;
+      label = pipe.label;
+      end = pipe.end;
     }
     return { end, link: m[0], label };
   }
@@ -140,6 +177,7 @@ function matchLink(text, at) {
 function scanLinks(text) {
   const groups = [[]];
   const links = [];
+  const ctx = { closers: [] };
   let quoted = false;
   let depth = 0;
   let piece = 0;
@@ -157,7 +195,7 @@ function scanLinks(text) {
         flush(i);
         piece = i + 1;
       } else if (depth === 0 && '-=~<'.includes(ch)) {
-        const found = matchLink(text, i);
+        const found = matchLink(text, i, ctx);
         if (found?.unreadable) return null;
         if (found) {
           flush(i);
@@ -242,7 +280,11 @@ function parseFlowchart(lines, gaps, direction) {
       // A standalone node declaration is fine; anything else is a Gap.
       if (/^[A-Za-z_][\w-]*\s*[[({]/.test(text) || /^[A-Za-z_][\w-]*$/.test(text)) {
         const id = parseNode(text, nodes, order, nodeLines, line);
-        if (id) mention(id);
+        if (id) {
+          mention(id);
+        } else {
+          gaps.push({ line, text, reason: `line ${line} is not a node or edge this reader understands: ${JSON.stringify(text)}` });
+        }
         continue;
       }
       gaps.push({ line, text, reason: `line ${line} is not a node or edge this reader understands: ${JSON.stringify(text)}` });

@@ -2350,6 +2350,8 @@ export const IMPORTED_ROWS = [
       '[6.112] every flowchart link is read with its line and kind: directed, undirected and bidirectional',
       '[6.112] chains and & groups give one edge per pair, labels are read in every link form, and an arrow inside a quoted label is not a link',
       '[6.112] import keeps its document and gaps: links it cannot read stay gaps with their line, subgraphs nest, other diagram kinds have no flow',
+      '[6.112] a link with an arrowhead before x or o is an edge, text after a bare id or a broken node is a gap',
+      '[6.112] a 200,000-character line of unclosed labelled openers is read in linear time',
     ],
   },
   {

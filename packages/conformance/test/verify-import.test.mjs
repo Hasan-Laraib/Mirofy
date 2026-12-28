@@ -55,3 +55,31 @@ test('[6.112] import keeps its document and gaps: links it cannot read stay gaps
   assert.equal(importMermaid('sequenceDiagram\nA->>B: hi').flow, null);
   assert.equal(importMermaid('stateDiagram-v2\n[*] --> A').flow, null);
 });
+
+test('[6.112] a link with an arrowhead before x or o is an edge, text after a bare id or a broken node is a gap', async () => {
+  const importMermaid = await load();
+  for (const end of ['x', 'o']) {
+    const r = importMermaid(`flowchart TD\na-->${end}`);
+    assert.deepEqual(r.flow.edges.map((e) => [e.from, e.to]), [['a', end]]);
+    assert.deepEqual(r.gaps, []);
+  }
+  const bare = importMermaid('flowchart TD\na b --> c');
+  assert.deepEqual(bare.gaps.map((g) => g.line), [2]);
+  assert.equal(bare.flow.edges.length, 0);
+  assert.equal(bare.flow.nodes.length, 0);
+  const broken = importMermaid('flowchart TD\nA[it"s] --> B');
+  assert.deepEqual(broken.gaps.map((g) => g.line), [2]);
+  assert.equal(broken.flow.edges.length, 0);
+});
+
+test('[6.112] a 200,000-character line of unclosed labelled openers is read in linear time', async () => {
+  const importMermaid = await load();
+  for (const opener of ['-- ', '== ', '-. ', '-->']) {
+    const line = opener.repeat(Math.ceil(200000 / opener.length));
+    const started = Date.now();
+    importMermaid(`flowchart TD\n${line}`);
+    assert.ok(Date.now() - started < 2000, `${JSON.stringify(opener)} took ${Date.now() - started} ms`);
+  }
+  const labelled = 'a -- one --> b\n'.repeat(1);
+  assert.equal(importMermaid(`flowchart TD\n${labelled}`).flow.edges[0].label, 'one');
+});
