@@ -914,12 +914,14 @@ test('[6.114] an unread .vue or .mdx file a component owns holds a contradiction
 });
 
 test('[6.114] an import the scan could not resolve, a path alias, holds a contradiction back, cited at its line, over the working tree and over an existing scan', async () => {
-  for (const [name, files, specifier] of [
+  /** @type {Array<[string, Record<string, string>, string]>} */
+  const aliases = [
     ['alias-at', { 'src/util/a.ts': "import { handle } from '@/api/routes';\nexport const a = handle;\n" }, '@/api/routes'],
     ['alias-tsconfig', { 'src/util/a.ts': "import { handle } from '@/api/routes';\nexport const a = handle;\n",
       'tsconfig.json': '{"compilerOptions": {"baseUrl": ".", "paths": {"@/*": ["src/*"]}}}\n' }, '@/api/routes'],
     ['alias-tilde', { 'src/util/a.ts': "\nimport { handle } from '~/api/routes';\n" }, '~/api/routes'],
-  ]) {
+  ];
+  for (const [name, files, specifier] of aliases) {
     const { dir, report, arrow } = await utilToApi(name, files);
     const line = specifier.startsWith('~') ? 2 : 1;
     assert.equal(arrow.verdict, 'unproven', `${name}: ${arrow.detail}`);
@@ -949,12 +951,14 @@ test('[6.114] the canonical ; style is judged arrow by arrow, and an arrow after
   const canonical = verifyDiagram({ ...input, text: 'graph TD;\n    web-->api;\n    api --> store ;\n' });
   assert.deepEqual(verdicts(canonical), [[2, 'proven'], [3, 'proven']]);
   assert.equal(canonical.status, 'matches');
-  for (const [text, line] of [['flowchart LR\n  web --> api\n  accDescr { the shop } --> store\n', 3],
-    ['flowchart LR\n  web --> api\n  accDescr {\n    the shop\n  } --> store\n', 5]]) {
-    const described = verifyDiagram({ ...input, text });
-    assert.deepEqual(described.blocks[0].unread.map((entry) => entry.line), [line]);
-    assert.match(described.blocks[0].unread[0].reason, /holds text after the accDescr block closes/);
-    assert.equal(described.status, 'unproven');
+  /** @type {Array<[string, number]>} */
+  const described = [['flowchart LR\n  web --> api\n  accDescr { the shop } --> store\n', 3],
+    ['flowchart LR\n  web --> api\n  accDescr {\n    the shop\n  } --> store\n', 5]];
+  for (const [text, line] of described) {
+    const read = verifyDiagram({ ...input, text });
+    assert.deepEqual(read.blocks[0].unread.map((entry) => entry.line), [line]);
+    assert.match(read.blocks[0].unread[0].reason, /holds text after the accDescr block closes/);
+    assert.equal(read.status, 'unproven');
   }
 });
 

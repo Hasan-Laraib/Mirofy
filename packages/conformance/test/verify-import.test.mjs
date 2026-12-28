@@ -165,7 +165,9 @@ test('[6.112] a trailing statement ; is read as Mermaid reads it, a shaped node 
     assert.ok(!read.flow.nodes.some((n) => /\s/.test(n.id)), text);
   }
 
-  for (const [text, line] of [['accDescr { the shop } --> api', 2], ['accDescr {\n the shop\n} --> api', 4], ['accDescr{x}web --> api', 2]]) {
+  /** @type {Array<[string, number]>} */
+  const trailing = [['accDescr { the shop } --> api', 2], ['accDescr {\n the shop\n} --> api', 4], ['accDescr{x}web --> api', 2]];
+  for (const [text, line] of trailing) {
     const read = importMermaid(`flowchart TD\n${text}\na --> b\n`);
     assert.deepEqual(read.gaps.map((g) => g.line), [line], text);
     assert.match(read.gaps[0].reason, new RegExp(`^line ${line} holds text after the accDescr block closes`), text);
