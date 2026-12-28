@@ -31,9 +31,9 @@
 import { checkClaims, MAX_CLAIM_TEXT, MAX_CLAIMS, MAX_HOPS } from './claims.mjs';
 import { inert } from './autorun.mjs';
 import { asArray, relationshipCitations, sortedCitations, unresolvedImportReason } from './claims-scan.mjs';
-import { mermaidBlocks } from './verify-source.mjs';
+import { mermaidBlocks, unreadFenceReason } from './verify-source.mjs';
 import { MAPPING_FILE, matchBoxes, readMapping, VerifyError } from './verify-match.mjs';
-import { importMermaid } from '../../import/src/mermaid.mjs';
+import { AFTER_DESCRIPTION, importMermaid } from '../../import/src/mermaid.mjs';
 
 /** What a verify report establishes, and what it does not. */
 export const VERIFY_CLAIM = 'Each arrow is read as "the box at its tail depends on the box at its head": a path of imports '
@@ -141,7 +141,8 @@ function readBlock(block, { model, mapping, cite, mappingName, pairs }) {
   let display = asArray(flow.display).length;
   const unread = [];
   for (const gap of read.gaps) {
-    if (DISPLAY_LINE.test(String(gap.text ?? ''))) { display += 1; continue; }
+    // A line that goes on after an accDescr block may hold an arrow: unread, never display.
+    if (DISPLAY_LINE.test(String(gap.text ?? '')) && !String(gap.reason).includes(AFTER_DESCRIPTION)) { display += 1; continue; }
     const line = fileLine(gap.line);
     unread.push({ line, cite: cite(line), reason: fileReason(gap.reason, gap.line, line) });
   }
@@ -328,7 +329,10 @@ export function verifyDiagram({ text, source, markdown, model, facts, gaps, file
   const mappingName = mappingPath ?? MAPPING_FILE;
   const read = mermaidBlocks(text, { markdown: Boolean(markdown) });
   if (read.blocks.length === 0) {
-    throw new VerifyError(`verify: ${inert(source)} holds no mermaid block; verify reads fenced blocks whose info string starts with mermaid`);
+    const unreadFences = read.gaps.filter((gap) => gap.reason === unreadFenceReason(gap.line)).map((gap) => gap.line);
+    throw new VerifyError(`verify: ${inert(source)} holds no mermaid block; verify reads fenced blocks whose info string starts with mermaid`
+      + (unreadFences.length ? `; ${unreadFences.length} mermaid block(s) inside a block quote or indented beyond 3 spaces were not read: `
+        + `line${unreadFences.length === 1 ? '' : 's'} ${unreadFences.join(', ')}` : ''));
   }
   const cite = (line) => `${source}:${line}`;
 

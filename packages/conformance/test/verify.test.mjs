@@ -90,6 +90,36 @@ test('[6.113] a large Markdown file is read in linear time', () => {
   assert.ok(Date.now() - started < 2000, 'normalise');
 });
 
+// Final verify review I4: a mermaid block in a block quote, or fenced inside a
+// list item with four or more spaces (which GitHub renders), was skipped silently.
+test('[6.113] a mermaid fence inside a block quote or indented beyond 3 spaces is a file gap at its line, so the status cannot be matches, found in linear time', async () => {
+  const quoted = '# Arch\n\n> ```mermaid\n> flowchart TD\n>   web --> api\n> ```\n\n- item\n\n    ```Mermaid\n    flowchart TD\n    web --> api\n    ```\n'
+    + '\n>> ~~~ mermaid\n';
+  const read = mermaidBlocks(quoted, { markdown: true });
+  assert.deepEqual(read.blocks, []);
+  const said = (line) => `a mermaid block at line ${line} is inside a block quote or indented beyond 3 spaces and was not read`;
+  assert.deepEqual(read.gaps, [{ line: 3, reason: said(3) }, { line: 10, reason: said(10) }, { line: 15, reason: said(15) }]);
+  // A mermaid fence shown inside another fenced block is that block's text, and a read block is no gap.
+  assert.deepEqual(mermaidBlocks('```md\n> ```mermaid\n    ```mermaid\n```\n', { markdown: true }).gaps, []);
+  assert.deepEqual(mermaidBlocks(ARCHITECTURE_MD, { markdown: true }).gaps, []);
+
+  const { refs, main } = await fixture();
+  const input = { ...inputOf(main, refs.main), source: 'x.md', markdown: true };
+  const lines = ARCHITECTURE_MD.split('\n');
+  const both = verifyDiagram({ ...input, text: `${oneBlock(lines[6], lines[7])}\n> \`\`\`mermaid\n> flowchart TD\n> web --> store\n> \`\`\`\n` });
+  assert.equal(arrowAt(both, 3).verdict, 'proven');
+  assert.deepEqual(both.gaps.map((gap) => [gap.line, gap.cite]), [[7, 'x.md:7']]);
+  assert.equal(both.status, 'unproven');
+  // With nothing else to read, the refusal says where the unread block is.
+  assert.throws(() => verifyDiagram({ ...input, text: quoted }),
+    (e) => e instanceof VerifyError && /holds no mermaid block;.*; 3 mermaid block\(s\) inside a block quote or indented beyond 3 spaces were not read: lines 3, 10, 15/.test(e.message));
+
+  const started = Date.now();
+  const long = `${'> '.repeat(100000)}x\n${' '.repeat(200000)}\`\`\`mermai\n${'>\t'.repeat(100000)}~~\n`;
+  assert.deepEqual(mermaidBlocks(long, { markdown: true }).gaps, []);
+  assert.ok(Date.now() - started < 2000, `${Date.now() - started} ms`);
+});
+
 const match = (box, mapping = null) => matchBoxes([box], SYNTHETIC_MODEL, mapping).get(box.id);
 
 test('[6.113] boxes match by the mapping file first, then exact id, then normalised name, then path segment', () => {
@@ -880,6 +910,21 @@ test('[6.114] an import the scan could not resolve, a path alias, holds a contra
   assert.equal(undeclared.verdict, 'unproven', undeclared.detail);
   assert.deepEqual(undeclared.blockedBy.map((gap) => gap.cite), ['src/util/b.js:1@working-tree']);
   assert.match(undeclared.blockedBy[0].reason, /^import of "shop-api\/routes" at line 1 was not resolved/);
+});
+
+test('[6.114] the canonical ; style is judged arrow by arrow, and an arrow after an accDescr block is an unread line, never display', async () => {
+  const { refs, main } = await fixture();
+  const input = { ...inputOf(main, refs.main), source: 'x.mmd', markdown: false };
+  const canonical = verifyDiagram({ ...input, text: 'graph TD;\n    web-->api;\n    api --> store ;\n' });
+  assert.deepEqual(verdicts(canonical), [[2, 'proven'], [3, 'proven']]);
+  assert.equal(canonical.status, 'matches');
+  for (const [text, line] of [['flowchart LR\n  web --> api\n  accDescr { the shop } --> store\n', 3],
+    ['flowchart LR\n  web --> api\n  accDescr {\n    the shop\n  } --> store\n', 5]]) {
+    const described = verifyDiagram({ ...input, text });
+    assert.deepEqual(described.blocks[0].unread.map((entry) => entry.line), [line]);
+    assert.match(described.blocks[0].unread[0].reason, /holds text after the accDescr block closes/);
+    assert.equal(described.status, 'unproven');
+  }
 });
 
 // Row 6.117: `verify_diagram` over MCP.

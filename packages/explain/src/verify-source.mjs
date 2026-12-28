@@ -7,6 +7,10 @@
 // tracked, not only Mermaid ones, so a ```mermaid line quoted inside a ```js
 // block is text, not a diagram. A `.mmd` or `.mermaid` file is one block from
 // line 1. One pass over the lines, no backtracking: a large file costs its size.
+//
+// A mermaid fence this does not read, inside a block quote (`> ```mermaid`) or
+// indented four spaces or more (a fence in a list item, which GitHub draws), is
+// a file gap at its line: a diagram that was not read is said, never skipped.
 
 import path from 'node:path';
 import { inert } from './autorun.mjs';
@@ -55,6 +59,24 @@ function blankFrontMatter(lines) {
 }
 
 /**
+ * Whether a line opens a mermaid fence once block quote markers and any indent
+ * are set aside: `> ```mermaid`, `      ~~~ Mermaid`. One walk, no backtracking.
+ */
+function looksLikeMermaidFence(line) {
+  let i = 0;
+  while (i < line.length && (line[i] === '>' || line[i] === ' ' || line[i] === '\t')) i += 1;
+  const fence = line.slice(i, i + 3);
+  if (fence !== '```' && fence !== '~~~') return false;
+  i += 3;
+  while (i < line.length && line[i] === fence[0]) i += 1;
+  while (i < line.length && (line[i] === ' ' || line[i] === '\t')) i += 1;
+  return line.slice(i, i + 7).toLowerCase() === 'mermaid';
+}
+
+/** The file gap of a mermaid fence the block scan does not read. */
+export const unreadFenceReason = (line) => `a mermaid block at line ${line} is inside a block quote or indented beyond 3 spaces and was not read`;
+
+/**
  * `{blocks: [{index, startLine, fenceLine, text}], gaps: [{line, reason}]}`.
  * `startLine` is the file line of the block's first content line; `fenceLine`
  * is the opening fence's line, null for a whole Mermaid file.
@@ -70,6 +92,7 @@ export function mermaidBlocks(text, { markdown }) {
   while (i < lines.length) {
     const open = OPEN.exec(lines[i]);
     if (open === null || (open[2][0] === '`' && open[3].includes('`'))) {
+      if (looksLikeMermaidFence(lines[i])) gaps.push({ line: i + 1, reason: unreadFenceReason(i + 1) });
       i += 1;
       continue;
     }
@@ -96,5 +119,6 @@ export function mermaidBlocks(text, { markdown }) {
     }
     blocks.push({ index: blocks.length, startLine: fenceLine + 1, fenceLine, text: blankFrontMatter(body).join('\n') });
   }
+  gaps.sort((a, b) => a.line - b.line);
   return { blocks, gaps };
 }

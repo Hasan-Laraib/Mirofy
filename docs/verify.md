@@ -37,11 +37,20 @@ mirofy verify <diagram.md|diagram.mmd> [directory]
 - Leading YAML front matter is blanked and line numbers are kept.
 - A fence that is never closed is read to the end of the file, and the report
   carries a file gap saying so.
+- A mermaid fence inside a block quote (`` > ```mermaid ``), or indented four
+  spaces or more (as in a list item), is not read. Each one is a file gap
+  naming its line, so the status cannot be `matches`; with no other block the
+  command exits 2 and lists those lines.
 - Only `flowchart` and `graph` diagrams are checked. A sequence, state or other
   diagram in the same file is listed as `not checkable` and checks nothing.
 - Lines the reader cannot turn into a box or a link are listed as unread with
-  their line number, never dropped. That includes `--x` and `--o` links, and a
-  diagram block quoted inside a block quote.
+  their line number, never dropped. That includes `--x` and `--o` links, a
+  node id holding a space (`a b --> c`, `x --> evil stuff["y"]`), and text
+  after the `}` that closes an `accDescr { … }` block.
+- A statement may end with one `;` (`graph TD;`, `A-->B;`), as Mermaid allows.
+- `&` groups are bounded: a line that would draw more than 1,000 links, and
+  every line with a link once a block holds 20,000, is listed as unread with
+  the reason.
 - Display lines are styling, not claims, and are counted rather than listed as
   unread: `style`, `classDef`, `class`, `linkStyle`, `click`, `accTitle`,
   `accDescr`, and a multi-line `accDescr { … }` from its opener to its closer.

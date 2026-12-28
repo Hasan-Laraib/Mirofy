@@ -2377,6 +2377,7 @@ export const IMPORTED_ROWS = [
       '[6.113] boxes match by the mapping file first, then exact id, then normalised name, then path segment',
       '[6.113] a box several components match by one rule is ambiguous with every candidate, and a box nothing matches is unmatched',
       '[6.113] the mapping file is checked: unknown fields, another schema version, a value that is not a component id or null, and a component that does not exist are refused by name',
+      '[6.113] a mermaid fence inside a block quote or indented beyond 3 spaces is a file gap at its line, so the status cannot be matches, found in linear time',
     ],
   },
   {
@@ -2401,6 +2402,7 @@ export const IMPORTED_ROWS = [
       '[6.114] every block is reported with its starting line: a sequence diagram is not checkable, unread lines carry their file line, styling lines are display only',
       '[6.114] an unread .vue or .mdx file a component owns holds a contradiction back: the arrow is unproven, blocked, naming the file',
       '[6.114] an import the scan could not resolve, a path alias, holds a contradiction back, cited at its line, over the working tree and over an existing scan',
+      '[6.114] the canonical ; style is judged arrow by arrow, and an arrow after an accDescr block is an unread line, never display',
     ],
   },
   {
