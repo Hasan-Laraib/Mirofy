@@ -611,6 +611,90 @@ test('[6.99] a file with no extension is unread unless it is a known non-code na
   }
 });
 
+// Final verify review C1 and C2: a component path claim said "No unread file
+// could hide one" over a .vue file the component owns, and over an import of
+// `@/ui/view` the scan recorded as a package it could not resolve.
+test('[6.99] a component path-exists or no-path is held back by an unread .vue or .mdx file a component owns and by an import the scan could not resolve, each named', () => {
+  const files = ['src/ui/view.js', 'src/app/main.js', 'src/lib/math.js', 'src/util/fmt.js', 'src/util/README.md', 'src/util/run.sh'];
+  const plain = syntheticScan();
+  const ask = (claim, scan = plain, list = files) => one(claim, scan, { files: list });
+  const noPath = { kind: 'no-path', from: 'src/util', to: 'src/ui' };
+  const pathExists = { kind: 'path-exists', from: 'src/util', to: 'src/ui' };
+  // Documents and shell scripts import nothing a path could run through.
+  assert.equal(ask(noPath).outcome, 'pass');
+  assert.equal(ask(pathExists).outcome, 'fail');
+  for (const file of ['src/util/Widget.vue', 'src/util/notes.mdx', 'src/util/Page.svelte']) {
+    for (const claim of [noPath, pathExists]) {
+      const answer = ask(claim, plain, [...files, file]);
+      assert.equal(answer.outcome, 'unproven', `${claim.kind} with ${file}: ${answer.reason}`);
+      assert.deepEqual(answer.blockedBy.map((ref) => ref.path), [file]);
+      assert.match(answer.reason, /1 unread file\(s\) could hide one/);
+    }
+  }
+  // A .vue file no component owns lies on no path between two components.
+  assert.equal(ask(noPath, plain, [...files, 'site/Landing.vue']).outcome, 'pass');
+
+  for (const specifier of ['@/ui/view', '~/ui/view', '~ui/view', '#ui/view', '/src/ui/view.js', './missing']) {
+    const aliased = syntheticScan({ extra: [imports('src/util/fmt.js', `package:${specifier}`, 5)] });
+    for (const claim of [noPath, pathExists, { kind: 'no-path', from: 'file:src/util/**', to: 'file:src/ui/**' }]) {
+      const answer = ask(claim, aliased);
+      assert.equal(answer.outcome, 'unproven', `${specifier} ${claim.kind} ${claim.from}: ${answer.reason}`);
+      // A file: scope also counts every file in it no reader opened, the shell script included.
+      const also = claim.from.startsWith('file:') ? [`src/util/run.sh@${rev}`] : [];
+      assert.deepEqual(answer.blockedBy.map((ref) => ref.cite), [`src/util/fmt.js:5@${rev}`, ...also], specifier);
+      assert.ok(answer.blockedBy[0].reason.includes(JSON.stringify(specifier)), answer.blockedBy[0].reason);
+    }
+  }
+  // A package name, scoped or not, is a package: it hides no path inside the repository.
+  for (const name of ['left-pad', '@scope/pkg/sub']) {
+    assert.equal(ask(noPath, syntheticScan({ extra: [imports('src/util/fmt.js', `package:${name}`, 5)] })).outcome, 'pass', name);
+  }
+  // The same gap given by the caller is named once.
+  const given = syntheticScan({ extra: [imports('src/util/fmt.js', 'package:@/ui/view', 5)] });
+  const twice = one(noPath, { ...given, gaps: [{ path: 'src/util/fmt.js', adapter: 'imports',
+    reason: ask(noPath, given).blockedBy[0].reason }] }, { files });
+  assert.equal(twice.blockedBy.length, 1);
+});
+
+// Re-review of the verify fixes: one template-only .vue file no tail reaches
+// held back every contradiction in the repository. A hidden import can only
+// leave a component the tail already reaches, so only those are counted.
+test('[6.99] what no reader followed holds a component path or cycle answer back only in the components the tail reaches', () => {
+  const files = ['src/ui/view.js', 'src/app/main.js', 'src/lib/math.js', 'src/util/fmt.js'];
+  const plain = syntheticScan();
+  const ask = (claim, scan = plain, options = {}) => one(claim, scan, { files, ...options });
+  const noPath = { kind: 'no-path', from: 'src/lib', to: 'src/ui' };
+  const pathExists = { kind: 'path-exists', from: 'src/lib', to: 'src/ui' };
+  const withFiles = (...more) => ({ files: [...files, ...more] });
+  // src/lib reaches src/util and nothing else: a .vue file in src/app or src/ui cannot hide its path.
+  for (const claim of [noPath, pathExists]) {
+    const unreached = ask(claim, plain, withFiles('src/app/Page.vue', 'src/ui/Card.svelte'));
+    assert.equal(unreached.outcome, claim.kind === 'no-path' ? 'pass' : 'fail', unreached.reason);
+    assert.deepEqual(unreached.blockedBy, []);
+    assert.match(unreached.reason, /No unread file could hide one/);
+    const reached = ask(claim, plain, withFiles('src/app/Page.vue', 'src/util/Widget.vue', 'src/lib/notes.mdx'));
+    assert.equal(reached.outcome, 'unproven', reached.reason);
+    assert.deepEqual(reached.blockedBy.map((ref) => ref.path), ['src/lib/notes.mdx', 'src/util/Widget.vue']);
+  }
+  // An unresolved import in a reached component holds the answer back; one in an unreached component does not.
+  const aliasIn = (file) => syntheticScan({ extra: [imports(file, 'package:@/ui/view', 9)] });
+  assert.deepEqual(ask(noPath, aliasIn('src/util/fmt.js')).blockedBy.map((ref) => ref.cite), [`src/util/fmt.js:9@${rev}`]);
+  assert.equal(ask(noPath, aliasIn('src/app/main.js')).outcome, 'pass');
+  assert.equal(ask(pathExists, aliasIn('src/app/main.js')).outcome, 'fail');
+  // The same for unresolved imports the caller passes (a scan side's list); a workspace package by name is its component.
+  const given = (path, workspace = false) => ({ unresolved: [{ path, specifier: 'shop-api', line: 7, workspace }] });
+  assert.deepEqual(ask(noPath, plain, given('src/util/fmt.js')).blockedBy.map((ref) => ref.cite), [`src/util/fmt.js:7@${rev}`]);
+  assert.match(ask(noPath, plain, given('src/util/fmt.js')).blockedBy[0].reason, /^import of "shop-api" at line 7 was not resolved/);
+  assert.equal(ask(noPath, plain, given('src/app/main.js')).outcome, 'pass');
+  assert.equal(ask(noPath, plain, given('src/util/fmt.js', true)).outcome, 'pass');
+  // A cycle among src/lib can only close through what src/lib reaches.
+  const cycle = { kind: 'no-cycle', among: 'src/lib' };
+  assert.equal(ask(cycle, plain, withFiles('src/ui/Card.vue')).outcome, 'pass');
+  const held = ask(cycle, plain, withFiles('src/ui/Card.vue', 'src/util/Widget.vue'));
+  assert.equal(held.outcome, 'unproven');
+  assert.deepEqual(held.blockedBy.map((ref) => ref.path), ['src/util/Widget.vue']);
+});
+
 // Re-review 2, R3, R4 and M1: the repository-wide unread set shared its cache
 // with `from: '*'`, so claim order changed an answer; Storybook MDX and
 // notebooks import packages; and a file: scope stopped counting a .js file

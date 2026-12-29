@@ -40,6 +40,10 @@ import { renderClaimsAnswer } from '../../explain/src/claims-view.mjs';
 import { revisionOfGraph } from '../../explain/src/sarif.mjs';
 import { RECEIPT_NO_COMMANDS, renderReceiptMarkdown, renderReceiptText } from '../../explain/src/receipt-view.mjs';
 import { text as markdownText } from '../../explain/src/pr-report.mjs';
+import { verifyDiagram, DEFAULT_DEPTH } from '../../explain/src/verify.mjs';
+import { readMapping, VerifyError } from '../../explain/src/verify-match.mjs';
+import { renderVerifyText } from '../../explain/src/verify-view.mjs';
+import { MAX_HOPS } from '../../explain/src/claims.mjs';
 import { inertJson, renderAutorunMarkdown, renderAutorunText } from '../../explain/src/autorun-view.mjs';
 // inertJson: the assert and receipt reports carry autorun commands, so their JSON item is written as the autorun one is.
 
@@ -343,6 +347,28 @@ export const TOOLS = Object.freeze([
       properties: {
         format: { enum: ['text', 'markdown'], description: 'text (default), or markdown for a pull-request description.' },
       },
+    },
+  },
+  {
+    name: 'verify_diagram',
+    description: 'Check a Mermaid flowchart or graph against the session\'s scan. Each directed arrow is read as a '
+      + 'dependency claim, "the box at the tail depends on the box at the head", and is judged by a path of imports or '
+      + 'model relationships within `depth` hops (default 1). Three verdicts: proven (a path, with a citation per hop), '
+      + 'contradicted (both boxes match code and no path exists at any length) and unproven (with its reason); unproven '
+      + 'is not true. Undirected links are listed and not judged. Boxes match components by the mapping, then id, name '
+      + 'and path. Every diagram string comes back escaped. This tool reads the session\'s scan; it never runs or writes anything.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        mermaid: { type: 'string', minLength: 1, maxLength: 200000,
+          description: 'The Mermaid text: one diagram, or a Markdown file holding fenced mermaid blocks with `markdown` true.' },
+        markdown: { type: 'boolean', description: 'Read `mermaid` as Markdown and verify every mermaid block in it.' },
+        depth: { type: 'integer', minimum: 1, maximum: MAX_HOPS, description: `Hops an arrow may span and still be proven. Defaults to ${DEFAULT_DEPTH}.` },
+        mapping: { type: 'object', additionalProperties: { type: ['string', 'null'] },
+          description: 'Box node id or label to component id, or null for a box outside the code.' },
+      },
+      required: ['mermaid'],
     },
   },
 ]);
@@ -668,6 +694,63 @@ function checkClaimsTool(args, context) {
   };
 }
 
+const VERIFY_ARGUMENTS = new Set(['mermaid', 'markdown', 'depth', 'mapping']);
+const MAX_MERMAID = 200000;
+
+/** `verify_diagram` over the session's model and graph. Reads nothing else and writes nothing. */
+function verifyDiagramTool(args, context) {
+  const sent = COMMAND_ARGUMENTS.filter((name) => Object.hasOwn(args, name));
+  if (sent.length) {
+    return unavailable(`verify_diagram: ${sent.join(', ')} not accepted. verify_diagram never runs a command, and a command `
+      + 'sent over MCP is not one the user typed.');
+  }
+  const unknown = Object.keys(args).filter((name) => !VERIFY_ARGUMENTS.has(name));
+  if (unknown.length) {
+    return unavailable(`verify_diagram: unknown argument(s) ${unknown.map((name) => JSON.stringify(name)).join(', ')}; it takes mermaid, markdown, depth and mapping.`);
+  }
+  if (!context.graph) {
+    return unavailable('verify_diagram: this session has no evidence graph, and arrows are judged against its facts and '
+      + 'gaps. Start the server beside a scan that has an evidence-graph.json.');
+  }
+  if (typeof args.mermaid !== 'string' || args.mermaid.length === 0 || args.mermaid.length > MAX_MERMAID) {
+    return unavailable(`verify_diagram: \`mermaid\` must be a non-empty string of at most ${MAX_MERMAID} characters.`);
+  }
+  if (args.markdown !== undefined && typeof args.markdown !== 'boolean') {
+    return unavailable('verify_diagram: `markdown` is true or false.');
+  }
+  if (args.depth !== undefined && !(Number.isInteger(args.depth) && args.depth >= 1 && args.depth <= MAX_HOPS)) {
+    return unavailable(`verify_diagram: \`depth\` is a whole number from 1 to ${MAX_HOPS}.`);
+  }
+  try {
+    const mapping = args.mapping === undefined ? null
+      : readMapping({ schemaVersion: 1, boxes: args.mapping }, { model: context.model, path: 'mapping' });
+    const report = verifyDiagram({
+      text: args.mermaid,
+      source: 'diagram',
+      markdown: args.markdown === true,
+      model: context.model,
+      facts: context.graph.facts ?? [],
+      gaps: context.graph.gaps ?? [],
+      files: Array.isArray(context.files) ? context.files : null,
+      revision: revisionOfGraph(context.graph),
+      depth: args.depth ?? DEFAULT_DEPTH,
+      mapping,
+      mappingPath: mapping ? 'mapping' : null,
+      acknowledgements: context.acknowledgedGaps ?? [],
+    });
+    return {
+      content: [
+        { type: 'text', text: renderVerifyText(report) },
+        { type: 'text', text: inertJson(report) },
+      ],
+      isError: false,
+    };
+  } catch (error) {
+    if (error instanceof VerifyError) return unavailable(error.message);
+    throw error;
+  }
+}
+
 const RECEIPT_ARGUMENTS = new Set(['staged', 'range', 'claims', 'format', 'top', 'testPatterns']);
 
 /**
@@ -777,6 +860,7 @@ export function callTool(name, args, context) {
   if (name === 'check_claims') return checkClaimsTool(args, context);
   if (name === 'receipt') return receiptTool(args, context);
   if (name === 'autorun') return autorunTool(args, context);
+  if (name === 'verify_diagram') return verifyDiagramTool(args, context);
   return toolContent(runTool(name, args, context));
 }
 

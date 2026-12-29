@@ -246,6 +246,10 @@ try {
   // Two claims for `claims`: a cycle check the probe's model answers, and a `calls` claim, which is never checked.
   fs.writeFileSync(path.join(probe, "claims.json"), JSON.stringify([{ kind: "no-cycle" }, { kind: "calls", from: "api", to: "store" }]));
   fs.writeFileSync(path.join(probe, "d.mmd"), "graph TD" + NEWLINE + "  a-->b" + NEWLINE);
+  // Two diagrams for `verify`: one arrow the subject's import proves and one drawn backwards, which
+  // is contradicted; and a Mermaid file whose one arrow is proven, for --ci and the badge.
+  fs.writeFileSync(path.join(probe, "arch.md"), ["# Subject", "", "```mermaid", "flowchart LR", "  api --> store", "  store --> api", "```", ""].join(NEWLINE));
+  fs.writeFileSync(path.join(probe, "arch-ok.mmd"), ["flowchart LR", "  api --> store", ""].join(NEWLINE));
 
   // "runs" must exit 0. "resolves" may refuse its arguments -- it wants a
   // browser, a server, or a question this probe has no answer for -- but
@@ -285,6 +289,17 @@ try {
         ["claims", path.join(probe, "claims.json"), "--format", "json"],
         ["claims", path.join(probe, "claims.json"), "--format", "markdown"],
       ] },
+    // Checks a diagram against the subject's working tree, scanned in place, from the installed
+    // package: every output format, --ci over a diagram the code proves with the badge written,
+    // and the same diagram against the scan `map` wrote into probe/mscan above.
+    verify: { mode: "runs", argv: ["verify", path.join(probe, "arch.md")], cwd: repo, expect: /contradicted/, also: [
+      ["verify", path.join(probe, "arch.md"), "--format", "json"],
+      ["verify", path.join(probe, "arch.md"), "--format", "markdown"],
+      ["verify", path.join(probe, "arch.md"), "--format", "mermaid", "--out", path.join(probe, "arch.redrawn.mmd")],
+      ["verify", path.join(probe, "arch-ok.mmd"), "--ci", "--badge", path.join(probe, "arch.svg")],
+      ["verify", path.join(probe, "arch.md"), "--model", path.join(probe, "mscan", "model.json"),
+        "--graph", path.join(probe, "mscan", "evidence-graph.json")],
+    ] },
     // Reads the probe's one-commit history and scans it in-process, loading
     // the scanner, model, layout and explain modules from the staged pipeline.
     // One commit ranks nothing, which is an answer, and exits 0.

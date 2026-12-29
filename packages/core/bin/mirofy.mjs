@@ -81,6 +81,7 @@ function usage() {
   ${SELF} explain <verb> [args] [--json] [--depth N]   callers, dependencies, downstream, upstream, path, find, orphans, gaps, summary (impact: deprecated alias of downstream)
   ${SELF} assert [--rules architecture-rules.json] [--json | --format text|json|sarif] [--allow-unproven] [--baseline file] [--update-baseline [--reason text]]   check rules; a baseline fails only new violations
   ${SELF} claims <file.json|-> [--model scan/model.json] [--graph scan/evidence-graph.json] [--rules architecture-rules.json] [--json | --format text|json|markdown] [--ci] [--allow-unproven]   check structured claims (imports, depends-on, path-exists, no-path, no-cycle, route-exists, uses-package, service-exists, calls) against the scan: pass, fail or unproven, each cited
+  ${SELF} verify <diagram.md|diagram.mmd> [directory] [--repo path] [--model scan/model.json --graph scan/evidence-graph.json] [--rules path] [--mapping mirofy-verify.json] [--depth 1] [--format text|json|markdown|mermaid] [--block n] [--out file] [--badge file.svg] [--json] [--ci]   check each arrow of a Mermaid flowchart against the code: proven (a dependency path within --depth hops, cited), contradicted (no path, nothing unread in the way) or unproven (with the reason), and the dependencies between drawn boxes it leaves out; --ci exits 1 on a contradicted arrow
   ${SELF} timeline [--limit 5] [--top 15] [--since <git-date>] [--json]
   ${SELF} hotspots [directory] [output.html] [--repo path] [--since 12.months] [--max-commits N] [--top 10] [--format text|json|html] [--json] [--out dir] [--min-revs 2] [--min-coupling-revs 5] [--min-shared 5] [--min-coupling 30] [--max-changeset 30]   churn × complexity × fan-in, and change coupling, from git history
   ${SELF} lanes [ref...] [--repo path] [--base ref] [--scope name=glob,glob]... [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]] [--test-pattern glob]... [--format text|json|markdown|html] [--out file] [--budget 24] [--theme light|dark] [--lang en] [--json] [--ci]   (html: one offline page of the base architecture with each lane lettered) which parallel branches (or planned scopes) collide, break together or must merge in order, every finding cited; --prove runs your command on each side and on the merge in temporary checkouts ({tests} expands to the tests each side reaches, by impact's test patterns unless --test-pattern names others; --share links a directory such as node_modules into each; --timeout default 600); --ci exits 1 on a conflict or a pair that breaks together
@@ -1489,6 +1490,119 @@ async function commandClaims(argv) {
     console.log(renderClaimsAnswer(report));
   }
   process.exitCode = ci && !report.ok ? 1 : 0;
+}
+
+/**
+ * `mirofy verify <diagram> [directory]`: each arrow of a Mermaid flowchart
+ * checked against the code, in this process. Without --ci it reports and
+ * exits 0; with --ci it exits 1 on a contradicted arrow. 2: input it cannot
+ * read, with nothing written. Files are written only once the whole report and
+ * every output are complete.
+ */
+async function commandVerify(argv) {
+  // One loop, so the scan's record of computed import specifiers grows by one site.
+  const [{ verifyForRepository, verifyForScan, printable, sourceName, writeOutputs }, view, { VerifyError }, { ClaimError }, { ChangeSetError },
+    { inert, inertJson }] = await Promise.all(['verify-repo', 'verify-view', 'verify-match', 'claims', 'git-history', 'autorun']
+    .map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
+  const stop = (message) => fail(printable(message));
+  const flags = {};
+  const positional = [];
+  const VALUED = new Set(['--repo', '--model', '--graph', '--rules', '--mapping', '--depth', '--format', '--block', '--out', '--badge']);
+  let json = false;
+  let ci = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const value = argv[i];
+    if (value === '--json') { json = true; continue; }
+    if (value === '--ci') { ci = true; continue; }
+    if (VALUED.has(value)) {
+      const next = argv[i + 1];
+      if (next === undefined || next.startsWith('--')) stop(`verify: ${value} needs a value.`);
+      flags[value.slice(2)] = next;
+      i += 1;
+      continue;
+    }
+    if (value.startsWith('--')) stop(`verify: unknown flag ${inert(value)}.${NEWLINE}${NEWLINE}${usage()}`);
+    positional.push(value);
+  }
+  if (!positional.length) stop('verify: name a diagram file (.md, .markdown, .mdx, .mmd or .mermaid).');
+  if (positional.length > 2) stop(`verify: one diagram file and at most one directory, not ${positional.length} arguments.`);
+  if (positional[1] !== undefined && flags.repo !== undefined) stop('verify: give the directory once: as an argument or with --repo.');
+  let format = flags.format ?? 'text';
+  if (!['text', 'json', 'markdown', 'mermaid'].includes(format)) {
+    stop(`verify: --format must be text, json, markdown or mermaid, not ${inert(format)}.`);
+  }
+  if (json) {
+    if (flags.format !== undefined && flags.format !== 'json') {
+      stop(`verify: --json and --format ${inert(flags.format)} ask for two outputs; give one (--json is --format json).`);
+    }
+    format = 'json';
+  }
+  let block = null;
+  if (flags.block !== undefined) {
+    if (format !== 'mermaid') stop('verify: --block chooses the block --format mermaid redraws; it applies only with --format mermaid.');
+    if (!/^[1-9][0-9]*$/.test(flags.block)) stop(`verify: --block is a block number from 1, not ${inert(flags.block)}.`);
+    block = Number(flags.block) - 1;
+  }
+  if ((flags.model === undefined) !== (flags.graph === undefined)) {
+    stop('verify: --model and --graph name one existing scan together; give both, or neither to scan the directory.');
+  }
+  const depth = flags.depth === undefined ? 1 : /^[0-9]+$/.test(flags.depth) ? Number(flags.depth) : flags.depth;
+
+  const dir = path.resolve(flags.repo ?? positional[1] ?? '.');
+  if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) stop(`verify: no directory at ${inert(dir)}.`);
+  const outFile = flags.out === undefined ? null : path.resolve(flags.out);
+  const badgeFile = flags.badge === undefined ? null : path.resolve(flags.badge);
+  for (const [name, file] of [['--out', outFile], ['--badge', badgeFile]]) {
+    if (file && fs.existsSync(file) && fs.statSync(file).isDirectory()) stop(`verify: ${name} names a directory: ${inert(file)}. Name a file.`);
+  }
+  const diagram = positional[0];
+  const settings = { diagram, depth, mappingPath: flags.mapping === undefined ? undefined : path.resolve(flags.mapping),
+    rulesPath: flags.rules === undefined ? undefined : path.resolve(flags.rules), out: outFile, badge: badgeFile };
+
+  let result;
+  let output;
+  let badge = null;
+  try {
+    result = flags.model !== undefined
+      ? verifyForScan(dir, { ...settings, modelPath: flags.model, graphPath: flags.graph })
+      : await verifyForRepository(dir, settings);
+    const { report } = result;
+    // JSON leaves a right-to-left override or a tag character as it is; inertJson writes each as a \uXXXX escape.
+    output = format === 'json' ? inertJson(report)
+      : format === 'markdown' ? view.renderVerifyMarkdown(report)
+        : format === 'mermaid' ? view.renderVerifyMermaid(report, { block })
+          : view.renderVerifyText(report);
+    if (!output.endsWith(NEWLINE)) output += NEWLINE;
+    if (badgeFile) badge = view.renderVerifyBadge(report);
+  } catch (error) {
+    if (!(error instanceof VerifyError || error instanceof ClaimError || error instanceof ChangeSetError)) throw error;
+    const message = String(error.message);
+    stop(message.startsWith('verify: ') ? message : `verify: ${message}`);
+  }
+
+  const { report, warnings } = result;
+  // Both or neither: each is written beside its target and renamed into place
+  // only once both are written. A failed write is input it cannot use (2),
+  // never a stack trace that --ci would read as a contradiction (1).
+  try {
+    writeOutputs([[outFile, output], [badgeFile, badge]].filter(([file]) => file));
+  } catch (error) {
+    if (!(error instanceof VerifyError)) throw error;
+    stop(String(error.message));
+  }
+  for (const warning of warnings) process.stderr.write(`mirofy verify: warning: ${printable(warning)}${NEWLINE}`);
+  if (outFile) {
+    const { proven = 0, contradicted = 0, unproven = 0, omitted = 0 } = report.counts ?? {};
+    // Relative to the directory, as the report cites files, so no home path is printed; prose, so its quotes stay plain.
+    console.log(`mirofy verify: ${proven} proven, ${contradicted} contradicted, ${unproven} unproven, ${omitted} omitted -> "${view.terminalText(sourceName(dir, outFile))}"`);
+  } else {
+    process.stdout.write(output);
+  }
+  if (ci) {
+    const failures = view.verifyFailures(report);
+    for (const line of failures) process.stderr.write(`mirofy verify: --ci: ${line}${NEWLINE}`);
+    process.exitCode = failures.length ? 1 : 0;
+  }
 }
 
 async function commandMcp(argv) {
@@ -3938,6 +4052,9 @@ switch (command) {
     break;
   case 'claims':
     await commandClaims(args);
+    break;
+  case 'verify':
+    await commandVerify(args);
     break;
   case 'timeline':
     commandExplainTool('timeline', args);

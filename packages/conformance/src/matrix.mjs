@@ -2050,6 +2050,8 @@ export const IMPORTED_ROWS = [
       '[6.99] a file endpoint or scope over files no import reader reads is unproven and names them, never a fail',
       '[6.99] asset and data files count as read and importing nothing, so a file walk through an imported stylesheet answers, while a .vue file stays unread',
       '[6.99] a file with no extension is unread unless it is a known non-code name, so a bin script that requires the code holds a walk back',
+      '[6.99] a component path-exists or no-path is held back by an unread .vue or .mdx file a component owns and by an import the scan could not resolve, each named',
+      '[6.99] what no reader followed holds a component path or cycle answer back only in the components the tail reaches',
     ],
   },
   {
@@ -2333,6 +2335,142 @@ export const IMPORTED_ROWS = [
       '[6.111] every autorun string is translated in all 12 locales, and Arabic reads right to left with code left to right',
       '[6.111] commands, paths and names on the autorun page are escaped everywhere, and long commands are collapsed',
       '[6.111] repository names stay left to right in Arabic cells, cites break only before the revision, and the three invisible-character patterns agree',
+    ],
+  },
+  {
+    id: '6.112',
+    name: 'the Mermaid importer reads every flowchart link with its line and kind, chains and & groups expanded, an arrow inside a quoted label not a link, nested subgraphs kept',
+    // `verify` needs to know which line each arrow is on and what kind of link
+    // it is. The importer reads a flowchart character by character, skipping
+    // quoted text and node shapes, so `a --> b --> c` gives two edges, `d & e
+    // --> f` gives two, and `A["x --> y"]` stays one box. Undirected and
+    // bidirectional links are read and kinded; `--x` and `--o` stay gaps.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'verify-import.test.mjs',
+    testTitle: [
+      '[6.112] every flowchart link is read with its line and kind: directed, undirected and bidirectional',
+      '[6.112] chains and & groups give one edge per pair, labels are read in every link form, and an arrow inside a quoted label is not a link',
+      '[6.112] import keeps its document and gaps: links it cannot read stay gaps with their line, subgraphs nest, other diagram kinds have no flow',
+      '[6.112] a link with an arrowhead before x or o is an edge, text after a bare id or a broken node is a gap',
+      '[6.112] a 200,000-character line of unclosed labelled openers is read in linear time',
+      '[6.112] & groups are bounded: a line drawing over 1,000 links, and every link line past 20,000 links in a block, is a gap with the reason, in bounded time',
+      '[6.112] a trailing statement ; is read as Mermaid reads it, a shaped node whose id holds a space is a gap, and text after an accDescr block is a gap',
+      '[6.112] a node line whose quotes do not pair, or whose label holds quotes around a link, is a gap, never one box swallowing a link',
+    ],
+  },
+  {
+    id: '6.113',
+    name: 'verify reads every mermaid block of a file with its starting line and matches each box to a component by mapping, exact id, normalised name or path segment, ambiguity listed with its candidates',
+    // Each arrow of a diagram is cited as `<file>:<line>`, so a Markdown file
+    // is read for its fenced mermaid blocks (CommonMark fences, indentation
+    // and front matter kept out, an unclosed fence read to the end and said)
+    // and a box is matched to a component by the mapping file first, then its
+    // exact id, its normalised name, then a segment of its directory. Two
+    // components by one rule are listed, never guessed between; a stale
+    // mapping is refused by name.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'verify.test.mjs',
+    testTitle: [
+      '[6.113] every mermaid block of a Markdown file is found with its starting line, front matter and list indentation kept out, CRLF read',
+      '[6.113] an unclosed fence is read to the end of the file and said, a .mmd file is one block from line 1, and other files are refused',
+      '[6.113] a large Markdown file is read in linear time',
+      '[6.113] boxes match by the mapping file first, then exact id, then normalised name, then path segment',
+      '[6.113] a box several components match by one rule is ambiguous with every candidate, and a box nothing matches is unmatched',
+      '[6.113] the mapping file is checked: unknown fields, another schema version, a value that is not a component id or null, and a component that does not exist are refused by name',
+      '[6.113] a mermaid fence inside a block quote or indented beyond 3 spaces is a file gap at its line, so the status cannot be matches, found in linear time',
+    ],
+  },
+  {
+    id: '6.114',
+    name: 'verify judges each arrow through the claims engine: proven within --depth hops with cited hops, contradicted only with no path and nothing unread, unproven with the reason, and the dependencies the diagram leaves out',
+    // An arrow `A --> B` is the claim "A depends on B", checked by the claims
+    // engine's own path-exists: within --depth hops it is proven, with the
+    // chain and one citation per hop; a longer path is unproven (indirect),
+    // never contradicted; contradicted needs both boxes matched, no path at
+    // any length and no unread file in reach, and names the reverse path when
+    // the arrow is drawn backwards. Undirected and bidirectional links are
+    // listed, never judged. Model relationships between drawn boxes that no
+    // arrow shows are listed as omitted, with their citations.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'verify.test.mjs',
+    testTitle: [
+      '[6.114] an arrow is proven by a dependency path within --depth hops, with the chain and one citation per hop, and a longer path is indirect, never contradicted',
+      '[6.114] an arrow is contradicted only with both ends matched, no path at any length and nothing unread in reach, and one drawn backwards names the reverse path',
+      '[6.114] unmatched, ambiguous and same-component ends are unproven with their candidates, and undirected, bidirectional and outside links are listed, never judged',
+      '[6.114] real dependencies between drawn boxes that the diagram leaves out are listed with their citations',
+      '[6.114] every block is reported with its starting line: a sequence diagram is not checkable, unread lines carry their file line, styling lines are display only',
+      '[6.114] an unread .vue or .mdx file a component owns holds a contradiction back: the arrow is unproven, blocked, naming the file',
+      '[6.114] only what the tail reaches holds a contradiction back: a .vue file or an unresolved import elsewhere leaves the arrow contradicted',
+      '[6.114] an import the scan could not resolve, a path alias, holds a contradiction back, cited at its line, over the working tree and over an existing scan',
+      '[6.114] the canonical ; style is judged arrow by arrow, and an arrow after an accDescr block is an unread line, never display',
+    ],
+  },
+  {
+    id: '6.115',
+    name: 'verify output: text and Markdown with every arrow cited, the diagram redrawn with verdict colours, glyphs and omitted dependencies, a deterministic badge, every diagram string escaped',
+    // The report as text, Markdown, a redrawn flowchart and an SVG badge, all
+    // pure functions of the report. Every arrow is listed with its verdict,
+    // its diagram line and its code citations. The redraw keeps the diagram's
+    // node ids, shapes and subgraphs, labels each arrow with a glyph and a
+    // word, colours it from the viewer's palette and adds the omitted
+    // dependencies dashed. Labels, ids, link text and the source path come
+    // from a repository, so each format escapes them its own way: a label
+    // cannot leave its quotes, add a click, a style or a %%{ directive, or
+    // carry a control or bidirectional character raw. The badge is the same
+    // bytes for the same report.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'verify.test.mjs',
+    testTitle: [
+      '[6.115] the redrawn diagram keeps every node id and label, colours each arrow by its verdict and adds omitted dependencies dashed',
+      '[6.115] a hostile label cannot leave its quotes or add a directive, a click or a style to the redrawn diagram',
+      '[6.115] text and markdown list every arrow with its verdict, its diagram line and its code citations, every diagram string inert',
+      '[6.115] the badge names the commit last matched, or how many arrows are contradicted, in the same bytes every time',
+      '[6.115] a node whose id the flow lexer reads as a keyword is renamed and its label keeps its braces inside the quotes',
+      '[6.115] the Markdown table shows the detail of each arrow, its candidates and the acknowledgements a contradiction rests on, and a huge report still ends with the claim',
+    ],
+  },
+  {
+    id: '6.116',
+    name: 'mirofy verify over the repository: the working tree scanned in place, cited at its commit when clean, text, JSON, Markdown and Mermaid output, a badge, --ci on a contradicted arrow, --model and --graph, bad input refused',
+    // The command: the working tree is scanned in place and the diagram
+    // checked against it. Citations name the HEAD commit only when the tree
+    // differs from it in nothing but the files the command reads or writes
+    // (the diagram, the mapping file, --out, --badge), and say working-tree
+    // otherwise. Every output format, the badge written whatever the format,
+    // files written only once the report is complete and the same bytes on a
+    // second run. --ci exits 1 only on a contradicted arrow. --model and
+    // --graph check against an existing scan. Every input it cannot read exits
+    // 2 with the reason and writes nothing, and no path or diagram string in a
+    // message reaches the terminal raw.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'verify.test.mjs',
+    testTitle: [
+      '[6.116] mirofy verify scans the repository in place and prints each arrow with its verdict and citations',
+      '[6.116] --ci exits 1 on a contradicted arrow and 0 when every arrow is proven or unproven',
+      '[6.116] --out, --badge and --format mermaid write their files without changing what is scanned, and a changed file is cited as the working tree',
+      '[6.116] --model and --graph check against an existing scan, and every bad input exits 2 with the reason and writes nothing',
+    ],
+  },
+  {
+    id: '6.117',
+    name: 'verify_diagram over MCP: Mermaid text checked against the session scan, read-only, commands and unknown arguments refused, diagram text inert',
+    // The MCP tool: the arrows of Mermaid text sent by the agent are judged
+    // against the scan the session already holds, and the answer is the text
+    // and the JSON report. A command and an unknown argument are refused
+    // before anything else, a session without an evidence graph and a stale
+    // mapping are tool errors, and nothing is written or run. Labels, ids and
+    // link text come back escaped in both parts.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'verify.test.mjs',
+    testTitle: [
+      '[6.117] verify_diagram checks Mermaid text against the session scan and answers the text and the JSON report',
+      '[6.117] verify_diagram refuses a command, an unknown argument, a session without an evidence graph and a stale mapping, and keeps diagram text inert',
     ],
   },
   {

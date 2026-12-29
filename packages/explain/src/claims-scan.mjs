@@ -229,6 +229,54 @@ const SCRIPT_EXTENSIONS = Object.freeze(['.sh', '.bash', '.zsh', '.fish', '.ksh'
 /** Whether an unread file is source in a language that imports packages. */
 const importsPackages = (file) => PACKAGE_SOURCE_EXTENSIONS.includes(extensionOf(String(file).split('/').pop() ?? '').toLowerCase());
 
+/**
+ * A specifier recorded as a package that names no package: a path alias
+ * (`@/lib/x`, `~/lib/x`), a subpath import (`#lib/x`), or a path (`/src/x`,
+ * `./x`) the reader could not resolve. Each names code in this repository
+ * the scan did not follow to a file, so it could be any file.
+ */
+const NOT_A_PACKAGE_NAME = /^(?:@\/|[~#/.])/;
+
+/**
+ * Whether a recorded package import names code the scan did not resolve to a
+ * file rather than a package.
+ *
+ * @param {string} object the fact's object, `package:...`
+ */
+export function unresolvedPackageImport(object) {
+  const target = classifyTarget(object);
+  return target.kind === 'external-package' && NOT_A_PACKAGE_NAME.test(target.name);
+}
+
+/**
+ * Why an import no reader resolved is a gap: where it leads is not known. The
+ * line is in the reason, outside the quoted specifier, so a claim cites it.
+ *
+ * @param {string} specifier as the code wrote it
+ * @param {number|null|undefined} line
+ */
+export function unresolvedImportReason(specifier, line) {
+  return `import of ${JSON.stringify(String(specifier))}${Number.isInteger(line) ? ` at line ${line}` : ''} was not resolved to a `
+    + 'file or a declared package, so where it leads is not known';
+}
+
+/**
+ * The specifier and line of a gap unresolvedImportReason wrote, or null for
+ * any other reason.
+ *
+ * @param {unknown} reason
+ * @returns {{specifier: string, line: number|null}|null}
+ */
+export function unresolvedImportOfReason(reason) {
+  const match = /^import of ("(?:[^"\\]|\\.)*")(?: at line (\d+))? was not resolved to a file or a declared package/.exec(String(reason ?? ''));
+  if (!match) return null;
+  try {
+    return { specifier: JSON.parse(match[1]), line: match[2] === undefined ? null : Number(match[2]) };
+  } catch {
+    return null;
+  }
+}
+
 /** Readers that record an import name where the claim names what is installed (pyyaml as yaml). */
 export const INSTALLED_UNDER_ANOTHER_NAME = new Set(['python', 'ruby']);
 
@@ -251,7 +299,7 @@ export function routeKey(route) {
  * files belong to, every import statement with both ends resolved, and the
  * package imports, route registrations and Compose services by name.
  */
-export function indexScan({ model, facts, gaps, files, analysed = null }) {
+export function indexScan({ model, facts, gaps, files, analysed = null, unresolved = [] }) {
   const sortedModel = {
     ...model,
     components: [...asArray(model?.components)].sort((a, b) => byText(String(a.id), String(b.id))),
@@ -421,13 +469,36 @@ export function indexScan({ model, facts, gaps, files, analysed = null }) {
    * names its files), any unread file but a shell script.
    */
   const unreadPackageGaps = (list, { all = false } = {}) => [...new Set(list)]
-    .filter((file) => file && isUnread(file) && (all ? !SCRIPT_EXTENSIONS.includes(extensionOf(file.split('/').pop() ?? '').toLowerCase())
-      : importsPackages(file)))
+    .filter((file) => file && (all ? !SCRIPT_EXTENSIONS.includes(extensionOf(file.split('/').pop() ?? '').toLowerCase())
+      : importsPackages(file)) && isUnread(file))
     .sort(byText).map(gapOf);
+  // Each import recorded as a package that names none (`@/lib/x`): code the
+  // scan did not follow to a file, as a gap at its line.
+  // The caller's list (a scan side's `unresolved`) adds what the facts cannot
+  // show, a bare name no manifest declares; a workspace package imported by
+  // name is its component, which the model holds. Each import is named once.
+  const unresolvedImports = [];
+  const unresolvedSeen = new Set();
+  const addUnresolved = (gap) => {
+    const key = `${gap.path}\u0000${gap.reason}`;
+    if (unresolvedSeen.has(key)) return;
+    unresolvedSeen.add(key);
+    unresolvedImports.push(gap);
+  };
+  for (const edge of imports) {
+    if (edge.package === null || !unresolvedPackageImport(edge.package)) continue;
+    addUnresolved({ path: edge.from, reason: unresolvedImportReason(edge.package.slice('package:'.length), edge.line),
+      adapter: edge.adapter, component: edge.fromComponent });
+  }
+  for (const entry of asArray(unresolved)) {
+    if (!entry || entry.workspace || !entry.path) continue;
+    const from = String(entry.path).replace(/\\/g, '/');
+    addUnresolved({ path: from, reason: unresolvedImportReason(entry.specifier, entry.line), adapter: 'imports', component: componentOf(from) });
+  }
 
   const filesKnown = files !== null && files !== undefined;
   const universe = filesKnown ? [...files].map((file) => String(file).replace(/\\/g, '/')) : [...named];
   return { model: sortedModel, modelIndex, componentOf, imports, importsByFile, importsByComponent, importsByPackage,
     shortenedByName, packageReaders, routes, services, declaringFiles, successors, gaps: gapList, files: [...new Set(universe)].sort(byText), filesKnown,
-    isUnread, unreadGaps, unreadPackageGaps, cache: new Map() };
+    isUnread, unreadGaps, unreadPackageGaps, unresolvedImports, cache: new Map() };
 }

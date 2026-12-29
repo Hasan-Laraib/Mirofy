@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-160%20rows%20proved-3b82f6?style=flat-square" alt="160 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-166%20rows%20proved-3b82f6?style=flat-square" alt="166 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -420,8 +420,8 @@ npm run layout                  # view        → positioned document
 node packages/core/bin/mirofy.mjs render architecture scan/diagram.json out.html --repo-root .
 ```
 
-Against **this repository** it records **2,066 facts** across **342 files**,
-with **43 gaps** it could not read; derives **19 components and 32
+Against **this repository** it records **2,117 facts** across **342 files**,
+with **44 gaps** it could not read; derives **19 components and 34
 relationships** — every one citing the file and line it came from — and draws
 **twelve**, recording what it left out and why.
 
@@ -560,7 +560,7 @@ omission. Every fact is labelled with one of six provenance classes, so
 
 The same rule holds where a decision has to be made that evidence cannot
 settle. A derived component's kind is `package` — the scanner knows a manifest
-exists, not whether something is a "backend". 1,093 imports of Node builtins are
+exists, not whether something is a "backend". 1,218 imports of Node builtins are
 *counted and named*, not drawn and not dropped in silence. In Python a computed
 `importlib.import_module(name)` is a gap with its line, and docstrings are
 blanked before parsing — a docstring full of example imports would otherwise
@@ -598,7 +598,7 @@ is the opposite of what a change to it affects. For that, ask `upstream`, or
 
 ### Your agent can ask too
 
-The same queries over MCP — 19 tools, the same engine, not a second
+The same queries over MCP — 20 tools, the same engine, not a second
 implementation that could disagree with the CLI. `assert`, `timeline`,
 `hotspots` and `change_impact` are there too, because "is this change allowed",
 "what has been moving here" and "what does my edit reach" are questions an agent
@@ -631,6 +631,11 @@ Neither `check_claims` nor `receipt` runs a command: both are structural only.
 The `autorun` tool answers what the repository says runs by itself, as `mirofy autorun`
 does in a terminal, text or Markdown with the JSON beside it. It reads files and asks
 git who wrote each line; a command argument is refused and nothing is run.
+
+The `verify_diagram` tool checks Mermaid text an agent sends against the session's scan, as
+`mirofy verify` does for a file: each directed arrow is a dependency claim, judged proven,
+contradicted or unproven with its citations, the text and the JSON report both returned with
+every diagram string escaped. It reads the session's scan; it never runs or writes anything.
 
 The `receipt` tool gives one receipt for one change, as `mirofy receipt` does in
 a terminal: the working tree against HEAD (untracked files included), the index
@@ -797,6 +802,33 @@ and prints what they spell. Nothing is run: the files are read, and git is asked
 only who wrote each line. `--format html` writes the same map as one offline page
 (hidden Unicode first, each code point written out as text), in any of the 12 languages. What it reads, the lanes, the gaps and the rule `no-new-autorun`: [docs/autorun.md](docs/autorun.md).
 
+### It checks a diagram against the code
+
+```bash
+mirofy verify docs/architecture.md                                              # every arrow, its verdict and its citations
+mirofy verify docs/architecture.md --format mermaid --out docs/architecture.checked.mmd   # the diagram redrawn with its verdicts
+mirofy verify docs/architecture.md --badge docs/architecture.svg                # a badge: matches @<commit>, or how many arrows are contradicted
+mirofy verify docs/architecture.md --ci                                         # exit 1 on a contradicted arrow
+```
+
+Each arrow of a Mermaid flowchart (`A --> B`) is read as "A depends on B" and
+checked against the imports and model relationships of the working tree. An
+arrow is **proven** when a dependency path takes at most `--depth` hops (default
+1), with one citation `path:line@sha` per hop; **contradicted** only when both
+boxes match code, no path exists at any length and no unread file could hide
+one (an arrow drawn backwards names the path that runs the other way); and
+**unproven** otherwise, with the reason: a box that matches nothing or several
+components, both boxes on one component, a component id a claim cannot name,
+a path longer than `--depth`, or unread files in the way. Boxes are matched to components by the mapping file
+`mirofy-verify.json` first, then by exact component id, normalised name and
+directory segment; a box several components match is never guessed. Undirected
+and bidirectional links claim no direction and are listed, not judged, and the
+real dependencies between drawn boxes that the diagram leaves out are listed
+with their citations. Nothing is run: the files are read and the working tree
+is scanned in place, cited at its commit when it holds no other change.
+`--format json|markdown` and `--model`/`--graph` (an existing scan) are there too.
+What it reads, the matching order, the mapping file, every verdict and its reason, the CI step and the limits (imports are not calls): [docs/verify.md](docs/verify.md).
+
 ### It tells you which parallel branches collide
 
 ```bash
@@ -953,7 +985,7 @@ project's own README states. Where archify is ahead, it says so.
 | change impact (blast radius) | ✅ | partial | archify is ahead on granularity: its Code Analysis PR mode fingerprints changed definitions and lists their direct, bound call sites, symbol by symbol. Mirofy follows file imports and does not identify the callers of a changed function. archify's walk stops at direct callers, bounded to 32 changed files, and its usage notes call it "not complete transitive impact". Mirofy's `impact` follows imports transitively, cites every link with `file:line@revision`, lists the tests and rules it reaches, and names what it could not resolve, with no risk score. |
 | pull-request walkthrough on the diagram | ✅ | ✅ | Both mark added, removed and changed elements on the diagram with a Before / Delta / After view. Mirofy's marks cite `file:line@revision` from the side each change came from, never infer a rename, are measured for WCAG AA in both themes (conformance rows 6.40 to 6.43), and its page is translated into 12 locales. Mirofy's delta covers the architecture diagram derived from a repository; archify's covers every diagram type. archify also attaches to GitLab MRs, and its Action puts light and dark SVGs in the PR comment. Mirofy's comment draws the delta as Mermaid, which GitHub renders from text, and ships the SVGs as a workflow artifact, because showing an image in a comment needs hosting its token is not trusted with. |
 | one-page explainer answers | — | ✅ | archify answers a question as a page in four styles. |
-| MCP server | ✅ | — | 19 tools over the same engine as the CLI. |
+| MCP server | ✅ | — | 20 tools over the same engine as the CLI. |
 | UI locales | ✅ 12 | ✅ 10 | Mirofy: `en`, `zh-CN`, `ja`, `ko`, `es`, `de`, `fr`, `pt-BR`, `ar`, `zh-TW`, `ru`, `th`. archify: `en`, `zh-CN`, `zh-TW`, `es`, `ko`, `ar`, `ru`, `th`, `ja`, `pt-BR`, and any other language through `meta.translations`. archify has no locale Mirofy lacks; only Mirofy has `de` and `fr`. |
 | WCAG-audited palette | ✅ | partial | Mirofy: every preset's diagram colours meet WCAG AA in both themes, proved by conformance row 4.18, and the delta marks against every preset's canvas by row 6.41. Viewer chrome, print and static export are not covered. archify's changelog reports that some light-preset text meets 4.5:1. Its README makes no WCAG claim. |
 | right-to-left chrome | ✅ | — | archify's Arabic catalogue translates the copy. Its locale notes say full RTL support is tracked as an open issue. |
@@ -1096,8 +1128,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **182 rows**. **160 are proved without a browser**;
-21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 181.
+The conformance matrix has **188 rows**. **166 are proved without a browser**;
+21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 187.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit

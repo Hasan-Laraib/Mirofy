@@ -139,7 +139,8 @@ const REQUIRED = Object.freeze({
   'service-exists': ['service'],
   calls: ['from', 'to'],
 });
-const MAX_HOPS = 64;
+/** The longest path a `path-exists` or `no-path` claim may bound itself to. */
+export const MAX_HOPS = 64;
 
 // C0 controls and DEL. A newline in a selector would forge a line in the text
 // report; nothing a claim names needs one.
@@ -407,7 +408,59 @@ const gapInside = (endpoint, gap) => (endpoint.matcher ? endpoint.matcher.test(g
  */
 function gapsFor(scan, acknowledgements, relevant, unread = []) {
   const candidates = scan.gaps.filter((gap) => hidesImports(gap.reason) && (gap.path === null || relevant(gap)));
-  return partitionGaps([...candidates, ...unread], acknowledgements);
+  // A gap the caller gave and the scan found again is one gap, named once.
+  const seen = new Set(candidates.map((gap) => `${gap.path}\u0000${gap.reason}`));
+  const more = unread.filter((gap) => {
+    const key = `${gap.path}\u0000${gap.reason}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return partitionGaps([...candidates, ...more], acknowledgements);
+}
+
+/**
+ * What a walk between components cannot see past, in files a component owns:
+ * source in a language that imports but that no reader opens (a .vue, .svelte
+ * or .mdx file), and imports no reader resolved (`@/lib/x`, `#lib/x`, or a
+ * name the caller says no manifest declares). Either could be the import that
+ * makes the path. A file no component owns lies on no path between two.
+ */
+function unfollowedOwned(scan) {
+  if (!scan.cache.has('unfollowed-owned')) {
+    scan.cache.set('unfollowed-owned', [...unreadPackageSourceIn(null, scan), ...scan.unresolvedImports]
+      .filter((gap) => gap.component !== null));
+  }
+  return scan.cache.get('unfollowed-owned');
+}
+
+/**
+ * The unfollowed files and imports that could change an answer about paths
+ * leaving `starts`: those in a component the starts reach over the model's
+ * relationships, the starts included. A hidden import can only add an edge
+ * out of a component already reached, so one anywhere else cannot open a
+ * path from the starts, nor close a cycle through them.
+ *
+ * @param {object} scan
+ * @param {Iterable<string>} starts component ids
+ */
+function unfollowedReached(scan, starts) {
+  const ids = [...new Set([...starts].map(String))].sort(byText);
+  const key = `unfollowed-reached\u0000${ids.join('\u0000')}`;
+  if (!scan.cache.has(key)) {
+    const reached = new Set(ids);
+    const queue = [...ids];
+    while (queue.length) {
+      for (const next of scan.successors.get(queue.pop()) ?? []) {
+        if (!reached.has(next)) {
+          reached.add(next);
+          queue.push(next);
+        }
+      }
+    }
+    scan.cache.set(key, unfollowedOwned(scan).filter((gap) => reached.has(gap.component)));
+  }
+  return scan.cache.get(key);
 }
 
 /**
@@ -760,7 +813,8 @@ function fileWalk(entry, scan, { acknowledgements, revision }) {
     found: claim.kind === 'no-path' ? 'pass' : 'fail',
     missing: `No path by imports from ${q(claim.from)} to ${q(claim.to)}${within}, file by file${longer}.`,
     blocked: `No path by imports from ${q(claim.from)} to ${q(claim.to)}${within} was found, file by file${longer}, but` },
-  gapsFor(scan, acknowledgements, (gap) => inReach(gap.path), reach.unread), revision) };
+  gapsFor(scan, acknowledgements, (gap) => inReach(gap.path),
+    [...reach.unread, ...scan.unresolvedImports.filter((gap) => inReach(gap.path))]), revision) };
 }
 
 /**
@@ -802,11 +856,9 @@ const arrow = (chain) => chain.join(' -> ');
 function evaluate(entry, scan, { acknowledgements, revision }) {
   const { claim, ends } = entry;
   const q = (value) => quote(value);
-  // Gaps in any file a component owns: the same for every claim of a call.
-  const ownedGaps = () => {
-    if (!scan.cache.has('owned')) scan.cache.set('owned', gapsFor(scan, acknowledgements, (gap) => gap.component !== null));
-    return scan.cache.get('owned');
-  };
+  // Gaps in any file a component owns, and what no reader followed in the
+  // components `starts` reach.
+  const ownedGaps = (starts) => gapsFor(scan, acknowledgements, (gap) => gap.component !== null, unfollowedReached(scan, starts));
 
   switch (claim.kind) {
     case 'imports': {
@@ -879,7 +931,8 @@ function evaluate(entry, scan, { acknowledgements, revision }) {
         missing: `No path from ${q(claim.from)} to ${q(claim.to)}${within} in the model${longer}.`,
         blocked: `No path from ${q(claim.from)} to ${q(claim.to)}${within} was found in the model${longer}, but` },
       touchesCompose(scan, ends.from, ends.to)
-        ? gapsFor(scan, acknowledgements, (gap) => gap.component !== null || isComposeGap(gap)) : ownedGaps(), revision) };
+        ? gapsFor(scan, acknowledgements, (gap) => gap.component !== null || isComposeGap(gap), unfollowedReached(scan, entry.fromComponents))
+        : ownedGaps(entry.fromComponents), revision) };
     }
     case 'no-cycle': {
       // assert's own no-cycles rule finds the cycles, one per strongly
@@ -900,7 +953,7 @@ function evaluate(entry, scan, { acknowledgements, revision }) {
       }
       return { citations: [], ...nothingFound({ found: 'pass',
         missing: `No cycle among ${q(claim.among)}.`,
-        blocked: `No cycle among ${q(claim.among)} was found, but` }, ownedGaps(), revision) };
+        blocked: `No cycle among ${q(claim.among)} was found, but` }, ownedGaps(ends.among.components), revision) };
     }
     case 'calls':
       return { outcome: 'unproven', reason: CALLS_REASON, citations: [], blockedBy: [] };
@@ -1098,11 +1151,14 @@ function serviceExists(claim, scan, acknowledgements, revision) {
  *   scan recorded them; without it, a file is read when a reader opens files named like it
  * @param {object[]} [input.acknowledgements] gaps a human has examined, as a rule file's acknowledgedGaps
  * @param {boolean} [input.allowUnproven]
+ * @param {Array<{path: string, specifier: string, line: number|null, workspace?: boolean}>} [input.unresolved] imports the
+ *   scan did not resolve to a file (a scan side's `unresolved`); each one but a workspace package imported by name can
+ *   hide a path, in the components the tail of a path claim reaches
  */
 export function checkClaims({ claims, model, facts, gaps, revision = null, files = null, analysed = null,
-  acknowledgements = [], allowUnproven = false }) {
+  acknowledgements = [], allowUnproven = false, unresolved = [] }) {
   const list = readClaims(claims);
-  const scan = indexScan({ model, facts, gaps, files, analysed });
+  const scan = indexScan({ model, facts, gaps, files, analysed, unresolved });
   const acks = asArray(acknowledgements);
 
   const resolved = list.map((claim, index) => {
