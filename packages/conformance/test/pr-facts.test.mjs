@@ -358,9 +358,9 @@ test('[6.121] each open pull request into the base is compared with this head, c
   assert.deepEqual(conflict.pair.conflicts, ['src/app.js']);
   assert.deepEqual({ ...conflict, pair: undefined }, {
     number: 12, title: 'Alias add in the app', author: 'dev12', headRef: 'conflict', headSha: lanesFixture.refs.conflict,
-    draft: false, verdict: 'conflict', pair: undefined, note: 'this pull request also changes src/app.js.', gaps: 2,
+    draft: false, verdict: 'conflict', pair: undefined, note: 'this pull request also changes src/app.js.', gaps: 1,
   });
-  // The fixture acknowledges test/run.js's computed import; Lanes lists it once per lane, cited at each lane's commit.
+  // The fixture acknowledges test/run.js's computed import: Lanes lists it once per lane, and it counts once.
   assert.equal(together.pair.a, '#11');
   assert.equal(together.pair.b, SELF_NAME);
   assert.ok(together.pair.together.unresolved.length > 0, 'report imports the file this head renames: unresolved only in the merge');
@@ -481,7 +481,7 @@ test('[6.121] a pull request on this head is not compared, and one with no chang
   const result = await collisionsForRepository(lanesFixture.dir, { base: collisionBase, head: lanesFixture.refs.rename, pulls: given, self: 10 });
   assert.deepEqual(result.compared.map((c) => [c.number, c.verdict, c.note]),
     [[21, 'independent', 'lane #21 has no changes relative to main, so it cannot collide with anything.']]);
-  assert.equal(result.compared[0].gaps, 2);
+  assert.equal(result.compared[0].gaps, 1);
   assert.deepEqual(result.notCompared, [
     { number: 20, title: 'Same head as this one', reason: 'not compared: its head is this pull request\'s head commit' },
     { number: 22, title: 'Into a release branch', reason: 'it targets release, not main' },

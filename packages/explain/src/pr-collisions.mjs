@@ -157,6 +157,16 @@ function noteOf(report, name, base) {
   return note === bySha && base.ref ? `lane ${name} has no changes relative to ${base.ref}, so it cannot collide with anything.` : note;
 }
 
+/**
+ * The report's acknowledged gaps, each counted once: Lanes lists a gap both lanes share once per lane, cited at
+ * each lane's commit, so the count is of distinct path, reason and acknowledgement, whatever the cite or lanes.
+ */
+function acknowledgedGaps(report) {
+  if (!Array.isArray(report.gaps)) return 0;
+  return new Set(report.gaps.filter((gap) => gap?.kind === 'acknowledged')
+    .map((gap) => [gap.path ?? '', gap.reason, gap.because].join(String.fromCharCode(0)))).size;
+}
+
 /** Whether this clone holds the commit; a sha it lacks is not a ref anyone named wrongly. */
 function holds(dir, sha) {
   try { return resolveCommit(dir, sha) === sha; } catch { return false; }
@@ -230,7 +240,7 @@ export async function collisionsForRepository(dir, {
       compared.push({
         number: pull.number, title: pull.title, author: pull.author, headRef: pull.headRef, headSha: pull.headSha,
         draft: pull.draft, verdict: pair.verdict, pair, note: noteOf(report, `#${pull.number}`, base),
-        gaps: Array.isArray(report.gaps) ? report.gaps.filter((gap) => gap?.kind === 'acknowledged').length : 0,
+        gaps: acknowledgedGaps(report),
       });
     } catch (error) {
       notCompared.push({ number: pull.number, title: pull.title, reason: `not compared: ${firstLine(error)}` });
