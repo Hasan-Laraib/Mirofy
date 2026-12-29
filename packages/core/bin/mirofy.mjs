@@ -88,6 +88,7 @@ function usage() {
   ${SELF} impact [directory] [output.html] [--repo path] [--base ref] [--head ref] [--files a,b | --files -] [--staged | --working-tree] [--depth N] [--max-files 5000] [--test-pattern glob] [--rules path] [--no-base-scan] [--top 40] [--format text|json|markdown|html] [--json] [--out dir]   what a change reaches by imports: files, components, tests, cycles and rules, every link cited
   ${SELF} receipt [directory] [--repo path] [--staged | --range base..head] [--claims file|-] [--rules path] [--baseline file | --no-baseline] [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]] [--test-pattern glob]... [--max-files 5000] [--top 40] [--format text|json|markdown|html] [--out file] [--budget 24] [--theme light|dark] [--lang en] [--ci] [--allow-unproven] [--allow-gate-changes]   one receipt for a change (default: the working tree against HEAD): the architecture delta, what it reaches, the rules it crosses, the claims checked, and Proof only when you pass --prove
   ${SELF} autorun [directory] [--format text|json|markdown|html] [--out file] [--theme light|dark] [--lang en] [--no-blame] [--ci]   what the repository runs by itself and when (agent hooks and MCP servers, editor tasks, devcontainer commands, install scripts, git hooks, CI events and steps, permission grants), each cited with the commit that added it, and hidden Unicode in instruction files; nothing is run; --ci exits 1 on hidden Unicode (html: one offline page, the map)
+  ${SELF} scent backfill|tidy|--why <path> [directory] [--since spec] [--now iso] [--no-spread] [--format text|markdown|json] [--json]   scent — marks that fade, from reverts: which files were reverted recently, and which files import them
   ${SELF} timeline --diagram <out.timeline.json> [--title text] [--events 60]   tags and hotfix/revert/incident commits as a timeline
   ${SELF} drift --base <graph.json> --head <graph.json> [--json] [--markdown]
   ${SELF} delta --base <rev> --head <rev> [--repo path] [--format html|svg|json|markdown] [--out file | --out-dir dir] [--theme light|dark] [--lang en] [--budget 24]   draw what changed between two revisions
@@ -3725,6 +3726,96 @@ async function commandAutorun(argv) {
 }
 
 /**
+ * `mirofy scent`: marks that fade, from reverts. `backfill` and `tidy` write the
+ * shared store; `--why` only reads it. A mark is a fact, never a gate, so
+ * success is exit 0 whether or not any mark exists.
+ */
+async function commandScent(argv) {
+  const positional = [];
+  const why = [];
+  const flags = { format: 'text' };
+  let json = false;
+  let sawFormat = false;
+  const value = (flag, i) => {
+    const next = argv[i + 1];
+    if (next === undefined || next.startsWith('--')) fail(`scent: ${flag} needs a value.`);
+    return next;
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--json') { json = true; continue; }
+    if (arg === '--no-spread') { flags.noSpread = true; continue; }
+    if (arg === '--why') { why.push(value(arg, i)); i += 1; continue; }
+    if (arg === '--since' || arg === '--now') { flags[arg.slice(2)] = value(arg, i); i += 1; continue; }
+    if (arg === '--format') { flags.format = value(arg, i); sawFormat = true; i += 1; continue; }
+    if (arg.startsWith('--')) fail(`scent: unknown flag ${arg}.${NEWLINE}${NEWLINE}${usage()}`);
+    positional.push(arg);
+  }
+  const sub = positional[0] === 'backfill' || positional[0] === 'tidy' ? positional.shift() : null;
+  if (sub === null && why.length === 0) fail(`scent: give backfill, tidy or --why <path>.${NEWLINE}${NEWLINE}${usage()}`);
+  if (sub !== null && why.length > 0) fail(`scent: --why does not go with ${sub}.`);
+  if (positional.length > 1) fail(`scent: one directory at a time, not ${positional.length}.`);
+  if (json) {
+    if (sawFormat && flags.format !== 'json') {
+      fail(`scent: --json and --format ${flags.format} ask for two outputs; give one (--json is --format json).`);
+    }
+    flags.format = 'json';
+  }
+  if (!['text', 'markdown', 'json'].includes(flags.format)) {
+    fail(`scent: --format must be text, markdown or json, not ${JSON.stringify(flags.format)}.`);
+  }
+  if (sub !== null && sawFormat && !json) fail(`scent: --format only applies to --why; ${sub} takes --json.`);
+  if (flags.since !== undefined && sub !== 'backfill') fail('scent: --since only applies to backfill.');
+  if (flags.now !== undefined && sub === 'backfill') fail('scent: --now does not apply to backfill.');
+  if (flags.noSpread && sub !== null) fail(`scent: --no-spread only applies to --why.`);
+  let now = Date.now();
+  if (flags.now !== undefined) {
+    now = Date.parse(flags.now);
+    if (!Number.isFinite(now)) fail(`scent: --now must be an ISO time, not ${JSON.stringify(flags.now)}.`);
+  }
+  const target = path.resolve(positional[0] ?? '.');
+  if (!fs.existsSync(target)) fail(`No such directory: ${target}`);
+  if (!fs.statSync(target).isDirectory()) fail(`scent: not a directory: ${target}`);
+  const [repo, view, { ScentError }, { ChangeSetError, canonicalPath, repositoryTop }, { inert, inertJson }] = await Promise.all(
+    ['scent-repo', 'scent-view', 'scent', 'git-history', 'autorun'].map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
+  try {
+    if (sub === 'backfill') {
+      const result = repo.backfill(target, flags.since === undefined ? {} : { since: flags.since });
+      if (json) {
+        console.log(inertJson({
+          added: result.added, already: result.already,
+          gaps: result.gaps.map((gap) => ({ commit: gap.commit, reason: gap.reason })), store: repo.STORE_LABEL,
+        }));
+        return;
+      }
+      console.log(`scent backfill: added ${result.added}, already ${result.already}, gaps ${result.gaps.length} (${repo.STORE_LABEL})`);
+      for (const gap of result.gaps) console.log(`  gap ${inert(String(gap.commit).slice(0, 7))}: ${inert(gap.reason)}`);
+      return;
+    }
+    if (sub === 'tidy') {
+      const result = repo.tidyStore(target, { now });
+      if (json) console.log(inertJson({ kept: result.kept, removed: result.removed, gaps: result.gaps, store: repo.STORE_LABEL }));
+      else console.log(`scent tidy: kept ${result.kept}, removed ${result.removed}, gaps ${result.gaps}`);
+      return;
+    }
+    // Each path is taken from where the command was run, then made relative to the repository top.
+    const top = repositoryTop(target);
+    const paths = why.map((given) => {
+      if (top === null) return given;
+      const relative = path.relative(top, canonicalPath(path.resolve(process.cwd(), given)));
+      return relative === '' || relative.startsWith('..') || path.isAbsolute(relative) ? given : relative.split(path.sep).join('/');
+    });
+    const result = await repo.smell(target, paths, { now, spread: !flags.noSpread });
+    if (flags.format === 'json') console.log(view.scentJsonText(result));
+    else if (flags.format === 'markdown') console.log(view.scentMarkdown(result));
+    else console.log(view.scentText(result));
+  } catch (error) {
+    if (error instanceof ScentError || error instanceof ChangeSetError) fail(`scent: ${error.message}`);
+    throw error;
+  }
+}
+
+/**
  * `autorun --format html`: the autorun map as one offline page. The render is
  * synchronous, so, as `receiptPage` does, a signal is recorded and the page is
  * written only after the loop has turned twice with none recorded.
@@ -4073,6 +4164,9 @@ switch (command) {
     break;
   case 'autorun':
     await commandAutorun(args);
+    break;
+  case 'scent':
+    await commandScent(args);
     break;
   case 'drift':
     // Takes two explicit graph paths and reads no scan of its own, so it has

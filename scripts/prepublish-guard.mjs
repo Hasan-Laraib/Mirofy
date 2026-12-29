@@ -335,6 +335,12 @@ try {
     autorun: { mode: "runs", argv: ["autorun", autorunDir], expect: /postinstall/,
       also: [["autorun", autorunDir, "--format", "json"], ["autorun", autorunDir, "--format", "markdown"], ["autorun", autorunDir, "--ci"],
         ["autorun", autorunDir, "--format", "html", "--out", path.join(probe, "autorun.html")]] },
+    // Marks from reverts, from the installed package. The subject repository has no reverts, so
+    // backfill adds none; the point is that the installed copy loads the scent modules, writes
+    // nothing it should not, and answers --why with exit 0 and no marks.
+    scent: { mode: "runs", argv: ["scent", "backfill"], cwd: lanesRepo, expect: /scent backfill: added 0/,
+      also: [["scent", "tidy", "--now", "2026-01-01T00:00:00Z"], ["scent", "--why", "src/none.js", "--now", "2026-01-01T00:00:00Z"],
+        ["scent", "--why", "src/none.js", "--json"]] },
     // Explicit output paths: by default tree writes into <repo>/scan/, which
     // drift below reads as its evidence graph.
     tree: { mode: "runs", argv: ["tree", ".", path.join(probe, "t.html"),
