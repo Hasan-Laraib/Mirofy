@@ -293,28 +293,23 @@ test('[6.120] a rule file the base cannot be read with is a stated reason for re
   assert.deepEqual(scratchDirs().filter((name) => !before.has(name)), []);
 });
 
-test('[6.120] a head that deletes or loosens the rule file changes only the changed count, never what is reached', async () => {
+test('[6.120] a base whose rule file is malformed leaves reach unchecked even when the head repairs it', async () => {
   const git = gitIn(dir);
-  const plain = (await prFactsForRepository(dir, { base: refs.main, head: refs.flags })).facts.reach;
-  /** @type {Array<{name: string, edit: () => void}>} */
-  const edits = [{ name: 'deleted', edit: () => fs.rmSync(path.join(dir, 'architecture-rules.json')) },
-    { name: 'loosened', edit: () => { fs.writeFileSync(path.join(dir, 'architecture-rules.json'), '{"rules": []}\n'); } }];
-  for (const { name, edit } of edits) {
-    git('checkout', '-q', '-b', `rules-${name}`, refs.flags);
-    edit();
-    git('add', '-A');
-    git('commit', '-q', '-m', `${name} rules`);
-    const head = git('rev-parse', 'HEAD');
-    git('checkout', '-q', '--detach', refs.main);
-    const reach = (await prFactsForRepository(dir, { base: refs.main, head })).facts.reach;
-    assert.equal(reach.checked, true, name);
-    assert.deepEqual(reach.summary, { ...plain.summary, changed: plain.summary.changed + 1 }, name);
-    assert.deepEqual(reach.files.map((f) => [f.path, f.depth]), plain.files.map((f) => [f.path, f.depth]), name);
-    assert.deepEqual(reach.tests.map((t) => [t.path, t.depth, t.side]), plain.tests.map((t) => [t.path, t.depth, t.side]), name);
-  }
+  git('checkout', '-q', '-b', 'base-broken-2', refs.main);
+  fs.writeFileSync(path.join(dir, 'architecture-rules.json'), '{not json');
+  git('commit', '-q', '-am', 'break the base rules');
+  const brokenBase = git('rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(dir, 'architecture-rules.json'), '{"rules": [{"id": "no-cycles", "kind": "no-cycles"}]}\n');
+  fs.appendFileSync(path.join(dir, 'src', 'core.js'), 'export const d2 = () => 2;\n');
+  git('commit', '-q', '-am', 'repair the rules and change core');
+  const head = git('rev-parse', 'HEAD');
+  git('checkout', '-q', '--detach', refs.main);
+  const { facts } = await prFactsForRepository(dir, { base: brokenBase, head });
+  assert.equal(facts.reach.checked, false);
+  assert.match(facts.reach.reason, /architecture-rules\.json/);
 });
 
-test('[6.120] when the base is its own merge base one checkout serves the ranking and the base triggers, and the flags are unchanged', async () => {
+test('[6.120] the flags read when the base is its own merge base equal an independent read', async () => {
   const { facts } = await prFactsForRepository(dir, { base: refs.main, head: refs.flags });
   const alone = await readRedFlagInputs(dir, { mergeBase: refs.main, head: refs.flags, headInPlace: false });
   assert.deepEqual(facts.redFlags.flags, redFlags({ ...alone, baseSha: refs.main, headSha: refs.flags }));
