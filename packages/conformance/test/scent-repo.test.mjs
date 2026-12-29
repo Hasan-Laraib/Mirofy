@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { ChangeSetError } from '../../explain/src/git-history.mjs';
+import { ScentError } from '../../explain/src/scent.mjs';
 import { backfill, readStore, revertsSince, scentStorePath, tidyStore } from '../../explain/src/scent-repo.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-scent-repo-'));
@@ -191,4 +192,56 @@ test('a directory outside any repository is a ChangeSetError', () => {
   } finally {
     fs.rmSync(outside, { recursive: true, force: true });
   }
+});
+
+test('a reverted commit at the shallow boundary is a gap, not a whole-tree alarm', () => {
+  const dir = newRepo();
+  write(dir, 'a.js', 'a0\n');
+  commit(dir, 'base', D1);
+  write(dir, 'b.js', 'b\n');
+  const reverted = commit(dir, 'second', D2);
+  git(dir, ['revert', '--no-edit', reverted], D3);
+  const clone = path.join(tmp, `clone-${counter += 1}`);
+  git(tmp, ['clone', '-q', '--depth=2', `file://${dir.replace(/\\/g, '/')}`, clone]);
+  assert.equal(git(clone, ['rev-parse', '--is-shallow-repository']).trim(), 'true');
+  const { alarms, gaps } = revertsSince(clone);
+  assert.deepEqual(alarms, []);
+  assert.equal(gaps.length, 1);
+  assert.match(gaps[0].reason, /shallow boundary/);
+});
+
+test('a true root commit in a full clone still counts its files', () => {
+  const dir = newRepo();
+  write(dir, 'a.js', 'a0\n');
+  const root = commit(dir, 'root', D1);
+  git(dir, ['revert', '--no-edit', root], D2);
+  assert.deepEqual(revertsSince(dir).alarms.map((a) => a.path), ['a.js']);
+});
+
+test('a held lock stops backfill; a stale lock is taken over', () => {
+  const { dir } = revertedRepo();
+  const lock = path.join(path.dirname(scentStorePath(dir)), 'scent.lock');
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  fs.writeFileSync(lock, '');
+  try {
+    assert.throws(() => backfill(dir), (e) => e instanceof ScentError && /another scent writer holds .*scent\.lock; try again/.test(e.message));
+    const old = new Date(Date.now() - 120000);
+    fs.utimesSync(lock, old, old);
+    assert.equal(backfill(dir).added, 2);
+    assert.ok(!fs.existsSync(lock), 'released after the write');
+  } finally {
+    fs.rmSync(lock, { force: true });
+  }
+});
+
+test('a message holding the field separator does not truncate the record', () => {
+  const dir = newRepo();
+  write(dir, 'a.js', 'a\n');
+  const base = commit(dir, 'base', D1);
+  write(dir, 'a.js', 'b\n');
+  const reverted = commit(dir, 'change', D2);
+  git(dir, ['revert', '--no-commit', reverted]);
+  git(dir, ['commit', '-q', '-m', `odd ${String.fromCharCode(31)} subject\n\nThis reverts commit ${reverted}.`], D3);
+  assert.ok(base);
+  assert.deepEqual(revertsSince(dir).alarms.map((a) => a.path), ['a.js']);
 });

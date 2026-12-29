@@ -31,7 +31,8 @@ const REVERT_LINE = /^This reverts commit ([0-9a-f]{40})(?:\.|, reversing)?$/gm;
  * @returns {(args: string[]) => string}
  */
 function repoGit(dir) {
-  const git = gitRunner(dir);
+  // A replace ref must not change which commits or files an alarm cites.
+  const git = gitRunner(dir, { GIT_NO_REPLACE_OBJECTS: '1' });
   try {
     git(['rev-parse', '--git-dir']);
   } catch {
@@ -98,6 +99,63 @@ function filesOf(git, sha, root) {
 }
 
 /**
+ * The shas a shallow clone cuts history at; empty in a full clone. Git keeps
+ * them in the `shallow` file of the common git directory.
+ *
+ * @param {(args: string[]) => string} git
+ * @returns {Set<string>}
+ */
+function shallowBoundary(git) {
+  if (git(['rev-parse', '--is-shallow-repository']).trim() !== 'true') return new Set();
+  try {
+    const file = path.resolve(git(['rev-parse', '--path-format=absolute', '--git-path', 'shallow']).trim());
+    return new Set(fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
+
+const LOCK_WAIT_MS = 2000;
+const LOCK_RETRY_MS = 50;
+const LOCK_STALE_MS = 60000;
+
+/**
+ * Run `fn` holding the store's lock: `scent.lock` beside the store, made with
+ * exclusive create. A lock older than a minute is taken over as stale.
+ *
+ * @template T
+ * @param {string} storeFile
+ * @param {() => T} fn
+ * @returns {T}
+ */
+function withLock(storeFile, fn) {
+  const lock = path.join(path.dirname(storeFile), 'scent.lock');
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      fs.closeSync(fs.openSync(lock, 'wx'));
+      break;
+    } catch (error) {
+      if (!error || error.code !== 'EEXIST') throw error;
+    }
+    try {
+      if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) {
+        fs.rmSync(lock, { force: true });
+        continue;
+      }
+    } catch { /* released meanwhile: try again */ }
+    if (Date.now() >= deadline) throw new ScentError(`another scent writer holds ${lock}; try again`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOCK_RETRY_MS);
+  }
+  try {
+    return fn();
+  } finally {
+    fs.rmSync(lock, { force: true });
+  }
+}
+
+/**
  * Alarms for every commit reverted inside the window, one per file the
  * reverted commit changed. Anything git cannot answer is a gap with a reason.
  *
@@ -116,8 +174,10 @@ export function revertsSince(dir, { since = '12.months' } = {}) {
   /** @type {RevertGap[]} */
   const gaps = [];
   const seen = new Set();
+  const shallow = shallowBoundary(git);
   for (const entry of log.split(NUL)) {
-    const [revert, committed, body] = entry.replace(/^\n+/, '').split(FIELD);
+    const [revert, committed, ...rest] = entry.replace(/^\n+/, '').split(FIELD);
+    const body = rest.join(FIELD);
     if (!revert || !body) continue;
     const t = new Date(committed.trim()).toISOString();
     const named = [...new Set([...body.matchAll(REVERT_LINE)].map((m) => m[1]))];
@@ -132,6 +192,10 @@ export function revertsSince(dir, { since = '12.months' } = {}) {
       const parents = git(['rev-list', '--parents', '-n', '1', reverted]).trim().split(' ').length - 1;
       if (parents > 1) {
         gaps.push({ commit: reverted, reason: `${short} is a merge; reverts a merge, so there is no single change set` });
+        continue;
+      }
+      if (parents === 0 && shallow.has(reverted)) {
+        gaps.push({ commit: reverted, reason: `${short} is at the shallow boundary; its change set is unknown` });
         continue;
       }
       let files;
@@ -159,6 +223,8 @@ export function revertsSince(dir, { since = '12.months' } = {}) {
           continue;
         }
         const key = recordKey(checked.record);
+        // The key is per revert commit and path (Decision 4): one revert that undoes
+        // two commits touching the same file keeps a single alarm for that file.
         if (seen.has(key)) continue;
         seen.add(key);
         alarms.push(checked.record);
@@ -204,14 +270,16 @@ function endsTorn(file) {
  */
 export function backfill(dir, { since } = {}) {
   const { alarms, gaps } = revertsSince(dir, since === undefined ? {} : { since });
-  const { records, path: file } = readStore(dir);
-  const have = new Set(records.map(recordKey));
-  const fresh = alarms.filter((alarm) => !have.has(recordKey(alarm)));
-  if (fresh.length > 0) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const lead = endsTorn(file) ? '\n' : '';
-    fs.appendFileSync(file, lead + fresh.map((alarm) => `${serialise(alarm)}\n`).join(''));
-  }
+  const file = scentStorePath(dir);
+  const fresh = alarms.length === 0 ? [] : withLock(file, () => {
+    const have = new Set(readStore(dir).records.map(recordKey));
+    const missing = alarms.filter((alarm) => !have.has(recordKey(alarm)));
+    if (missing.length > 0) {
+      const lead = endsTorn(file) ? '\n' : '';
+      fs.appendFileSync(file, lead + missing.map((alarm) => `${serialise(alarm)}\n`).join(''));
+    }
+    return missing;
+  });
   return { added: fresh.length, already: alarms.length - fresh.length, gaps, path: file };
 }
 
@@ -226,19 +294,21 @@ export function backfill(dir, { since } = {}) {
 export function tidyStore(dir, { now = Date.now() } = {}) {
   const file = scentStorePath(dir);
   if (!fs.existsSync(file)) return { kept: 0, removed: 0, gaps: 0 };
-  const { records, gaps } = readStore(dir);
   const nowMs = now instanceof Date ? now.getTime() : typeof now === 'number' ? now : Date.parse(now);
   if (!Number.isFinite(nowMs)) throw new ScentError('--now is not a time');
-  const { kept, removed } = tidy(records, nowMs);
-  if (removed > 0 || gaps.length > 0) {
-    const temp = `${file}.${process.pid}.tmp`;
-    try {
-      fs.writeFileSync(temp, kept.map((record) => `${serialise(record)}\n`).join(''));
-      fs.renameSync(temp, file);
-    } catch (error) {
-      fs.rmSync(temp, { force: true });
-      throw error;
+  return withLock(file, () => {
+    const { records, gaps } = readStore(dir);
+    const { kept, removed } = tidy(records, nowMs);
+    if (removed > 0 || gaps.length > 0) {
+      const temp = `${file}.${process.pid}.tmp`;
+      try {
+        fs.writeFileSync(temp, kept.map((record) => `${serialise(record)}\n`).join(''));
+        fs.renameSync(temp, file);
+      } catch (error) {
+        fs.rmSync(temp, { force: true });
+        throw error;
+      }
     }
-  }
-  return { kept: kept.length, removed, gaps: gaps.length };
+    return { kept: kept.length, removed, gaps: gaps.length };
+  });
 }
