@@ -83,9 +83,9 @@ The rules file format is the one `mirofy assert` reads. This repository's own
 | `comment` | `true` | Post or update the sticky comment. With `false`, the report goes to the job summary only, and the workflow needs no write permission. |
 | `comment-author` | `github-actions[bot]` | The login that owns the sticky comment. Only a comment by this login that starts with the marker is ever edited. Set it to your bot's login if `github-token` is not the default token. |
 | `github-token` | `${{ github.token }}` | The token used to comment, and to list the open pull requests for `collisions` (that needs `pull-requests: read`). |
-| `collisions` | `true` | Compare this pull request with the other open pull requests into the same base. `false` skips it, and the comment says `collisions: false`. Never fails a build. |
-| `collisions-limit` | `20` | How many other open pull requests to compare, the most recently updated first, from 1 to 50. More than that is a stated cut. |
-| `collisions-seconds` | `300` | Time budget for the comparisons, from 1 to 3600. When it is spent, each pull request left is named as not compared, with the budget as the reason. |
+| `collisions` | `true` | Requires v0.16.0 or later. Compare this pull request with the other open pull requests into the same base. `false` skips it, and the comment says `collisions: false`. Never fails a build. |
+| `collisions-limit` | `20` | Requires v0.16.0 or later. How many other open pull requests to compare, the most recently updated first, from 1 to 50. More than that is a stated cut. |
+| `collisions-seconds` | `300` | Requires v0.16.0 or later. Time budget for the comparisons, from 1 to 3600. When it is spent, each pull request left is named as not compared, with the budget as the reason. |
 | `base` | the pull request's base | The commit to compare against. On `pull_request` the default is the first parent of the merge commit `actions/checkout` checks out, which is the current tip of the base branch. If you check out something else, the default is its merge base with the PR's base. |
 | `artifact-name` | `mirofy-architecture` | The name of the workflow artifact holding the rendered head diagram and the architecture delta (`architecture-delta.html`, `.json`, `.light.svg`, `.dark.svg`). Change it if the action runs twice in one workflow. |
 | `baseline` | empty | Requires v0.11.0 or later. A known-violations baseline written by `mirofy assert --update-baseline`, relative to the repository root. With one, only a violation it does not list counts toward `violations`. Read from the same side as the rules (see [Baselines](#baselines-adopting-the-gate-on-a-legacy-repository)). Empty means no baseline. |
@@ -104,8 +104,8 @@ The rules file format is the one `mirofy assert` reads. This repository's own
 | `rules-error` | `true` when the gating rules file exists but could not be evaluated. |
 | `report-path` | Absolute path of the markdown report, for a later step to upload, post or attach. |
 | `artifact-url` | URL of the uploaded head diagram, when one was rendered. |
-| `red-flags` | Number of red-flag kinds found (of the six listed under [Pull-request facts](#pull-request-facts)). A fact, never a gate. |
-| `collisions` | Number of open pull requests whose comparison with this one is a conflict or breaks together. A fact, never a gate: it changes as other pull requests are pushed. |
+| `red-flags` | Requires v0.16.0 or later. Number of red-flag kinds found (of the six listed under [Pull-request facts](#pull-request-facts)). `0` means none found, or red flags could not be checked: the comment says which. Empty means the facts step did not finish. A fact, never a gate. |
+| `collisions` | Requires v0.16.0 or later. Number of open pull requests whose comparison with this one is a conflict or breaks together. `0` means none found, or collisions were not checked (not a pull-request run, `collisions: false`, a shallow clone, a token that may not list): the comment says which. Empty means the facts step did not finish. A fact, never a gate: it changes as other pull requests are pushed. |
 
 The report is always written to the job summary as well, whatever `comment` is
 set to.
@@ -306,8 +306,9 @@ command.
 Other pull requests' titles, branch names and logins are untrusted, and are made
 inert before they are posted: names sit in code spans, prose is escaped, and a
 pull-request number is a code span so it never links. Listing them uses the token
-read-only, through the `GH_TOKEN` environment variable of one step and nowhere
-else. The fetch of their heads writes no ref, fetches no submodule and never
+read-only, through the `GH_TOKEN` environment variable: the facts step has it for
+the listing and unsets it before it fetches, and the step that posts the comment
+uses it separately, to post. The fetch of their heads writes no ref, fetches no submodule and never
 prompts for credentials. The base's rules judge collisions, as they judge the
 other facts.
 
@@ -389,7 +390,7 @@ directory handed to `--base-scan` or `--head-scan` is only read.
 
 ## Pull-request facts
 
-Beside the drift and the delta, the comment carries four sections of facts about
+Requires v0.16.0 or later. Beside the drift and the delta, the comment carries four sections of facts about
 the change, each cited to a file (`path:line@sha` or `path@sha`). None of it is a
 score, and none of it fails a build. Where a part could not be checked, the
 section says why instead of leaving it out, and the other parts still show.
@@ -417,9 +418,10 @@ found":
 | Hidden Unicode added | the head has more of a hidden-character finding (same file and code points) than the base has |
 
 What each flag does not read is said, not hidden. **Packages are read from
-`package.json` only**: a changed `go.mod`, `requirements.txt`, `pyproject.toml`,
-`Pipfile`, `setup.py`, `setup.cfg`, `Cargo.toml`, `pom.xml`, `build.gradle`,
-`Gemfile`, `composer.json`, `packages.config` or `*.csproj` is listed as
+`package.json` only**: a changed `go.mod`, `requirements.txt`, `requirements-*.txt`,
+`pyproject.toml`, `Pipfile`, `setup.py`, `setup.cfg`, `Cargo.toml`, `pom.xml`,
+`build.gradle`, `build.gradle.kts`, `Gemfile`, `composer.json`,
+`packages.config` or `*.csproj` is listed as
 "changed, not read for packages". **Hidden Unicode and automatic triggers are
 read where the autorun reader reads**: agent instruction files and the files
 whose triggers it reads, not every file in the repository. The test patterns,
@@ -452,8 +454,11 @@ together. A pull request into another base is skipped, with the reason.
 - **The time budget.** `collisions-seconds` is checked before each comparison.
   Once it is spent, every pull request left is listed as not compared, with the
   budget as the reason. A comparison already running is allowed to finish.
-- **Reasons it can be not checked.** Never an omission and never a failed job:
-  this run is not for a pull request; `collisions: false`; `github-token` is
+- **Reasons it can be not checked.** Never an omission and never a failed job.
+  Collisions are gathered only on a pull-request run, and `collisions: false`
+  turns them off even then; it wins over every other reason, so a run that is
+  not for a pull request with `collisions: false` says `collisions: false`. The
+  reasons: this run is not for a pull request; `collisions: false`; `github-token` is
   empty (secrets are not passed to pull requests from forks); the GitHub CLI
   (`gh`) is not on the runner; the clone is shallow; the token may not list pull
   requests (HTTP 403); listing failed; a `collisions`, `collisions-limit` or
@@ -489,12 +494,16 @@ never prompts for credentials.
 The facts are not gated, by design: red flags are facts to look at, and
 collisions depend on other pull requests' state, so a gate would turn one commit
 red or green as strangers push. `fail-on` keeps `none` and `rule-violation`. If
-you want a gate anyway, write it in a step of your own from the outputs:
+you want a gate anyway, write it in a step of your own from the outputs. Read
+them carefully: `0` means none found *or* not checked (the facts file is written
+whenever the step finishes, with `0` for a part it could not check), and an empty
+value means the facts step was skipped or died before it wrote them. The comment
+says which case it was, so this gates only on a number above zero:
 
 ```yaml
       - uses: Hasan-Laraib/Mirofy@v0.15.0
         id: mirofy
-      - if: steps.mirofy.outputs.collisions != '0'
+      - if: steps.mirofy.outputs.collisions != '' && steps.mirofy.outputs.collisions != '0'
         run: |
           echo "This pull request collides with ${{ steps.mirofy.outputs.collisions }} open pull request(s)."
           exit 1
@@ -622,7 +631,7 @@ fetches their heads; locally you do that yourself, or leave collisions out
 (`--collisions false`):
 
 ```bash
-gh api --method GET repos/OWNER/REPO/pulls -f state=open -f base=main -F per_page=22 > /tmp/pulls.json
+gh api --method GET repos/OWNER/REPO/pulls -f state=open -f base=main -F per_page=22 > /tmp/pulls.json   # per_page is the limit plus 2: 22 for the default 20
 git -C /path/to/repo fetch --no-tags --no-write-fetch-head origin \
   $(node packages/explain/bin/pr-facts.mjs --refspecs /tmp/pulls.json --self 33)
 node packages/explain/bin/pr-facts.mjs --repo /path/to/repo --base main --head HEAD \
@@ -630,6 +639,10 @@ node packages/explain/bin/pr-facts.mjs --repo /path/to/repo --base main --head H
 node packages/explain/bin/pr-report.mjs --base /tmp/base --head /tmp/head \
   --rules /path/to/repo/architecture-rules.json --facts /tmp/pr-facts.json
 ```
+
+`per_page=22` assumes the default limit of 20 (the limit plus 2). For another
+limit, say 10, use `per_page=12` and pass `--collisions-limit 10` to both
+`pr-facts.mjs` calls.
 
 `pr-facts.mjs` reaches no network and writes the facts file (exit 0 whenever it
 wrote it); without `--facts`, `pr-report` shows no facts section.
