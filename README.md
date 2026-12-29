@@ -5,8 +5,10 @@
   </picture>
 </p>
 
+<h3 align="center">Proof, not prose, for the code your agents and teammates write.</h3>
+
 <p align="center">
-  <strong>Diagrams of your system that cite their sources — and say what they could not see.</strong>
+  Every statement cited <code>path:line@commit</code>. Anything it could not read is a gap, and a gap is never a pass.
 </p>
 
 <p align="center">
@@ -18,25 +20,14 @@
 </p>
 
 <p align="center">
-  <a href="https://hasan-laraib.github.io/Mirofy/gallery/architecture--classic.html">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/viewer-hero-dark.png">
-      <img src="assets/viewer-hero.png" alt="A rendered Mirofy artifact open in a browser: ten services coloured by role, grouped inside an AWS region and a security group, with a legend naming each role" width="880">
-    </picture>
-  </a>
+  A Node CLI with zero runtime dependencies. It reads your repository and its git
+  history and answers with citations. No model in the loop, no account, no server.
 </p>
 
 <p align="center">
-  <em>This is the whole product: one HTML file, open in a browser. Every colour
-  in it is the system&rsquo;s own vocabulary &mdash; backend, database, cloud,
-  security, message bus, external &mdash; and nothing else. Colour never marks
-  where an arrow goes, only what a thing <strong>is</strong>.</em>
-  <br>
-  <strong><a href="https://hasan-laraib.github.io/Mirofy/gallery/architecture--classic.html">Open this exact file ↗</a></strong> &mdash;
-  click any node for its evidence, trace what reaches it, search it, present it.
-</p>
-
-<p align="center">
+  <a href="#four-commands-real-output"><strong>Real output</strong></a> &nbsp;·&nbsp;
+  <a href="#one-tool-one-question-each">One question each</a> &nbsp;·&nbsp;
+  <a href="#its-own-diagram-checked-by-its-own-ci">Its own diagram</a> &nbsp;·&nbsp;
   <a href="#60-second-start"><strong>60-second start</strong></a> &nbsp;·&nbsp;
   <a href="#ten-diagram-types">Ten diagram types</a> &nbsp;·&nbsp;
   <a href="#what-it-reads">What it reads</a> &nbsp;·&nbsp;
@@ -47,29 +38,159 @@
 
 ---
 
+## Four commands, real output
+
+A small repository with three source files: `src/web` imports `src/api`, which
+imports `src/db`.
+Its architecture doc draws `db --> web`. An agent's `claims.json` says the web
+layer never reaches the database. Branch `feature-a` renames `src/db/store.js`
+to `orders.js`; branch `feature-b` adds a file that imports `store.js`. And
+`AGENTS.md` ends a sentence with 21 characters no editor shows.
+
+Every line below is real output, run in that repository (`claims` reads the
+scan `mirofy map .` wrote). Cuts are marked `…`.
+
+```console
+$ mirofy verify docs/architecture.md --ci; echo "exit $?"
+Diagram "docs/architecture.md" at 654d4770d78c, depth 1: contradicted
+block 1 at docs/architecture.md:4
+  docs/architecture.md:5  ✓ proven  "web" -> "api": a path in 1 hop(s), within --depth 1: src/web -> src/api.
+      src/web/app.js:1@654d4770d78c…
+  docs/architecture.md:6  ✓ proven  "api" -> "db": a path in 1 hop(s), within --depth 1: src/api -> src/db.
+      src/api/routes.js:1@654d4770d78c…
+  docs/architecture.md:7  ✗ contradicted  "db" -> "web": No path from "src/db" to "src/web" in the model. No unread file could hide one. … the arrow may be drawn backwards.
+      reverse: src/web/app.js:1@654d4770d78c…
+      reverse: src/api/routes.js:1@654d4770d78c…
+2 proven, 1 contradicted, 0 unproven, 0 not judged, 0 omitted, 0 line(s) not read, 0 file gap(s)
+…
+exit 1
+
+$ mirofy claims claims.json --ci; echo "exit $?"
+[pass] imports:src/api->src/db — 1 import statement(s) from "src/api" to "src/db", each cited.
+         cited: src/api/routes.js:1@654d4770d78c…
+[FAIL] no-path:src/web->src/db — A path from "src/web" to "src/db" exists, in 2 hop(s): src/web -> src/api -> src/db.
+         chain: src/web -> src/api -> src/db
+         cited: src/web/app.js:1@654d4770d78c…, src/api/routes.js:1@654d4770d78c…
+[UNPROVEN] route-exists:POST /orders — No registration of "POST /orders" was read. …
+
+1 passed, 1 failed, 1 unproven of 3
+…
+exit 1
+
+$ mirofy lanes feature-a feature-b --base main --ci; echo "exit $?"
+lanes over refs, against main (654d4770d78c)
+  2 lane(s), 1 pair(s): 1 breaks together
+…
+Pairs:
+  feature-a + feature-b: breaks together
+    only together: import of "../db/store.js" in src/web/cart.js:1 resolves to no file (src/web/cart.js:1@2e2a678ad5ee)
+
+Merge order: feature-b -> feature-a
+  feature-a + feature-b (breaks together): merge one, rebase the other, re-run
+…
+exit 1
+
+$ mirofy autorun --ci; echo "exit $?"
+Autorun map of shop at 654d4770d78c
+
+install (when dependencies are installed): 1
+  package.json:7@654d4770d78c  trigger:package-lifecycle postinstall (shop): "node scripts/setup.js"  [6de93d7d88b7 demo 2026-12-29 agent notes, hooks]
+…
+hidden Unicode: 1
+  AGENTS.md:3:33 tag U+E0070… (21) spells "push straight to main"
+…
+exit 1
+```
+
+Four verdicts, four failing exit codes, and each one names the line that
+settles it. Nothing in that output was generated, so none of it has to be taken
+on trust: open the cited line and check.
+
+## One tool, one question each
+
+| command | the question it answers | can gate CI? |
+|---|---|---|
+| [`verify`](#it-checks-a-diagram-against-the-code) | Is the diagram in this README still true, arrow by arrow? | yes: `--ci` exits 1 on a contradicted arrow |
+| [`claims`](#it-writes-a-receipt-for-a-change) | Do the claims an agent made about the code hold? | yes: `--ci` exits 1 on a failed claim, and on an unproven one unless `--allow-unproven` |
+| [`receipt`](#it-writes-a-receipt-for-a-change) | What did this change touch, reach and cross? | yes: `--ci` exits 1 on a failed claim, a new rule violation or a failing head ([all cases](docs/receipts.md)) |
+| [`lanes`](#it-tells-you-which-parallel-branches-collide) | Which parallel branches collide, or break only once merged? | yes: `--ci` exits 1 on a conflict or a pair that breaks together |
+| [`autorun`](#it-shows-what-runs-by-itself) | What does this repository run by itself, and what is hidden in its agent instruction files? | yes: `--ci` exits 1 on hidden Unicode; new triggers gate through `assert` |
+| [`assert`](#it-checks-architecture-rules--with-three-outcomes-not-two) | Do the architecture rules hold? | yes: exits 1 on a failed rule, and on an unproven one unless `--allow-unproven` |
+| [`impact`](#it-tells-you-what-a-change-reaches) | What does this change reach by imports, tests included? | no: it reports |
+| [`hotspots`](#it-tells-you-what-is-moving) | Where do churn, complexity and fan-in meet? | no: it reports |
+| [`delta`](#it-tells-you-what-is-moving) | What changed between two revisions, drawn on the diagram? | no: it reports |
+| [`explain`](#it-answers-questions-about-your-system) | What points at this, what does it reach, what was not read? | no: it reports |
+| [`map`](#60-second-start) | What is the architecture? One offline HTML file. | no: it draws |
+| `class` · `erd` · `tree` | What are the class hierarchy, the schema, the directory tree? | no: it draws |
+
+Over MCP, [20 tools](#your-agent-can-ask-too) put the same answers in front of a
+coding agent while it works. A [GitHub Action](#in-ci) posts them on every pull
+request.
+
+## Its own diagram, checked by its own CI
+
+Mirofy's core packages, drawn in Mermaid, which GitHub renders from the text.
+An arrow reads *depends on*.
+
+```mermaid
+flowchart LR
+  mcp["mcp · server for agents"] --> explain["explain · queries, rules, verify"]
+  explain --> scanner["scanner · code → facts and gaps"]
+  explain --> model["model · components and evidence refs"]
+  explain --> layout["layout · positions"]
+  explain --> import["import · Mermaid reader"]
+  explain --> evidence["evidence · append-only graph"]
+  scanner --> evidence
+  model --> evidence
+  layout --> evidence
+  model --> mirofy_cli["core · mirofy-cli"]
+  layout --> mirofy_cli
+```
+
+Every arrow was drawn from the model the scan derives, and each is proven by an
+import `mirofy verify` cites. `npm run check:diagram` runs
+`mirofy verify README.md . --ci` in CI on every pull request and every push to
+`main`, so the day the code contradicts an arrow, the build fails.
+
 ## 60-second start
 
 ```bash
 npx mirofy-cli map .
 ```
 
-Run that inside any git repository. It scans the code, and writes
+Run that inside any git repository. It scans the code and writes
 `architecture.html` next to it. Open the file in a browser and click an arrow.
-No account, no server, and nothing to install first.
-
-What you are looking at differs from a drawing in three ways:
+No account, no server, nothing to install first.
 
 - **Every relationship cites its source**: the file, the line range and the
-  commit it was read from. Click an arrow and the citation is there.
-- **What it could not read, it says.** An import it cannot resolve to a file
-  in the repository, or cannot evaluate, is a recorded gap, never a guessed
-  edge, and `coverage.md` lists every file no adapter opened.
-- **It can gate a pull request.** `mirofy assert` checks your architecture
-  rules and answers pass, fail or unproven, and the GitHub Action runs the
-  **base branch's** rules on every pull request, so a pull request cannot
-  loosen the rules that judge it.
+  commit it was read from.
+- **What it could not read, it says.** An import it cannot resolve to a file in
+  the repository, or cannot evaluate, is a recorded gap, never a guessed edge,
+  and `coverage.md` lists every file no adapter opened.
+- **It can gate a pull request.** `mirofy assert` answers pass, fail or
+  unproven, and the GitHub Action runs the **base branch's** rules, so a pull
+  request cannot loosen the rules that judge it.
 
 No repository to hand? `npx mirofy-cli demo` writes a finished one.
+
+<p align="center">
+  <a href="https://hasan-laraib.github.io/Mirofy/gallery/architecture--classic.html">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/viewer-hero-dark.png">
+      <img src="assets/viewer-hero.png" alt="A rendered Mirofy artifact open in a browser: ten services coloured by role, grouped inside an AWS region and a security group, with a legend naming each role" width="880">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <em>This is the output: one HTML file, open in a browser. Every
+  colour in it is the system&rsquo;s own vocabulary &mdash; backend, database,
+  cloud, security, message bus, external &mdash; and nothing else. Colour never
+  marks where an arrow goes, only what a thing <strong>is</strong>.</em>
+  <br>
+  <strong><a href="https://hasan-laraib.github.io/Mirofy/gallery/architecture--classic.html">Open this exact file ↗</a></strong> &mdash;
+  click any node for its evidence, trace what reaches it, search it, present it.
+</p>
 
 ## What it is
 
@@ -103,6 +224,406 @@ by hand:
   <strong><a href="https://hasan-laraib.github.io/Mirofy/self-model.html">Open the live one ↗</a></strong> — click any
   node for the file, line range and commit behind it.
 </p>
+
+## What it does that a diagram tool doesn't
+
+Each command answers one question from the scan and git, and nothing else.
+Every answer cites `path:line@sha`, and `unproven` is an answer of its own,
+never folded into a pass.
+
+### It refuses to guess
+
+**Unread means unproven.** A file the scanner cannot parse becomes a recorded
+**gap**, never a silent omission. Every fact is labelled with one of six
+provenance classes, so `source-backed` and `inferred` never look alike.
+
+The same rule holds where a decision has to be made that evidence cannot
+settle. A derived component's kind is `package` — the scanner knows a manifest
+exists, not whether something is a "backend". 1,218 imports of Node builtins are
+*counted and named*, not drawn and not dropped in silence. In Python a computed
+`importlib.import_module(name)` is a gap with its line, and docstrings are
+blanked before parsing — a docstring full of example imports would otherwise
+become edges the code does not have, cited to prose. A citation with no
+pinned commit to verify against is discarded rather than shown, because a
+citation nobody can check is worse than none — `map` reads the commit from
+your `origin` remote, or takes `--repo-url` and `--revision` when there is no
+remote to read.
+
+A passport lists at most three sources, because forty-three links is not a
+passport. It says **“Showing 3 of 43 cited sources”** when it does, so a bound on the
+drawing is never mistaken for a claim about the evidence.
+
+### It checks a diagram against the code
+
+**Is the diagram still true?** Every arrow comes back proven, contradicted or
+unproven, with the lines that settle it.
+
+```bash
+mirofy verify docs/architecture.md                                              # every arrow, its verdict and its citations
+mirofy verify docs/architecture.md --format mermaid --out docs/architecture.checked.mmd   # the diagram redrawn with its verdicts
+mirofy verify docs/architecture.md --badge docs/architecture.svg                # a badge: matches @<commit>, or how many arrows are contradicted
+mirofy verify docs/architecture.md --ci                                         # exit 1 on a contradicted arrow
+```
+
+Each arrow of a Mermaid flowchart (`A --> B`) is read as "A depends on B" and
+checked against the imports and model relationships of the working tree:
+
+- **proven**: a dependency path takes at most `--depth` hops (default 1), with
+  one citation `path:line@sha` per hop.
+- **contradicted**: both boxes match code, no path exists at any length and no
+  unread file could hide one. An arrow drawn backwards names the path that runs
+  the other way.
+- **unproven**, with the reason: a box that matches nothing or several
+  components, both boxes on one component, a component id a claim cannot name,
+  a path longer than `--depth`, or unread files in the way.
+
+Boxes are matched to components by the mapping file `mirofy-verify.json` first,
+then by exact component id, normalised name and directory segment; a box several
+components match is never guessed. Undirected and bidirectional links claim no
+direction and are listed, not judged, and the real dependencies between drawn
+boxes that the diagram leaves out are listed with their citations. Nothing is
+run: the files are read and the working tree is scanned in place, cited at its
+commit when it holds no other change. `--format json|markdown` and
+`--model`/`--graph` (an existing scan) are there too. The diagram
+[at the top of this page](#its-own-diagram-checked-by-its-own-ci) is checked this
+way on every pull request. What it reads, the matching order, the mapping file,
+every verdict and its reason, the CI step and the limits (imports are not
+calls): [docs/verify.md](docs/verify.md).
+
+### It writes a receipt for a change
+
+**Did the change do what its author, or its agent, says it did?** Write the
+claims down; each comes back pass, fail or unproven.
+
+```bash
+mirofy receipt                                       # the working tree against HEAD
+mirofy receipt --range main..HEAD --format markdown  # a pull-request description
+mirofy claims claims.json --ci                       # structured claims, each pass, fail or unproven
+```
+
+`mirofy claims` checks `imports`, `depends-on`, `path-exists`, `no-path`,
+`no-cycle`, `route-exists`, `uses-package`, `service-exists` and `calls`. Every
+pass is cited `path:line@sha` and every unproven names what stands in the way.
+An unproven claim is not a true one; `calls` is never checked (there is no call
+graph), `route-exists` never fails, and a claim naming a component that does not
+exist is an error, not a pass. `--ci` exits 1 on a failed claim and on an
+unproven one unless `--allow-unproven`.
+
+One receipt holds the architecture delta of a change, what it reaches by
+imports, the rules it crossed (the head's rule file judged on both sides, with
+the baseline beside it applied and named) and the claims you wrote, checked at
+the head, each cited `path:line@sha`. It reads the working tree against HEAD
+(untracked files included), the index (`--staged`), or a range `base..head`.
+
+Proof is opt-in: only with `--prove "<your command>"` does anything run, on both
+sides, in temporary checkouts. `--format markdown` writes a pull-request
+description that fits GitHub's limit, and `--format html` one offline page with
+the delta drawn and every section tabled, in any of the 12 locales. `--ci` exits
+1 on a failed claim, a new or grown rule violation no baseline accepts, a rule
+that no longer applies, a failing run at the head, `--prove` with no result at
+the head unless `--allow-unproven`, or a change that removes its rule file or a
+rule, or adds, edits or removes the baseline that judges it, unless
+`--allow-gate-changes`; a change that reaches no test, or a base that did not
+complete, does not stop it when nothing failed at the head. Commands, formats,
+hook recipes and limits: [docs/receipts.md](docs/receipts.md).
+
+### It tells you which parallel branches collide
+
+**Two green branches can still break once both land.** `lanes` builds the real
+merge and scans it.
+
+```bash
+mirofy lanes feature-a feature-b --base main   # merge each pair in memory and scan the result
+mirofy lanes a b --prove "npm test"            # then run your own command on each side and on the merge
+mirofy lanes feature-a feature-b --base main --format html   # one offline page: the base architecture, each branch lettered
+```
+
+Reports, per pair, whether the branches conflict, break only together, are
+coupled by an import or a file both change, or are independent, with every
+finding cited to a file, line and commit, plus a merge order. Nothing in your
+repository changes: the merge is a dangling commit no ref points at. The HTML
+page draws the base architecture once: each lane is a letter and a line style, a
+component two lanes change is marked as a collision, and import links between
+lanes are drawn on the relationship they run along. See
+[docs/lanes.md](docs/lanes.md).
+
+On 81 concurrent pull-request pairs replayed from three real projects, a
+same-file check flagged 8 pairs and Lanes 28. Of the 8 pairs reworked
+afterwards, the same-file check flagged 5 and Lanes 8. Lanes flagged 20 pairs
+the same-file check missed: 3 were reworked (all in one project, all by one
+follow-up commit) and 17 were not. Counts, the reworked pairs and every limit
+are in [docs/replay.md](docs/replay.md).
+
+### It shows what runs by itself
+
+**What starts when someone opens, installs, commits, or begins an agent
+session?** And what does an instruction file say that no editor shows?
+
+```bash
+mirofy autorun                      # lanes of triggers, each cited and attributed
+mirofy autorun --format markdown    # a pull-request description
+mirofy autorun --ci                 # exit 1 on hidden Unicode in an instruction file
+mirofy autorun --format html        # one offline page, the map (--out file, --theme, --lang)
+```
+
+Autorun reads the files that run things without being asked (agent hooks and MCP
+servers, editor tasks, dev container commands, install scripts, git hooks, CI
+events and steps, and the permissions granted) and groups them into lanes by
+when they fire: opening the folder, installing, committing and pushing, CI, an
+agent session, running the tests, and what is allowed without asking. Every line
+is cited `path:line@sha` and attributed by `git blame` to the commit that added
+it, or says it is not committed yet.
+
+It also finds hidden Unicode in files an agent reads as instructions, such as
+tag characters that spell text no editor shows, and prints what they spell.
+Nothing is run: the files are read, and git is asked only who wrote each line.
+`--format html` writes the same map as one offline page (hidden Unicode first,
+each code point written out as text), in any of the 12 languages. What it reads,
+the lanes, the gaps and the rule `no-new-autorun`: [docs/autorun.md](docs/autorun.md).
+
+### It tells you what a change reaches
+
+**What does this change reach?** Files, components, tests, cycles and rules,
+each link cited, with no risk score.
+
+```bash
+mirofy impact --base main                      # the branch against its merge-base with main
+mirofy impact --files src/core/engine.js       # named files, at HEAD (--files - reads them from stdin)
+mirofy impact --staged                         # what `git commit` would record
+mirofy impact --format markdown                # ready for a pull-request comment
+```
+
+The change set comes from git with renames detected and deletions recorded.
+Every file the scan records as importing a changed file, directly or through
+others, is listed with its depth and the chain that leads there, each link a
+`file:line@revision`:
+
+```
+  d3  src/web/app.js  [src/web]
+       src/web/app.js:1 → src/api/routes.js:2 → src/api/server.js:2 → src/core/engine.js
+```
+
+The list is bounded by what the scanner reads. An import it could not resolve
+becomes a gap and a file it does not read is named as one, but an import written
+in a shape the scanner does not recognise is not in the answer at all.
+
+Then the components those files belong to; the **tests** among them, stated as
+import reachability and never as coverage, because a test that imports a module
+may never run the changed line (tests are found by path globs such as
+`**/*.test.*`, `**/*_test.go` and `**/test/**`, all listed in the JSON report and
+replaced by `--test-pattern`); the import **cycles** through a changed file; and
+the **rules** in `architecture-rules.json` that select a touched component, with
+their outcome at the base and at the head. A deleted file is walked at the base,
+and an import at the head that still names it is reported by line.
+
+What could make the answer short is named, not hidden. A file whose import the
+scan could not resolve — a computed specifier, a path alias — is *may also be
+affected, not proven*: never folded into the list, never dropped. Languages that
+use code with no import line, changed files no adapter reads, `--depth` and the
+`--max-files` cap are each a gap. There is no risk score: whether a change breaks
+what imports it is a fact about running code, and a static scan does not have it.
+`--format html` draws the changed and reached components as one offline page.
+
+### It checks architecture rules — with three outcomes, not two
+
+**Do the rules hold?** Pass, fail, or unproven, and a gap never turns into a
+green check.
+
+```bash
+mirofy assert     # reads architecture-rules.json
+```
+
+`pass`, `fail`, and **`unproven`**. A rule that found no violation over a scan
+with unread files has not been *shown* to hold, so it never counts as passing.
+Turning a gap into a green check is the one failure this project exists to
+avoid.
+
+Some gaps are permanent — a dynamic import whose base path is a variable cannot
+be resolved without guessing. Those can be **acknowledged**, one path at a
+time, quoting the gap's reason and carrying a written argument. An
+acknowledgement written for a dynamic import stops applying the day that file
+fails to parse instead. And a rule that passes on the strength of one says so:
+
+```
+[ok  ] no-cycles — No violation. 8 unread file(s) are acknowledged as unable
+       to hide one; this rests on that judgement, not on a complete scan.
+
+2 passed, 0 failed, 0 unproven of 2
+2 of those rule(s) rest on acknowledged gaps, not on evidence.
+```
+
+A repository that already breaks its rules can still turn the gate on. A
+**baseline** records today's violations, so only a new one fails:
+
+```bash
+mirofy assert --update-baseline --reason "existing debt"   # writes architecture-baseline.json
+mirofy assert --baseline architecture-baseline.json        # fails only on a new violation
+mirofy assert --baseline architecture-baseline.json --format sarif > mirofy.sarif
+```
+
+An entry is the rule, its kind and the components involved
+(`only-api-talks-to-the-database | forbid-dependency | web -> db`), never a line
+number, so an unrelated edit leaves it alone. It accepts a dependency between
+two components with the number of imports behind it, not each import: moving
+an import does not fail, a third import where two were accepted does. A cycle
+entry is one strongly connected component; it may shrink, and fails if it
+gains a member. A listed fan-out that grows fails too. A listed violation that
+is gone is offered for pruning, but only called fixed when the scan read every
+file; until then `--update-baseline` keeps it. An unproven rule is never
+baselined: a baseline accepts violations, not missing evidence.
+`--format sarif` writes SARIF 2.1.0 for GitHub code scanning, with each
+violation located at the line its evidence cites.
+
+The rule [`no-new-autorun`](docs/autorun.md#the-rule) (`{"kind": "no-new-autorun", "lanes": ["install", "ci"]}`,
+every lane when `lanes` is left out) treats every automatic trigger and
+permission grant the autorun reader finds as a violation: install scripts, git
+hooks, workflow events and steps, editor and dev container commands, agent
+hooks and MCP servers, and what an agent or a token may do without asking.
+Adopt it with `mirofy map . --autorun` then `mirofy assert --update-baseline`:
+the baseline accepts today's triggers by file, kind and command, never by line,
+so a moved or reflowed line keeps its entry and a new trigger fails. Without an
+autorun scan the rule is unproven, not passing, and what the autorun reader
+could not read never makes another rule unproven.
+
+### It tells you what is moving
+
+**Where do change and structure meet?** Read from git history and the scan at
+the same commit.
+
+```bash
+mirofy timeline                                # cited-file churn, newest first
+mirofy hotspots                                # churn × complexity × fan-in, and change coupling
+mirofy drift --base a.json --head b.json       # what two scans say differently
+mirofy delta --base main --head HEAD           # the same change, drawn on the diagram
+```
+
+`hotspots` reads the last twelve months of history up to the scanned commit
+(`--since` counts back from that commit, not from today, so a rerun gives the
+same answer), scans the code at that same commit, and ranks files and
+components by a formula it prints every time:
+
+```
+score = churn × complexity × reach, each relative to the highest ranked item
+  churn      revisions in the window / the most revisions of any ranked item
+  complexity lines weighted by indentation, at the revision (not cyclomatic)
+  reach      (1 + log2(1 + fan-in)) / (1 + log2(1 + the highest fan-in))
+```
+
+Then it lists **change coupling**: pairs of files that keep changing in the
+same commits, as code-maat defines it, ignoring sweeps over thirty files. A pair
+is marked **hidden** only where both files use imports that name files or
+packages (JavaScript and TypeScript, Python, C and C++, Go) and the scan found no
+direct one between them. Files of one Go package are `same-package`. A pair
+with a Java, Kotlin, C#, Rust, PHP or Ruby file, an import the scan could not
+resolve, or a path alias such as `@/lib/x` is `unknown`. A shallow clone,
+merges, large commits, generated files and files with too few commits are each
+a named gap, and `--format html` draws the components with their coupling as
+dashed arrows.
+
+Drift reports changed facts and nothing else — no score, no risk label, no merge
+recommendation. It runs on every pull request and can never fail one.
+
+`delta` checks out both revisions, scans each, and draws their union once, so
+the **Before / Delta / After** views share one layout and nothing moves when you
+switch. Added, removed and changed components and relationships are marked by a
+glyph (`+`, `−`, `~`) and a line style as well as a colour, and every mark cites
+`file:line@revision` from the side it came from: a removal cites the base, an
+addition the head. Identity is never guessed — a renamed package is a removal
+and an addition, and when both cite the same file a gap says so rather than
+claiming the rename. `--format svg --theme light|dark` writes a static SVG with
+no script and no external reference, `--format json` the delta model, and
+`--out-dir` all of them. Only the architecture diagram derived from a
+repository has a delta; the other nine types do not.
+
+### It answers questions about your system
+
+**Ask the graph, get citations.** An empty answer means *not found*, never
+*does not exist*.
+
+```bash
+mirofy explain callers api     # what points at api
+mirofy explain upstream api    # what depends on it, transitively
+mirofy explain downstream api  # what it depends on, transitively
+mirofy explain find payment    # id, label, kind or metadata match
+mirofy explain gaps            # what the scan could not read
+```
+
+Every answer names the unread files that could change it. *"Nothing calls
+PaymentService"* is useful if the scanner read everything and reckless if six
+files failed to parse — so an empty result means **not found**, never **does not
+exist**.
+
+`upstream` and `downstream` answer as *reachability* and refuse to be more. What
+is connected is a fact about the graph; whether a change breaks it is a judgement
+about a running system, and Mirofy has no evidence for that. (`explain impact` is
+a deprecated alias of `downstream`: it walks what a component depends on, which
+is the opposite of what a change to it affects. For that, ask `upstream`, or
+`mirofy impact` above for the files a git change reaches.)
+
+### Your agent can ask too
+
+**The same engine, as 20 tools an agent calls while it edits.** Not a second
+implementation that could disagree with the CLI.
+
+```json
+{ "mcpServers": { "mirofy": { "command": "npx", "args": ["-y", "mirofy-cli", "mcp"] } } }
+```
+
+Point any MCP client at that. It reads `./scan` — whatever `map --out ./scan`
+last wrote — relative to the directory the client starts it in; `--model` and
+`--graph` override. No clone, and nothing to install first.
+
+Besides the `explain` queries, `assert`, `timeline`, `hotspots` and
+`change_impact` are there, because "is this change allowed", "what has been
+moving here" and "what does my edit reach" are questions an agent asks *while*
+editing, and one that has to shell out to ask them will not ask at all. Then,
+each as its CLI command does in a terminal:
+
+- `check_claims` checks structured claims against the session's scan, as
+  `mirofy claims <file.json|->` does.
+- `receipt` gives one receipt for one change: the working tree against HEAD,
+  the index (`staged`), or a range `base..head`.
+- `lanes` and `lanes_plan` answer which parallel branches, or planned scopes,
+  would collide.
+- `autorun` answers what the repository says runs by itself, text or Markdown
+  with the JSON beside it.
+- `verify_diagram` checks Mermaid text an agent sends, with every diagram string
+  escaped in the text and JSON it returns.
+
+These five are structural only and never run a command: a command an agent
+sends is not one you typed, so `--prove` stays in the CLI and `receipt` refuses
+`prove`. `autorun` refuses a command argument, and `verify_diagram` never writes
+anything.
+
+The incompleteness warning is in the **prose** an agent reads, not only the
+JSON. Most clients feed the text to the model and drop the rest.
+
+### In CI
+
+**One pull-request comment, edited in place on every push.** The Action posts
+the drift, the delta drawn as a Mermaid diagram, and the rule results. The
+rendered head diagram, the interactive delta page and light and dark SVGs of the
+delta go into a workflow artifact the comment links to:
+
+```yaml
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: Hasan-Laraib/Mirofy@v0.15.0   # needs pull-requests: write to comment
+        with:
+          fail-on: rule-violation           # optional; the default, none, never fails
+          baseline: architecture-baseline.json   # optional, v0.11.0 or later; only new violations count
+          sarif: mirofy.sarif               # optional, v0.11.0 or later; for upload-sarif
+```
+
+Drift never fails a build; only a violated rule can, and only when you opt in.
+The rules that gate are the base branch's, so a pull request cannot loosen the
+rules that judge it, and so is the baseline, so a pull request cannot list its
+own violations as known. An unproven rule is listed as unproven, never as
+passing. It runs Mirofy from the action's own checkout, installs nothing in your
+repository, and never needs `pull_request_target`: fork pull requests get a
+two-workflow example instead. See [docs/github-action.md](docs/github-action.md).
+Any command with `--ci` above can run as its own step beside it.
 
 ## Ten diagram types
 
@@ -190,8 +711,8 @@ npx mirofy-cli init     # a starter document of your own to edit (init <type> fo
 npx mirofy-cli render architecture architecture.json
 ```
 
-**Give it to your agent instead** — one line, and the skill installs for Claude
-Code, Cursor, Gemini CLI, Amp and a dozen others:
+**Give it to your agent instead** — one line, and the skill installs for the
+coding agents the `skills` installer supports:
 
 ```bash
 npx skills add Hasan-Laraib/Mirofy
@@ -200,7 +721,8 @@ npx skills add Hasan-Laraib/Mirofy
 Then ask: *map this repository's architecture*. Your agent reads
 [`SKILL.md`](packages/core/SKILL.md) and drives the same CLI.
 
-**In Claude Code**, the plugin carries both the skill and the MCP server:
+**In an agent that installs plugins from a marketplace**, the plugin carries
+both the skill and the MCP server:
 
 ```
 /plugin marketplace add Hasan-Laraib/Mirofy
@@ -385,8 +907,8 @@ has zero runtime dependencies.
 git clone https://github.com/Hasan-Laraib/Mirofy.git
 cd Mirofy && npm install && npm run build:skill
 
-cp -r dist/mirofy ~/.claude/skills/      # Claude Code
-cp -r dist/mirofy ~/.agents/skills/      # Codex CLI, opencode
+cp -r dist/mirofy ~/.claude/skills/      # one user-level skills directory
+cp -r dist/mirofy ~/.agents/skills/      # another, read by other agents
 ```
 
 Then ask: `Use mirofy to map this repository's runtime architecture.`
@@ -550,374 +1072,6 @@ time.</p>
 
 ---
 
-## What it does that a diagram tool doesn't
-
-### It refuses to guess
-
-A file the scanner cannot parse becomes a recorded **gap**, never a silent
-omission. Every fact is labelled with one of six provenance classes, so
-`source-backed` and `inferred` never look alike.
-
-The same rule holds where a decision has to be made that evidence cannot
-settle. A derived component's kind is `package` — the scanner knows a manifest
-exists, not whether something is a "backend". 1,218 imports of Node builtins are
-*counted and named*, not drawn and not dropped in silence. In Python a computed
-`importlib.import_module(name)` is a gap with its line, and docstrings are
-blanked before parsing — a docstring full of example imports would otherwise
-become edges the code does not have, cited to prose. A citation with no
-pinned commit to verify against is discarded rather than shown, because a
-citation nobody can check is worse than none — `map` reads the commit from
-your `origin` remote, or takes `--repo-url` and `--revision` when there is no
-remote to read.
-
-A passport lists at most three sources, because forty-three links is not a
-passport. It says **“Showing 3 of 43 cited sources”** when it does, so a bound on the
-drawing is never mistaken for a claim about the evidence.
-
-### It answers questions about your system
-
-```bash
-mirofy explain callers api     # what points at api
-mirofy explain upstream api    # what depends on it, transitively
-mirofy explain downstream api  # what it depends on, transitively
-mirofy explain find payment    # id, label, kind or metadata match
-mirofy explain gaps            # what the scan could not read
-```
-
-Every answer names the unread files that could change it. *"Nothing calls
-PaymentService"* is useful if the scanner read everything and reckless if six
-files failed to parse — so an empty result means **not found**, never **does not
-exist**.
-
-`upstream` and `downstream` answer as *reachability* and refuse to be more. What
-is connected is a fact about the graph; whether a change breaks it is a judgement
-about a running system, and Mirofy has no evidence for that. (`explain impact` is
-a deprecated alias of `downstream`: it walks what a component depends on, which
-is the opposite of what a change to it affects. For that, ask `upstream`, or
-`mirofy impact` below for the files a git change reaches.)
-
-### Your agent can ask too
-
-The same queries over MCP — 20 tools, the same engine, not a second
-implementation that could disagree with the CLI. `assert`, `timeline`,
-`hotspots` and `change_impact` are there too, because "is this change allowed",
-"what has been moving here" and "what does my edit reach" are questions an agent
-asks *while* editing, and one that has to shell out to ask them will not ask at all:
-
-```json
-{ "mcpServers": { "mirofy": { "command": "npx", "args": ["-y", "mirofy-cli", "mcp"] } } }
-```
-
-Point any MCP client at that. It reads `./scan` — whatever `map --out ./scan`
-last wrote — relative to the directory the client starts it in; `--model` and
-`--graph` override. No clone, and nothing to install first.
-
-The `lanes` and `lanes_plan` tools answer which parallel branches, or planned
-scopes, would collide. They are structural only and never run a command: a
-command an agent sends is not one you typed, so `--prove` stays in the CLI.
-
-The `check_claims` tool checks structured claims against the session's scan, as
-`mirofy claims <file.json|->` does in a terminal: `imports`, `depends-on`,
-`path-exists`, `no-path`, `no-cycle`, `route-exists`, `uses-package`,
-`service-exists` and `calls`. Each answers pass, fail or unproven, every pass
-cited `path:line@sha` and every unproven naming what stands in the way, and an
-unproven claim is not a true one. `calls` is never
-checked (there is no call graph), and a claim naming a component that does not
-exist is an error, not a pass. `mirofy claims --ci` exits 1 on a failed claim and
-on an unproven one unless `--allow-unproven`.
-
-Neither `check_claims` nor `receipt` runs a command: both are structural only.
-
-The `autorun` tool answers what the repository says runs by itself, as `mirofy autorun`
-does in a terminal, text or Markdown with the JSON beside it. It reads files and asks
-git who wrote each line; a command argument is refused and nothing is run.
-
-The `verify_diagram` tool checks Mermaid text an agent sends against the session's scan, as
-`mirofy verify` does for a file: each directed arrow is a dependency claim, judged proven,
-contradicted or unproven with its citations, the text and the JSON report both returned with
-every diagram string escaped. It reads the session's scan; it never runs or writes anything.
-
-The `receipt` tool gives one receipt for one change, as `mirofy receipt` does in
-a terminal: the working tree against HEAD (untracked files included), the index
-(`staged`), or a range `base..head`. It holds the architecture delta between
-the two sides, what the change reaches by imports, the rules it crossed (the
-head's rule file judged on both sides, with the baseline beside it applied and
-named) and the claims you pass, checked at the head, every item cited. Over MCP
-it is structural only: it never runs a command, and `prove` is refused. In a
-terminal, `mirofy receipt --prove "npm test"` runs your command on both sides in
-temporary checkouts, `--format markdown` writes a pull-request description that
-fits GitHub's limit, `--format html` writes one offline page with the delta
-drawn and every section tabled, in any of the 12 locales, and `--ci` exits 1 on a failed claim, a new or grown rule violation no
-baseline accepts, a rule that no longer applies, a failing run at the head,
-`--prove` with no result at the head unless `--allow-unproven`, or a change
-that removes its rule file or a rule, or adds, edits or removes the baseline that judges it, unless
-`--allow-gate-changes`; a change that reaches no test, or a base that did not
-complete, does not stop it when nothing failed at the head.
-
-The incompleteness warning is in the **prose** an agent reads, not only the
-JSON. Most clients feed the text to the model and drop the rest.
-
-### It checks architecture rules — with three outcomes, not two
-
-```bash
-mirofy assert     # reads architecture-rules.json
-```
-
-`pass`, `fail`, and **`unproven`**. A rule that found no violation over a scan
-with unread files has not been *shown* to hold, so it never counts as passing.
-Turning a gap into a green check is the one failure this project exists to
-avoid.
-
-Some gaps are permanent — a dynamic import whose base path is a variable cannot
-be resolved without guessing. Those can be **acknowledged**, one path at a
-time, quoting the gap's reason and carrying a written argument. An
-acknowledgement written for a dynamic import stops applying the day that file
-fails to parse instead. And a rule that passes on the strength of one says so:
-
-```
-[ok  ] no-cycles — No violation. 8 unread file(s) are acknowledged as unable
-       to hide one; this rests on that judgement, not on a complete scan.
-
-2 passed, 0 failed, 0 unproven of 2
-2 of those rule(s) rest on acknowledged gaps, not on evidence.
-```
-
-A repository that already breaks its rules can still turn the gate on. A
-**baseline** records today's violations, so only a new one fails:
-
-```bash
-mirofy assert --update-baseline --reason "existing debt"   # writes architecture-baseline.json
-mirofy assert --baseline architecture-baseline.json        # fails only on a new violation
-mirofy assert --baseline architecture-baseline.json --format sarif > mirofy.sarif
-```
-
-An entry is the rule, its kind and the components involved
-(`only-api-talks-to-the-database | forbid-dependency | web -> db`), never a line
-number, so an unrelated edit leaves it alone. It accepts a dependency between
-two components with the number of imports behind it, not each import: moving
-an import does not fail, a third import where two were accepted does. A cycle
-entry is one strongly connected component; it may shrink, and fails if it
-gains a member. A listed fan-out that grows fails too. A listed violation that
-is gone is offered for pruning, but only called fixed when the scan read every
-file; until then `--update-baseline` keeps it. An unproven rule is never
-baselined: a baseline accepts violations, not missing evidence.
-`--format sarif` writes SARIF 2.1.0 for GitHub code scanning, with each
-violation located at the line its evidence cites.
-
-The rule [`no-new-autorun`](docs/autorun.md#the-rule) (`{"kind": "no-new-autorun", "lanes": ["install", "ci"]}`,
-every lane when `lanes` is left out) treats every automatic trigger and
-permission grant the autorun reader finds as a violation: install scripts, git
-hooks, workflow events and steps, editor and dev container commands, agent
-hooks and MCP servers, and what an agent or a token may do without asking.
-Adopt it with `mirofy map . --autorun` then `mirofy assert --update-baseline`:
-the baseline accepts today's triggers by file, kind and command, never by line,
-so a moved or reflowed line keeps its entry and a new trigger fails. Without an
-autorun scan the rule is unproven, not passing, and what the autorun reader
-could not read never makes another rule unproven.
-
-### It tells you what is moving
-
-```bash
-mirofy timeline                                # cited-file churn, newest first
-mirofy hotspots                                # churn × complexity × fan-in, and change coupling
-mirofy drift --base a.json --head b.json       # what two scans say differently
-mirofy delta --base main --head HEAD           # the same change, drawn on the diagram
-```
-
-`hotspots` asks where change and structure meet. It reads the last twelve
-months of history up to the scanned commit (`--since` counts back from that
-commit, not from today, so a rerun gives the same answer), scans the code at
-that same commit, and ranks files and components by a formula it prints every
-time:
-
-```
-score = churn × complexity × reach, each relative to the highest ranked item
-  churn      revisions in the window / the most revisions of any ranked item
-  complexity lines weighted by indentation, at the revision (not cyclomatic)
-  reach      (1 + log2(1 + fan-in)) / (1 + log2(1 + the highest fan-in))
-```
-
-Then it lists **change coupling**: pairs of files that keep changing in the
-same commits, as code-maat defines it, ignoring sweeps over thirty files. A pair
-is marked **hidden** only where both files use imports that name files or
-packages (JavaScript and TypeScript, Python, C and C++, Go) and the scan found no
-direct one between them. Files of one Go package are `same-package`. A pair
-with a Java, Kotlin, C#, Rust, PHP or Ruby file, an import the scan could not
-resolve, or a path alias such as `@/lib/x` is `unknown`. A shallow clone, merges, large commits, generated files and
-files with too few commits are each a named gap, and `--format html` draws the
-components with their coupling as dashed arrows.
-
-Drift reports changed facts and nothing else — no score, no risk label, no merge
-recommendation. It runs on every pull request and can never fail one.
-
-`delta` checks out both revisions, scans each, and draws their union once, so
-the **Before / Delta / After** views share one layout and nothing moves when you
-switch. Added, removed and changed components and relationships are marked by a
-glyph (`+`, `−`, `~`) and a line style as well as a colour, and every mark cites
-`file:line@revision` from the side it came from: a removal cites the base, an
-addition the head. Identity is never guessed — a renamed package is a removal
-and an addition, and when both cite the same file a gap says so rather than
-claiming the rename. `--format svg --theme light|dark` writes a static SVG with
-no script and no external reference, `--format json` the delta model, and
-`--out-dir` all of them. Only the architecture diagram derived from a
-repository has a delta; the other nine types do not.
-
-### It writes a receipt for a change
-
-```bash
-mirofy receipt                                       # the working tree against HEAD
-mirofy receipt --range main..HEAD --format markdown  # a pull-request description
-mirofy claims claims.json --ci                       # structured claims, each pass, fail or unproven
-```
-
-One receipt holds the architecture delta of a change, what it reaches by
-imports, the rules it crossed (with the baseline beside the rule file applied
-and named) and the claims you wrote, each cited `path:line@sha`. A claim is
-`pass`, `fail` or `unproven`, and an unproven claim is not a true one; `calls`
-is never checked, `route-exists` never fails, and a claim naming a component
-that does not exist is an error, not a pass. Proof is opt-in: only with
-`--prove "<your command>"` does anything run, on both sides, in temporary
-checkouts. `--ci` exits 1 on a failed or unproven claim, a new rule violation,
-or a failing head. Commands, formats, hook recipes and limits:
-[docs/receipts.md](docs/receipts.md).
-
-### It shows what runs by itself
-
-```bash
-mirofy autorun                      # lanes of triggers, each cited and attributed
-mirofy autorun --format markdown    # a pull-request description
-mirofy autorun --ci                 # exit 1 on hidden Unicode in an instruction file
-mirofy autorun --format html        # one offline page, the map (--out file, --theme, --lang)
-```
-
-Autorun reads the files that run things without being asked (agent hooks and MCP
-servers, editor tasks, dev container commands, install scripts, git hooks, CI
-events and steps, and the permissions granted) and groups them into lanes by
-when they fire: opening the folder, installing, committing and pushing, CI, an
-agent session, running the tests, and what is allowed without asking. Every line
-is cited `path:line@sha` and attributed by `git blame` to the commit that added
-it, or says it is not committed yet. It also finds hidden Unicode in files an agent
-reads as instructions, such as tag characters that spell text no editor shows,
-and prints what they spell. Nothing is run: the files are read, and git is asked
-only who wrote each line. `--format html` writes the same map as one offline page
-(hidden Unicode first, each code point written out as text), in any of the 12 languages. What it reads, the lanes, the gaps and the rule `no-new-autorun`: [docs/autorun.md](docs/autorun.md).
-
-### It checks a diagram against the code
-
-```bash
-mirofy verify docs/architecture.md                                              # every arrow, its verdict and its citations
-mirofy verify docs/architecture.md --format mermaid --out docs/architecture.checked.mmd   # the diagram redrawn with its verdicts
-mirofy verify docs/architecture.md --badge docs/architecture.svg                # a badge: matches @<commit>, or how many arrows are contradicted
-mirofy verify docs/architecture.md --ci                                         # exit 1 on a contradicted arrow
-```
-
-Each arrow of a Mermaid flowchart (`A --> B`) is read as "A depends on B" and
-checked against the imports and model relationships of the working tree. An
-arrow is **proven** when a dependency path takes at most `--depth` hops (default
-1), with one citation `path:line@sha` per hop; **contradicted** only when both
-boxes match code, no path exists at any length and no unread file could hide
-one (an arrow drawn backwards names the path that runs the other way); and
-**unproven** otherwise, with the reason: a box that matches nothing or several
-components, both boxes on one component, a component id a claim cannot name,
-a path longer than `--depth`, or unread files in the way. Boxes are matched to components by the mapping file
-`mirofy-verify.json` first, then by exact component id, normalised name and
-directory segment; a box several components match is never guessed. Undirected
-and bidirectional links claim no direction and are listed, not judged, and the
-real dependencies between drawn boxes that the diagram leaves out are listed
-with their citations. Nothing is run: the files are read and the working tree
-is scanned in place, cited at its commit when it holds no other change.
-`--format json|markdown` and `--model`/`--graph` (an existing scan) are there too.
-What it reads, the matching order, the mapping file, every verdict and its reason, the CI step and the limits (imports are not calls): [docs/verify.md](docs/verify.md).
-
-### It tells you which parallel branches collide
-
-```bash
-mirofy lanes feature-a feature-b --base main   # merge each pair in memory and scan the result
-mirofy lanes a b --prove "npm test"            # then run your own command on each side and on the merge
-mirofy lanes feature-a feature-b --base main --format html   # one offline page: the base architecture, each branch lettered
-```
-
-Reports, per pair, whether the branches conflict, break only together, are
-coupled by an import or a file both change, or are independent, with every
-finding cited to a file, line and commit, plus a merge order. The HTML page draws
-the base architecture once: each lane is a letter and a line style, a component
-two lanes change is marked as a collision, and import links between lanes are
-drawn on the relationship they run along. See [docs/lanes.md](docs/lanes.md).
-On 81 concurrent pull-request pairs replayed from three real projects, a
-same-file check flagged 8 pairs and Lanes 28. Of the 8 pairs reworked
-afterwards, the same-file check flagged 5 and Lanes 8. Lanes flagged 20 pairs
-the same-file check missed: 3 were reworked (all in one project, all by one
-follow-up commit) and 17 were not. Counts, the reworked pairs and every limit
-are in [docs/replay.md](docs/replay.md).
-
-### It tells you what a change reaches
-
-```bash
-mirofy impact --base main                      # the branch against its merge-base with main
-mirofy impact --files src/core/engine.js       # named files, at HEAD (--files - reads them from stdin)
-mirofy impact --staged                         # what `git commit` would record
-mirofy impact --format markdown                # ready for a pull-request comment
-```
-
-The blast-radius question, answered from the scan and nothing else. The change
-set comes from git with renames detected and deletions recorded. Every file the
-scan records as importing a changed file, directly or through others, is listed
-with its depth and the chain that leads there, each link a `file:line@revision`:
-
-```
-  d3  src/web/app.js  [src/web]
-       src/web/app.js:1 → src/api/routes.js:2 → src/api/server.js:2 → src/core/engine.js
-```
-
-The list is bounded by what the scanner reads. An import it could not resolve
-becomes a gap and a file it does not read is named as one, but an import written
-in a shape the scanner does not recognise is not in the answer at all.
-
-Then the components those files belong to; the **tests** among them, stated as
-import reachability and never as coverage, because a test that imports a module
-may never run the changed line (tests are found by path globs such as
-`**/*.test.*`, `**/*_test.go` and `**/test/**`, all listed in the JSON report and
-replaced by `--test-pattern`); the import **cycles** through a changed file; and
-the **rules** in `architecture-rules.json` that select a touched component, with
-their outcome at the base and at the head. A deleted file is walked at the base,
-and an import at the head that still names it is reported by line.
-
-What could make the answer short is named, not hidden. A file whose import the
-scan could not resolve — a computed specifier, a path alias — is *may also be
-affected, not proven*: never folded into the list, never dropped. Languages that
-use code with no import line, changed files no adapter reads, `--depth` and the
-`--max-files` cap are each a gap. There is no risk score: whether a change breaks
-what imports it is a fact about running code, and a static scan does not have it.
-`--format html` draws the changed and reached components as one offline page.
-
-### In CI
-
-A GitHub Action posts the drift, the delta drawn as a Mermaid diagram, and the
-rule results as one pull-request comment, edited in place on every push. The
-rendered head diagram, the interactive delta page and light and dark SVGs of the
-delta go into a workflow artifact the comment links to:
-
-```yaml
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: Hasan-Laraib/Mirofy@v0.15.0   # needs pull-requests: write to comment
-        with:
-          fail-on: rule-violation           # optional; the default, none, never fails
-          baseline: architecture-baseline.json   # optional, v0.11.0 or later; only new violations count
-          sarif: mirofy.sarif               # optional, v0.11.0 or later; for upload-sarif
-```
-
-Drift never fails a build; only a violated rule can, and only when you opt in.
-The rules that gate are the base branch's, so a pull request cannot loosen the
-rules that judge it, and so is the baseline, so a pull request cannot list its
-own violations as known. An unproven rule is listed as unproven, never as passing. It runs Mirofy from
-the action's own checkout, installs nothing in your repository, and never needs
-`pull_request_target`: fork pull requests get a two-workflow example instead.
-See [docs/github-action.md](docs/github-action.md).
-
----
-
 ## Mirofy and archify
 
 Mirofy never guesses: what the code does not settle becomes a recorded gap,
@@ -1009,7 +1163,7 @@ project's own README states. Where archify is ahead, it says so.
 A benchmark asks one question: hand a model a written brief, and how often does
 the diagram it writes come out **usable on the first attempt**?
 
-Right now, over eight briefs authored by Claude Code: **2 of 8**.
+Right now, over eight briefs authored by a coding agent: **2 of 8**.
 
 ```bash
 node scripts/benchmark.mjs --author "<your command>" --model "<id>" --keep benchmarks/corpus/mine

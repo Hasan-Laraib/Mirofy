@@ -1,6 +1,9 @@
 # mirofy-cli
 
-**Diagrams of your system that cite their sources — and say what they could not see.**
+**Proof, not prose, for the code your agents and teammates write.**
+
+Every statement cited `path:line@commit`. Anything it could not read is a gap,
+and a gap is never a pass. No model in the loop.
 
 ```bash
 npx mirofy-cli map .
@@ -12,6 +15,21 @@ search, share and check. Every relationship it draws carries the file, the line
 range and the commit it came from.
 
 Zero runtime dependencies. The artifact opens from disk, with no server.
+
+## What it checks
+
+```bash
+npx mirofy-cli verify docs/architecture.md --ci        # each Mermaid arrow: proven, contradicted or unproven
+npx mirofy-cli claims claims.json --ci                 # claims about the code: pass, fail or unproven
+npx mirofy-cli receipt --format markdown               # one cited receipt for a change
+npx mirofy-cli lanes feature-a feature-b --base main   # which branches collide, or break only together
+npx mirofy-cli autorun --ci                            # what runs by itself, and hidden Unicode in instruction files
+```
+
+With `--ci`, `verify` exits 1 on a contradicted arrow, `claims` on a failed
+claim (and on an unproven one unless `--allow-unproven`), `lanes` on a pair that
+conflicts or breaks together, and `autorun` on hidden Unicode. `claims` reads
+the scan `map` wrote.
 
 ## What it reads
 
@@ -97,8 +115,7 @@ The same tool, reached three other ways. All of them run this package — the
 agent never draws the diagram, it runs the command you would have run, so
 nothing it reports can drift from what the CLI reports.
 
-**As a skill**, for Claude Code, Cursor, Gemini CLI, Amp and around seventy
-others:
+**As a skill**, for around seventy coding agents:
 
 ```bash
 npx skills add Hasan-Laraib/Mirofy
@@ -115,7 +132,8 @@ official registry as `io.github.Hasan-Laraib/mirofy`:
 It reads `./scan` — whatever `map --out ./scan` last wrote — relative to the
 directory the client starts it in. `--model` and `--graph` override that.
 
-**As a Claude Code plugin**, which carries the skill and the MCP server together:
+**As a plugin**, in an agent that installs plugins from a marketplace, which
+carries the skill and the MCP server together:
 
 ```
 /plugin marketplace add Hasan-Laraib/Mirofy

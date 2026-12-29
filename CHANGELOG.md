@@ -15,6 +15,20 @@ stops being one.
 
 ---
 
+## 2026-12-29
+
+### README: the first screen shows what each command proves (unreleased)
+
+The README opened with a tagline about diagrams and a picture, and a reader had to scroll past the install notes, the reader list and the pipeline to learn that Mirofy checks diagrams, claims, branches and instruction files. The first screen now says what it is for: proof, not prose, for code that agents and teammates write, every statement cited and anything unread a gap that never passes.
+
+Below the tagline and the unchanged badges, a terminal block shows four commands, `verify`, `claims`, `lanes` and `autorun`, each run with `--ci` in a small repository with three source files, built for the purpose: a diagram arrow drawn backwards, a claim that one layer never reaches another, two branches that break only once merged, and tag characters hidden in an instruction file. The output is what the CLI printed, cut where marked with `…`; nothing in it is written by hand. A table follows with one row per command: the question it answers, and whether and when it exits 1 in CI.
+
+Then Mirofy's own core packages as a Mermaid diagram (8 boxes, 11 arrows, each drawn from a relationship in the model the self-scan derives and each proven by `mirofy verify`). The hero picture moved below the 60-second start. "What it does that a diagram tool doesn't" moved up to follow "What it is", its subsections are reordered to match the table, and each opens with the question it answers in one bold line. The MCP subsection lists its tools as bullets; the receipt's full list of `--ci` cases moved to the receipt subsection. Product names of coding agents were removed from both READMEs in favour of "coding agents". No number, claim or command changed meaning.
+
+`packages/core/README.md`, the npm page, gets the same tagline and a short "What it checks" block for `verify`, `claims`, `receipt`, `lanes` and `autorun`, each command checked against `--help` by `check:readme` as before. `scripts/core-manifest.json` is re-baselined for that file and nothing else.
+
+`npm run check:diagram` runs `mirofy verify README.md . --ci` and is part of `npm run check`, after `check:readme`, so CI fails on every pull request and every push to `main` where the code contradicts an arrow of the README's own diagram. An arrow that becomes unproven (a renamed package, an unread file in the way) does not fail it: `--ci` fails only on a contradiction.
+
 ## 2026-12-28
 
 ### Verify: fixes from the branch review (unreleased)
