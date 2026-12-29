@@ -322,12 +322,16 @@ export function tidyStore(dir, { now = Date.now() } = {}) {
  * @typedef {{line?: number, path?: string, reason: string}} SmellGap
  */
 
+const OUTSIDE = '<outside the repository>';
+
+/** Whether a path is absolute in any form: root, UNC, or a drive letter. */
+const isAbsolute = (given) => /^([\\/]|[A-Za-z]:)/.test(given);
+
 /** A path given on the command line, as a clean repository-relative POSIX path, or null. */
 function cleanPath(given) {
   if (typeof given !== 'string') return null;
   const slashed = given.replace(/\\/g, '/');
-  if (slashed === '' || slashed.startsWith('/') || /^[A-Za-z]:/.test(slashed)) return null;
-  if (slashed.split('/').includes('..')) return null;
+  if (slashed === '' || isAbsolute(given) || slashed.split('/').includes('..')) return null;
   const normal = path.posix.normalize(slashed);
   return normal === '.' || normal.startsWith('../') ? null : normal;
 }
@@ -354,7 +358,7 @@ export async function smell(dir, paths, { now = Date.now(), spread = true } = {}
   const wanted = [];
   for (const given of paths) {
     const clean = cleanPath(given);
-    if (clean === null) gaps.push({ path: String(given), reason: 'not a path inside the repository' });
+    if (clean === null) gaps.push({ path: typeof given === 'string' && !isAbsolute(given) ? given.replace(/\\/g, '/') : OUTSIDE, reason: 'not a path inside the repository' });
     else if (!wanted.includes(clean)) wanted.push(clean);
   }
   /** @type {Map<string, ScentRecord[]>} */
@@ -393,11 +397,12 @@ export async function smell(dir, paths, { now = Date.now(), spread = true } = {}
     }
   }
   const marks = [...found.values()].flatMap((m) => [...m.values()]);
-  marks.sort((a, b) => (b.strength - a.strength) || byText(a.path, b.path) || byText(a.record.evidence.revert, b.record.evidence.revert));
+  marks.sort((a, b) => (b.strength - a.strength) || byText(a.path, b.path) || byText(a.record.evidence.revert, b.record.evidence.revert)
+    || byText(a.via?.file ?? '', b.via?.file ?? ''));
   return { now, paths: wanted, marks, gaps, store: store.path, storeShown: shownStore(dir, store.path) };
 }
 
-const STORE_LABEL = '<git-common-dir>/mirofy/scent.jsonl';
+export const STORE_LABEL = '<git-common-dir>/mirofy/scent.jsonl';
 
 /** The store as printed: relative to the repository top when inside it, else a fixed label. Never an absolute path. */
 function shownStore(dir, file) {
@@ -421,5 +426,6 @@ function scanFailure(dir, error) {
   for (const name of hide.filter(Boolean).sort((a, b) => b.length - a.length)) {
     for (const form of new Set([name, name.replace(/\\/g, '/'), path.resolve(name)])) text = text.split(form).join('<dir>');
   }
-  return text;
+  // Any other absolute path the message names: a drive path, or a root-anchored token.
+  return text.replace(/[A-Za-z]:[\\/][^\s'"`]*/g, '<path>').replace(/(^|[\s('"`=])\/[^\s'"`)]+/g, '$1<path>');
 }

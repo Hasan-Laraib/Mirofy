@@ -17,12 +17,13 @@ const BIDI = String.fromCharCode(0x202e);
 test('text: one line per mark with strength, kind, path, shas and whole days', () => {
   const out = scentText({ ...result([mark('src/a.js', 1), mark('src/a.js', 2, { via: { file: 'src/b.js' }, strength: 0.356 })]), paths: ['src/a.js'] });
   const lines = out.split('\n');
-  assert.equal(lines[0], '0.71  alarm  src/a.js  reverted in 1a2b3c4 (reverts 5d6e7f8), 15 days ago');
-  assert.match(lines[1], /^0\.36 {2}alarm {2}src\/a\.js {2}reverted in 1a2b3c4 \(reverts 5d6e7f8\), 15 days ago, through an import of src\/b\.js$/);
+  assert.equal(lines[0], 'src/a.js');
+  assert.equal(lines[1], '0.71  alarm  src/a.js  reverted in 1a2b3c4 (reverts 5d6e7f8), 15 days ago');
+  assert.match(lines[2], /^0\.36 {2}alarm {2}src\/a\.js {2}reverted in 1a2b3c4 \(reverts 5d6e7f8\), 15 days ago, through an import of src\/b\.js$/);
 });
 
 test('text: no marks, a future mark, and a heading per path', () => {
-  assert.equal(scentText(result([])), 'no marks on a.js');
+  assert.equal(scentText(result([])), 'a.js\nno marks on a.js');
   const future = scentText(result([mark('a.js', 1, { t: '2027-01-01T00:00:00.000Z' })]));
   assert.match(future, /, 0 days ago/);
   const several = scentText({ ...result([mark('a.js', 1)]), paths: ['a.js', 'b.js'] });
@@ -33,8 +34,8 @@ test('text: no marks, a future mark, and a heading per path', () => {
 test('twelve marks render eight lines and "…and 4 more"; JSON has all twelve', () => {
   const marks = Array.from({ length: 12 }, (_, i) => mark('a.js', i, { strength: 0.9 - i * 0.01 }));
   const lines = scentText(result(marks)).split('\n');
-  assert.equal(lines.length, 9);
-  assert.equal(lines[8], '…and 4 more');
+  assert.equal(lines.length, 10);
+  assert.equal(lines[9], '…and 4 more');
   assert.equal(scentMarkdown(result(marks)).split('\n').filter((l) => l.startsWith('- ')).length, 8);
   assert.match(scentMarkdown(result(marks)), /…and 4 more/);
   assert.equal(scentJson(result(marks)).marks.length, 12);
@@ -51,12 +52,12 @@ test('hostile strings never reach output raw', () => {
   const hostile = `evil${BIDI}\u001b[31m\nname.js`;
   const m = mark(hostile, 1);
   const r = result([m], [{ reason: `oops ${BIDI}\u0007` }]);
-  for (const out of [scentText(r), scentMarkdown(r), scentJsonText(r), JSON.stringify(scentJson(r))]) {
+  for (const out of [scentText(r), scentMarkdown(r), scentJsonText(r)]) {
     assert.ok(!out.includes(BIDI), 'no bidi');
     assert.ok(!out.includes('\u001b'), 'no escape');
     assert.ok(!out.includes('\u0007'), 'no bell');
   }
-  assert.equal(scentText(r).split('\n').length, 2, 'the hostile newline did not make a line');
+  assert.equal(scentText(r).split('\n').length, 3, 'the hostile newline did not make a line');
 });
 
 test('JSON: plain object, rounded strength, ISO now, no absolute store path', () => {
@@ -74,4 +75,31 @@ test('output is identical across two runs with the same now', () => {
   assert.equal(scentText(r), scentText(r));
   assert.equal(scentMarkdown(r), scentMarkdown(r));
   assert.equal(scentJsonText(r), scentJsonText(r));
+});
+
+test('JSON: scentJson is raw data and scentJsonText escapes once', () => {
+  const name = `a${BIDI}b.js`;
+  const r = result([mark(name, 1)]);
+  assert.equal(scentJson(r).marks[0].path, name);
+  const text = scentJsonText(r);
+  assert.ok(!text.includes(BIDI));
+  assert.ok(text.includes('\\u202e'));
+  assert.ok(!text.includes('\\\\u202e'), 'escaped once');
+  assert.equal(JSON.parse(text).marks[0].path, name);
+});
+
+test('a path with backticks stays inside one code span in Markdown', () => {
+  const name = 'a``b`.js';
+  const out = scentMarkdown({ ...result([mark(name, 1)]), paths: [name] });
+  assert.ok(out.includes('````' + ' ' + name + ' ' + '````') || out.includes('```a``b`.js```') || out.includes('``` ' + name + ' ```'), out);
+  assert.ok(out.includes('### ```'), 'the heading fence is longer than the longest run inside');
+  const empty = scentMarkdown({ ...result([]), paths: [''] });
+  assert.ok(empty.includes('`""`') && !/(^|[^`])``([^`]|$)/.test(empty), empty);
+});
+
+test('an absolute rejected input is not echoed', () => {
+  const gaps = [{ path: '<outside the repository>', reason: 'not a path inside the repository' }];
+  for (const out of [scentText(result([], gaps)), scentMarkdown(result([], gaps)), scentJsonText(result([], gaps))]) {
+    assert.ok(out.includes('<outside the repository>') || out.includes('\\u003c') || out.includes('&lt;'), out);
+  }
 });

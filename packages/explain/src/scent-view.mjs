@@ -5,14 +5,13 @@
 // line cannot move the cursor or reorder a line.
 
 import { inert, inertJson } from './autorun.mjs';
+import { codeSpan as span } from './lanes-view.mjs';
+import { STORE_LABEL } from './scent-repo.mjs';
 
 const DAY_MS = 86400e3;
-const STORE_LABEL = '<git-common-dir>/mirofy/scent.jsonl';
 
 /** Text made inert, without the surrounding quotes `inert` adds. */
 const bare = (value) => inert(value).slice(1, -1);
-/** A string made inert for JSON: escapes written out, so a later stringify adds nothing raw. */
-const safe = (value) => inertJson(String(value)).slice(1, -1);
 
 const short = (sha) => String(sha).slice(0, 7);
 const strengthText = (strength) => strength.toFixed(2);
@@ -24,13 +23,8 @@ function ageDays(record, now) {
 }
 const daysText = (days) => `${days} ${days === 1 ? 'day' : 'days'} ago`;
 
-/** A Markdown code span that survives backticks inside the text. */
-function codeSpan(value) {
-  const text = bare(value);
-  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
-  const fence = '`'.repeat(longest + 1);
-  return longest > 0 ? `${fence} ${text} ${fence}` : `${fence}${text}${fence}`;
-}
+/** A Markdown code span: the value made inert, then fenced so backticks cannot break out. */
+const codeSpan = (value) => span(bare(value));
 const mdEscape = (value) => bare(value).replace(/[\\`*_[\]<>|#&]/g, (c) => `\\${c}`);
 
 /** The marks by queried path, in the order the paths were asked. */
@@ -51,10 +45,9 @@ function gapText(gap) {
  */
 export function scentText(result, { limit = 8 } = {}) {
   const groups = grouped(result);
-  const headed = groups.length > 1;
   const out = [];
   for (const { path, marks } of groups) {
-    if (headed) out.push(bare(path));
+    out.push(bare(path));
     if (marks.length === 0) out.push(`no marks on ${bare(path)}`);
     for (const m of marks.slice(0, limit)) {
       const r = m.record;
@@ -71,10 +64,9 @@ export function scentText(result, { limit = 8 } = {}) {
 /** Same content as a list, shas and paths in code spans. */
 export function scentMarkdown(result, { limit = 8 } = {}) {
   const groups = grouped(result);
-  const headed = groups.length > 1;
   const out = [];
   for (const { path, marks } of groups) {
-    if (headed) out.push(`### ${codeSpan(path)}`, '');
+    out.push(`### ${codeSpan(path)}`, '');
     if (marks.length === 0) out.push(`no marks on ${codeSpan(path)}`);
     for (const m of marks.slice(0, limit)) {
       const r = m.record;
@@ -83,7 +75,7 @@ export function scentMarkdown(result, { limit = 8 } = {}) {
         + `(reverts ${codeSpan(short(r.evidence.reverted))}), ${daysText(ageDays(r, result.now))}${through}`);
     }
     if (marks.length > limit) out.push(`…and ${marks.length - limit} more`);
-    if (headed) out.push('');
+    out.push('');
   }
   const gaps = result.gaps ?? [];
   if (gaps.length > 0) {
@@ -98,32 +90,33 @@ export function scentMarkdown(result, { limit = 8 } = {}) {
 }
 
 /**
- * Everything, unlimited, as a plain object. Strings are already inert.
+ * Everything, unlimited, as plain data with the raw strings. This is data, not
+ * output: print it only through `scentJsonText`.
  *
  * @param {{now:number, marks:any[], gaps:any[], storeShown?:string}} result
  */
 export function scentJson(result) {
   return {
     now: new Date(result.now).toISOString(),
-    store: typeof result.storeShown === 'string' ? safe(result.storeShown) : STORE_LABEL,
+    store: typeof result.storeShown === 'string' ? result.storeShown : STORE_LABEL,
     marks: result.marks.map((m) => ({
-      path: safe(m.path),
-      kind: safe(m.record.kind),
-      source: safe(m.record.source),
+      path: m.path,
+      kind: m.record.kind,
+      source: m.record.source,
       strength: Math.round(m.strength * 10000) / 10000,
-      via: m.via ? { file: safe(m.via.file) } : null,
-      t: safe(m.record.t),
-      evidence: { reverted: safe(m.record.evidence.reverted), revert: safe(m.record.evidence.revert) },
+      via: m.via ? { file: m.via.file } : null,
+      t: m.record.t,
+      evidence: { reverted: m.record.evidence.reverted, revert: m.record.evidence.revert },
     })),
     gaps: (result.gaps ?? []).map((gap) => ({
       ...(typeof gap.line === 'number' ? { line: gap.line } : {}),
-      ...(typeof gap.path === 'string' ? { path: safe(gap.path) } : {}),
-      reason: safe(gap.reason),
+      ...(typeof gap.path === 'string' ? { path: gap.path } : {}),
+      reason: gap.reason,
     })),
   };
 }
 
-/** `scentJson` as the text to print. */
+/** `scentJson` as text: the only safe serialisation, every string through `inertJson` once. */
 export function scentJsonText(result) {
   return inertJson(scentJson(result));
 }

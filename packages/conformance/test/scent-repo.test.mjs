@@ -9,6 +9,7 @@ import { ChangeSetError } from '../../explain/src/git-history.mjs';
 import { ScentError } from '../../explain/src/scent.mjs';
 import { backfill, readStore, revertsSince, scentStorePath, smell, tidyStore } from '../../explain/src/scent-repo.mjs';
 import { serialise } from '../../explain/src/scent.mjs';
+import { scentJsonText, scentMarkdown, scentText } from '../../explain/src/scent-view.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-scent-repo-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -277,15 +278,36 @@ test('smell: a mark shows on its file, and on an importer at half strength throu
   assert.deepEqual((await smell(dir, ['c.js'], { now: NOW })).marks, []);
 });
 
-test('smell: spread false shows only direct marks, and an empty store skips the scan', async () => {
+/** Break the index so any scan of the working tree fails; returns a restore function. */
+const breakScan = (dir) => {
+  const index = path.join(dir, '.git', 'index');
+  const kept = fs.readFileSync(index);
+  fs.writeFileSync(index, 'garbage');
+  return () => fs.writeFileSync(index, kept);
+};
+const scanGap = (result) => result.gaps.filter((g) => /import/.test(g.reason));
+
+test('smell: spread false shows only direct marks; an empty store never scans, a stocked one does', async () => {
   const dir = importRepo();
   assert.deepEqual((await smell(dir, ['b.js'], { now: NOW, spread: false })).marks, []);
+  const restore = breakScan(dir);
+  try {
+    assert.equal(scanGap(await smell(dir, ['b.js'], { now: NOW, spread: false })).length, 0, 'spread false never scans');
+    assert.equal(scanGap(await smell(dir, ['b.js'], { now: NOW })).length, 1, 'a stocked store scans, and the scan fails here');
+  } finally {
+    restore();
+  }
   const empty = newRepo();
   write(empty, 'x.js', 'x\n');
   commit(empty, 'base', D1);
-  const result = await smell(empty, ['x.js'], { now: NOW });
-  assert.deepEqual(result.marks, []);
-  assert.deepEqual(result.gaps, []);
+  const restoreEmpty = breakScan(empty);
+  try {
+    const result = await smell(empty, ['x.js'], { now: NOW });
+    assert.deepEqual(result.marks, []);
+    assert.deepEqual(result.gaps, []);
+  } finally {
+    restoreEmpty();
+  }
 });
 
 test('smell: faded marks are hidden, a future mark is clamped, bad paths are gaps', async () => {
@@ -295,6 +317,9 @@ test('smell: faded marks are hidden, a future mark is clamped, bad paths are gap
   assert.equal(early.marks[0].strength, 1);
   const bad = await smell(dir, ['../x.js', path.join(dir, 'a.js'), 'src\\..\\..\\y'], { now: NOW });
   assert.equal(bad.gaps.length, 3);
+  assert.deepEqual(bad.gaps.map((g) => g.path), ['../x.js', '<outside the repository>', 'src/../../y']);
+  const rendered = [scentText(bad), scentMarkdown(bad), scentJsonText(bad)].join('\n');
+  assert.ok(!rendered.includes(path.basename(tmp)) && !rendered.includes(os.tmpdir()), 'no absolute path in any view');
   assert.ok(bad.gaps.every((g) => /not a path inside the repository/.test(g.reason)));
   assert.equal((await smell(dir, ['.\\a.js'], { now: NOW })).marks.length, 1);
 });
@@ -331,5 +356,49 @@ test('smell: a failed scan keeps the direct marks and says why in one gap', asyn
     assert.ok(!/\n/.test(spreadGaps[0].reason));
   } finally {
     fs.writeFileSync(broken, kept);
+  }
+});
+
+test('smell: one record reaching a file over repeated imports shows once, with the via that sorts first', async () => {
+  const dir = newRepo();
+  write(dir, 'a.js', 'export const a = 1;\n');
+  write(dir, 'z.js', 'export const z = 1;\n');
+  write(dir, 'm.js', "import './z.js';\nimport './a.js';\nimport './a.js';\n");
+  commit(dir, 'base', D1);
+  const sha = (c) => c.repeat(40);
+  const record = (p) => ({
+    v: 1, kind: 'alarm', source: 'revert', path: p, t: '2026-11-03T10:00:00.000Z', deposit: 1, halfLife: 30 * 86400e3,
+    evidence: { reverted: sha('1'), revert: sha('2') },
+  });
+  fs.mkdirSync(path.dirname(scentStorePath(dir)), { recursive: true });
+  fs.writeFileSync(scentStorePath(dir), `${serialise(/** @type {any} */ (record('z.js')))}\n${serialise(/** @type {any} */ (record('a.js')))}\n`);
+  const result = await smell(dir, ['m.js'], { now: NOW });
+  assert.deepEqual(result.marks.map((m) => m.via.file), ['a.js', 'z.js'], 'one mark per record; a repeated import adds none');
+});
+
+test('smell: bidi characters in a stored path flow inert through all three views', async () => {
+  const dir = importRepo();
+  const name = `ev${String.fromCharCode(0x202e)}il.js`;
+  const sha = (c) => c.repeat(40);
+  fs.appendFileSync(scentStorePath(dir), `${serialise(/** @type {any} */ ({
+    v: 1, kind: 'alarm', source: 'revert', path: name, t: '2026-11-03T10:00:00.000Z', deposit: 1, halfLife: 30 * 86400e3,
+    evidence: { reverted: sha('3'), revert: sha('4') },
+  }))}\n`);
+  const result = await smell(dir, [name], { now: NOW, spread: false });
+  assert.equal(result.marks.length, 1);
+  for (const out of [scentText(result), scentMarkdown(result), scentJsonText(result)]) {
+    assert.ok(!out.includes(String.fromCharCode(0x202e)), 'no raw bidi');
+    assert.match(out, /u\{?202e/i);
+  }
+});
+
+test('smell: a scan error never carries an absolute path', async () => {
+  const dir = importRepo();
+  const restore = breakScan(dir);
+  try {
+    const gap = scanGap(await smell(dir, ['b.js'], { now: NOW }))[0];
+    assert.ok(!/[A-Za-z]:[\\/]/.test(gap.reason) && !/(^|\s)\/\w/.test(gap.reason), gap.reason);
+  } finally {
+    restore();
   }
 });
