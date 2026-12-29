@@ -17,6 +17,7 @@
 import {
   ChangeSetError, defaultBranchRef, diffChanges, mergeBase, mergeCommit, mergeTrees, readChangeHistory, resolveCommit,
 } from './git-history.mjs';
+import path from 'node:path';
 import { readRevisionSide } from './impact-repo.mjs';
 import { DEFAULT_TEST_PATTERNS, analyseImpact, compileGlob } from './impact.mjs';
 import { analyseLanes, MAX_LANES } from './lanes.mjs';
@@ -66,13 +67,33 @@ function landOn(dir, baseSha, sha, fork) {
   return { landed: mergeCommit(dir, tree, baseSha, sha), conflicts: [] };
 }
 
-/** One scan per distinct sha, whoever asks; `cache` is the caller's, so a later call reuses these scans. */
-/** @param {string} dir @param {string[]} warnings @param {{rulesPath?: string, cache?: Map<string, any>}} [settings] */
+/**
+ * One scan per distinct (directory, rule file, sha), whoever asks. `cache` is the caller's, so a later call
+ * reuses these scans; its keys are `<absolute dir>\0<absolute rulesPath or ''>\0<sha>`, because a scan
+ * depends on all three. The warnings a scan produced are kept with it and replayed, once, into the warnings of
+ * every scanner that uses it; a scan that fails is dropped from the cache.
+ * @param {string} dir @param {string[]} warnings @param {{rulesPath?: string, cache?: Map<string, any>}} [settings]
+ */
 function scanner(dir, warnings, { rulesPath, cache } = {}) {
   const held = cache ?? new Map();
-  return (sha) => {
-    if (!held.has(sha)) held.set(sha, readRevisionSide(dir, sha, { warnings, rulesPath }));
-    return held.get(sha);
+  const prefix = `${path.resolve(dir)}${NUL}${rulesPath ? path.resolve(rulesPath) : ''}${NUL}`;
+  const replayed = new Set();
+  return async (sha) => {
+    const key = `${prefix}${sha}`;
+    if (!held.has(key)) {
+      const own = [];
+      // The warnings the scan produced stay on its promise, so a cached scan can replay them.
+      const promise = Object.assign(readRevisionSide(dir, sha, { warnings: own, rulesPath }), { warnings: own });
+      held.set(key, promise);
+      promise.catch(() => { if (held.get(key) === promise) held.delete(key); });
+    }
+    const promise = held.get(key);
+    const scanned = await promise;
+    if (!replayed.has(key)) {
+      replayed.add(key);
+      warnings.push(...(promise.warnings ?? []));
+    }
+    return scanned;
   };
 }
 
@@ -288,7 +309,8 @@ export function checkLaneGlobs(globs) {
  * @param {{refs?: string[], base?: string, scopes?: Array<{name: string, globs: string[]}>, prove?: object|null, testPatterns?: string[], names?: string[]|null, rulesPath?: string|null, scans?: Map<string, any>|null}} settings
  *   `testPatterns` are globs for the files that count as tests (default: impact's); they are reported when given.
  *   `names` are display names, one per ref, unique; `rulesPath` is the one rule file every side is judged by;
- *   `scans` is a caller's Map of scans by sha, used instead of a fresh one.
+ *   `scans` is a caller's Map of scans, used instead of a fresh one; it is keyed by absolute directory, absolute
+ *   rulesPath and sha together, so calls with another directory or rule file never share an entry.
  *   `prove` is {command, setup?, share?, timeoutSeconds?}: run that command on each lane and each clean merge.
  * @returns {Promise<{report: object, warnings: string[], drawing: object}>}
  *   `drawing` is the base model, the lane letters in the order given and the component of every changed file,
@@ -299,6 +321,7 @@ export async function lanesForRepository(dir, { refs = [], base, scopes = [], pr
   const testPatterns = givenPatterns.map(String);
   /** @type {string[]} */
   const warnings = [];
+  if (names != null && !Array.isArray(names)) throw new ChangeSetError('names must be a list of display names, one per ref');
   if (names && scopes.length) throw new ChangeSetError('names apply to refs, not to planned scopes');
   if (refs.length && scopes.length) throw new ChangeSetError('name refs or planned scopes, not both');
   if (!refs.length && !scopes.length) throw new ChangeSetError('name the refs to compare, or planned scopes with --scope name=glob');

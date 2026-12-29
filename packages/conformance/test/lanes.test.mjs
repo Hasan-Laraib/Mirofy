@@ -10,6 +10,7 @@ import { makeLanesFixture } from './helpers/lanes-fixture.mjs';
 import { mergeTrees, mergeCommit, diffChanges } from '../../explain/src/git-history.mjs';
 import { readRevisionSide } from '../../explain/src/impact-repo.mjs';
 import { ruleOutcomes, hidesImports } from '../../explain/src/impact.mjs';
+import { pairFindings } from '../../explain/src/lanes-view.mjs';
 import { analyseLanes, HUB_SHARE, MAX_LANES, NOTE_MAX_WORDS } from '../../explain/src/lanes.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-lanes-'));
@@ -839,7 +840,6 @@ test('[6.93] a path is never matched inside a longer path that starts with it', 
 });
 
 // ---- [6.118] lanes for comparing pull requests: names, one rule file, a shared scan cache -------
-import { pairFindings } from '../../explain/src/lanes-view.mjs';
 
 test('[6.118] lanes names each lane as given, and the pair, the notes and the merge order use the names', async () => {
   const { report } = await lanesForRepository(dir, { refs: [refs.rename, refs.report], names: ['this pull request', '#11'], base: 'main' });
@@ -895,5 +895,40 @@ test('[6.118] a shared scans cache scans the base and a repeated lane once acros
   assert.equal(second.report.pairs[0].verdict, 'independent');
   const conflict = await lanesForRepository(dir, { refs: ['rename', 'conflict'], base: 'main' });
   const pair = conflict.report.pairs[0];
-  assert.deepEqual(pairFindings(pair, (v) => `<${v}>`).filter((f) => f.includes('<src/app.js>')).length > 0, true);
+  assert.ok(pairFindings(pair, (v) => `<${v}>`).some((f) => f.includes('<src/app.js>')));
+});
+
+test('[6.118] a shared scans cache never mixes rule files, replays a scan\'s warnings to each caller and drops a failed scan', async () => {
+  const rulesDir = fs.mkdtempSync(path.join(tmp, 'rules-'));
+  try {
+    const none = path.join(rulesDir, 'none.json');
+    fs.writeFileSync(none, '{"rules": []}\n');
+    const given = { refs: ['cyc-a', 'cyc-b'], base: 'main' };
+    const pairOf = (result) => result.report.pairs[0];
+    const scans = new Map();
+    const judged = await lanesForRepository(dir, { ...given, scans });
+    const size = scans.size;
+    const emptied = await lanesForRepository(dir, { ...given, scans, rulesPath: none });
+    assert.equal(scans.size, size * 2, 'a scan under another rule file is a separate entry');
+    assert.equal(pairOf(judged).together.rules.length, 1);
+    assert.deepEqual(pairOf(emptied).together.rules, []);
+
+    // Warnings travel with a cached scan.
+    for (const held of scans.values()) held.warnings = ['stuck checkout'];
+    const again = await lanesForRepository(dir, { ...given, scans });
+    assert.equal(again.warnings.filter((w) => w === 'stuck checkout').length, size);
+
+    // A rejected scan is not kept.
+    const failing = new Map();
+    const broken = path.join(rulesDir, 'broken.json');
+    fs.writeFileSync(broken, '{nope');
+    await assert.rejects(lanesForRepository(dir, { ...given, scans: failing, rulesPath: broken }), /rule file/);
+    assert.equal(failing.size, 0);
+  } finally {
+    fs.rmSync(rulesDir, { recursive: true, force: true });
+  }
+});
+
+test('[6.118] names that is not a list is refused with ChangeSetError', async () => {
+  await assert.rejects(lanesForRepository(dir, { refs: [refs.rename, refs.report], names: /** @type {any} */ ('ab'), base: 'main' }), ChangeSetError);
 });

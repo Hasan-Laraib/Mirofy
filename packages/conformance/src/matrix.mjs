@@ -2487,6 +2487,8 @@ export const IMPORTED_ROWS = [
       '[6.118] lanes names each lane as given, and the pair, the notes and the merge order use the names',
       '[6.118] with rulesPath every lane and merge is judged by that one rule file, so a lane that deletes a rule cannot hide what breaks only together',
       '[6.118] a shared scans cache scans the base and a repeated lane once across calls',
+      "[6.118] a shared scans cache never mixes rule files, replays a scan's warnings to each caller and drops a failed scan",
+      '[6.118] names that is not a list is refused with ChangeSetError',
     ],
   },
   {
