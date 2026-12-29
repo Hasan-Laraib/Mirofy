@@ -989,7 +989,7 @@ test('[6.124] the gather step turns a refused listing into a stated reason and c
 
   const secretToken = 'ghs_TokenValueNeverShown0123';
   const runStep = (extra = {}) => {
-    const out = fs.mkdtempSync(path.join(work, 'out-'));
+    const out = fs.mkdtempSync(path.join(tmp, 'out-'));
     const outputs = path.join(out, 'github-output');
     fs.writeFileSync(outputs, '');
     fs.rmSync(marker, { force: true });
