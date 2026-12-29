@@ -2528,6 +2528,10 @@ export const IMPORTED_ROWS = [
       '[6.120] hotspots touched are the changed files in the base\'s top 20, by rank, with no score',
       '[6.120] a pull request that breaks its own rule file still gets reach, from the base\'s rules',
       '[6.120] a shallow clone says its hotspots rest on a cut history, and each part fails on its own',
+      '[6.120] a rule file the base cannot be read with is a stated reason for reach alone, naming the rule file and no scratch path',
+      '[6.120] a head that deletes or loosens the rule file changes only the changed count, never what is reached',
+      '[6.120] when the base is its own merge base one checkout serves the ranking and the base triggers, and the flags are unchanged',
+      '[6.120] a reason that carries the scratch copy of the rule file names the rule file instead, in either slash style',
     ],
   },
   {

@@ -23,6 +23,8 @@ stops being one.
 
 The base's rule file judges every section. It is read from the base commit and handed to the scan as a file outside the repository, so a pull request that loosens, deletes or breaks its own rules is still measured by the rules it is merging into. Each part is caught on its own: one that fails becomes `{checked: false, reason}` and the others are kept as they were. Collisions arrive in a later step and say so until then.
 
+A stated reason never carries the scratch path of the copied rule file: it names the rule file instead, and the scratch directory is also removed if the run is interrupted. When the base is its own merge base, one temporary checkout serves the hotspot ranking and the base's trigger read.
+
 ### Red flags for a pull request (unreleased)
 
 `packages/explain/src/pr-facts.mjs` computes six red flags for a change, each a list of cited items and never a score: more than 50 files changed, test files deleted, CI or workflow files edited, new external packages, automatic triggers added or changed, and hidden Unicode added. The change set is read from the merge base, so the base's later commits never count as this change.

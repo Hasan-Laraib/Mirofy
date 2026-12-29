@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { makePrFactsFixture } from './helpers/pr-facts-fixture.mjs';
 import { isolatedGitEnv } from './helpers/autorun-fixture.mjs';
 import { redFlags, RED_FLAGS } from '../../explain/src/pr-facts.mjs';
-import { readRedFlagInputs, prFactsForRepository } from '../../explain/src/pr-facts-repo.mjs';
+import { readRedFlagInputs, prFactsForRepository, reasonOf } from '../../explain/src/pr-facts-repo.mjs';
 import { assemblePrFacts } from '../../explain/src/pr-facts.mjs';
 import { isShallowRepository } from '../../explain/src/git-history.mjs';
 import { autorunSubject } from '../../explain/src/autorun.mjs';
@@ -261,4 +261,76 @@ test('[6.120] a shallow clone says its hotspots rest on a cut history, and each 
   assert.equal(given.hotspots.checked, true);
   assert.equal(given.redFlags.checked, true);
   assert.equal(given.redFlags.flags.length, RED_FLAGS.length);
+});
+
+// Fix round 1: stated reasons carry no scratch path; a part that throws leaves the others; the head's rule edits change nothing.
+const gitIn = (cwd) => {
+  const env = { ...process.env, ...isolatedGitEnv(tmp), GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+    GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid' };
+  return (...args) => execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false', ...args],
+    { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+};
+
+test('[6.120] a rule file the base cannot be read with is a stated reason for reach alone, naming the rule file and no scratch path', async () => {
+  const git = gitIn(dir);
+  git('checkout', '-q', '-b', 'base-broken', refs.main);
+  fs.writeFileSync(path.join(dir, 'architecture-rules.json'), '{not json');
+  git('commit', '-q', '-am', 'break the base rules');
+  const brokenBase = git('rev-parse', 'HEAD');
+  fs.appendFileSync(path.join(dir, 'src', 'core.js'), 'export const d1 = () => 1;\n');
+  git('commit', '-q', '-am', 'change core');
+  const head = git('rev-parse', 'HEAD');
+  git('checkout', '-q', '--detach', refs.main);
+  const before = new Set(scratchDirs());
+  const { facts } = await prFactsForRepository(dir, { base: brokenBase, head });
+  assert.equal(facts.reach.checked, false);
+  assert.match(facts.reach.reason, /architecture-rules\.json/);
+  assert.doesNotMatch(facts.reach.reason, /mirofy-prfacts/);
+  assert.equal(facts.reach.reason.includes(os.tmpdir()), false);
+  assert.equal(facts.reach.reason.includes(os.tmpdir().split('\\').join('/')), false);
+  assert.equal(facts.hotspots.checked, true);
+  assert.equal(facts.redFlags.checked, true);
+  assert.deepEqual(scratchDirs().filter((name) => !before.has(name)), []);
+});
+
+test('[6.120] a head that deletes or loosens the rule file changes only the changed count, never what is reached', async () => {
+  const git = gitIn(dir);
+  const plain = (await prFactsForRepository(dir, { base: refs.main, head: refs.flags })).facts.reach;
+  /** @type {Array<{name: string, edit: () => void}>} */
+  const edits = [{ name: 'deleted', edit: () => fs.rmSync(path.join(dir, 'architecture-rules.json')) },
+    { name: 'loosened', edit: () => { fs.writeFileSync(path.join(dir, 'architecture-rules.json'), '{"rules": []}\n'); } }];
+  for (const { name, edit } of edits) {
+    git('checkout', '-q', '-b', `rules-${name}`, refs.flags);
+    edit();
+    git('add', '-A');
+    git('commit', '-q', '-m', `${name} rules`);
+    const head = git('rev-parse', 'HEAD');
+    git('checkout', '-q', '--detach', refs.main);
+    const reach = (await prFactsForRepository(dir, { base: refs.main, head })).facts.reach;
+    assert.equal(reach.checked, true, name);
+    assert.deepEqual(reach.summary, { ...plain.summary, changed: plain.summary.changed + 1 }, name);
+    assert.deepEqual(reach.files.map((f) => [f.path, f.depth]), plain.files.map((f) => [f.path, f.depth]), name);
+    assert.deepEqual(reach.tests.map((t) => [t.path, t.depth, t.side]), plain.tests.map((t) => [t.path, t.depth, t.side]), name);
+  }
+});
+
+test('[6.120] when the base is its own merge base one checkout serves the ranking and the base triggers, and the flags are unchanged', async () => {
+  const { facts } = await prFactsForRepository(dir, { base: refs.main, head: refs.flags });
+  const alone = await readRedFlagInputs(dir, { mergeBase: refs.main, head: refs.flags, headInPlace: false });
+  assert.deepEqual(facts.redFlags.flags, redFlags({ ...alone, baseSha: refs.main, headSha: refs.flags }));
+});
+
+test('[6.120] a reason that carries the scratch copy of the rule file names the rule file instead, in either slash style', () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-prfacts-'));
+  try {
+    const rulesPath = path.join(scratch, 'rules.json');
+    fs.writeFileSync(rulesPath, '{}');
+    for (const shown of [rulesPath, rulesPath.split('\\').join('/'), fs.realpathSync.native(rulesPath)]) {
+      const text = reasonOf(new Error(`bad rules at ${shown}: nope\nsecond line`), { rulesPath, scratch, rulesName: 'architecture-rules.json' });
+      assert.equal(text, 'bad rules at architecture-rules.json: nope');
+    }
+    assert.equal(reasonOf(new Error(`under ${scratch}`), { rulesPath, scratch, rulesName: 'r.json' }), 'under <scratch>');
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
 });

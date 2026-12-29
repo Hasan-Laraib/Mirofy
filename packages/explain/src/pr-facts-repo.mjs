@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { readAutorun } from '../../scanner/src/adapters/autorun.mjs';
 import {
-  ChangeSetError, diffChanges, mergeBase, repositoryTop, resolveCommit, storedText, withRevisionCheckout, workingTreeChanges,
+  ChangeSetError, diffChanges, mergeBase, onInterrupt, repositoryTop, resolveCommit, storedText, withRevisionCheckout, workingTreeChanges,
 } from './git-history.mjs';
 import { impactForRepository } from './impact-repo.mjs';
 import { hotspotsForRepository } from './hotspots-repo.mjs';
@@ -17,10 +17,11 @@ const isPackageJson = (file) => file === 'package.json' || file.endsWith('/packa
 
 /**
  * @param {string} dir
- * @param {{mergeBase: string, head: string, headInPlace: boolean}} sides full shas; `headInPlace` says the
- *   checkout at `dir` is exactly `head` (so no temporary checkout is needed)
+ * @param {{mergeBase: string, head: string, headInPlace: boolean, baseAutorun?: any}} sides full shas; `headInPlace` says the
+ *   checkout at `dir` is exactly `head` (so no temporary checkout is needed); `baseAutorun` is the base's read when a
+ *   caller already holds a checkout of the merge base
  */
-export async function readRedFlagInputs(dir, { mergeBase, head, headInPlace }) {
+export async function readRedFlagInputs(dir, { mergeBase, head, headInPlace, baseAutorun = null }) {
   const changes = diffChanges(dir, { from: mergeBase, to: head });
   // `./` makes git read the path relative to `dir`, as the change set is.
   const textAt = (sha, file) => storedText(dir, `${sha}:./${file}`);
@@ -32,7 +33,7 @@ export async function readRedFlagInputs(dir, { mergeBase, head, headInPlace }) {
     }));
   let autorun;
   try {
-    const base = await withRevisionCheckout(dir, mergeBase, async (_dir, root) => readAutorun(root));
+    const base = baseAutorun ?? await withRevisionCheckout(dir, mergeBase, async (_dir, root) => readAutorun(root));
     const headRead = headInPlace
       ? readAutorun(repositoryTop(dir) ?? dir)
       : await withRevisionCheckout(dir, head, async (_dir, root) => readAutorun(root));
@@ -43,7 +44,19 @@ export async function readRedFlagInputs(dir, { mergeBase, head, headInPlace }) {
   return { changes, manifests, autorun };
 }
 
-const why = (error) => String(error?.message ?? error).split('\n')[0];
+const slashed = (text) => text.split('\\').join('/');
+/** The first line of an error, with the scratch copy of the rule file named as the rule file and no scratch path left. */
+export function reasonOf(error, { rulesPath, scratch, rulesName }) {
+  const variants = (target) => {
+    const out = new Set([target, slashed(target)]);
+    try { const real = fs.realpathSync.native(target); out.add(real); out.add(slashed(real)); } catch { /* not there */ }
+    return [...out].sort((a, b) => b.length - a.length);
+  };
+  let text = String(error?.message ?? error).split('\n')[0];
+  for (const form of variants(rulesPath)) text = text.split(form).join(rulesName);
+  for (const form of variants(scratch)) text = text.split(form).join('<scratch>');
+  return text;
+}
 
 /**
  * Reach, hotspots touched and red flags for a pull request, judged under the
@@ -64,8 +77,11 @@ export async function prFactsForRepository(dir, { base, head, baseRef = null, ru
 
   // The base's rule file judges every section, never the pull request's own.
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-prfacts-'));
+  const removeScratch = () => fs.rmSync(scratch, { recursive: true, force: true });
+  const forget = onInterrupt(removeScratch);
   try {
     const rulesPath = path.join(scratch, 'rules.json');
+    const why = (error) => reasonOf(error, { rulesPath, scratch, rulesName });
     const stored = storedText(dir, `${baseSha}:./${rulesName}`);
     if (stored !== null) fs.writeFileSync(rulesPath, stored);
 
@@ -78,10 +94,17 @@ export async function prFactsForRepository(dir, { base, head, baseRef = null, ru
       reach = { checked: false, reason: `reach could not be read: ${why(error)}` };
     }
 
+    // When the merge base is the base, one checkout serves the ranking and the base's autorun read.
+    let baseAutorun = null;
     let hotspots;
     try {
       const changes = diffChanges(dir, { from: common, to: headSha });
-      const report = await withRevisionCheckout(dir, baseSha, async (checkout) => (await hotspotsForRepository(checkout)).report, warnings);
+      const report = await withRevisionCheckout(dir, baseSha, async (checkout, root) => {
+        if (common === baseSha) {
+          try { baseAutorun = readAutorun(root); } catch { baseAutorun = null; }
+        }
+        return (await hotspotsForRepository(checkout)).report;
+      }, warnings);
       hotspots = hotspotsTouched(report, changes);
     } catch (error) {
       hotspots = { checked: false, reason: `hotspots could not be read: ${why(error)}` };
@@ -91,7 +114,7 @@ export async function prFactsForRepository(dir, { base, head, baseRef = null, ru
     try {
       const headInPlace = resolveCommit(dir, 'HEAD') === headSha
         && (({ changed, deleted }) => changed.length === 0 && deleted.length === 0)(workingTreeChanges(dir));
-      const inputs = await readRedFlagInputs(dir, { mergeBase: common, head: headSha, headInPlace });
+      const inputs = await readRedFlagInputs(dir, { mergeBase: common, head: headSha, headInPlace, baseAutorun });
       flags = redFlags({ ...inputs, baseSha: common, headSha });
     } catch (error) {
       flags = { checked: false, reason: `red flags could not be read: ${why(error)}` };
@@ -104,6 +127,7 @@ export async function prFactsForRepository(dir, { base, head, baseRef = null, ru
     });
     return { facts, warnings };
   } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
+    forget();
+    removeScratch();
   }
 }
