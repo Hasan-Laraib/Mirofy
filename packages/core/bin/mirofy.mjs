@@ -3725,12 +3725,18 @@ async function commandAutorun(argv) {
   }
 }
 
+// ISO-8601 only: a date, or a date and time with an optional zone. Date.parse alone also reads "2026" and "0".
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
+
 /**
  * `mirofy scent`: marks that fade, from reverts. `backfill` and `tidy` write the
  * shared store; `--why` only reads it. A mark is a fact, never a gate, so
  * success is exit 0 whether or not any mark exists.
  */
 async function commandScent(argv) {
+  // Everything a user or a repository supplied goes through `inert` before it is printed.
+  const { inert, inertJson } = await import(bundledModule('explain/src/autorun.mjs'));
+  const bare = (value) => inert(value).slice(1, -1);
   const positional = [];
   const why = [];
   const flags = { format: 'text' };
@@ -3738,7 +3744,7 @@ async function commandScent(argv) {
   let sawFormat = false;
   const value = (flag, i) => {
     const next = argv[i + 1];
-    if (next === undefined || next.startsWith('--')) fail(`scent: ${flag} needs a value.`);
+    if (next === undefined || next.startsWith('--')) fail(`scent: ${bare(flag)} needs a value.`);
     return next;
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -3748,7 +3754,7 @@ async function commandScent(argv) {
     if (arg === '--why') { why.push(value(arg, i)); i += 1; continue; }
     if (arg === '--since' || arg === '--now') { flags[arg.slice(2)] = value(arg, i); i += 1; continue; }
     if (arg === '--format') { flags.format = value(arg, i); sawFormat = true; i += 1; continue; }
-    if (arg.startsWith('--')) fail(`scent: unknown flag ${arg}.${NEWLINE}${NEWLINE}${usage()}`);
+    if (arg.startsWith('--')) fail(`scent: unknown flag ${bare(arg)}.${NEWLINE}${NEWLINE}${usage()}`);
     positional.push(arg);
   }
   const sub = positional[0] === 'backfill' || positional[0] === 'tidy' ? positional.shift() : null;
@@ -3757,12 +3763,12 @@ async function commandScent(argv) {
   if (positional.length > 1) fail(`scent: one directory at a time, not ${positional.length}.`);
   if (json) {
     if (sawFormat && flags.format !== 'json') {
-      fail(`scent: --json and --format ${flags.format} ask for two outputs; give one (--json is --format json).`);
+      fail(`scent: --json and --format ${bare(flags.format)} ask for two outputs; give one (--json is --format json).`);
     }
     flags.format = 'json';
   }
   if (!['text', 'markdown', 'json'].includes(flags.format)) {
-    fail(`scent: --format must be text, markdown or json, not ${JSON.stringify(flags.format)}.`);
+    fail(`scent: --format must be text, markdown or json, not ${inert(flags.format)}.`);
   }
   if (sub !== null && sawFormat && !json) fail(`scent: --format only applies to --why; ${sub} takes --json.`);
   if (flags.since !== undefined && sub !== 'backfill') fail('scent: --since only applies to backfill.');
@@ -3770,14 +3776,15 @@ async function commandScent(argv) {
   if (flags.noSpread && sub !== null) fail(`scent: --no-spread only applies to --why.`);
   let now = Date.now();
   if (flags.now !== undefined) {
-    now = Date.parse(flags.now);
-    if (!Number.isFinite(now)) fail(`scent: --now must be an ISO time, not ${JSON.stringify(flags.now)}.`);
+    now = ISO_TIME.test(flags.now) ? Date.parse(flags.now) : NaN;
+    if (!Number.isFinite(now)) fail(`scent: --now must be an ISO time, not ${inert(flags.now)}.`);
   }
   const target = path.resolve(positional[0] ?? '.');
-  if (!fs.existsSync(target)) fail(`No such directory: ${target}`);
-  if (!fs.statSync(target).isDirectory()) fail(`scent: not a directory: ${target}`);
-  const [repo, view, { ScentError }, { ChangeSetError, canonicalPath, repositoryTop }, { inert, inertJson }] = await Promise.all(
-    ['scent-repo', 'scent-view', 'scent', 'git-history', 'autorun'].map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
+  const typed = inert(positional[0] ?? '.');
+  if (!fs.existsSync(target)) fail(`No such directory: ${typed}`);
+  if (!fs.statSync(target).isDirectory()) fail(`scent: not a directory: ${typed}`);
+  const [repo, view, { ScentError }, { ChangeSetError, SinceError, canonicalPath, repositoryTop }] = await Promise.all(
+    ['scent-repo', 'scent-view', 'scent', 'git-history'].map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
   try {
     if (sub === 'backfill') {
       const result = repo.backfill(target, flags.since === undefined ? {} : { since: flags.since });
@@ -3810,8 +3817,10 @@ async function commandScent(argv) {
     else if (flags.format === 'markdown') console.log(view.scentMarkdown(result));
     else console.log(view.scentText(result));
   } catch (error) {
-    if (error instanceof ScentError || error instanceof ChangeSetError) fail(`scent: ${error.message}`);
-    throw error;
+    if (error instanceof SinceError) fail(`scent: ${bare(error.message)}`);
+    if (error instanceof ScentError || error instanceof ChangeSetError) fail(`scent: ${bare(error.message)}`);
+    // Anything else is one line, never a stack.
+    fail(`scent: could not finish: ${bare(String(error?.stderr || error?.message || error).split(NEWLINE)[0])}`);
   }
 }
 

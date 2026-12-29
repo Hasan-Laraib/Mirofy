@@ -80,8 +80,10 @@ test('--why after backfill names the mark in text and in JSON', () => {
   run(dir, ['backfill']);
   const text = run(dir, ['--why', 'a.js', '--now', NOW]);
   assert.equal(text.status, 0, text.all);
-  assert.match(text.out, /alarm:revert|revert/);
-  assert.match(text.out, /a\.js/);
+  const revert7 = git(dir, ['rev-parse', '--short=7', 'HEAD']).trim();
+  const reverted7 = git(dir, ['rev-parse', '--short=7', 'HEAD~1']).trim();
+  assert.ok(text.out.includes(`reverted in ${revert7} (reverts ${reverted7})`), text.out);
+  assert.ok(text.out.split('\n').some((line) => /\balarm\b/.test(line) && line.includes('a.js')), text.out);
   const json = run(dir, ['--why', 'a.js', '--why', 'b.js', '--now', NOW, '--json']);
   assert.equal(json.status, 0, json.all);
   const parsed = JSON.parse(json.out);
@@ -169,6 +171,7 @@ test('outside a repository every form exits 2 with a clear error', () => {
   for (const args of [['backfill'], ['tidy'], ['--why', 'a.js']]) {
     const r = run(dir, args);
     assert.equal(r.status, 2, `${args.join(' ')}: ${r.all}`);
+    assert.equal(r.out, '', 'nothing on stdout');
     assert.match(r.err, /not inside a git repository/);
   }
 });
@@ -180,7 +183,16 @@ test('a held lock is exit 2 with the reason', () => {
   fs.writeFileSync(lock, '');
   const r = run(dir, ['backfill']);
   assert.equal(r.status, 2, r.all);
-  assert.match(r.err, /another scent writer holds/);
+  assert.equal(r.out, '', 'nothing on stdout');
+  assert.match(r.err, /^scent: another scent writer holds .*scent\.lock; try again/m);
+  assert.ok(!fs.existsSync(storeOf(dir)), 'the held lock stopped the write');
+  fs.rmSync(lock);
+  assert.equal(run(dir, ['backfill']).status, 0);
+  fs.writeFileSync(lock, '');
+  const tidy = run(dir, ['tidy', '--now', NOW]);
+  assert.equal(tidy.status, 2, tidy.all);
+  assert.equal(tidy.out, '');
+  assert.match(tidy.err, /another scent writer holds/);
 });
 
 test('--why from a linked worktree reads the shared store', () => {
@@ -204,4 +216,60 @@ test('a directory argument names the repository, and an absolute --why inside it
   const r = run(tmp, ['--why', path.join(dir, 'a.js'), dir, '--now', NOW, '--json']);
   assert.equal(r.status, 0, r.all);
   assert.equal(JSON.parse(r.out).marks.length, 1);
+});
+
+test('a bad --since is exit 2 with a one-line reason, never a stack', () => {
+  const dir = revertedRepo();
+  for (const since of ['bad date', '2026-02-31', '']) {
+    const r = run(dir, ['backfill', '--since', since]);
+    assert.equal(r.status, 2, `${since}: ${r.all}`);
+    assert.equal(r.out, '');
+    assert.match(r.err, /^scent: --since/m);
+    assert.ok(!r.err.includes('file:///') && !/^\s+at /m.test(r.err), r.err);
+  }
+});
+
+test('--now takes ISO-8601 forms only', () => {
+  const dir = revertedRepo();
+  for (const now of ['2026-11-10', '2026-11-10T00:00', '2026-11-10T00:00:00', '2026-11-10T00:00:00.5Z', '2026-11-10T01:00:00+01:00']) {
+    const r = run(dir, ['--why', 'a.js', '--now', now, '--json']);
+    assert.equal(r.status, 0, `${now}: ${r.all}`);
+  }
+  for (const now of ['2026', '0', 'Nov 10 2026', '2026-11-10 00:00:00', '2026-11-10T25:00', '1e3', '']) {
+    const r = run(dir, ['--why', 'a.js', '--now', now]);
+    assert.equal(r.status, 2, `${JSON.stringify(now)}: ${r.all}`);
+    assert.match(r.err, /scent: --now must be an ISO time/);
+  }
+});
+
+test('control and bidi characters never reach stderr raw', () => {
+  const dir = revertedRepo();
+  const evil = 'x\u202e\u001b[31m\u0007y';
+  const checks = [
+    run(dir, [`--${evil}`]),
+    run(dir, ['--why', 'a.js', '--format', evil]),
+    run(dir, ['--why', 'a.js', '--now', evil]),
+    run(dir, ['backfill', '--since', evil]),
+    run(dir, ['backfill', path.join(tmp, `no-such-${evil}`)]),
+  ];
+  for (const r of checks) {
+    assert.equal(r.status, 2, r.all);
+    assert.ok(!/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(r.err), JSON.stringify(r.err));
+  }
+  const missing = run(dir, ['backfill', 'no-such-dir']);
+  assert.match(missing.err, /No such directory: "no-such-dir"/);
+  assert.ok(!missing.err.includes(dir));
+});
+
+test('a directory named backfill or tidy is reached as ./backfill', () => {
+  const parent = path.join(tmp, 'parent');
+  const dir = path.join(parent, 'backfill');
+  fs.mkdirSync(parent);
+  fs.renameSync(revertedRepo(), dir);
+  const r = run(parent, ['backfill', './backfill', '--json']);
+  assert.equal(r.status, 0, r.all);
+  assert.equal(JSON.parse(r.out).added, 2);
+  const why = run(parent, ['--why', 'backfill/a.js', './backfill', '--now', NOW, '--json']);
+  assert.equal(why.status, 0, why.all);
+  assert.equal(JSON.parse(why.out).marks.length, 1);
 });
