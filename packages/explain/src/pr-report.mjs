@@ -383,12 +383,16 @@ export function deltaSection(delta, limit = 20) {
  * @param {string} [options.artifactUrl] where the rendered head diagram was uploaded
  * @param {object} [options.delta] what repositoryDelta() returns, when the delta was drawn
  * @param {string} [options.baselineNote] one line about the baseline file itself (missing, changed)
+ * @param {Array<{label: string, render: (limit: number) => {lines: string[], summary: string}}>} [options.sections]
+ *        more sections (pr-facts-view.mjs), shown after the rules and before the drift, each rendered at the
+ *        same list limit as the rest; none given, the report is what it was without them
  * @returns {{markdown: string, violations: number, unproven: number, baselined: number|string,
  *            fixed: number, rulesError: boolean}}
  */
 export function prReport({
   drift, assertResult, hasRules, rulesError = null, rulesPath = 'architecture-rules.json',
   rulesFrom = 'base', failOn = 'none', proposed = null, artifactUrl = null, delta = null, baselineNote = null,
+  sections = [],
 }) {
   const evaluated = hasRules && !rulesError && assertResult;
   const violations = evaluated ? gating(assertResult).length : 0;
@@ -400,18 +404,22 @@ export function prReport({
     if (baselineNote) rules.lines.push('', `> ${baselineNote}`);
     const changes = driftSection(drift, limit);
     const drawn = deltaSection(delta, limit);
+    const extra = asArray(sections).map((section) => ({ label: section.label, ...section.render(limit) }));
     const lines = [
       PR_REPORT_MARKER,
       '## Mirofy architecture report',
       '',
-      `**Rules:** ${rules.summary} · **Drift:** ${changes.summary}${drawn.summary ? ` · **Delta:** ${drawn.summary}` : ''}`,
+      `**Rules:** ${rules.summary} · **Drift:** ${changes.summary}${drawn.summary ? ` · **Delta:** ${drawn.summary}` : ''}`
+        + extra.map((section) => ` · **${section.label}:** ${section.summary}`).join(''),
     ];
     if (artifactUrl) {
       lines.push('', `[Rendered head diagram](${encodeURI(String(artifactUrl))}) (workflow artifact)`
         + `${delta ? ', with the interactive Before / Delta / After page and light and dark SVGs of the delta' : ''}`);
     }
-    lines.push('', ...rules.lines, '', ...changes.lines, ...(drawn.lines.length ? ['', ...drawn.lines] : []), '', '---',
-      '<sub>Drift never fails a build. Only a violated rule can, and only with `fail-on: rule-violation`.</sub>');
+    lines.push('', ...rules.lines, ...extra.flatMap((section) => ['', ...section.lines]),
+      '', ...changes.lines, ...(drawn.lines.length ? ['', ...drawn.lines] : []), '', '---',
+      '<sub>Drift never fails a build. Only a violated rule can, and only with `fail-on: rule-violation`.'
+      + `${extra.length ? ' Red flags, collisions, reach and hotspots never fail a build.' : ''}</sub>`);
     return lines.join('\n');
   };
 

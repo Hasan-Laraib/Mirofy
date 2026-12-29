@@ -17,6 +17,12 @@ stops being one.
 
 ## 2026-12-29
 
+### Red flags, collisions, reach and hotspots in the pull-request comment (unreleased)
+
+`prFactsSections` in `packages/explain/src/pr-facts-view.mjs` turns the pull-request facts into four sections of the comment `pr-report.mjs` builds, after the rules and before the drift: red flags, each with its cited items in a collapsed list; collisions with other open pull requests, conflicts and breaks-together first with the Lanes findings, a heads-up and the Lanes note, the rest collapsed, and every pull request not compared named with its reason; reach, with the files and tests reached by imports; and the base's hotspots this change touches, by rank. The summary line gains one entry per section and the footer says none of them fails a build. A part that could not be gathered says why, in its section and in the summary, and `factsUnreadable` says so for a facts file that could not be read. Given no sections, the comment is what it was, byte for byte.
+
+Everything another pull request supplies is shown inert. Branch names, logins, paths and commands are code spans; titles, reasons and notes are escaped prose cut at 500 characters, which cannot ping, open a link, inject HTML or hide a character. A pull-request number is a code span, and a number, `GH-` reference or URL inside a title is broken with a joiner, because a bot comment that names `#34` posts a cross-reference into #34's timeline. A pull request the API listed twice was compared once, so its second listing is shown with its reason and not counted as one left out. Every list is cut to keep the comment under GitHub's limit, with the counts, the reasons and a pointer to `pr-facts.json` kept, and every collapsed list is closed.
+
 ### Collisions with open pull requests (unreleased)
 
 `collisionsForRepository` in `packages/explain/src/pr-collisions.mjs` compares this pull request with each other open pull request into the same base, through Lanes: the two heads as they would land on the base, and the merge git builds for the two, so a pair reads as a conflict, breaks together, coupled, unproven or independent, with the Lanes pair kept as its evidence. Conflicts and breaks-together come first. `prFactsForRepository` now fills its collisions part this way, under the base's rule file, with one scan cache for the run: the base and this head are scanned once, and each other pull request costs its own scan and one merge.

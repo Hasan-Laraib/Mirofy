@@ -19,6 +19,9 @@ import { lanesForRepository } from '../../explain/src/lanes-repo.mjs';
 import {
   COLLISIONS_LIMIT, COLLISIONS_MAX_LIMIT, COLLISIONS_SECONDS, PrFactsError, SELF_NAME, checkedBudget, collisionsForRepository, selectPulls,
 } from '../../explain/src/pr-collisions.mjs';
+import { prReport, MAX_BODY } from '../../explain/src/pr-report.mjs';
+import { prFactsSections, factsUnreadable } from '../../explain/src/pr-facts-view.mjs';
+import { evidenceDrift } from '../../explain/src/drift.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-prfacts-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -554,4 +557,177 @@ test('[6.121] no list, a stated gap, bad budgets and a shallow clone are reasons
   assert.deepEqual(thrown.facts.collisions.notCompared.slice(0, 3).map((entry) => entry.reason), Array(3).fill('not compared: boom'));
   const defaults = await prFactsForRepository(lanesFixture.dir, { base: lanesFixture.refs.main, head: lanesFixture.refs.rename });
   assert.deepEqual(defaults.facts.collisions, { checked: false, reason: 'no list of open pull requests was given (--pulls)' });
+});
+
+// Row 6.122. The four parts in the pull-request comment: after the rules,
+// every value from a pull request inert, the whole within the size limit.
+const graphOf = (facts) => ({ schemaVersion: 1, facts, gaps: [] });
+const noDrift = evidenceDrift(graphOf([]), graphOf([]));
+const TODAY = '<!-- mirofy:pr-report -->\n## Mirofy architecture report\n\n**Rules:** not checked · **Drift:** no change\n\n'
+  + '### Rules\n\nNo `architecture-rules.json` — rules not checked.\n\n### Architecture drift\n\n'
+  + 'No architecture facts changed. 0 fact(s) in both scans.\n\n> Changed facts between two scans. This is not a risk score, '
+  + 'not a merge recommendation, and not a claim that anything is safe: it reports what the evidence says differently.\n\n---\n'
+  + '<sub>Drift never fails a build. Only a violated rule can, and only with `fail-on: rule-violation`.</sub>';
+const ALLOWED_TAGS = new Set(['<details>', '</details>', '<summary>', '</summary>', '<sub>', '</sub>']);
+const tagsOf = (markdown) => [...markdown.matchAll(/<\/?[A-Za-z][^>]*>/g)].map((match) => match[0]);
+const countOf = (markdown, needle) => markdown.split(needle).length - 1;
+
+let flagsFacts = null;
+/** The `flags` head's real facts, with the lanes fixture's real collisions in place of its unchecked part. */
+const realFacts = () => (flagsFacts ??= (async () => {
+  const { facts } = await prFactsForRepository(dir, { base: refs.main, head: refs.flags, baseRef: 'main' });
+  const collisions = await collisionsForRepository(lanesFixture.dir, {
+    base: collisionBase, head: lanesFixture.refs.rename, pulls, self: 10, limit: 20, seconds: 300,
+  });
+  return { ...facts, collisions };
+})());
+
+const A = 'a'.repeat(40);
+const B = 'b'.repeat(40);
+const pairWith = (number, verdict, extra = {}) => ({
+  a: SELF_NAME, b: `#${number}`, verdict, overlap: ['src/app.js'], conflicts: verdict === 'conflict' ? ['src/app.js'] : [],
+  coupling: [], unproven: [], notRead: [], together: null, ...extra,
+});
+const collisionOf = (number, verdict, extra = {}) => ({
+  number, title: `Pull request ${number}`, author: `dev${number}`, headRef: `branch-${number}`, headSha: B, draft: false,
+  verdict, pair: pairWith(number, verdict), note: null, gaps: 0, ...extra,
+});
+/** Facts built by hand: one change, nothing reached, nothing touched, no collision, unless given. */
+/** @param {{reach?: any, hotspots?: any, flags?: any, collisions?: any}} [given] */
+const handFacts = ({ reach, hotspots, flags, collisions } = {}) => assemblePrFacts({
+  base: { sha: A, ref: 'main' }, head: { sha: B }, mergeBase: A,
+  reach: reach ?? { summary: { changed: 1, reached: 0, reachedAtBase: 0, tests: 0, impactedComponents: 0, mayAlsoAffect: 0 }, files: [], tests: [], gaps: [] },
+  hotspots: hotspots ?? { revision: A, top: 20, ranked: 3, window: { since: '12.months', commits: 4, range: null }, touched: [], gaps: [] },
+  redFlags: flags ?? redFlags({ changes: [{ status: 'modified', path: 'src/a.js' }], baseSha: A, headSha: B, manifests: [], autorun: { base: { entries: [], unicode: [], gaps: [] }, head: { entries: [], unicode: [], gaps: [] } } }),
+  collisions: collisions ?? { base: { sha: A, ref: 'main' }, limit: 20, seconds: 300, truncated: false, compared: [], notCompared: [] },
+});
+const reportOf = (facts) => prReport({ drift: noDrift, hasRules: false, sections: prFactsSections(facts) }).markdown;
+
+test('[6.122] the comment shows red flags, collisions, reach and hotspots after the rules, with the summary line and the footer', async () => {
+  const facts = await realFacts();
+  const markdown = reportOf(facts);
+  const headings = markdown.split('\n').filter((line) => line.startsWith('### '));
+  assert.deepEqual(headings, ['### Rules', '### Red flags', '### Collisions with open pull requests', '### Reach', '### Hotspots touched', '### Architecture drift']);
+  const summary = markdown.split('\n').find((line) => line.startsWith('**Rules:**'));
+  assert.ok(summary.includes('**Red flags:** Test files deleted, CI or workflow files edited, New external packages, Automatic triggers added or changed, Hidden Unicode added'), summary);
+  assert.ok(summary.includes('**Collisions:** 1 conflict, 1 breaks together of 3 compared'), summary);
+  assert.ok(summary.includes('**Reach:** 3 files, 2 tests'), summary);
+  assert.ok(summary.includes('**Hotspots:** 1 of top 20'), summary);
+  assert.ok(markdown.includes('`#12`'));
+  assert.doesNotMatch(markdown, /(^|[^`])#12\b/m);
+  assert.ok(markdown.includes('Red flags, collisions, reach and hotspots never fail a build.'));
+  // Each item cited, shortened to 12 hex digits; the heads-up is the lanes note for this pull request.
+  assert.ok(markdown.includes(`- \`package.json:9@${refs.flags.slice(0, 12)}\` \`is-even\``), markdown);
+  assert.ok(markdown.includes('Changed, not read for packages: `go.mod`.'));
+  assert.ok(markdown.includes('Not found: More than 50 files changed.'));
+  assert.ok(markdown.includes('- **conflict** with `#12` Alias add in the app — `conflict` by `dev12` (1 acknowledged gap(s))'), markdown);
+  assert.ok(markdown.includes('  - Heads-up: `#12` also changes `src/app.js`.'), markdown);
+  assert.ok(markdown.includes('  - Note: this pull request also changes src/app.js.'), markdown);
+  assert.ok(markdown.includes(`1 of the top 20 hotspots at \`${refs.main.slice(0, 12)}\` change here`), markdown);
+  assert.ok(markdown.includes(`- rank 1: \`src/core.js\` — 5 commits — \`src/core.js@${refs.main.slice(0, 12)}\``), markdown);
+  assert.doesNotMatch(markdown, /[0-9a-f]{13}/);
+  assert.equal(countOf(markdown, '<details>'), countOf(markdown, '</details>'));
+  // No sections: the comment is today's, byte for byte.
+  assert.equal(prReport({ drift: noDrift, hasRules: false }).markdown, TODAY);
+  assert.equal(prReport({ drift: noDrift, hasRules: false, sections: [] }).markdown, TODAY);
+});
+
+test('[6.122] text from other pull requests cannot ping, link, inject HTML or hide characters', () => {
+  const prefix = 'x` ](http://evil.test) @org/team <img src=x onerror=alert(1)> \u202E\u001b';
+  const evil = collisionOf(12, 'conflict', { title: `${prefix}${'y'.repeat(2000)}`, headRef: 'a`b|c', author: '@root' });
+  const markdown = reportOf(handFacts({ collisions: {
+    base: { sha: A, ref: 'main' }, limit: 20, seconds: 300, truncated: false, compared: [evil],
+    notCompared: [{ number: 40, title: 'Revert #34, GH-35 and see www.evil.test', reason: 'not compared: boom #36' }],
+  } }));
+  assert.doesNotMatch(markdown, /@(?!\u200D)org/);
+  assert.doesNotMatch(markdown, /<img/i);
+  assert.doesNotMatch(markdown, /(^|[^\\])\]\(http/m);
+  assert.doesNotMatch(markdown, /https?:\/\/evil|www\.evil/);
+  assert.doesNotMatch(markdown, /[\u202E\u001B]/);
+  assert.ok(markdown.includes('\\u{202E}'));
+  assert.ok(markdown.includes('`a\'b|c`'));
+  assert.ok(markdown.includes('`@root`'));
+  // The title is cut at 500 characters, with an ellipsis.
+  const kept = 500 - prefix.length;
+  assert.ok(markdown.includes(`${'y'.repeat(kept)}…`));
+  assert.equal(markdown.includes('y'.repeat(kept + 1)), false);
+  // A number named in a title or a reason is not a cross-reference.
+  assert.doesNotMatch(markdown, /(^|[^`])#3[456]\b|GH-35/m);
+  for (const tag of tagsOf(markdown)) assert.ok(ALLOWED_TAGS.has(tag), tag);
+});
+
+test('[6.122] an oversized report fits the comment limit, keeps every count and reason, and closes every details', () => {
+  const files = Array.from({ length: 6000 }, (_, i) => ({ path: `src/f${String(i).padStart(4, '0')}.js`, depth: 1, cite: `src/x.js:1@${B}` }));
+  const compared = Array.from({ length: 50 }, (_, i) => collisionOf(100 + i, i < 25 ? 'conflict' : 'independent', { title: 't'.repeat(400) }));
+  const notCompared = Array.from({ length: 200 }, (_, i) => ({ number: 200 + i, title: 'u'.repeat(400), reason: 'not compared: the 300-second budget was spent' }));
+  const facts = handFacts({
+    reach: { summary: { changed: 1, reached: 6000, reachedAtBase: 0, tests: 0, impactedComponents: 0, mayAlsoAffect: 0 }, files, tests: [], gaps: [] },
+    collisions: { base: { sha: A, ref: 'main' }, limit: 50, seconds: 300, truncated: true, compared, notCompared },
+  });
+  const { markdown } = prReport({ drift: noDrift, hasRules: false, sections: prFactsSections(facts) });
+  assert.ok(markdown.length <= MAX_BODY, String(markdown.length));
+  assert.ok(markdown.includes('**Collisions:** 25 conflict of 50 compared'));
+  assert.ok(markdown.includes('Compared with 50 open pull request(s) into `main`: 25 conflict, 25 independent.'));
+  assert.ok(markdown.includes('Files reached (6000)'));
+  assert.ok(markdown.includes('Not compared (200)'));
+  assert.ok(markdown.includes('> More than 50 other open pull requests target `main`; only the 50 most recently updated were compared.'));
+  assert.ok(markdown.includes('…and'));
+  assert.ok(markdown.includes('The full lists are in pr-facts.json in the workflow artifact.'));
+  assert.equal(countOf(markdown, '<details>'), countOf(markdown, '</details>'));
+  for (const tag of tagsOf(markdown)) assert.ok(ALLOWED_TAGS.has(tag), tag);
+});
+
+test('[6.122] a part not checked says why in its section and in the summary', () => {
+  const reason = 'the token may not list pull requests (HTTP 403); grant pull-requests: read';
+  const markdown = reportOf(handFacts({ collisions: { checked: false, reason } }));
+  assert.ok(markdown.includes(`### Collisions with open pull requests\n\nNot checked: ${reason}.`), markdown);
+  assert.ok(markdown.includes('**Collisions:** not checked'));
+  const none = prReport({ drift: noDrift, hasRules: false, sections: [factsUnreadable('no facts file was written')] }).markdown;
+  assert.ok(none.includes('### PR facts'));
+  assert.ok(none.includes('PR facts were not gathered: no facts file was written. The step log says why.'));
+  assert.ok(none.includes('**PR facts:** not gathered'));
+  assert.ok(none.includes('Red flags, collisions, reach and hotspots never fail a build.'));
+  const parts = reportOf(assemblePrFacts({ base: { sha: A, ref: 'main' }, head: { sha: B }, mergeBase: A,
+    reach: { checked: false, reason: 'scan failed' }, hotspots: { checked: false, reason: 'no history' },
+    redFlags: { checked: false, reason: 'diff failed' }, collisions: null }));
+  assert.ok(parts.includes('### Reach\n\nNot checked: scan failed.'));
+  assert.ok(parts.includes('### Hotspots touched\n\nNot checked: no history.'));
+  assert.ok(parts.includes('### Red flags\n\nNot checked: diff failed.'));
+  assert.ok(parts.includes('**Red flags:** not checked · **Collisions:** not checked · **Reach:** not checked · **Hotspots:** not checked'), parts);
+});
+
+test('[6.122] a flag lists what it could not read, and a collision shows its note, its gaps and a pull request listed twice', () => {
+  const flags = redFlags({
+    changes: [{ status: 'modified', path: 'AGENTS.md' }, { status: 'modified', path: 'package.json' }],
+    baseSha: A, headSha: B, manifests: [{ path: 'package.json', before: '{', after: '{"dependencies": {"x": "1"}}' }],
+    autorun: { base: { entries: [], unicode: [], gaps: [] }, head: { entries: [], unicode: [], gaps: [{ path: 'AGENTS.md', reason: 'too large' }] } },
+  });
+  const compared = [
+    collisionOf(11, 'independent', { note: 'lane #11 has no changes relative to main, so it cannot collide with anything.', gaps: 2, draft: true }),
+  ];
+  const notCompared = [{ number: 11, title: 'Older listing', reason: 'the API listed this pull request more than once' },
+    { number: 14, title: 'Gone', reason: 'head ffffffffffff is not in this clone (pushed since it was listed, or the fetch failed)' }];
+  const markdown = reportOf(handFacts({
+    flags,
+    reach: { summary: { changed: 2, reached: 1, reachedAtBase: 1, tests: 1, impactedComponents: 0, mayAlsoAffect: 0 },
+      files: [{ path: 'src/b.js', depth: 1, cite: `src/b.js:2@${B}` }], tests: [{ path: 'test/b.test.js', depth: 2, side: 'head', cite: `test/b.test.js:1@${B}` }],
+      gaps: [{ kind: 'not-analysed', reason: 'files no code adapter reads.' }] },
+    collisions: { base: { sha: A, ref: 'main' }, limit: 20, seconds: 300, truncated: false, compared, notCompared },
+  }));
+  assert.ok(markdown.includes('- **New external packages** (1)'), markdown);
+  assert.ok(markdown.includes('- Could not read: `package.json` at base: not valid JSON'), markdown);
+  assert.ok(markdown.includes('- Automatic triggers added or changed: not checked — could not read AGENTS.md at head: too large'), markdown);
+  assert.ok(markdown.includes('**Red flags:** New external packages, 2 not checked'), markdown);
+  assert.ok(markdown.includes('- independent with `#11` Pull request 11 — `branch-11` by `dev11` (draft) (2 acknowledged gap(s))'), markdown);
+  assert.ok(markdown.includes('  - Note: lane `#11` has no changes relative to `main`, so it cannot collide with anything.'), markdown);
+  assert.ok(markdown.includes('Not compared (1, 1 listed more than once)'), markdown);
+  assert.ok(markdown.includes('- `#11` Older listing: the API listed this pull request more than once'), markdown);
+  assert.ok(markdown.includes('**Collisions:** none of 1 compared collide'), markdown);
+  assert.ok(markdown.includes('2 changed file(s) reach 1 file(s) by imports, 1 of them test(s). 1 more imported deleted files at the base.'), markdown);
+  assert.ok(markdown.includes(`- \`src/b.js\` depth 1 — \`src/b.js:2@${B.slice(0, 12)}\``), markdown);
+  assert.ok(markdown.includes(`- \`test/b.test.js\` depth 2 — \`test/b.test.js:1@${B.slice(0, 12)}\``), markdown);
+  assert.ok(markdown.includes('> `not-analysed` files no code adapter reads.'), markdown);
+  assert.ok(markdown.includes('> Import reachability, not coverage: a reached test may never run the changed lines.'));
+  assert.ok(markdown.includes('0 of the top 20 hotspots at `aaaaaaaaaaaa` change here (ranked over 4 commits since 12.months).'), markdown);
+  assert.doesNotMatch(markdown, /(^|[^`])#1[14]\b/m);
 });

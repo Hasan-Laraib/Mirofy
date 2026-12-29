@@ -2557,6 +2557,26 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.122',
+    name: 'the pull-request comment shows red flags, collisions, reach and hotspots touched, every value from a pull request inert, within the comment size limit',
+    // The four parts sit after the rules and before the drift, each in the
+    // summary line. A title, branch name, login, path, reason or note from a
+    // pull request is a code span or inert prose: it cannot ping, link, inject
+    // HTML or hide a character, and a pull-request number is a code span, so
+    // the bot posts no cross-reference. Every list is cut to fit the comment;
+    // the counts and the reasons stay, and every <details> is closed.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'pr-facts.test.mjs',
+    testTitle: [
+      '[6.122] the comment shows red flags, collisions, reach and hotspots after the rules, with the summary line and the footer',
+      '[6.122] text from other pull requests cannot ping, link, inject HTML or hide characters',
+      '[6.122] an oversized report fits the comment limit, keeps every count and reason, and closes every details',
+      '[6.122] a part not checked says why in its section and in the summary',
+      '[6.122] a flag lists what it could not read, and a collision shows its note, its gaps and a pull request listed twice',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is
