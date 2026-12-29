@@ -12,7 +12,11 @@ import path from 'node:path';
 import {
   ChangeSetError, canonicalPath, gitRunner, resolveCommit, resolveSince,
 } from './git-history.mjs';
-import { HALF_LIVES, parseStore, recordKey, serialise, tidy, validRecord, ScentError } from './scent.mjs';
+import os from 'node:os';
+import { readWorkingSide } from './impact-repo.mjs';
+import {
+  HALF_LIVES, REMOVE_BELOW, parseStore, recordKey, serialise, strengthOf, tidy, validRecord, ScentError,
+} from './scent.mjs';
 
 const NUL = String.fromCharCode(0);
 const FIELD = String.fromCharCode(31);
@@ -311,4 +315,111 @@ export function tidyStore(dir, { now = Date.now() } = {}) {
     }
     return { kept: kept.length, removed, gaps: gaps.length };
   });
+}
+
+/**
+ * @typedef {{path: string, record: ScentRecord, strength: number, via: null | {file: string}}} Smell
+ * @typedef {{line?: number, path?: string, reason: string}} SmellGap
+ */
+
+/** A path given on the command line, as a clean repository-relative POSIX path, or null. */
+function cleanPath(given) {
+  if (typeof given !== 'string') return null;
+  const slashed = given.replace(/\\/g, '/');
+  if (slashed === '' || slashed.startsWith('/') || /^[A-Za-z]:/.test(slashed)) return null;
+  if (slashed.split('/').includes('..')) return null;
+  const normal = path.posix.normalize(slashed);
+  return normal === '.' || normal.startsWith('../') ? null : normal;
+}
+
+const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * The marks on each path, and the marks on the files each path imports at half
+ * strength (a mark on X reaches every file that imports X). Never writes.
+ *
+ * The scan runs only when `spread` is true and the store holds a record, since
+ * it costs seconds. If it fails, the direct marks still show and the spread is
+ * one gap.
+ *
+ * @param {string} dir
+ * @param {string[]} paths relative to the repository top
+ * @param {{now?: number, spread?: boolean}} [options]
+ * @returns {Promise<{now: number, paths: string[], marks: Smell[], gaps: SmellGap[], store: string, storeShown: string}>}
+ */
+export async function smell(dir, paths, { now = Date.now(), spread = true } = {}) {
+  const store = readStore(dir);
+  /** @type {SmellGap[]} */
+  const gaps = store.gaps.map((gap) => ({ ...gap }));
+  const wanted = [];
+  for (const given of paths) {
+    const clean = cleanPath(given);
+    if (clean === null) gaps.push({ path: String(given), reason: 'not a path inside the repository' });
+    else if (!wanted.includes(clean)) wanted.push(clean);
+  }
+  /** @type {Map<string, ScentRecord[]>} */
+  const byPath = new Map();
+  for (const record of store.records) {
+    if (!byPath.has(record.path)) byPath.set(record.path, []);
+    byPath.get(record.path).push(record);
+  }
+  /** @type {Map<string, Map<string, Smell>>} per queried path, by record key */
+  const found = new Map(wanted.map((p) => [p, new Map()]));
+  for (const p of wanted) {
+    for (const record of byPath.get(p) ?? []) {
+      const strength = strengthOf(record, now);
+      if (strength >= REMOVE_BELOW) found.get(p).set(recordKey(record), { path: p, record, strength, via: null });
+    }
+  }
+  if (spread && store.records.length > 0 && wanted.length > 0) {
+    try {
+      const { side } = await readWorkingSide(dir);
+      for (const edge of side.dependencies ?? []) {
+        const mine = found.get(edge.from);
+        if (!mine || !edge.to || edge.from === edge.to) continue;
+        // A Go import names a package and cites one file of it; one hop over that
+        // file is enough in phase 1 (marks on the package's other files do not spread).
+        for (const record of byPath.get(edge.to) ?? []) {
+          const strength = strengthOf(record, now) / 2;
+          if (strength < REMOVE_BELOW) continue;
+          const key = recordKey(record);
+          const have = mine.get(key);
+          if (have && (have.via === null || have.via.file <= edge.to)) continue;
+          mine.set(key, { path: edge.from, record, strength, via: { file: edge.to } });
+        }
+      }
+    } catch (error) {
+      gaps.push({ reason: `the files a path imports could not be read, so only direct marks are shown: ${scanFailure(dir, error)}` });
+    }
+  }
+  const marks = [...found.values()].flatMap((m) => [...m.values()]);
+  marks.sort((a, b) => (b.strength - a.strength) || byText(a.path, b.path) || byText(a.record.evidence.revert, b.record.evidence.revert));
+  return { now, paths: wanted, marks, gaps, store: store.path, storeShown: shownStore(dir, store.path) };
+}
+
+const STORE_LABEL = '<git-common-dir>/mirofy/scent.jsonl';
+
+/** The store as printed: relative to the repository top when inside it, else a fixed label. Never an absolute path. */
+function shownStore(dir, file) {
+  try {
+    const top = canonicalPath(gitRunner(dir)(['rev-parse', '--show-toplevel']).trim());
+    const rel = path.relative(top, file).split(path.sep).join('/');
+    return rel === '' || rel.startsWith('..') || path.isAbsolute(rel) ? STORE_LABEL : rel;
+  } catch {
+    return STORE_LABEL;
+  }
+}
+
+/** The first line of a scan error, with the repository and temp directories hidden. */
+function scanFailure(dir, error) {
+  let text = String(error && error.message ? error.message : error).split(/\r?\n/)[0];
+  const hide = [dir, os.tmpdir()];
+  try {
+    hide.push(canonicalPath(gitRunner(dir)(['rev-parse', '--show-toplevel']).trim()));
+    hide.push(canonicalPath(os.tmpdir()));
+  } catch { /* the plain names still apply */ }
+  for (const name of hide.filter(Boolean).sort((a, b) => b.length - a.length)) {
+    for (const form of new Set([name, name.replace(/\\/g, '/'), path.resolve(name)])) text = text.split(form).join('<dir>');
+  }
+  return text;
 }
