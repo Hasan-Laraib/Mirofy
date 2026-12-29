@@ -2551,6 +2551,8 @@ export const IMPORTED_ROWS = [
       '[6.121] the most recently updated are compared up to the limit, and the cut is said',
       '[6.121] a spent time budget leaves the rest not compared with the reason, after the pair already running',
       '[6.121] a pair lanes cannot compare is not compared with its error, and the others still run',
+      '[6.121] a pull request listed twice, into another base or with a malformed head is skipped with the reason, and a bad limit is refused',
+      '[6.121] a pull request on this head is not compared, and one with no changes carries the lanes note',
       '[6.121] no list, a stated gap, bad budgets and a shallow clone are reasons, never a throw',
     ],
   },

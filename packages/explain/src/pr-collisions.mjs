@@ -23,9 +23,25 @@ const SHA = /^[0-9a-fA-F]{40}$/;
 const WHOLE = /^[1-9][0-9]{0,8}$/;
 
 /**
- * What compares two heads: Lanes, or a stand-in with its shape (tests). Only `report.pairs` is read.
+ * What compares two heads: Lanes, or a stand-in with its shape (tests). Only `report.pairs`, `notes` and `gaps` are read.
  * @typedef {(dir: string, options: {refs: string[], names: string[], base: string, rulesPath: string|null,
- *   scans: Map<string, any>}) => Promise<{report: {pairs: any[]}}>} LanesOf
+ *   scans: Map<string, any>}) => Promise<{report: {pairs: any[], notes?: Record<string, string>, gaps?: any[]}}>} LanesOf
+ */
+
+/**
+ * One pull request compared with this one. `pair` is the Lanes pair, its lanes named SELF_NAME and `#<number>`;
+ * `note` is Lanes' note for the other lane (null when the report has none); `gaps` counts the report's
+ * acknowledged gaps.
+ * @typedef {{number: number, title: string, author: string|null, headRef: string|null, headSha: string, draft: boolean,
+ *   verdict: string, pair: any, note: string|null, gaps: number}} Collision
+ */
+
+/**
+ * The collisions part: compared, or a stated reason. Not checked, it is exactly `{checked: false, reason}`; checked,
+ * `reason` is null and every other field is there. `notCompared` names every pull request that was listed and not
+ * compared; the ones cut by the count budget are `truncated` instead.
+ * @typedef {{checked: boolean, reason: string|null, base?: {sha: string, ref: string}, limit?: number, seconds?: number,
+ *   truncated?: boolean, compared?: Collision[], notCompared?: Array<{number: number|null, title: string, reason: string}>}} Collisions
  */
 
 /** The list of open pull requests is not what the API gives. */
@@ -53,50 +69,75 @@ export function checkedBudget(value, { name, max, fallback }) {
 }
 
 const textOr = (value, fallback) => (typeof value === 'string' ? value : fallback);
-const timeOf = (pull) => {
-  const time = pull.updatedAt === null ? NaN : Date.parse(pull.updatedAt);
+const objectOr = (value) => (value !== null && typeof value === 'object' ? value : {});
+const timeOf = (updatedAt) => {
+  const time = typeof updatedAt === 'string' ? Date.parse(updatedAt) : NaN;
   return Number.isNaN(time) ? -Infinity : time;
 };
 
 /**
+ * @typedef {{number: number, title: string, author: string|null, headRef: string|null, headSha: string, draft: boolean,
+ *   updatedAt: string|null}} Pull
+ * @typedef {{number: number|null, title: string, reason: string}} Skipped
+ */
+
+/**
  * The open pull requests to compare: every entry but this pull request, most
  * recently updated first (ties by the higher number), cut at `limit`. An entry
- * without a number or a head commit is skipped with the reason; the cut is
- * `truncated`. `refspecs` are what the Action fetches, one per selected pull
- * request, with no destination.
+ * without a number or a head commit, listed again under the same number (the
+ * most recently updated is kept) or into another base than `base` is skipped
+ * with the reason; the cut is `truncated`. `refspecs` are what the Action
+ * fetches, one per selected pull request, with no destination. Text stays raw.
  *
  * @param {unknown} json the REST API's list
- * @param {{self: number|null, limit: number}} settings
- * @returns {{selected: Array<{number: number, title: string, author: string|null, headRef: string|null, headSha: string,
- *   draft: boolean, updatedAt: string|null}>, skipped: Array<{number: number|null, title: string, reason: string}>,
- *   truncated: boolean, refspecs: string[]}}
- * @throws {PrFactsError} when the list is not an array
+ * @param {{self?: number|null, limit?: unknown, base?: string|null}} settings `base` is the branch the pull requests
+ *   must target; null compares every entry
+ * @returns {{selected: Pull[], skipped: Skipped[], truncated: boolean, refspecs: string[]}}
+ * @throws {PrFactsError} when the limit is not a whole number from 1 to 50, or the list is not an array
  */
-export function selectPulls(json, { self = null, limit }) {
+export function selectPulls(json, { self = null, limit, base = null }) {
+  const count = checkedBudget(limit, { name: 'collisions-limit', max: COLLISIONS_MAX_LIMIT, fallback: COLLISIONS_LIMIT });
+  if ('reason' in count) throw new PrFactsError(count.reason);
   if (!Array.isArray(json)) throw new PrFactsError('the list of open pull requests could not be read: not a JSON array');
   const own = self === null || self === undefined ? null : Number(self);
-  const candidates = [];
+  /** @type {Skipped[]} */
   const skipped = [];
-  const seen = new Set();
+  /** @type {Map<number, any>} the most recently updated entry for each number; the first listed on a tie */
+  const latest = new Map();
   for (const entry of json) {
-    const item = entry !== null && typeof entry === 'object' ? entry : {};
+    const item = objectOr(entry);
     const title = textOr(item.title, '');
     const number = Number.isSafeInteger(item.number) && item.number > 0 ? item.number : null;
     if (number === null) { skipped.push({ number: null, title, reason: 'the API gave no pull request number' }); continue; }
-    if (number === own || seen.has(number)) continue;
-    seen.add(number);
-    const head = item.head !== null && typeof item.head === 'object' ? item.head : {};
+    if (number === own) continue;
+    const held = latest.get(number);
+    const again = { number, title: '', reason: 'the API listed this pull request more than once' };
+    if (!held) latest.set(number, item);
+    else if (timeOf(item.updated_at) > timeOf(held.updated_at)) {
+      skipped.push({ ...again, title: textOr(held.title, '') });
+      latest.set(number, item);
+    } else skipped.push({ ...again, title });
+  }
+  /** @type {Pull[]} */
+  const candidates = [];
+  for (const [number, item] of latest) {
+    const title = textOr(item.title, '');
+    const target = objectOr(item.base).ref;
+    if (base !== null && base !== undefined && typeof target === 'string' && target !== base) {
+      skipped.push({ number, title, reason: `it targets ${target}, not ${base}` });
+      continue;
+    }
+    const head = objectOr(item.head);
     if (typeof head.sha !== 'string' || !SHA.test(head.sha)) { skipped.push({ number, title, reason: 'the API gave no head commit' }); continue; }
-    const user = item.user !== null && typeof item.user === 'object' ? item.user : {};
     candidates.push({
-      number, title, author: textOr(user.login, null), headRef: textOr(head.ref, null), headSha: head.sha.toLowerCase(),
-      draft: item.draft === true, updatedAt: textOr(item.updated_at, null),
+      number, title, author: textOr(objectOr(item.user).login, null), headRef: textOr(head.ref, null),
+      headSha: head.sha.toLowerCase(), draft: item.draft === true, updatedAt: textOr(item.updated_at, null),
     });
   }
-  candidates.sort((x, y) => timeOf(y) - timeOf(x) || y.number - x.number);
-  const selected = candidates.slice(0, limit);
+  candidates.sort((x, y) => timeOf(y.updatedAt) - timeOf(x.updatedAt) || y.number - x.number);
+  const selected = candidates.slice(0, count.value);
   return {
-    selected, skipped, truncated: candidates.length > limit,
+    selected, skipped, truncated: candidates.length > count.value,
     refspecs: selected.map((pull) => `refs/pull/${pull.number}/head`),
   };
 }
@@ -104,6 +145,17 @@ export function selectPulls(json, { self = null, limit }) {
 const firstLine = (error) => String(error?.message ?? error).split('\n')[0];
 /** By number; an entry the API gave no number keeps its place after every numbered one. */
 const byNumber = (x, y) => (x.number === null ? 1 : 0) - (y.number === null ? 1 : 0) || (x.number ?? 0) - (y.number ?? 0);
+
+/**
+ * Lanes' note for the other lane, or null when the report has none. Lanes was given the base by sha, so its
+ * "no changes relative to" note names the base by its ref instead.
+ */
+function noteOf(report, name, base) {
+  const note = report.notes?.[name];
+  if (typeof note !== 'string') return null;
+  const bySha = `lane ${name} has no changes relative to ${base.sha}, so it cannot collide with anything.`;
+  return note === bySha && base.ref ? `lane ${name} has no changes relative to ${base.ref}, so it cannot collide with anything.` : note;
+}
 
 /** Whether this clone holds the commit; a sha it lacks is not a ref anyone named wrongly. */
 function holds(dir, sha) {
@@ -117,17 +169,21 @@ function holds(dir, sha) {
  * stated by the caller, the budgets, a full history, a list given, a list
  * that reads. A pull request not compared is named with its reason; the time
  * budget is read after each pair, so a pair already running always finishes.
+ * `target` is the branch the listed pull requests must target (default `base.ref`; null compares every entry).
+ * A pull request whose head is this head is not compared: there is nothing to compare.
  *
  * @param {string} dir
  * @param {{base: {sha: string, ref: string}, head: string, pulls: unknown, gap?: string|null, enabled?: unknown,
  *   self?: number|null, limit?: unknown, seconds?: unknown, rulesPath?: string|null, scans?: Map<string, any>|null,
+ *   target?: string|null,
  *   lanesOf?: LanesOf, now?: () => number}} options
- * @returns {Promise<object>} `{checked: false, reason}`, or the comparisons
+ * @returns {Promise<Collisions>}
  */
 export async function collisionsForRepository(dir, {
   base, head, pulls = null, gap = null, enabled = 'true', self = null, limit, seconds, rulesPath = null, scans = null,
-  lanesOf = lanesForRepository, now = () => Date.now(),
+  target = base?.ref ?? null, lanesOf = lanesForRepository, now = () => Date.now(),
 }) {
+  /** @param {string} reason @returns {Collisions} */
   const unchecked = (reason) => ({ checked: false, reason });
   const on = String(enabled);
   if (on === 'false') return unchecked('collisions: false');
@@ -141,7 +197,7 @@ export async function collisionsForRepository(dir, {
   if (pulls === null || pulls === undefined) return unchecked('no list of open pull requests was given (--pulls)');
   let chosen;
   try {
-    chosen = selectPulls(pulls, { self, limit: count.value });
+    chosen = selectPulls(pulls, { self, limit: count.value, base: target });
   } catch (error) {
     if (error instanceof PrFactsError) return unchecked(error.message);
     throw error;
@@ -151,8 +207,11 @@ export async function collisionsForRepository(dir, {
   const compared = [];
   const notCompared = chosen.skipped.map(({ number, title, reason }) => ({ number, title, reason }));
   const present = [];
+  let headSha = String(head).toLowerCase();
+  try { headSha = resolveCommit(dir, head); } catch { /* Lanes states it, pair by pair */ }
   for (const pull of chosen.selected) {
-    if (holds(dir, pull.headSha)) present.push(pull);
+    if (pull.headSha === headSha) notCompared.push({ number: pull.number, title: pull.title, reason: 'not compared: its head is this pull request\'s head commit' });
+    else if (holds(dir, pull.headSha)) present.push(pull);
     else notCompared.push({ number: pull.number, title: pull.title, reason: `head ${pull.headSha.slice(0, 12)} is not in this clone (pushed since it was listed, or the fetch failed)` });
   }
   const budgetMs = time.value * 1000;
@@ -170,7 +229,8 @@ export async function collisionsForRepository(dir, {
       const [pair] = report.pairs;
       compared.push({
         number: pull.number, title: pull.title, author: pull.author, headRef: pull.headRef, headSha: pull.headSha,
-        draft: pull.draft, verdict: pair.verdict, pair,
+        draft: pull.draft, verdict: pair.verdict, pair, note: noteOf(report, `#${pull.number}`, base),
+        gaps: Array.isArray(report.gaps) ? report.gaps.filter((gap) => gap?.kind === 'acknowledged').length : 0,
       });
     } catch (error) {
       notCompared.push({ number: pull.number, title: pull.title, reason: `not compared: ${firstLine(error)}` });

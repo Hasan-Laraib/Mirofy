@@ -136,7 +136,8 @@ export async function prFactsForRepository(dir, {
     try {
       collisions = await collisionsForRepository(dir, {
         ...COLLISIONS, ...collisionOptions, base: { sha: baseSha, ref: baseRef ?? base }, head: headSha,
-        rulesPath, scans: new Map(), lanesOf, now,
+        // Entries are held to the base branch only when its name is given; a base given as a sha names no branch.
+        target: baseRef, rulesPath, scans: new Map(), lanesOf, now,
       });
       if (collisions.checked) {
         collisions.notCompared = collisions.notCompared.map((entry) => ({ ...entry, reason: why(entry.reason) }));

@@ -358,8 +358,9 @@ test('[6.121] each open pull request into the base is compared with this head, c
   assert.deepEqual(conflict.pair.conflicts, ['src/app.js']);
   assert.deepEqual({ ...conflict, pair: undefined }, {
     number: 12, title: 'Alias add in the app', author: 'dev12', headRef: 'conflict', headSha: lanesFixture.refs.conflict,
-    draft: false, verdict: 'conflict', pair: undefined,
+    draft: false, verdict: 'conflict', pair: undefined, note: 'this pull request also changes src/app.js.', gaps: 2,
   });
+  // The fixture acknowledges test/run.js's computed import; Lanes lists it once per lane, cited at each lane's commit.
   assert.equal(together.pair.a, '#11');
   assert.equal(together.pair.b, SELF_NAME);
   assert.ok(together.pair.together.unresolved.length > 0, 'report imports the file this head renames: unresolved only in the merge');
@@ -438,6 +439,59 @@ test('[6.121] a pair lanes cannot compare is not compared with its error, and th
   });
   assert.deepEqual(result.compared.map((c) => c.number), [11, 13]);
   assert.deepEqual(result.notCompared[0], { number: 12, title: 'Alias add in the app', reason: 'not compared: merge-tree failed' });
+});
+
+test('[6.121] a pull request listed twice, into another base or with a malformed head is skipped with the reason, and a bad limit is refused', () => {
+  const [, report, conflict, docs] = pulls;
+  const twice = selectPulls([
+    { ...report, title: 'Add a report (older)', updated_at: '2026-03-01T00:00:00Z' },
+    { ...report, title: 'Add a report (newer)', updated_at: '2026-03-25T00:00:00Z' },
+    report,
+  ], { self: 10, limit: 20, base: 'main' });
+  assert.deepEqual(twice.selected.map((p) => [p.number, p.title]), [[11, 'Add a report (newer)']]);
+  assert.deepEqual(twice.skipped, [
+    { number: 11, title: 'Add a report (older)', reason: 'the API listed this pull request more than once' },
+    { number: 11, title: 'Add a report', reason: 'the API listed this pull request more than once' },
+  ]);
+  const elsewhere = [{ ...conflict, base: { ref: 'release `x`' } }, docs];
+  assert.deepEqual(selectPulls(elsewhere, { self: 10, limit: 20, base: 'main' }).skipped,
+    [{ number: 12, title: 'Alias add in the app', reason: 'it targets release `x`, not main' }]);
+  assert.deepEqual(selectPulls(elsewhere, { self: 10, limit: 20, base: null }).selected.map((p) => p.number), [12, 13]);
+  const shaCase = selectPulls([
+    { ...report, head: { ref: 'report', sha: lanesFixture.refs.report.toUpperCase() } },
+    { ...conflict, head: { ref: 'conflict', sha: 'g'.repeat(40) } },
+    { ...docs, head: { ref: 'docs', sha: lanesFixture.refs.docs.slice(0, 12) } },
+  ], { self: 10, limit: 20 });
+  assert.deepEqual(shaCase.selected.map((p) => [p.number, p.headSha]), [[11, lanesFixture.refs.report]]);
+  assert.deepEqual(shaCase.skipped.map((entry) => [entry.number, entry.reason]),
+    [[12, 'the API gave no head commit'], [13, 'the API gave no head commit']]);
+  assert.throws(() => selectPulls(pulls, { self: 10, limit: '0' }), (error) => error instanceof PrFactsError
+    && error.message === 'collisions-limit must be a whole number from 1 to 50, not "0"');
+  assert.throws(() => selectPulls(pulls, { self: 10, limit: 51 }), PrFactsError);
+  assert.equal(selectPulls(pulls, { self: 10 }).selected.length, 4);
+});
+
+test('[6.121] a pull request on this head is not compared, and one with no changes carries the lanes note', async () => {
+  const [self] = pulls;
+  const given = [
+    { ...self, number: 20, title: 'Same head as this one' },
+    { ...self, number: 21, title: 'Already in main', head: { ref: 'behind', sha: lanesFixture.refs.main } },
+    { ...self, number: 22, title: 'Into a release branch', head: { ref: 'report', sha: lanesFixture.refs.report }, base: { ref: 'release' } },
+  ];
+  const result = await collisionsForRepository(lanesFixture.dir, { base: collisionBase, head: lanesFixture.refs.rename, pulls: given, self: 10 });
+  assert.deepEqual(result.compared.map((c) => [c.number, c.verdict, c.note]),
+    [[21, 'independent', 'lane #21 has no changes relative to main, so it cannot collide with anything.']]);
+  assert.equal(result.compared[0].gaps, 2);
+  assert.deepEqual(result.notCompared, [
+    { number: 20, title: 'Same head as this one', reason: 'not compared: its head is this pull request\'s head commit' },
+    { number: 22, title: 'Into a release branch', reason: 'it targets release, not main' },
+  ]);
+  // A Lanes stand-in without notes or gaps reads as none.
+  const bare = await collisionsForRepository(lanesFixture.dir, {
+    base: collisionBase, head: lanesFixture.refs.rename, pulls: [pulls[1]], target: null,
+    lanesOf: async () => ({ report: { pairs: [{ a: '#11', b: SELF_NAME, verdict: 'independent' }] } }),
+  });
+  assert.deepEqual([bare.compared[0].note, bare.compared[0].gaps], [null, 0]);
 });
 
 test('[6.121] no list, a stated gap, bad budgets and a shallow clone are reasons, never a throw', async () => {
