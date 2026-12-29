@@ -41,7 +41,14 @@ import path from 'node:path';
 // page's view, 10 KB its tests. It went over by 30 KB. Same reasoning as the
 // earlier raises: translated strings and reviewed source, not build output
 // or screenshots, and ~1 MB of headroom keeps the gate catching those.
-const BUDGET_MB = 11;
+//
+// Raised 11 -> 12 on 2026-12-29, with the pull-request facts. main measured
+// 10.88 MB before them; the branch adds about 250 KB of reviewed source and
+// tests (the facts, their collisions, their comment sections, a fixture suite
+// of about 1,100 lines, and the conformance rows) and measures 11.12 MB. Same
+// reasoning as the earlier raises: reviewed source, not build output or
+// screenshots, and ~0.9 MB of headroom keeps the gate catching those.
+const BUDGET_MB = 12;
 // `git ls-files` lists what is ALREADY tracked, which made this check blind to
 // exactly the change most likely to break it: five new screenshots pushed the
 // tree to 6.1 MB, and the gate passed locally -- the files were still untracked
