@@ -15,7 +15,7 @@
   <a href="https://www.npmjs.com/package/mirofy-cli"><img src="https://img.shields.io/npm/v/mirofy-cli?style=flat-square&color=3b82f6&label=mirofy-cli" alt="mirofy-cli on npm"></a>
   <img src="https://img.shields.io/badge/license-MIT-3b82f6?style=flat-square" alt="MIT licensed">
   <img src="https://img.shields.io/badge/runtime%20dependencies-0-7c3aed?style=flat-square" alt="Zero runtime dependencies">
-  <img src="https://img.shields.io/badge/conformance-166%20rows%20proved-3b82f6?style=flat-square" alt="166 conformance rows proved without a browser">
+  <img src="https://img.shields.io/badge/conformance-173%20rows%20proved-3b82f6?style=flat-square" alt="173 conformance rows proved without a browser">
   <img src="https://img.shields.io/badge/output-one%20HTML%20file-7c3aed?style=flat-square" alt="Output is one HTML file">
 </p>
 
@@ -624,6 +624,14 @@ passing. It runs Mirofy from the action's own checkout, installs nothing in your
 repository, and never needs `pull_request_target`: fork pull requests get a
 two-workflow example instead. See [docs/github-action.md](docs/github-action.md).
 Any command with `--ci` above can run as its own step beside it.
+
+The comment also carries four sections of facts about the change, each cited:
+red flags (test files deleted, CI files edited, new packages, automatic triggers
+or hidden Unicode added, more than 50 files), collisions with the other open
+pull requests into the same base, what the change reaches by imports, and which
+of the base's top hotspots it touches. Collisions run Lanes on each open pull
+request and need `pull-requests: read` and a clone with `fetch-depth: 0`; when
+they cannot be compared, the comment says why. None of them fails a build.
 
 ## Ten diagram types
 
@@ -1282,8 +1290,8 @@ that made it is a diagram held hostage.
 
 ## What is proved
 
-The conformance matrix has **188 rows**. **166 are proved without a browser**;
-21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 187.
+The conformance matrix has **195 rows**. **173 are proved without a browser**;
+21 more need headless Chrome (`MIROFY_CHROME`), bringing the total to 194.
 
 ```bash
 npm run check    # lint, types, 1,000+ tests, golden parity, conformance, size, audit

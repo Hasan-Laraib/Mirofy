@@ -20,6 +20,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read   # lists the open pull requests, for collisions
 
 jobs:
   drift:

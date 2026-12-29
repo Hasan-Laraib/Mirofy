@@ -115,7 +115,7 @@ function proofLines(report, fmt = PLAIN_RUNS) {
 
 /** One line per finding of a pair, each with its citation. */
 /** @param {any} pair @param {(value: any) => string} [p] @param {(value: any) => string} [mark] */
-function pairFindings(pair, p = (value) => String(value), mark = (value) => String(value)) {
+export function pairFindings(pair, p = (value) => String(value), mark = (value) => String(value)) {
   const lines = [];
   const list = (files) => files.map(p).join(', ');
   if (pair.verdict === 'conflict') {

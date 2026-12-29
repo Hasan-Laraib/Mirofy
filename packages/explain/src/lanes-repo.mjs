@@ -17,6 +17,7 @@
 import {
   ChangeSetError, defaultBranchRef, diffChanges, mergeBase, mergeCommit, mergeTrees, readChangeHistory, resolveCommit,
 } from './git-history.mjs';
+import path from 'node:path';
 import { readRevisionSide } from './impact-repo.mjs';
 import { DEFAULT_TEST_PATTERNS, analyseImpact, compileGlob } from './impact.mjs';
 import { analyseLanes, MAX_LANES } from './lanes.mjs';
@@ -66,12 +67,33 @@ function landOn(dir, baseSha, sha, fork) {
   return { landed: mergeCommit(dir, tree, baseSha, sha), conflicts: [] };
 }
 
-/** One scan per distinct sha, whoever asks. */
-function scanner(dir, warnings) {
-  const held = new Map();
-  return (sha) => {
-    if (!held.has(sha)) held.set(sha, readRevisionSide(dir, sha, { warnings }));
-    return held.get(sha);
+/**
+ * One scan per distinct (directory, rule file, sha), whoever asks. `cache` is the caller's, so a later call
+ * reuses these scans; its keys are `<absolute dir>\0<absolute rulesPath or ''>\0<sha>`, because a scan
+ * depends on all three. The warnings a scan produced are kept with it and replayed, once, into the warnings of
+ * every scanner that uses it; a scan that fails is dropped from the cache.
+ * @param {string} dir @param {string[]} warnings @param {{rulesPath?: string, cache?: Map<string, any>}} [settings]
+ */
+function scanner(dir, warnings, { rulesPath, cache } = {}) {
+  const held = cache ?? new Map();
+  const prefix = `${path.resolve(dir)}${NUL}${rulesPath ? path.resolve(rulesPath) : ''}${NUL}`;
+  const replayed = new Set();
+  return async (sha) => {
+    const key = `${prefix}${sha}`;
+    if (!held.has(key)) {
+      const own = [];
+      // The warnings the scan produced stay on its promise, so a cached scan can replay them.
+      const promise = Object.assign(readRevisionSide(dir, sha, { warnings: own, rulesPath }), { warnings: own });
+      held.set(key, promise);
+      promise.catch(() => { if (held.get(key) === promise) held.delete(key); });
+    }
+    const promise = held.get(key);
+    const scanned = await promise;
+    if (!replayed.has(key)) {
+      replayed.add(key);
+      warnings.push(...(promise.warnings ?? []));
+    }
+    return scanned;
   };
 }
 
@@ -85,9 +107,15 @@ function baseRefOf(dir, base) {
   return found;
 }
 
-async function refsMode(dir, { refs, base, prove, testPatterns }, warnings) {
+async function refsMode(dir, { refs, base, prove, testPatterns, names, rulesPath, cache }, warnings) {
   if (refs.length < 2 || refs.length > MAX_LANES) {
     throw new ChangeSetError(`lanes compares between 2 and ${MAX_LANES} refs; got ${refs.length}`);
+  }
+  if (names) {
+    if (names.length !== refs.length) throw new ChangeSetError(`names must give one name per ref: ${names.length} names for ${refs.length} refs`);
+    if (names.some((name) => !name)) throw new ChangeSetError('names must not hold an empty name');
+    const dup = names.find((name, index) => names.indexOf(name) !== index);
+    if (dup !== undefined) throw new ChangeSetError(`names must be unique; ${JSON.stringify(dup)} is given twice`);
   }
   const baseRef = baseRefOf(dir, base);
   const shas = refs.map((ref) => resolveCommit(dir, ref));
@@ -103,7 +131,7 @@ async function refsMode(dir, { refs, base, prove, testPatterns }, warnings) {
     return fork;
   });
 
-  const scan = scanner(dir, warnings);
+  const scan = scanner(dir, warnings, { rulesPath, cache });
   const baseScan = await scan(baseSha);
   const lanes = [];
   for (const [index, ref] of refs.entries()) {
@@ -111,7 +139,7 @@ async function refsMode(dir, { refs, base, prove, testPatterns }, warnings) {
     const { landed, conflicts } = landOn(dir, baseSha, sha, forks[index]);
     // A lane that does not land is read at its own commit: coupling still runs there.
     const scanned = await scan(landed ?? sha);
-    lanes.push({ name: ref, ref, sha, fork: forks[index], landed, landingConflicts: conflicts,
+    lanes.push({ name: names?.[index] ?? ref, ref, sha, fork: forks[index], landed, landingConflicts: conflicts,
       changes: diffChanges(dir, { from: forks[index], to: sha }), side: scanned.side, ruleFile: scanned.ruleFile });
   }
   lanes.sort((x, y) => byText(x.name, y.name));
@@ -164,7 +192,7 @@ async function refsMode(dir, { refs, base, prove, testPatterns }, warnings) {
   const mergeChecks = mergedOnto ? `${MERGE_CHECKS.refs} ${MERGE_CHECKS.landed}` : MERGE_CHECKS.refs;
   const full = { ...report, mode: 'refs', baseRef, mergeChecks, notes, pairs,
     ...(testPatterns.length ? { testPatterns } : {}), ...(proof ? { proof } : {}) };
-  const drawing = lanesDrawing({ base: { sha: baseSha, ref: baseRef }, given: refs, baseSide: baseScan.side,
+  const drawing = lanesDrawing({ base: { sha: baseSha, ref: baseRef }, given: refs.map((ref, index) => names?.[index] ?? ref), baseSide: baseScan.side,
     laneSides: new Map(lanes.map((lane) => [lane.name, lane.side])), report: full });
   return { report: full, drawing };
 }
@@ -278,17 +306,23 @@ export function checkLaneGlobs(globs) {
  * Which parallel changes collide.
  *
  * @param {string} dir
- * @param {{refs?: string[], base?: string, scopes?: Array<{name: string, globs: string[]}>, prove?: object|null, testPatterns?: string[]}} settings
+ * @param {{refs?: string[], base?: string, scopes?: Array<{name: string, globs: string[]}>, prove?: object|null, testPatterns?: string[], names?: string[]|null, rulesPath?: string|null, scans?: Map<string, any>|null}} settings
  *   `testPatterns` are globs for the files that count as tests (default: impact's); they are reported when given.
+ *   `names` are display names, one per ref, unique; `rulesPath` is the one rule file every side is judged by;
+ *   `scans` is a caller's Map of scans, used instead of a fresh one; it is keyed by absolute directory, absolute
+ *   rulesPath and sha together, so calls with another directory or rule file never share an entry.
  *   `prove` is {command, setup?, share?, timeoutSeconds?}: run that command on each lane and each clean merge.
  * @returns {Promise<{report: object, warnings: string[], drawing: object}>}
  *   `drawing` is the base model, the lane letters in the order given and the component of every changed file,
  *   for the map; the report does not hold it.
  */
-export async function lanesForRepository(dir, { refs = [], base, scopes = [], prove = null, testPatterns: givenPatterns = [] } = {}) {
+export async function lanesForRepository(dir, { refs = [], base, scopes = [], prove = null, testPatterns: givenPatterns = [],
+  names = null, rulesPath = null, scans = null } = {}) {
   const testPatterns = givenPatterns.map(String);
   /** @type {string[]} */
   const warnings = [];
+  if (names != null && !Array.isArray(names)) throw new ChangeSetError('names must be a list of display names, one per ref');
+  if (names && scopes.length) throw new ChangeSetError('names apply to refs, not to planned scopes');
   if (refs.length && scopes.length) throw new ChangeSetError('name refs or planned scopes, not both');
   if (!refs.length && !scopes.length) throw new ChangeSetError('name the refs to compare, or planned scopes with --scope name=glob');
   if (prove) {
@@ -299,7 +333,8 @@ export async function lanesForRepository(dir, { refs = [], base, scopes = [], pr
     if (usesTests(prove.command)) assertTestsUnquoted(prove.command);
   }
   const { report, drawing } = refs.length
-    ? await refsMode(dir, { refs, base, prove, testPatterns }, warnings)
+    ? await refsMode(dir, { refs, base, prove, testPatterns,
+      names: names ? names.map(String) : null, rulesPath: rulesPath ?? undefined, cache: scans ?? undefined }, warnings)
     : await scopesMode(dir, { scopes, base, testPatterns }, warnings);
   return { report, warnings, drawing };
 }

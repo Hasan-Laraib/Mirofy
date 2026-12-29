@@ -4,7 +4,8 @@
 //            [--artifact-url <url>] [--delta <architecture-delta.json>]
 //            [--out <report.md>] [--github-output <file>]
 //            [--gate-baseline <file>] [--proposed-baseline <file>] [--baseline <file>]
-//            [--baseline-name <name>] [--sarif <report.sarif>] [--repo-url <url>]`
+//            [--baseline-name <name>] [--sarif <report.sarif>] [--repo-url <url>]
+//            [--facts <pr-facts.json>]`
 //
 // The report the GitHub Action posts on a pull request (row 6.27): drift
 // between two scans, plus the architecture rules evaluated against the head.
@@ -48,6 +49,7 @@ import { prReport, code } from '../src/pr-report.mjs';
 import { applyBaseline, readBaseline } from '../src/baseline.mjs';
 import { toSarif, revisionOfGraph } from '../src/sarif.mjs';
 import { autorunFromGraph } from '../src/autorun.mjs';
+import { prFactsSections, factsUnreadable } from '../src/pr-facts-view.mjs';
 
 const flags = {};
 const argv = process.argv.slice(2);
@@ -59,6 +61,8 @@ function usage(message) {
   console.error(`pr-report: ${message}`);
   process.exit(2);
 }
+
+if ('facts' in flags && (!flags.facts || flags.facts.startsWith('--'))) usage('--facts needs a pr-facts.json file.');
 
 /** A scan directory or a graph file, as the graph file. */
 function graphPath(value, side) {
@@ -168,6 +172,20 @@ if (flags['proposed-rules']) {
   }
 }
 
+/**
+ * The sections of `pr-facts.mjs`'s file. Given and unreadable is a stated
+ * section, never silence; not given renders nothing new.
+ */
+function factsSections(file) {
+  if (!file) return [];
+  const resolved = path.resolve(file);
+  if (!fs.existsSync(resolved)) return [factsUnreadable('no facts file was written')];
+  let facts = null;
+  try { facts = readJson(resolved); } catch { facts = null; }
+  if (facts?.kind !== 'pr-facts') return [factsUnreadable(`${path.basename(resolved)} is not a pr-facts file`)];
+  return prFactsSections(facts);
+}
+
 const report = prReport({
   drift,
   assertResult: gating.assertResult,
@@ -180,6 +198,7 @@ const report = prReport({
   artifactUrl: flags['artifact-url'] || null,
   delta: readDelta(flags.delta),
   baselineNote,
+  sections: factsSections(flags.facts),
 });
 
 // SARIF from the gating result. Locations are read against the head, which is

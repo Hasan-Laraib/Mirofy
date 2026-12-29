@@ -2474,6 +2474,141 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.118',
+    name: 'lanes takes display names, one rule file for every side and a shared scan cache, for comparing pull requests',
+    // Three options for a caller that runs Lanes on one head against many
+    // others: `names` so pairs read as given, `rulesPath` so one rule file
+    // (the base's) judges every lane and merge, and `scans` so the base and a
+    // repeated lane are scanned once across calls. Defaults are today's.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'lanes.test.mjs',
+    testTitle: [
+      '[6.118] lanes names each lane as given, and the pair, the notes and the merge order use the names',
+      '[6.118] with rulesPath every lane and merge is judged by that one rule file, so a lane that deletes a rule cannot hide what breaks only together',
+      '[6.118] a shared scans cache scans the base and a repeated lane once across calls',
+      "[6.118] a shared scans cache never mixes rule files, replays a scan's warnings to each caller and drops a failed scan",
+      '[6.118] names that is not a list is refused with ChangeSetError',
+    ],
+  },
+  {
+    id: '6.119',
+    name: 'red flags for a pull request: many files, deleted tests, CI edited, new packages, automatic triggers and hidden Unicode added, each cited, none scored',
+    // Six cited facts about a change from its merge base. The test patterns,
+    // the CI paths and the threshold are constants a pull request cannot edit;
+    // a rename is not a deletion; a flag that could not be read says why.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'pr-facts.test.mjs',
+    testTitle: [
+      '[6.119] a pull request that deletes a test, edits CI, adds a package, an install script and hidden Unicode raises those five flags, each item cited',
+      '[6.119] more than 50 changed files is a flag listing them, and a quiet change raises none',
+      '[6.119] a renamed test is not a deleted test, and a moved workflow is CI edited',
+      '[6.119] when the autorun reader cannot run, its two flags say why and the other four still answer',
+      '[6.119] a package.json that cannot be read at the head is a gap, never a clean answer',
+      '[6.119] a file the autorun reader could not read at the head leaves its flags unchecked, or listed beside what was found',
+      '[6.119] a file the change did not touch that cannot be read stays a listed gap and leaves the flags checked',
+      '[6.119] the in-place head is read from the repository root, so a subdirectory run sees no new triggers',
+      '[6.119] a missing autorun input leaves both autorun flags unchecked',
+      '[6.119] a one-line package.json cites the file without a line, and nested CI and a deleted test directory are flagged',
+    ],
+  },
+  {
+    id: '6.120',
+    name: 'reach and hotspots touched for a pull request, read under the base\'s rules, each part reported or said not checked',
+    // Reach is import reachability from the merge base; the hotspots are the
+    // base's own ranking, so the pull request's commits cannot rank its files.
+    // The base's rule file judges both, so a pull request that breaks its own
+    // rules still gets an answer. A part that fails says why and nothing else.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'pr-facts.test.mjs',
+    testTitle: [
+      '[6.120] reach counts the files and tests the change reaches by imports, each cited by its first link',
+      '[6.120] hotspots touched are the changed files in the base\'s top 20, by rank, with no score',
+      '[6.120] a pull request that breaks its own rule file still gets reach, from the base\'s rules',
+      '[6.120] a shallow clone says its hotspots rest on a cut history, and each part fails on its own',
+      '[6.120] a rule file the base cannot be read with is a stated reason for reach alone, naming the rule file and no scratch path',
+      '[6.120] a base whose rule file is malformed leaves reach unchecked even when the head repairs it',
+      '[6.120] the flags read when the base is its own merge base equal an independent read',
+      '[6.120] a reason that carries the scratch copy of the rule file names the rule file instead, in either slash style',
+    ],
+  },
+  {
+    id: '6.121',
+    name: 'collisions with open pull requests: lanes on this head and each other head into the same base, by recency within a count and time budget, every pull request not compared named with the reason',
+    // The list of open pull requests is data the Action gives; nothing here
+    // touches the network. The most recently updated are compared, up to the
+    // count budget, and the cut is said; the time budget is read after each
+    // pair, so a pair already running finishes and the rest are named with the
+    // reason. A missing head, a shallow clone, a bad budget or no list is a
+    // stated reason, never an omission and never a row of "independent".
+    origin: 'N',
+    phase: 'P5',
+    proof: 'pr-facts.test.mjs',
+    testTitle: [
+      '[6.121] each open pull request into the base is compared with this head, conflicts and breaks-together first, with the lanes pair and its notes',
+      '[6.121] the most recently updated are compared up to the limit, and the cut is said',
+      '[6.121] a spent time budget leaves the rest not compared with the reason, after the pair already running',
+      '[6.121] a pair lanes cannot compare is not compared with its error, and the others still run',
+      '[6.121] a pull request listed twice, into another base or with a malformed head is skipped with the reason, and a bad limit is refused',
+      '[6.121] a pull request on this head is not compared, and one with no changes carries the lanes note',
+      '[6.121] no list, a stated gap, bad budgets and a shallow clone are reasons, never a throw',
+    ],
+  },
+  {
+    id: '6.122',
+    name: 'the pull-request comment shows red flags, collisions, reach and hotspots touched, every value from a pull request inert, within the comment size limit',
+    // The four parts sit after the rules and before the drift, each in the
+    // summary line. A title, branch name, login, path, reason or note from a
+    // pull request is a code span or inert prose: it cannot ping, link, inject
+    // HTML or hide a character, and a pull-request number is a code span, so
+    // the bot posts no cross-reference. Every list is cut to fit the comment;
+    // the counts and the reasons stay, and every <details> is closed.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'pr-facts.test.mjs',
+    testTitle: [
+      '[6.122] the comment shows red flags, collisions, reach and hotspots after the rules, with the summary line and the footer',
+      '[6.122] text from other pull requests cannot ping, link, inject HTML or hide characters',
+      '[6.122] an oversized report fits the comment limit, keeps every count and reason, and closes every details',
+      '[6.122] two conflicts sharing thousands of files keep every conflict and every not-compared reason, even in the shortest form',
+      '[6.122] a part not checked says why in its section and in the summary',
+      '[6.122] a flag lists what it could not read, and a collision shows its note, its gaps and a pull request listed twice',
+    ],
+  },
+  {
+    id: '6.123',
+    name: 'pr-facts writes the facts of a pull request offline from a repository and a pulls file, and pr-report --facts adds them to the comment or says they were not gathered',
+    // An Action helper beside pr-report. It reads a repository and a list the
+    // Action fetched, writes the facts whole or not at all, and puts only
+    // counts and one path where a log or a step output can show them.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'pr-facts.test.mjs',
+    testTitle: [
+      '[6.123] pr-facts writes the facts and the step outputs from a repository and a pulls file, offline',
+      '[6.123] pr-report --facts puts the sections in the report, and a missing facts file is said',
+      '[6.123] --refspecs lists the heads to fetch, and bad input exits 2 or is a stated reason',
+    ],
+  },
+  {
+    id: '6.124',
+    name: 'the GitHub Action lists open pull requests into the same base, fetches their heads without writing a ref, and posts red flags, collisions, reach and hotspots; any failure is a stated reason, never a failed job',
+    // The Action, not the CLI, reaches the network: `gh api` with the token in
+    // GH_TOKEN only, and `git fetch` of each pull request's head with no
+    // destination. A token that may not list, an empty token, no gh, a shallow
+    // clone or a failed listing is a reason in the facts; gh's stderr is never
+    // shown. The step's own script is run under bash with a stubbed gh.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'pr-facts.test.mjs',
+    testTitle: [
+      '[6.124] the action gathers PR facts in a step that cannot fail the job, with the token only in its environment and no ref written',
+      '[6.124] the gather step turns a refused listing into a stated reason and compares fetched heads, exit 0 both times',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is
