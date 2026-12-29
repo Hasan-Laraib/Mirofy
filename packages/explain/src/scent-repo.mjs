@@ -1,0 +1,244 @@
+// Scent against a real repository: the shared store, and alarms read from
+// reverts.
+//
+// The store is one append-only file under the repository's common git
+// directory, so every linked worktree sees the same marks and nothing is ever
+// committed. The pure rules (what a record is, how it fades) live in scent.mjs;
+// this file only asks git and moves bytes.
+
+import { Buffer } from 'node:buffer';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  ChangeSetError, canonicalPath, gitRunner, resolveCommit, resolveSince,
+} from './git-history.mjs';
+import { HALF_LIVES, parseStore, recordKey, serialise, tidy, validRecord, ScentError } from './scent.mjs';
+
+const NUL = String.fromCharCode(0);
+const FIELD = String.fromCharCode(31);
+// git ends the line with a period, or with ", reversing" when it reverts a merge.
+const REVERT_LINE = /^This reverts commit ([0-9a-f]{40})(?:\.|, reversing)?$/gm;
+
+/**
+ * @typedef {import('./scent.mjs').ScentRecord} ScentRecord
+ * @typedef {{commit: string, reason: string}} RevertGap
+ */
+
+/**
+ * Run git in `dir`, or refuse with a ChangeSetError when `dir` is in no repository.
+ *
+ * @param {string} dir
+ * @returns {(args: string[]) => string}
+ */
+function repoGit(dir) {
+  const git = gitRunner(dir);
+  try {
+    git(['rev-parse', '--git-dir']);
+  } catch {
+    throw new ChangeSetError(`${dir} is not inside a git repository. Scent is read from git, so the directory `
+      + 'must be a git repository.');
+  }
+  return git;
+}
+
+/**
+ * Where the marks live: `<git-common-dir>/mirofy/scent.jsonl`, absolute and
+ * canonical, so a linked worktree names the same file as the main one.
+ *
+ * @param {string} dir
+ * @returns {string}
+ */
+export function scentStorePath(dir) {
+  const common = repoGit(dir)(['rev-parse', '--git-common-dir']).trim();
+  return path.join(canonicalPath(path.resolve(dir, common)), 'mirofy', 'scent.jsonl');
+}
+
+/**
+ * @param {string} dir
+ * @returns {{records: ScentRecord[], gaps: {line:number, reason:string}[], path: string}}
+ */
+export function readStore(dir) {
+  const file = scentStorePath(dir);
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return { records: [], gaps: [], path: file };
+    throw error;
+  }
+  return { ...parseStore(text), path: file };
+}
+
+/**
+ * The files a commit changed against its first parent, as named after the
+ * change (a rename gives its new name; a deletion still counts).
+ *
+ * @param {(args: string[]) => string} git
+ * @param {string} sha
+ * @param {boolean} root
+ * @returns {string[]}
+ */
+function filesOf(git, sha, root) {
+  const base = ['diff-tree', '--no-commit-id', '-r', '-M', '--no-ext-diff', '--no-textconv', '--name-status', '-z'];
+  const out = git(root ? [...base, '--root', sha] : [...base, `${sha}^`, sha]);
+  const tokens = out.split(NUL);
+  const files = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const status = tokens[i];
+    if (status === '') continue;
+    if (status[0] === 'R' || status[0] === 'C') {
+      files.push(tokens[i + 2]);
+      i += 2;
+    } else {
+      files.push(tokens[i + 1]);
+      i += 1;
+    }
+  }
+  return files.filter((file) => typeof file === 'string' && file !== '');
+}
+
+/**
+ * Alarms for every commit reverted inside the window, one per file the
+ * reverted commit changed. Anything git cannot answer is a gap with a reason.
+ *
+ * @param {string} dir
+ * @param {{since?: string}} [options]
+ * @returns {{alarms: ScentRecord[], gaps: RevertGap[]}}
+ */
+export function revertsSince(dir, { since = '12.months' } = {}) {
+  const git = repoGit(dir);
+  const head = resolveCommit(dir, 'HEAD');
+  const anchor = new Date(git(['log', '-1', '--format=%cI', head]).trim()).toISOString();
+  const { cutoff } = resolveSince(since, anchor);
+  const log = git(['log', '-z', '--format=%H' + FIELD + '%cI' + FIELD + '%B', ...(cutoff ? [`--since=${cutoff}`] : []), head]);
+  /** @type {ScentRecord[]} */
+  const alarms = [];
+  /** @type {RevertGap[]} */
+  const gaps = [];
+  const seen = new Set();
+  for (const entry of log.split(NUL)) {
+    const [revert, committed, body] = entry.replace(/^\n+/, '').split(FIELD);
+    if (!revert || !body) continue;
+    const t = new Date(committed.trim()).toISOString();
+    const named = [...new Set([...body.matchAll(REVERT_LINE)].map((m) => m[1]))];
+    for (const reverted of named) {
+      const short = reverted.slice(0, 7);
+      try {
+        git(['cat-file', '-e', `${reverted}^{commit}`]);
+      } catch {
+        gaps.push({ commit: reverted, reason: `the reverted commit ${short} is not in this repository's history` });
+        continue;
+      }
+      const parents = git(['rev-list', '--parents', '-n', '1', reverted]).trim().split(' ').length - 1;
+      if (parents > 1) {
+        gaps.push({ commit: reverted, reason: `${short} is a merge; reverts a merge, so there is no single change set` });
+        continue;
+      }
+      let files;
+      try {
+        files = filesOf(git, reverted, parents === 0);
+      } catch {
+        gaps.push({ commit: reverted, reason: `git could not list the files of ${short}` });
+        continue;
+      }
+      for (const file of files) {
+        const candidate = {
+          v: 1, kind: 'alarm', source: 'revert', path: file, t, deposit: 1, halfLife: HALF_LIVES['alarm:revert'],
+          evidence: { reverted, revert },
+        };
+        const checked = validRecord(candidate);
+        if (checked.ok !== true) {
+          gaps.push({ commit: reverted, reason: `${short} changed a file whose name cannot be stored: ${checked.reason}` });
+          continue;
+        }
+        try {
+          serialise(checked.record);
+        } catch (error) {
+          if (!(error instanceof ScentError)) throw error;
+          gaps.push({ commit: reverted, reason: `${short} changed a file whose record is too long to store` });
+          continue;
+        }
+        const key = recordKey(checked.record);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        alarms.push(checked.record);
+      }
+    }
+  }
+  alarms.sort((a, b) => (a.t < b.t ? -1 : a.t > b.t ? 1 : 0)
+    || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+    || (a.evidence.reverted < b.evidence.reverted ? -1 : a.evidence.reverted > b.evidence.reverted ? 1 : 0));
+  return { alarms, gaps };
+}
+
+/** Whether a non-empty file lacks a final newline (a torn last line). */
+function endsTorn(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return false;
+    throw error;
+  }
+  try {
+    const { size } = fs.fstatSync(fd);
+    if (size === 0) return false;
+    const last = Buffer.alloc(1);
+    fs.readSync(fd, last, 0, 1, size - 1);
+    return last[0] !== 10;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/**
+ * Append the alarms the store does not already hold. Existing lines are never
+ * rewritten.
+ *
+ * `now` is accepted for symmetry with `tidyStore` and is not used: a mark's
+ * time is its reverting commit's time, never the clock.
+ *
+ * @param {string} dir
+ * @param {{since?: string, now?: string|number|Date}} [options]
+ * @returns {{added: number, already: number, gaps: RevertGap[], path: string}}
+ */
+export function backfill(dir, { since } = {}) {
+  const { alarms, gaps } = revertsSince(dir, since === undefined ? {} : { since });
+  const { records, path: file } = readStore(dir);
+  const have = new Set(records.map(recordKey));
+  const fresh = alarms.filter((alarm) => !have.has(recordKey(alarm)));
+  if (fresh.length > 0) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const lead = endsTorn(file) ? '\n' : '';
+    fs.appendFileSync(file, lead + fresh.map((alarm) => `${serialise(alarm)}\n`).join(''));
+  }
+  return { added: fresh.length, already: alarms.length - fresh.length, gaps, path: file };
+}
+
+/**
+ * Drop faded marks, repeated keys and unreadable lines. The kept marks go to a
+ * temp file in the store's directory, which is then renamed over the store.
+ *
+ * @param {string} dir
+ * @param {{now?: string|number|Date}} [options]
+ * @returns {{kept: number, removed: number, gaps: number}}
+ */
+export function tidyStore(dir, { now = Date.now() } = {}) {
+  const file = scentStorePath(dir);
+  if (!fs.existsSync(file)) return { kept: 0, removed: 0, gaps: 0 };
+  const { records, gaps } = readStore(dir);
+  const nowMs = now instanceof Date ? now.getTime() : typeof now === 'number' ? now : Date.parse(now);
+  if (!Number.isFinite(nowMs)) throw new ScentError('--now is not a time');
+  const { kept, removed } = tidy(records, nowMs);
+  if (removed > 0 || gaps.length > 0) {
+    const temp = `${file}.${process.pid}.tmp`;
+    try {
+      fs.writeFileSync(temp, kept.map((record) => `${serialise(record)}\n`).join(''));
+      fs.renameSync(temp, file);
+    } catch (error) {
+      fs.rmSync(temp, { force: true });
+      throw error;
+    }
+  }
+  return { kept: kept.length, removed, gaps: gaps.length };
+}

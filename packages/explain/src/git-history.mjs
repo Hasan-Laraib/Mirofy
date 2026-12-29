@@ -179,7 +179,7 @@ const GIT_FLAGS = ['--no-pager', '-c', 'log.showSignature=false', '-c', 'core.qu
  * @param {string} repoRoot
  * @returns {(args: string[], input?: string) => string}
  */
-function gitRunner(repoRoot, env = undefined) {
+export function gitRunner(repoRoot, env = undefined) {
   return (args, input) => execFileSync('git', [...GIT_FLAGS, ...args], {
     cwd: repoRoot,
     ...(env ? { env: { ...process.env, ...env } } : {}),
@@ -705,7 +705,7 @@ function pruneStaleSnapshots() {
 }
 
 /** A path by its canonical name (8.3 short names and symlinks resolved), even when the file itself is gone. */
-function canonicalPath(file) {
+export function canonicalPath(file) {
   const full = path.resolve(file);
   try { return fs.realpathSync.native(full); } catch { /* not there: resolve its directory */ }
   try { return path.join(fs.realpathSync.native(path.dirname(full)), path.basename(full)); } catch { return full; }
