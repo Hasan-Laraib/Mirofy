@@ -11,6 +11,7 @@ import {
 } from './git-history.mjs';
 import { impactForRepository } from './impact-repo.mjs';
 import { hotspotsForRepository } from './hotspots-repo.mjs';
+import { scrubScratchPaths } from './scratch-paths.mjs';
 import { assemblePrFacts, hotspotsTouched, reachOf, redFlags } from './pr-facts.mjs';
 import { COLLISIONS_LIMIT, COLLISIONS_SECONDS, collisionsForRepository } from './pr-collisions.mjs';
 import { lanesForRepository } from './lanes-repo.mjs';
@@ -41,7 +42,7 @@ export async function readRedFlagInputs(dir, { mergeBase, head, headInPlace, bas
       : await withRevisionCheckout(dir, head, async (_dir, root) => readAutorun(root));
     autorun = { base, head: headRead };
   } catch (error) {
-    autorun = { reason: `the automatic-trigger reader could not run: ${error.message}` };
+    autorun = { reason: `the automatic-trigger reader could not run: ${scrubScratchPaths(error.message)}` };
   }
   return { changes, manifests, autorun };
 }
@@ -57,7 +58,7 @@ export function reasonOf(error, { rulesPath, scratch, rulesName }) {
   let text = String(error?.message ?? error).split('\n')[0];
   for (const form of variants(rulesPath)) text = text.split(form).join(rulesName);
   for (const form of variants(scratch)) text = text.split(form).join('<scratch>');
-  return text;
+  return scrubScratchPaths(text);
 }
 
 const COLLISIONS = Object.freeze({ enabled: 'true', pulls: null, gap: null, self: null, limit: COLLISIONS_LIMIT, seconds: COLLISIONS_SECONDS });

@@ -250,7 +250,7 @@ export function hotspotsTouched(report, changes, { top = HOTSPOTS_TOP } = {}) {
   }));
   return {
     revision: report.revision, top, ranked: report.files.length,
-    window: { since: report.window.since, commits: report.window.commits, range: report.window.range },
+    window: { since: report.window.since, cutoff: report.window.cutoff ?? null, commits: report.window.commits, range: report.window.range },
     touched,
     gaps: report.gaps.map((gap) => ({ kind: gap.kind, reason: gapReason(gap) })),
   };

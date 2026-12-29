@@ -337,13 +337,13 @@ runs:
           # The open pull requests into this base, most recently updated first:
           # one page of two more than the limit, so this pull request and one
           # more fit and a cut list is seen. A limit that is not a whole number
-          # up to 50 asks for the default page, and pr-facts states why it is
+          # up to 50, with no leading zero, asks for the default page, and pr-facts states why it is
           # refused, so no arithmetic is done on anything but digits. The token
           # reaches gh through GH_TOKEN only. gh's stderr is never shown, only
           # searched for the 403, and then deleted.
           per_page=22
           case "$COLLISIONS_LIMIT" in
-            [0-9]|[0-9][0-9]) [ "$((10#$COLLISIONS_LIMIT))" -le 50 ] && per_page=$((10#$COLLISIONS_LIMIT + 2)) ;;
+            [1-9]|[1-9][0-9]) [ "$COLLISIONS_LIMIT" -le 50 ] && per_page=$((COLLISIONS_LIMIT + 2)) ;;
           esac
           if gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f base="$BASE_REF" \
               -f sort=updated -f direction=desc -F per_page="$per_page" > "$OUT/pulls.json" 2> "$OUT/gh-stderr"; then
@@ -397,7 +397,13 @@ runs:
         gathered=$?
         echo "::$token::"
         [ -z "$notice" ] || echo "::notice::$notice"
-        [ "$gathered" -eq 0 ] || echo "::notice::Mirofy gathered no PR facts; the report says so."
+        if [ "$gathered" -ne 0 ]; then
+          if [ -s "$OUT/pr-facts.json" ]; then
+            echo "::notice::Mirofy gathered the PR facts but could not set the step outputs; the report shows the facts."
+          else
+            echo "::notice::Mirofy gathered no PR facts; the report says so."
+          fi
+        fi
         exit 0
 
     - name: Upload the head diagram

@@ -9,6 +9,7 @@
 
 import { isShallowRepository, resolveCommit } from './git-history.mjs';
 import { jsonQuote } from './autorun.mjs';
+import { scrubScratchPaths } from './scratch-paths.mjs';
 import { lanesForRepository } from './lanes-repo.mjs';
 
 export const COLLISIONS_LIMIT = 20;
@@ -142,7 +143,7 @@ export function selectPulls(json, { self = null, limit, base = null }) {
   };
 }
 
-const firstLine = (error) => String(error?.message ?? error).split('\n')[0];
+const firstLine = (error) => scrubScratchPaths(String(error?.message ?? error).split('\n')[0]);
 /** By number; an entry the API gave no number keeps its place after every numbered one. */
 const byNumber = (x, y) => (x.number === null ? 1 : 0) - (y.number === null ? 1 : 0) || (x.number ?? 0) - (y.number ?? 0);
 

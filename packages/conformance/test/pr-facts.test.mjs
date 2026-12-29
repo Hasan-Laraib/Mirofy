@@ -873,7 +873,9 @@ test('[6.123] --refspecs lists the heads to fetch, and bad input exits 2 or is a
   assert.doesNotMatch(unwritable.stderr, /at |a-directory/);
   const noOutput = runFacts('--repo', dir, '--base', 'main', '--head', 'quiet', '--out', out, '--github-output', work);
   assert.equal(noOutput.status, 2, noOutput.stderr);
-  assert.match(noOutput.stderr, /^pr-facts: cannot write --github-output: [A-Z]+\n$/);
+  assert.match(noOutput.stderr, /^pr-facts: cannot write --github-output: [A-Z]+ \(the facts were written to --out; the step outputs were not set\)\n$/);
+  assert.doesNotMatch(noOutput.stderr, /no facts|not gathered/i);
+  assert.equal(JSON.parse(fs.readFileSync(out, 'utf8')).kind, 'pr-facts', 'the facts file was not written');
   const noFacts = spawnSync(process.execPath, [reportBin, '--base', work, '--head', work, '--facts'], { encoding: 'utf8' });
   assert.equal(noFacts.status, 2);
   assert.match(noFacts.stderr, /--facts needs a pr-facts\.json file/);
@@ -1052,6 +1054,11 @@ test('[6.124] the gather step turns a refused listing into a stated reason and c
   assert.ok(fs.readFileSync(args, 'utf8').split('\n').includes('per_page=52'), 'gh was not asked for 52 per page');
   assert.equal(widest.facts.collisions.limit, 50);
 
+  // A leading zero is no whole number to bash either: the default page, and node says why.
+  const zeroed = runStep({ COLLISIONS_LIMIT: '08' });
+  assert.ok(fs.readFileSync(args, 'utf8').split('\n').includes('per_page=22'), 'gh was not asked for the default page');
+  assert.equal(zeroed.facts.collisions.checked, false);
+
   // (d) Any other refusal: gh's exit code, never its words.
   stub("echo 'gh: something secret (HTTP 500)' >&2\nexit 4");
   const failed = runStep();
@@ -1064,4 +1071,64 @@ test('[6.124] the gather step turns a refused listing into a stated reason and c
   assert.deepEqual(tokenless.facts.collisions,
     { checked: false, reason: 'github-token is empty (secrets are not passed to pull requests from forks)' });
   assert.equal(fs.existsSync(marker), false, 'gh ran without a token');
+});
+
+// Fix wave: the size loop keeps the shortest render, and the shortest form caps the loud lines.
+test('[6.122] fifty hostile conflicts stay within MAX_BODY, and the shortest render is kept when nothing fits', () => {
+  const hostile = (i) => collisionOf(700 + i, i % 2 ? 'conflict' : 'breaks-together', {
+    title: `${'t'.repeat(3000)} @org/team ${i}`, headRef: `b${i}-${'r'.repeat(300)}`,
+    pair: pairWith(700 + i, i % 2 ? 'conflict' : 'breaks-together', {
+      overlap: Array.from({ length: 60 }, (_, n) => `src/${'d'.repeat(120)}/file-${i}-${n}.js`),
+      conflicts: Array.from({ length: 60 }, (_, n) => `src/${'d'.repeat(120)}/file-${i}-${n}.js`),
+    }),
+  });
+  const facts = handFacts({ collisions: {
+    base: { sha: A, ref: 'main' }, limit: 50, seconds: 300, truncated: false, compared: Array.from({ length: 50 }, (_, i) => hostile(i)), notCompared: [],
+  } });
+  const collisions = prFactsSections(facts)[1];
+  const shortest = collisions.render(0).lines;
+  const loud = shortest.filter((line) => line.startsWith('- **'));
+  assert.ok(loud.length <= 10, `${loud.length} loud lines at limit 0`);
+  assert.ok(shortest.includes('- …and 40 more'), shortest.join('\n').slice(0, 3000));
+  assert.ok(shortest.join('\n').length <= collisions.render(1).lines.join('\n').length, 'limit 0 is longer than limit 1');
+  const { markdown } = prReport({ drift: noDrift, hasRules: false, sections: prFactsSections(facts) });
+  assert.ok(markdown.length <= MAX_BODY, String(markdown.length));
+
+  // When another section alone is over the limit, the shortest render of the rest is the one kept.
+  const ballast = { label: 'Ballast', render: () => ({ lines: ['x'.repeat(MAX_BODY + 10)], summary: 'big' }) };
+  const over = prReport({ drift: noDrift, hasRules: false, sections: [...prFactsSections(facts), ballast] }).markdown;
+  assert.ok(over.length > MAX_BODY);
+  const lengths = [];
+  for (const limit of [20, 10, 5, 2, 1, 0]) {
+    lengths.push(shortest.length && prReport({ drift: noDrift, hasRules: false, sections: [{ label: 'Collisions', render: () => collisions.render(limit) }, ballast] }).markdown.length);
+  }
+  assert.ok(over.length <= Math.min(...lengths) + 4000, `${over.length} vs ${Math.min(...lengths)}`);
+  assert.ok(over.includes('- …and 40 more'), 'the kept render is not the shortest');
+});
+
+test('[6.122] hotspots name the window by its cutoff date, as the hotspots command does', () => {
+  const facts = handFacts({ hotspots: { revision: A, top: 20, ranked: 3,
+    window: { since: '12.months', cutoff: '2025-12-28T10:00:00+00:00', commits: 4, range: null }, touched: [], gaps: [] } });
+  const markdown = reportOf(facts);
+  assert.ok(markdown.includes('(ranked over 4 commits since 2025-12-28).'), markdown);
+  assert.doesNotMatch(markdown, /since 12\.months/);
+});
+
+test('[6.120] reasons never carry the path of a scratch checkout, in any slash or letter case', () => {
+  const root = os.tmpdir();
+  const real = fs.realpathSync.native(root);
+  const forms = [
+    `${root}${path.sep}mirofy-hotspots-123-abc${path.sep}tree`,
+    `${real}/mirofy-hotspots-123-abc/tree`,
+    `${real.split(path.sep).join('\\')}\\mirofy-lanes-9-x\\tree`,
+    `${real.toUpperCase()}/MIROFY-SCRATCH-1/tree`,
+    `${real.toLowerCase().split('/').join('\\')}\\Mirofy-Snap-2`,
+  ];
+  for (const form of forms) {
+    const error = new Error(`Command failed: git worktree add --detach ${form} abc\nstderr`);
+    const reason = reasonOf(error, { rulesPath: path.join(real, 'x', 'rules.json'), scratch: path.join(real, 'x'), rulesName: 'architecture-rules.json' });
+    assert.equal(reason, 'Command failed: git worktree add --detach <scratch> abc', form);
+  }
+  assert.equal(reasonOf(new Error(`kept ${real}${path.sep}other-dir${path.sep}x`), { rulesPath: '/nope/r', scratch: '/nope', rulesName: 'r' }),
+    `kept ${real}${path.sep}other-dir${path.sep}x`);
 });

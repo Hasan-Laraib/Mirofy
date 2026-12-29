@@ -17,6 +17,10 @@ stops being one.
 
 ## 2026-12-29
 
+### PR facts hardening (unreleased)
+
+The comment's size loop keeps the shortest render it has seen, so a longer last render can no longer replace a shorter one when nothing fits, and the shortest collisions form shows at most ten conflict lines and counts the rest. Reasons drop the path of any `mirofy-*` scratch directory under the system temp directory, in either slash style and any letter case. The hotspots line prints the window's cutoff date, as `mirofy hotspots` does, instead of `12.months`. The Action's `collisions-limit` check in bash accepts only a whole number with no leading zero, so `08` takes the default page and the facts say why. When `--github-output` cannot be written after the facts were, the log says the facts were written and the outputs were not set. The sample comment in `docs/github-action.md` is a real render.
+
 ### PR facts documentation (unreleased)
 
 `docs/github-action.md` describes the four new sections (red flags, collisions, reach, hotspots touched), the three inputs and two outputs, the trust model for other pull requests' text, a step that gates on the outputs for those who want one, and the local `pr-facts` run; the sample comment shows them. It states what the step needs: git 2.29 or later on a self-hosted runner (`--no-write-fetch-head`), and that the fetch has no timeout of its own because a composite step cannot set `timeout-minutes`, so the job's timeout is the bound. The README names the sections in one paragraph. The size budget in `scripts/check-size-budget.mjs` goes from 11 MB to 12 MB: main measured 10.88 MB, and the facts' source, tests and fixtures bring the tree to 11.12 MB. That is reviewed source, not build output, which is what the gate exists to catch. No behaviour change.

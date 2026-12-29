@@ -43,6 +43,7 @@ export function inert(value) {
     .replace(/\b(www)\./gi, `$1${ZWJ}.`);
 }
 
+const LOUD_LINES = 10;
 const FULL_LISTS = '> The full lists are in pr-facts.json in the workflow artifact.';
 
 /** A list cut at `limit`, with what was left out counted. `cut.any` says whether anything was. */
@@ -201,8 +202,9 @@ function collisionLine(collision, bold, brief = false) {
   const label = bold ? `**${labelOf(collision.verdict)}**` : labelOf(collision.verdict);
   const gaps = Number(collision.gaps) > 0 ? ` (${num(collision.gaps)} acknowledged gap(s))` : '';
   const title = brief ? cutTo(collision.title, BRIEF_TITLE) : collision.title;
-  return `- ${label} with ${pr(collision.number)} ${inert(title)} — ${code(collision.headRef ?? '?')}`
-    + ` by ${code(collision.author ?? '?')}${collision.draft ? ' (draft)' : ''}${gaps}`;
+  const shown = (value) => code(brief ? cutTo(value ?? '?', BRIEF_TITLE) : value ?? '?');
+  return `- ${label} with ${pr(collision.number)} ${inert(title)} — ${shown(collision.headRef)}`
+    + ` by ${shown(collision.author)}${collision.draft ? ' (draft)' : ''}${gaps}`;
 }
 
 function collisionsSection(part, limit) {
@@ -224,8 +226,8 @@ function collisionsSection(part, limit) {
   const quiet = compared.filter((c) => !loud.includes(c));
   const noteLine = (collision) => (collision.note == null ? [] : [`  - Note: ${noteText(collision.note)}`]);
   if (loud.length && limit === 0) {
-    // The shortest form still names every conflict and breaks-together, one bounded line each; the findings go.
-    lines.push('', ...loud.map((collision) => collisionLine(collision, true, true)));
+    // The shortest form names the first LOUD_LINES conflicts and breaks-together, one bounded line each, and counts the rest.
+    lines.push('', ...listed(loud, LOUD_LINES, (collision) => collisionLine(collision, true, true), cut));
     cut.any = true;
   } else if (loud.length) {
     lines.push('');
@@ -303,6 +305,12 @@ function reachSection(part, limit) {
   return { lines, summary: `${num(s.reached)} files, ${num(s.tests)} tests` };
 }
 
+/** The window's start as the hotspots command prints it: the cutoff date, else the spec as written. */
+function sinceText(window) {
+  if (window.cutoff) return inert(String(window.cutoff).slice(0, 10));
+  return inert(window.since ?? 'the first commit');
+}
+
 function hotspotsSection(part, limit) {
   const heading = '### Hotspots touched';
   if (!isChecked(part)) return notChecked(heading, part);
@@ -311,7 +319,7 @@ function hotspotsSection(part, limit) {
   const window = part.window ?? {};
   const lines = [heading, '',
     `${touched.length} of the top ${num(part.top)} hotspots at ${code(sha12(part.revision))} change here `
-    + `(ranked over ${num(window.commits)} commits since ${inert(window.since ?? 'the first commit')}).`];
+    + `(ranked over ${num(window.commits)} commits since ${sinceText(window)}).`];
   if (touched.length) {
     lines.push('', ...listed(touched, limit,
       (entry) => `- rank ${num(entry.rank)}: ${code(entry.path)} — ${num(entry.revisions)} commits — ${code(short(entry.cite))}`, cut));

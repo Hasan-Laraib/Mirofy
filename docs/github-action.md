@@ -551,6 +551,8 @@ Not found: More than 50 files changed, CI or workflow files edited, New external
 Compared with 2 open pull request(s) into `main`: 1 conflict, 1 independent.
 
 - **conflict** with `#34` Rework the store — `rework-store` by `alice`
+  - both change `packages/api/src/store.js`
+  - Heads-up: `#34` also changes `packages/api/src/store.js`.
 
 <details><summary>Coupled, independent or unproven (1)</summary>
 
@@ -566,7 +568,15 @@ Compared with 2 open pull request(s) into `main`: 1 conflict, 1 independent.
 
 <details><summary>Files reached (3)</summary>
 
-- `packages/api/src/store.js` depth 0 — `packages/api/src/store.js@1a2b3c4d5e6f`
+- `packages/api/src/store.js` depth 0 — `packages/api/src/store.js:1@1a2b3c4d5e6f`
+- `packages/api/src/routes.js` depth 1 — `packages/api/src/routes.js:3@1a2b3c4d5e6f`
+- `packages/web/src/report.js` depth 2 — `packages/web/src/report.js:2@1a2b3c4d5e6f`
+
+</details>
+
+<details><summary>Tests reached (1)</summary>
+
+- `test/store.test.js` depth 1 — `test/store.test.js:1@1a2b3c4d5e6f`
 
 </details>
 
@@ -574,7 +584,7 @@ Compared with 2 open pull request(s) into `main`: 1 conflict, 1 independent.
 
 ### Hotspots touched
 
-1 of the top 20 hotspots at `9f8e7d6c5b4a` change here (ranked over 240 commits since 2026-01-01).
+1 of the top 20 hotspots at `9f8e7d6c5b4a` change here (ranked over 240 commits since 2025-12-28).
 
 - rank 4: `packages/api/src/store.js` — 31 commits — `packages/api/src/store.js@9f8e7d6c5b4a`
 
@@ -606,8 +616,7 @@ Compared with 2 open pull request(s) into `main`: 1 conflict, 1 independent.
 > Changed facts between two scans. This is not a risk score, not a merge recommendation, and not a claim that anything is safe: it reports what the evidence says differently.
 
 ---
-<sub>Drift never fails a build. Only a violated rule can, and only with `fail-on: rule-violation`.</sub>
-<sub>Red flags, collisions, reach and hotspots never fail a build.</sub>
+<sub>Drift never fails a build. Only a violated rule can, and only with `fail-on: rule-violation`. Red flags, collisions, reach and hotspots never fail a build.</sub>
 ```
 
 With no rules file, the Rules section reads ``No `architecture-rules.json` —

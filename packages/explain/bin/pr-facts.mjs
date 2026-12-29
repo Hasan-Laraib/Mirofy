@@ -17,6 +17,8 @@
 // checked: each says why inside the file. Exit 2 when it could not run: a missing
 // `--repo`, `--base`, `--head` or `--out`, an unknown flag, a revision that names
 // no commit, or an output path that could be read as more than one output.
+// A `--github-output` that cannot be written also exits 2, after the facts file
+// was written; the message says so.
 //
 // stderr and the step outputs hold counts and the facts path only. Titles, branch
 // names and paths come from people who are not the reader, and a log line can be
@@ -127,7 +129,8 @@ if (flags['github-output']) {
   try {
     fs.appendFileSync(flags['github-output'], `red-flags=${flagsFound}\ncollisions=${colliding}\nfacts-path=${outFile}\n`);
   } catch (error) {
-    fail(`cannot write --github-output: ${error?.code ?? 'error'}`);
+    // The facts file is already whole on disk; the log must not say otherwise.
+    fail(`cannot write --github-output: ${error?.code ?? 'error'} (the facts were written to --out; the step outputs were not set)`);
   }
 }
 

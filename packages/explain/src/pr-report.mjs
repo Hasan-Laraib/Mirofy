@@ -423,10 +423,12 @@ export function prReport({
     return lines.join('\n');
   };
 
+  // The first render that fits is kept; when none fits, the shortest one is.
   let markdown = render(LIMITS[0]);
   for (const limit of LIMITS.slice(1)) {
     if (markdown.length <= MAX_BODY) break;
-    markdown = render(limit);
+    const next = render(limit);
+    if (next.length < markdown.length) markdown = next;
   }
   return {
     markdown,
