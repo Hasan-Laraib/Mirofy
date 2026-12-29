@@ -13,6 +13,9 @@ comment** that it edits on every push. The comment holds:
   `~`) and a line style as well as a colour, and each change citing
   `file:line@revision` from the side it came from. See
   [The architecture delta](#the-architecture-delta).
+- **Pull-request facts**: red flags, collisions with the other open pull
+  requests, what the change reaches, and which of the base's top hotspots it
+  touches, each cited. See [Pull-request facts](#pull-request-facts).
 - A link to the **rendered head diagram**, uploaded as a workflow artifact
   together with the interactive delta page and light and dark SVGs of the
   delta.
@@ -79,7 +82,10 @@ The rules file format is the one `mirofy assert` reads. This repository's own
 | `fail-on` | `none` | `none` never fails the job, not on drift, not on a violation, and not when Mirofy itself cannot produce a report. `rule-violation` fails it when a gating rule is violated, when the gating rules file cannot be evaluated, or when no report could be produced: a gate that cannot read its rules must not pass. Drift, unproven rules and proposed rules never fail. |
 | `comment` | `true` | Post or update the sticky comment. With `false`, the report goes to the job summary only, and the workflow needs no write permission. |
 | `comment-author` | `github-actions[bot]` | The login that owns the sticky comment. Only a comment by this login that starts with the marker is ever edited. Set it to your bot's login if `github-token` is not the default token. |
-| `github-token` | `${{ github.token }}` | The token used to comment. |
+| `github-token` | `${{ github.token }}` | The token used to comment, and to list the open pull requests for `collisions` (that needs `pull-requests: read`). |
+| `collisions` | `true` | Compare this pull request with the other open pull requests into the same base. `false` skips it, and the comment says `collisions: false`. Never fails a build. |
+| `collisions-limit` | `20` | How many other open pull requests to compare, the most recently updated first, from 1 to 50. More than that is a stated cut. |
+| `collisions-seconds` | `300` | Time budget for the comparisons, from 1 to 3600. When it is spent, each pull request left is named as not compared, with the budget as the reason. |
 | `base` | the pull request's base | The commit to compare against. On `pull_request` the default is the first parent of the merge commit `actions/checkout` checks out, which is the current tip of the base branch. If you check out something else, the default is its merge base with the PR's base. |
 | `artifact-name` | `mirofy-architecture` | The name of the workflow artifact holding the rendered head diagram and the architecture delta (`architecture-delta.html`, `.json`, `.light.svg`, `.dark.svg`). Change it if the action runs twice in one workflow. |
 | `baseline` | empty | Requires v0.11.0 or later. A known-violations baseline written by `mirofy assert --update-baseline`, relative to the repository root. With one, only a violation it does not list counts toward `violations`. Read from the same side as the rules (see [Baselines](#baselines-adopting-the-gate-on-a-legacy-repository)). Empty means no baseline. |
@@ -98,6 +104,8 @@ The rules file format is the one `mirofy assert` reads. This repository's own
 | `rules-error` | `true` when the gating rules file exists but could not be evaluated. |
 | `report-path` | Absolute path of the markdown report, for a later step to upload, post or attach. |
 | `artifact-url` | URL of the uploaded head diagram, when one was rendered. |
+| `red-flags` | Number of red-flag kinds found (of the six listed under [Pull-request facts](#pull-request-facts)). A fact, never a gate. |
+| `collisions` | Number of open pull requests whose comparison with this one is a conflict or breaks together. A fact, never a gate: it changes as other pull requests are pushed. |
 
 The report is always written to the job summary as well, whatever `comment` is
 set to.
@@ -295,6 +303,14 @@ HTML or mention anyone. In the workflow log, output that can carry such text is
 wrapped in `::stop-commands::`, so a file name cannot act as a workflow
 command.
 
+Other pull requests' titles, branch names and logins are untrusted, and are made
+inert before they are posted: names sit in code spans, prose is escaped, and a
+pull-request number is a code span so it never links. Listing them uses the token
+read-only, through the `GH_TOKEN` environment variable of one step and nowhere
+else. The fetch of their heads writes no ref, fetches no submodule and never
+prompts for credentials. The base's rules judge collisions, as they judge the
+other facts.
+
 The sticky comment is found by the `<!-- mirofy:pr-report -->` marker on its
 first line **and** its author (`comment-author`), so neither a person quoting
 the marker nor another bot ever has a comment overwritten. If the comment it
@@ -371,13 +387,126 @@ reporting the scan as failed. The scratch worktrees are removed on exit, on fail
 they are checked out with hooks off and Git LFS smudging skipped, and a scan
 directory handed to `--base-scan` or `--head-scan` is only read.
 
+## Pull-request facts
+
+Beside the drift and the delta, the comment carries four sections of facts about
+the change, each cited to a file (`path:line@sha` or `path@sha`). None of it is a
+score, and none of it fails a build. Where a part could not be checked, the
+section says why instead of leaving it out, and the other parts still show.
+`pr-facts.json` holds the same facts in full and goes into the workflow artifact.
+
+**The base's rules judge these sections.** Impact and Lanes read the rules file
+from the base commit, so a pull request's own copy, loosened, deleted or
+malformed, is never read by them. The change is always counted from the merge
+base, so commits that landed on the base after the branch was cut are not
+attributed to it. The head the Action compares is the merge commit that
+`actions/checkout` makes on `pull_request`.
+
+### Red flags
+
+Six kinds, each shown with the files that triggered it, or listed under "Not
+found":
+
+| Flag | Found when |
+|---|---|
+| More than 50 files changed | the change set has more than 50 entries |
+| Test files deleted | a file whose path matches the default test patterns has status deleted (a rename is not a deletion) |
+| CI or workflow files edited | any changed path, or a rename's old path, matches `CI_GLOBS`: `.github/workflows/**`, `.github/actions/**`, `**/action.yml`, `**/action.yaml`, `.gitlab-ci.yml`, `.gitlab/ci/**`, `.circleci/**`, `azure-pipelines.yml`, `.azure-pipelines/**`, `**/Jenkinsfile`, `.travis.yml`, `bitbucket-pipelines.yml`, `.buildkite/**`, `.drone.yml`, `.woodpecker.yml`, `.woodpecker/**`, `appveyor.yml`, `.appveyor.yml`, `cloudbuild.yaml`, `cloudbuild.yml` |
+| New external packages | a `package.json` at the head declares a name in `dependencies`, `devDependencies`, `peerDependencies` or `optionalDependencies` that the same file at the base did not (an added `package.json` counts every name); cited at the head line |
+| Automatic triggers added or changed | the head has more of an autorun entry (a lifecycle script, hook or similar trigger that the autorun reader finds) than the base has, so a changed command counts as new |
+| Hidden Unicode added | the head has more of a hidden-character finding (same file and code points) than the base has |
+
+What each flag does not read is said, not hidden. **Packages are read from
+`package.json` only**: a changed `go.mod`, `requirements.txt`, `pyproject.toml`,
+`Pipfile`, `setup.py`, `setup.cfg`, `Cargo.toml`, `pom.xml`, `build.gradle`,
+`Gemfile`, `composer.json`, `packages.config` or `*.csproj` is listed as
+"changed, not read for packages". **Hidden Unicode and automatic triggers are
+read where the autorun reader reads**: agent instruction files and the files
+whose triggers it reads, not every file in the repository. The test patterns,
+the CI paths and the 50-file threshold are constants: a pull request cannot
+edit the configuration that judges it.
+
+### Reach and hotspots touched
+
+**Reach** is what the changed files reach through imports, with the depth and the
+first link of the chain as the citation, and which tests are among them. It is
+import reachability, not coverage: a reached test may never run the changed
+lines. **Hotspots touched** are the changed files that are in the base's top 20
+hotspots. The ranking is the base's, taken in a temporary checkout of the base,
+so a pull request's own commits cannot make its files hotspots. It shows the
+rank, the number of revisions and a citation; no score or factor is copied into
+the comment. Gaps (shallow history, unreadable files, unresolved imports) are
+shown with each part.
+
+### Collisions with open pull requests
+
+The Action compares this pull request with the other open pull requests **into
+the same base**, through Lanes (`mirofy lanes`): which conflict, and which break
+together. A pull request into another base is skipped, with the reason.
+
+- **The cut.** The most recently updated `collisions-limit` pull requests are
+  compared (ties by higher number first). If more are open, the comment says so.
+  This pull request is excluded by number. A pull request the API lists twice is
+  compared once and its second entry appears in its own "Listed more than once"
+  block. A pull request whose head is this head is not compared.
+- **The time budget.** `collisions-seconds` is checked before each comparison.
+  Once it is spent, every pull request left is listed as not compared, with the
+  budget as the reason. A comparison already running is allowed to finish.
+- **Reasons it can be not checked.** Never an omission and never a failed job:
+  this run is not for a pull request; `collisions: false`; `github-token` is
+  empty (secrets are not passed to pull requests from forks); the GitHub CLI
+  (`gh`) is not on the runner; the clone is shallow; the token may not list pull
+  requests (HTTP 403); listing failed; a `collisions`, `collisions-limit` or
+  `collisions-seconds` value that is not valid. Per pull request: no number, no
+  head commit, a head that is not in the clone (pushed since it was listed, or the
+  fetch failed), the budget spent, or the comparison's own error.
+- **What it needs.** `pull-requests: read` to list (enough on a fork's
+  read-only token), `fetch-depth: 0` on `actions/checkout`, and `gh`, which
+  GitHub-hosted runners have. A shallow clone is a stated reason, not a guess.
+- **Self-hosted runners need git 2.29 or later**, because the fetch uses
+  `--no-write-fetch-head`.
+- **No timeout of its own.** A composite step cannot set `timeout-minutes`, so the
+  job's timeout is the bound on the fetch. `collisions-seconds` bounds the
+  comparisons, not the fetch.
+- **No command is run.** Collisions are structural: Lanes reads the scans of
+  this head, the other head and the merge git builds for the two, and the Action
+  runs nothing from any pull request.
+- **Numbers are code spans.** A pull request is shown as `` `#34` ``, never
+  as `#34`, because a bot comment that links `#34` posts a cross-reference into
+  that pull request's timeline, on every pull request that collides with it.
+
+How the step works: it lists open pull requests with `gh api` (one page, two more
+than the limit so a cut list is seen) and fetches each head with
+`git fetch --no-tags --no-write-fetch-head --no-recurse-submodules origin
+refs/pull/<n>/head`, with no destination: the commits arrive and no ref is
+written. A fork's head comes from the base repository's own `refs/pull`. The
+step is `continue-on-error`, so even a step that dies leaves the report to say
+the facts were not gathered. It unsets the token once the listing is done and
+never prompts for credentials.
+
+### None of it fails a build
+
+The facts are not gated, by design: red flags are facts to look at, and
+collisions depend on other pull requests' state, so a gate would turn one commit
+red or green as strangers push. `fail-on` keeps `none` and `rule-violation`. If
+you want a gate anyway, write it in a step of your own from the outputs:
+
+```yaml
+      - uses: Hasan-Laraib/Mirofy@v0.15.0
+        id: mirofy
+      - if: steps.mirofy.outputs.collisions != '0'
+        run: |
+          echo "This pull request collides with ${{ steps.mirofy.outputs.collisions }} open pull request(s)."
+          exit 1
+```
+
 ## A sample comment
 
 ```markdown
 <!-- mirofy:pr-report -->
 ## Mirofy architecture report
 
-**Rules:** 1 violated, 1 unproven, 0 passed of 2 · **Drift:** +2 −1 ~0
+**Rules:** 1 violated, 1 unproven, 0 passed of 2 · **Drift:** +2 −1 ~0 · **Red flags:** Test files deleted · **Collisions:** 1 conflict of 2 compared · **Reach:** 3 files, 1 tests · **Hotspots:** 1 of top 20
 
 [Rendered head diagram](https://github.com/OWNER/REPO/actions/runs/123/artifacts/456) (workflow artifact)
 
@@ -393,6 +522,52 @@ directory handed to `--base-scan` or `--head-scan` is only read.
 - `packages/web` → `packages/db` — evidence: `packages/web/package.json`, `packages/db/package.json`
 
 > An unproven rule is not a passing rule. No violation was found, but the scan could not read every file, and a violation could be in one it missed. It is not counted as a violation either.
+
+### Red flags
+
+- **Test files deleted** (1)
+
+<details><summary>Cited (1)</summary>
+
+- `test/store.test.js@1a2b3c4d5e6f`
+
+</details>
+
+Not found: More than 50 files changed, CI or workflow files edited, New external packages, Automatic triggers added or changed, Hidden Unicode added.
+
+> Hidden Unicode is read in agent instruction files and the files whose triggers autorun reads. Red flags are facts to look at; none is a score, and none fails a build.
+
+### Collisions with open pull requests
+
+Compared with 2 open pull request(s) into `main`: 1 conflict, 1 independent.
+
+- **conflict** with `#34` Rework the store — `rework-store` by `alice`
+
+<details><summary>Coupled, independent or unproven (1)</summary>
+
+- independent with `#35` Update the docs — `docs` by `bob`
+
+</details>
+
+> Read from scans of this head, the other head and the merge git builds for the two. No command was run and nothing was pushed.
+
+### Reach
+
+2 changed file(s) reach 3 file(s) by imports, 1 of them test(s).
+
+<details><summary>Files reached (3)</summary>
+
+- `packages/api/src/store.js` depth 0 — `packages/api/src/store.js@1a2b3c4d5e6f`
+
+</details>
+
+> Import reachability, not coverage: a reached test may never run the changed lines.
+
+### Hotspots touched
+
+1 of the top 20 hotspots at `9f8e7d6c5b4a` change here (ranked over 240 commits since 2026-01-01).
+
+- rank 4: `packages/api/src/store.js` — 31 commits — `packages/api/src/store.js@9f8e7d6c5b4a`
 
 ### Architecture drift
 
@@ -423,6 +598,7 @@ directory handed to `--base-scan` or `--head-scan` is only read.
 
 ---
 <sub>Drift never fails a build. Only a violated rule can, and only with `fail-on: rule-violation`.</sub>
+<sub>Red flags, collisions, reach and hotspots never fail a build.</sub>
 ```
 
 With no rules file, the Rules section reads ``No `architecture-rules.json` —
@@ -440,6 +616,23 @@ npm run scan -- /tmp/base-src --out /tmp/base
 node packages/explain/bin/pr-report.mjs --base /tmp/base --head /tmp/head \
   --rules /path/to/repo/architecture-rules.json
 ```
+
+The facts need two more steps. The Action lists the open pull requests and
+fetches their heads; locally you do that yourself, or leave collisions out
+(`--collisions false`):
+
+```bash
+gh api --method GET repos/OWNER/REPO/pulls -f state=open -f base=main -F per_page=22 > /tmp/pulls.json
+git -C /path/to/repo fetch --no-tags --no-write-fetch-head origin \
+  $(node packages/explain/bin/pr-facts.mjs --refspecs /tmp/pulls.json --self 33)
+node packages/explain/bin/pr-facts.mjs --repo /path/to/repo --base main --head HEAD \
+  --base-ref main --pulls /tmp/pulls.json --self 33 --out /tmp/pr-facts.json
+node packages/explain/bin/pr-report.mjs --base /tmp/base --head /tmp/head \
+  --rules /path/to/repo/architecture-rules.json --facts /tmp/pr-facts.json
+```
+
+`pr-facts.mjs` reaches no network and writes the facts file (exit 0 whenever it
+wrote it); without `--facts`, `pr-report` shows no facts section.
 
 `--base` and `--head` take scan directories (or `evidence-graph.json` files);
 the head also needs `model.json` for the rules. `--out` writes the report to a

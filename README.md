@@ -625,6 +625,14 @@ repository, and never needs `pull_request_target`: fork pull requests get a
 two-workflow example instead. See [docs/github-action.md](docs/github-action.md).
 Any command with `--ci` above can run as its own step beside it.
 
+The comment also carries four sections of facts about the change, each cited:
+red flags (test files deleted, CI files edited, new packages, automatic triggers
+or hidden Unicode added, more than 50 files), collisions with the other open
+pull requests into the same base, what the change reaches by imports, and which
+of the base's top hotspots it touches. Collisions run Lanes on each open pull
+request and need `pull-requests: read` and a clone with `fetch-depth: 0`; when
+they cannot be compared, the comment says why. None of them fails a build.
+
 ## Ten diagram types
 
 Mirofy builds four of them from a repository and one from a trace. The other

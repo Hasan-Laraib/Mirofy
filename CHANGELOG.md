@@ -17,6 +17,10 @@ stops being one.
 
 ## 2026-12-29
 
+### PR facts documentation (unreleased)
+
+`docs/github-action.md` describes the four new sections (red flags, collisions, reach, hotspots touched), the three inputs and two outputs, the trust model for other pull requests' text, a step that gates on the outputs for those who want one, and the local `pr-facts` run; the sample comment shows them. It states what the step needs: git 2.29 or later on a self-hosted runner (`--no-write-fetch-head`), and that the fetch has no timeout of its own because a composite step cannot set `timeout-minutes`, so the job's timeout is the bound. The README names the sections in one paragraph. The size budget in `scripts/check-size-budget.mjs` goes from 11 MB to 12 MB: main measured 10.88 MB, and the facts' source, tests and fixtures bring the tree to 11.12 MB. That is reviewed source, not build output, which is what the gate exists to catch. No behaviour change.
+
 ### The Action posts red flags, collisions, reach and hotspots (unreleased)
 
 `action.yml` gains a `Gather PR facts` step after the architecture delta. It lists the open pull requests into the same base with `gh api` (one page, the most recently updated first, two more than the limit so a cut list is seen), turns that list into `refs/pull/<n>/head` refspecs with `pr-facts.mjs --refspecs`, and fetches those heads from the base repository with no destination, so the commits arrive and no ref is written; a fork's head comes from the same place. It then runs `pr-facts.mjs` with the base branch name, so a pull request into another base is skipped with its reason, and the report step reads the facts with `--facts`. The facts file goes into the workflow artifact. New inputs `collisions` (default `true`), `collisions-limit` (20) and `collisions-seconds` (300); new outputs `red-flags` and `collisions`, counts a caller may gate on in a step of their own. The Action has no gate on them: collisions change as strangers push.
