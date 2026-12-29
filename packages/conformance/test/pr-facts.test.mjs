@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { makePrFactsFixture, pullsFor } from './helpers/pr-facts-fixture.mjs';
 import { makeLanesFixture } from './helpers/lanes-fixture.mjs';
 import { isolatedGitEnv } from './helpers/autorun-fixture.mjs';
@@ -22,6 +22,7 @@ import {
 import { prReport, MAX_BODY } from '../../explain/src/pr-report.mjs';
 import { prFactsSections, factsUnreadable } from '../../explain/src/pr-facts-view.mjs';
 import { evidenceDrift } from '../../explain/src/drift.mjs';
+import { repoRoot } from '../src/render.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-prfacts-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -772,4 +773,95 @@ test('[6.122] a flag lists what it could not read, and a collision shows its not
   assert.ok(markdown.includes('> Import reachability, not coverage: a reached test may never run the changed lines.'));
   assert.ok(markdown.includes('0 of the top 20 hotspots at `aaaaaaaaaaaa` change here (ranked over 4 commits since 12.months).'), markdown);
   assert.doesNotMatch(markdown, /(^|[^`])#1[14]\b/m);
+});
+
+// Row 6.123. The two command-line entry points the Action calls.
+const factsBin = path.join(repoRoot, 'packages/explain/bin/pr-facts.mjs');
+const reportBin = path.join(repoRoot, 'packages/explain/bin/pr-report.mjs');
+const runFacts = (...args) => spawnSync(process.execPath, [factsBin, ...args], { encoding: 'utf8' });
+
+test('[6.123] pr-facts writes the facts and the step outputs from a repository and a pulls file, offline', () => {
+  const work = fs.mkdtempSync(path.join(tmp, 'bin-'));
+  fs.writeFileSync(path.join(work, 'pulls.json'), '[]');
+  const out = path.join(work, 'facts.json');
+  const outputs = path.join(work, 'out');
+  const args = ['--repo', dir, '--base', 'main', '--head', 'flags', '--pulls', path.join(work, 'pulls.json'),
+    '--self', '1', '--out', out, '--github-output', outputs];
+  const first = runFacts(...args);
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(out, 'utf8')).kind, 'pr-facts');
+  const written = fs.readFileSync(outputs, 'utf8');
+  assert.match(written, /^red-flags=5$/m);
+  assert.match(written, /^collisions=0$/m);
+  assert.match(written, /^facts-path=/m);
+  assert.equal(written.split('\n').filter(Boolean).length, 3);
+  assert.doesNotMatch(first.stderr, /is-even|AGENTS\.md/);
+  const bytes = fs.readFileSync(out);
+  assert.equal(runFacts(...args).status, 0);
+  assert.deepEqual(fs.readFileSync(out), bytes);
+  assert.deepEqual(fs.readdirSync(work).filter((name) => name.endsWith('.tmp')), []);
+});
+
+test('[6.123] pr-report --facts puts the sections in the report, and a missing facts file is said', () => {
+  const work = fs.mkdtempSync(path.join(tmp, 'rep-'));
+  const facts = path.join(work, 'facts.json');
+  fs.writeFileSync(path.join(work, 'pulls.json'), '[]');
+  assert.equal(runFacts('--repo', dir, '--base', 'main', '--head', 'flags', '--pulls', path.join(work, 'pulls.json'), '--out', facts).status, 0);
+  const scan = (name, facts27) => {
+    const side = path.join(work, name);
+    fs.mkdirSync(side);
+    fs.writeFileSync(path.join(side, 'evidence-graph.json'), JSON.stringify({ schemaVersion: 1, facts: facts27, gaps: [] }));
+    return side;
+  };
+  const base = scan('base', []);
+  const head = scan('head', []);
+  const report = (file) => spawnSync(process.execPath, [reportBin, '--base', base, '--head', head, '--facts', file], { encoding: 'utf8' });
+  const present = report(facts);
+  assert.equal(present.status, 0, present.stderr);
+  assert.match(present.stdout, /### Red flags/);
+  assert.match(present.stdout, /\*\*Red flags:\*\* Test files deleted/);
+  const absent = report(path.join(work, 'absent.json'));
+  assert.equal(absent.status, 0, absent.stderr);
+  assert.ok(absent.stdout.includes('PR facts were not gathered: no facts file was written.'), absent.stdout);
+  const wrong = path.join(work, 'wrong.json');
+  fs.writeFileSync(wrong, '{"kind": "x"}');
+  assert.match(report(wrong).stdout, /is not a pr-facts file/);
+  fs.writeFileSync(wrong, 'not json');
+  assert.match(report(wrong).stdout, /wrong\.json is not a pr-facts file/);
+  const without = spawnSync(process.execPath, [reportBin, '--base', base, '--head', head], { encoding: 'utf8' });
+  assert.doesNotMatch(without.stdout, /PR facts|### Red flags/);
+});
+
+test('[6.123] --refspecs lists the heads to fetch, and bad input exits 2 or is a stated reason', () => {
+  const work = fs.mkdtempSync(path.join(tmp, 'spec-'));
+  const pulls = path.join(work, 'pulls.json');
+  fs.writeFileSync(pulls, JSON.stringify(pullsFor(lanesFixture.refs)));
+  const listed = runFacts('--refspecs', pulls, '--self', '10', '--collisions-limit', '2');
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.equal(listed.stdout, 'refs/pull/11/head\nrefs/pull/12/head\n');
+  const none = runFacts('--refspecs', pulls, '--self', '10', '--collisions-limit', '0');
+  assert.deepEqual([none.status, none.stdout], [0, '']);
+  assert.deepEqual([runFacts('--refspecs', path.join(work, 'absent.json')).status, runFacts('--refspecs', path.join(work, 'absent.json')).stdout], [0, '']);
+
+  const out = path.join(work, 'facts.json');
+  const zero = runFacts('--repo', dir, '--base', 'main', '--head', 'quiet', '--pulls', pulls, '--collisions-limit', '0', '--out', out);
+  assert.equal(zero.status, 0, zero.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(out, 'utf8')).collisions.reason, 'collisions-limit must be a whole number from 1 to 50, not "0"');
+  fs.rmSync(out);
+  const badList = runFacts('--repo', dir, '--base', 'main', '--head', 'quiet', '--pulls', path.join(work, 'absent.json'), '--out', out);
+  assert.equal(badList.status, 0, badList.stderr);
+  assert.match(JSON.parse(fs.readFileSync(out, 'utf8')).collisions.reason, /^the list of open pull requests could not be read: /);
+  fs.rmSync(out);
+
+  const refused = (args, cause) => {
+    const result = runFacts(...args);
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, cause);
+    assert.equal(fs.existsSync(out), false);
+  };
+  refused(['--repo', dir, '--head', 'quiet', '--out', out], /--base is required/);
+  refused(['--repo', dir, '--base', 'main', '--head', 'nope', '--out', out], /not a revision|nope/);
+  refused(['--repo', dir, '--base', 'main', '--head', 'quiet', '--frobnicate', 'x', '--out', out], /unknown argument "--frobnicate"/);
+  refused(['--repo', dir, '--base', 'main', '--head', 'quiet'], /--out is required/);
+  refused(['--repo', dir, '--base', 'main', '--head', 'quiet', '--out', `${out}\nforged=1`], /line break/);
 });

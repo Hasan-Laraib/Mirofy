@@ -17,6 +17,12 @@ stops being one.
 
 ## 2026-12-29
 
+### pr-facts and pr-report --facts (unreleased)
+
+`packages/explain/bin/pr-facts.mjs` writes the pull-request facts the Action posts, and `pr-report --facts <file>` puts them in the comment. It is a helper beside `pr-report.mjs`, not a `mirofy` command. It takes a repository, a base and a head, and the list of open pull requests the Action fetched; it reaches no network. `--refspecs` turns that list into the `refs/pull/<n>/head` refspecs to fetch, and prints nothing when the file or the limit cannot be read, so the facts step states why collisions were not compared. `--base-ref` is the branch name the listed pull requests must target.
+
+The file is written whole or not at all, with every character that could reorder or hide text escaped. The step outputs are two integers and one absolute path, each on one line, and a path that holds a line break is refused, so no value can forge another output. stderr holds counts only, because titles, branch names and paths come from people who are not the reader. It exits 0 whenever the facts were written, however many parts could not be checked, and 2 when it could not run. Given `--facts` and no readable facts file, `pr-report` says `PR facts were not gathered` and why; without `--facts` the comment is unchanged.
+
 ### Red flags, collisions, reach and hotspots in the pull-request comment (unreleased)
 
 `prFactsSections` in `packages/explain/src/pr-facts-view.mjs` turns the pull-request facts into four sections of the comment `pr-report.mjs` builds, after the rules and before the drift: red flags, each with its cited items in a collapsed list; collisions with other open pull requests, conflicts and breaks-together first with the Lanes findings, a heads-up and the Lanes note, the rest collapsed, and every pull request not compared named with its reason; reach, with the files and tests reached by imports; and the base's hotspots this change touches, by rank. The summary line gains one entry per section and the footer says none of them fails a build. A part that could not be gathered says why, in its section and in the summary, and `factsUnreadable` says so for a facts file that could not be read. Given no sections, the comment is what it was, byte for byte.

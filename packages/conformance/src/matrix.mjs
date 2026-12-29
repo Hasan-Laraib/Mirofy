@@ -2578,6 +2578,21 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.123',
+    name: 'pr-facts writes the facts of a pull request offline from a repository and a pulls file, and pr-report --facts adds them to the comment or says they were not gathered',
+    // An Action helper beside pr-report. It reads a repository and a list the
+    // Action fetched, writes the facts whole or not at all, and puts only
+    // counts and one path where a log or a step output can show them.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'pr-facts.test.mjs',
+    testTitle: [
+      '[6.123] pr-facts writes the facts and the step outputs from a repository and a pulls file, offline',
+      '[6.123] pr-report --facts puts the sections in the report, and a missing facts file is said',
+      '[6.123] --refspecs lists the heads to fetch, and bad input exits 2 or is a stated reason',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is
