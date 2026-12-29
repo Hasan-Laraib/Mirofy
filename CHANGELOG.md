@@ -17,6 +17,12 @@ stops being one.
 
 ## 2026-12-29
 
+### The Action posts red flags, collisions, reach and hotspots (unreleased)
+
+`action.yml` gains a `Gather PR facts` step after the architecture delta. It lists the open pull requests into the same base with `gh api` (one page, the most recently updated first, two more than the limit so a cut list is seen), turns that list into `refs/pull/<n>/head` refspecs with `pr-facts.mjs --refspecs`, and fetches those heads from the base repository with no destination, so the commits arrive and no ref is written; a fork's head comes from the same place. It then runs `pr-facts.mjs` with the base branch name, so a pull request into another base is skipped with its reason, and the report step reads the facts with `--facts`. The facts file goes into the workflow artifact. New inputs `collisions` (default `true`), `collisions-limit` (20) and `collisions-seconds` (300); new outputs `red-flags` and `collisions`, counts a caller may gate on in a step of their own. The Action has no gate on them: collisions change as strangers push.
+
+The step cannot fail the job. Not a pull request, `collisions` off, an empty token (a fork's run gets no secrets), no `gh`, a shallow clone, a token that may not list pull requests (HTTP 403) and a failed listing are each a stated reason in the facts; a failed fetch leaves each missing head named as not compared, and a helper that wrote nothing is said in the comment as not gathered. The token reaches `gh` only through `GH_TOKEN`, every workflow value reaches the script through its environment, and `gh`'s stderr is only searched for the 403, then deleted, never shown. The fork-safe read-only workflow and this repository's own workflow gain `pull-requests: read`, which is enough to list; `examples/workflows/mirofy-pr.yml` spells out the three inputs. `SECURITY.md` now says the Action, not the CLI, is what makes those requests.
+
 ### pr-facts and pr-report --facts (unreleased)
 
 `packages/explain/bin/pr-facts.mjs` writes the pull-request facts the Action posts, and `pr-report --facts <file>` puts them in the comment. It is a helper beside `pr-report.mjs`, not a `mirofy` command. It takes a repository, a base and a head, and the list of open pull requests the Action fetched; it reaches no network. `--refspecs` turns that list into the `refs/pull/<n>/head` refspecs to fetch, and prints nothing when the file or the limit cannot be read, so the facts step states why collisions were not compared. `--base-ref` is the branch name the listed pull requests must target.

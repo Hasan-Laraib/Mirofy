@@ -1,8 +1,10 @@
 name: Mirofy architecture report
 description: >-
   Scans the base and head of a pull request and reports what the evidence says
-  differently, plus your architecture rules, as one sticky PR comment. Drift
-  never fails a build; only a violated rule can, and only if you opt in.
+  differently, plus your architecture rules, as one sticky PR comment, with
+  the facts of the change: red flags, collisions with other open pull
+  requests, reach and hotspots touched. Drift and the facts never fail a
+  build; only a violated rule can, and only if you opt in.
 author: Hasan-Laraib
 branding:
   icon: git-pull-request
@@ -29,6 +31,13 @@ branding:
 # Output that can carry text from the pull request (scanner logs name its
 # files) is wrapped in ::stop-commands:: with a random token, so a file name
 # cannot be read by the runner as a workflow command.
+#
+# The PR facts (red flags, collisions, reach, hotspots touched) are gathered by
+# packages/explain/bin/pr-facts.mjs, which reaches no network. This action is
+# what lists the open pull requests into the same base (`gh api`, with the
+# token only in the step's environment) and fetches their heads from the base
+# repository's own pull-request refs, without writing a ref. Each way that can
+# fail is a stated reason in the comment, never a failed job.
 
 inputs:
   rules:
@@ -60,9 +69,21 @@ inputs:
     required: false
     default: github-actions[bot]
   github-token:
-    description: Token used to post the comment.
+    description: "Token used to post the comment and to list the open pull requests for `collisions`. Listing needs `pull-requests: read`."
     required: false
     default: ${{ github.token }}
+  collisions:
+    description: "`true` (default): compare this pull request with the other open pull requests into the same base, through Lanes: which conflict, which break together. `false`: skip it; the comment says so. Needs `pull-requests: read` and a clone with `fetch-depth: 0`; without them the comment says why nothing was compared. Never fails a build."
+    required: false
+    default: 'true'
+  collisions-limit:
+    description: How many open pull requests to compare, the most recently updated first, from 1 to 50. More than this is said as a cut.
+    required: false
+    default: '20'
+  collisions-seconds:
+    description: Time budget in seconds for the comparisons, from 1 to 3600. When it is spent, every pull request left is named as not compared, with the budget as the reason.
+    required: false
+    default: '300'
   base:
     description: Commit to compare against. Default is the base of the pull request.
     required: false
@@ -100,6 +121,12 @@ outputs:
   artifact-url:
     description: URL of the uploaded head diagram artifact, when one was rendered.
     value: ${{ steps.upload.outputs.artifact-url }}
+  red-flags:
+    description: Number of red-flag kinds found (test files deleted, CI edited, new packages, and so on). A fact, never a gate; write your own step to gate on it.
+    value: ${{ steps.facts.outputs.red-flags }}
+  collisions:
+    description: Number of open pull requests whose comparison with this one is a conflict or breaks together. A fact, never a gate; it changes as other pull requests are pushed.
+    value: ${{ steps.facts.outputs.collisions }}
 
 runs:
   using: composite
@@ -261,6 +288,111 @@ runs:
         fi
         exit 0
 
+    - name: Gather PR facts
+      id: facts
+      if: steps.base.outputs.ok == 'true'
+      shell: bash --noprofile --norc {0}
+      env:
+        OUT: ${{ steps.prepare.outputs.out }}
+        BASE_SHA: ${{ steps.prepare.outputs.base-sha }}
+        HEAD_SHA: ${{ steps.prepare.outputs.head-sha }}
+        RULES: ${{ inputs.rules }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        BASE_REF: ${{ github.event.pull_request.base.ref }}
+        COLLISIONS: ${{ inputs.collisions }}
+        COLLISIONS_LIMIT: ${{ inputs.collisions-limit }}
+        COLLISIONS_SECONDS: ${{ inputs.collisions-seconds }}
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        # Red flags, collisions with the other open pull requests, reach and the
+        # base's hotspots touched, written to $OUT/pr-facts.json for the report.
+        # Optional like the delta, and it cannot fail the job: every way the
+        # collisions cannot be compared is a stated reason in that file, and a
+        # helper that wrote nothing is said by the report ("PR facts were not
+        # gathered").
+        #
+        # The reasons this step states itself, the first that holds. pr-facts
+        # states the rest, a bad `collisions` value or budget among them.
+        gap=''
+        if [ -z "$PR_NUMBER" ]; then
+          gap='this run is not for a pull request'
+        elif [ "$COLLISIONS" != "true" ]; then
+          gap=''   # passed through: pr-facts says `collisions: false`, or why the value is refused
+        elif [ -z "$GH_TOKEN" ]; then
+          gap='github-token is empty (secrets are not passed to pull requests from forks)'
+        elif ! command -v gh > /dev/null 2>&1; then
+          gap='the GitHub CLI (gh) is not on this runner'
+        elif [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = "true" ]; then
+          gap='the clone is shallow; check out with fetch-depth: 0 to compare open pull requests'
+        fi
+        listed=false
+        notice=''
+        token=$(od -An -tx1 -N16 /dev/urandom 2>/dev/null | tr -d ' \n'); token=${token:-m$RANDOM$RANDOM$RANDOM$RANDOM}
+        echo "::stop-commands::$token"
+        if [ -z "$gap" ] && [ "$COLLISIONS" = "true" ]; then
+          # The open pull requests into this base, most recently updated first:
+          # one page of two more than the limit, so this pull request and one
+          # more fit and a cut list is seen. A limit that is not a whole number
+          # up to 50 asks for the default page, and pr-facts states why it is
+          # refused, so no arithmetic is done on anything but digits. The token
+          # reaches gh through GH_TOKEN only. gh's stderr is never shown, only
+          # searched for the 403, and then deleted.
+          per_page=22
+          case "$COLLISIONS_LIMIT" in
+            [0-9]|[0-9][0-9]) [ "$((10#$COLLISIONS_LIMIT))" -le 50 ] && per_page=$((10#$COLLISIONS_LIMIT + 2)) ;;
+          esac
+          if gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open -f base="$BASE_REF" \
+              -f sort=updated -f direction=desc -F per_page="$per_page" > "$OUT/pulls.json" 2> "$OUT/gh-stderr"; then
+            listed=true
+          else
+            code=$?
+            if grep -q 'HTTP 403' "$OUT/gh-stderr" 2>/dev/null; then
+              gap='the token may not list pull requests (HTTP 403); grant pull-requests: read'
+            else
+              gap="listing open pull requests failed (gh exited $code)"
+            fi
+            rm -f "$OUT/pulls.json"
+          fi
+          rm -f "$OUT/gh-stderr"
+        fi
+        if [ "$listed" = "true" ]; then
+          # The heads to compare, one pull-request head ref per line, read into
+          # the arguments, so bash never parses the JSON. Fetched with no
+          # destination: the commits arrive and no ref is written. A fork's head
+          # comes from the base repository's own pull-request refs. A failed
+          # fetch is not a reason here: pr-facts names each head it lacks.
+          node "$GITHUB_ACTION_PATH/packages/explain/bin/pr-facts.mjs" --refspecs "$OUT/pulls.json" \
+            --self "$PR_NUMBER" --collisions-limit "$COLLISIONS_LIMIT" > "$OUT/refspecs"
+          set --
+          while IFS= read -r spec; do
+            case "$spec" in
+              refs/pull/*[!0-9]*/head) ;;
+              refs/pull/[0-9]*/head) set -- "$@" "$spec" ;;
+            esac
+          done < "$OUT/refspecs"
+          rm -f "$OUT/refspecs"
+          if [ "$#" -gt 0 ]; then
+            git fetch --no-tags --no-write-fetch-head --quiet origin "$@" \
+              || notice='Mirofy could not fetch every open pull request head; the report names each one not compared.'
+          fi
+        fi
+        set -- --repo . --base "$BASE_SHA" --head "$HEAD_SHA" --base-ref "$BASE_REF" \
+          --rules-name "${RULES:-architecture-rules.json}" --collisions "$COLLISIONS" \
+          --collisions-limit "$COLLISIONS_LIMIT" --collisions-seconds "$COLLISIONS_SECONDS" \
+          --out "$OUT/pr-facts.json" --github-output "$GITHUB_OUTPUT"
+        [ -z "$PR_NUMBER" ] || set -- "$@" --self "$PR_NUMBER"
+        if [ -n "$gap" ]; then
+          set -- "$@" --pulls-gap "$gap"
+        elif [ "$listed" = "true" ]; then
+          set -- "$@" --pulls "$OUT/pulls.json"
+        fi
+        node "$GITHUB_ACTION_PATH/packages/explain/bin/pr-facts.mjs" "$@"
+        gathered=$?
+        echo "::$token::"
+        [ -z "$notice" ] || echo "::notice::$notice"
+        [ "$gathered" -eq 0 ] || echo "::notice::Mirofy gathered no PR facts; the report says so."
+        exit 0
+
     - name: Upload the head diagram
       id: upload
       if: steps.base.outputs.ok == 'true'
@@ -275,6 +407,7 @@ runs:
           ${{ steps.prepare.outputs.out }}/delta/architecture-delta.json
           ${{ steps.prepare.outputs.out }}/delta/architecture-delta.light.svg
           ${{ steps.prepare.outputs.out }}/delta/architecture-delta.dark.svg
+          ${{ steps.prepare.outputs.out }}/pr-facts.json
         if-no-files-found: ignore
 
     - name: Build the report
@@ -311,7 +444,8 @@ runs:
         node "$GITHUB_ACTION_PATH/packages/explain/bin/pr-report.mjs" \
           --base "$OUT/base" --head "$OUT/head" "$@" --rules-name "$rules" \
           --rules-from "$RULES_FROM" --fail-on "$FAIL_ON" \
-          --artifact-url "$ARTIFACT_URL" --delta "$DELTA_JSON" --out "$OUT/report.md" --github-output "$GITHUB_OUTPUT"
+          --artifact-url "$ARTIFACT_URL" --delta "$DELTA_JSON" --facts "$OUT/pr-facts.json" \
+          --out "$OUT/report.md" --github-output "$GITHUB_OUTPUT"
         built=$?
         echo "::$token::"
         [ "$built" -eq 0 ] && [ -f "$OUT/report.md" ] || fail "the report could not be built (the step log says why)."

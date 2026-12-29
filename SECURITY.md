@@ -43,6 +43,9 @@ than mitigating them:
 - **No network access at runtime.** The CLI downloads nothing, uploads
   nothing, and has no update check — a tool that reaches the network to tell you
   about itself is a tool that reaches the network.
+  The GitHub Action (`action.yml`), not the CLI, is what lists the open pull
+  requests (`gh api`) and fetches their heads (`git fetch`), read-only, with
+  the token you give it.
 - **No telemetry.** Nothing is collected, so nothing can leak.
 - **The published artifact is one file.** It opens from disk with no server.
   Its only external reference is an optional webfont (JetBrains Mono), loaded

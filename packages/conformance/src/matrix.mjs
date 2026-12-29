@@ -2593,6 +2593,22 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.124',
+    name: 'the GitHub Action lists open pull requests into the same base, fetches their heads without writing a ref, and posts red flags, collisions, reach and hotspots; any failure is a stated reason, never a failed job',
+    // The Action, not the CLI, reaches the network: `gh api` with the token in
+    // GH_TOKEN only, and `git fetch` of each pull request's head with no
+    // destination. A token that may not list, an empty token, no gh, a shallow
+    // clone or a failed listing is a reason in the facts; gh's stderr is never
+    // shown. The step's own script is run under bash with a stubbed gh.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'pr-facts.test.mjs',
+    testTitle: [
+      '[6.124] the action gathers PR facts in a step that cannot fail the job, with the token only in its environment and no ref written',
+      '[6.124] the gather step turns a refused listing into a stated reason and compares fetched heads, exit 0 both times',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

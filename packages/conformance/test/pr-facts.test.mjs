@@ -880,3 +880,167 @@ test('[6.123] --refspecs lists the heads to fetch, and bad input exits 2 or is a
   const flagFacts = spawnSync(process.execPath, [reportBin, '--base', work, '--head', work, '--facts', '--out', out], { encoding: 'utf8' });
   assert.equal(flagFacts.status, 2);
 });
+
+// Row 6.124. The Action lists the open pull requests into the same base,
+// fetches their heads without writing a ref, and runs pr-facts. Asserted on
+// action.yml's text, and the gather step's own script run under bash.
+const action = () => fs.readFileSync(path.join(repoRoot, 'action.yml'), 'utf8');
+/** action.yml's steps, each as its raw text, split as the [6.27] test splits them. */
+const actionSteps = (text) => text.slice(text.indexOf('  steps:\n')).split(/\n {4}- /).slice(1);
+const stepNamed = (text, name) => actionSteps(text).find((step) => (step.match(/name: (.+)/) ?? [])[1] === name);
+/** A step's `run: |` block, dedented. */
+const runOf = (step) => {
+  const lines = step.split('\n');
+  const start = lines.findIndex((line) => /^ {6}run: \|$/.test(line));
+  assert.ok(start >= 0, 'the step has no run block');
+  const body = [];
+  for (const line of lines.slice(start + 1)) {
+    if (line !== '' && !line.startsWith(' '.repeat(8))) break;
+    body.push(line.slice(8));
+  }
+  return `${body.join('\n').trimEnd()}\n`;
+};
+
+test('[6.124] the action gathers PR facts in a step that cannot fail the job, with the token only in its environment and no ref written', () => {
+  const text = action();
+  assert.match(text, /\n {2}collisions:\n[^\n]*description:[^\n]*\n[^\n]*required: false\n {4}default: 'true'\n/);
+  assert.match(text, /\n {2}collisions-limit:\n[^\n]*description:[^\n]*\n[^\n]*required: false\n {4}default: '20'\n/);
+  assert.match(text, /\n {2}collisions-seconds:\n[^\n]*description:[^\n]*\n[^\n]*required: false\n {4}default: '300'\n/);
+  assert.match(text, /\n {2}red-flags:\n[^\n]*description:[^\n]*\n {4}value: \$\{\{ steps\.facts\.outputs\.red-flags \}\}\n/);
+  assert.match(text, /\n {2}collisions:\n[^\n]*description:[^\n]*\n {4}value: \$\{\{ steps\.facts\.outputs\.collisions \}\}\n/);
+
+  const names = actionSteps(text).map((step) => (step.match(/name: (.+)/) ?? ['', ''])[1]);
+  const at = names.indexOf('Gather PR facts');
+  assert.ok(at > names.indexOf('Draw the architecture delta') && names.indexOf('Draw the architecture delta') >= 0, 'the step is not after the delta');
+  assert.ok(at < names.indexOf('Upload the head diagram'), 'the step is not before the upload');
+  const step = stepNamed(text, 'Gather PR facts');
+  assert.match(step, /\n {6}id: facts\n/);
+  assert.match(step, /\n {6}shell: bash --noprofile --norc \{0\}\n/);
+  assert.match(step, /\n {8}GH_TOKEN: \$\{\{ inputs\.github-token \}\}\n/);
+  assert.match(step, /\n {8}BASE_SHA: \$\{\{ steps\.prepare\.outputs\.base-sha \}\}\n/);
+  assert.match(step, /\n {8}BASE_REF: \$\{\{ github\.event\.pull_request\.base\.ref \}\}\n/);
+  const run = runOf(step);
+  for (const needle of ['gh api --method GET', '-f base="$BASE_REF"', '-f sort=updated', '-f direction=desc',
+    'git fetch --no-tags --no-write-fetch-head', 'pr-facts.mjs" --refspecs', '::stop-commands::', '--base-ref "$BASE_REF"']) {
+    assert.ok(run.includes(needle), `the gather step does not hold ${needle}`);
+  }
+  assert.doesNotMatch(run, /inputs\.github-token/, 'the token is interpolated into the script');
+  assert.doesNotMatch(run, /\$\{\{/, 'a workflow value is interpolated into the script, not passed through env');
+  assert.doesNotMatch(run, /refs\/pull\/[^\s]*:/, 'a fetched head is written to a ref');
+  // The [6.27] per-step rule: no exit but exit 0, so the step cannot fail the job.
+  assert.deepEqual(step.split('\n').filter((line) => /\bexit [1-9]/.test(line)), []);
+  assert.match(run, /exit 0\n$/);
+
+  assert.ok(stepNamed(text, 'Build the report').includes('--facts "$OUT/pr-facts.json"'), 'the report is not given the facts');
+  assert.match(stepNamed(text, 'Upload the head diagram'), /\/pr-facts\.json\n/);
+
+  const read = (file) => fs.readFileSync(path.join(repoRoot, file), 'utf8');
+  const forkSafe = read('examples/workflows/mirofy-pr-fork-safe.yml');
+  assert.match(forkSafe, /^ {2}pull-requests: read/m);
+  assert.doesNotMatch(forkSafe, /:\s*write/);
+  assert.match(read('.github/workflows/evidence-drift.yml'), /^ {2}pull-requests: read/m);
+  const example = read('examples/workflows/mirofy-pr.yml');
+  for (const input of ['collisions: true', 'collisions-limit: 20', 'collisions-seconds: 300']) {
+    assert.match(example, new RegExp(`\\n {10}${input} +#`), `the example does not spell out ${input}`);
+  }
+});
+
+const bashMissing = spawnSync('bash', ['--version'], { encoding: 'utf8' }).status !== 0;
+
+test('[6.124] the gather step turns a refused listing into a stated reason and compares fetched heads, exit 0 both times', {
+  skip: bashMissing ? 'bash is not installed on this machine; GitHub-hosted runners have it, so CI runs this' : false,
+}, () => {
+  const script = runOf(stepNamed(action(), 'Gather PR facts'));
+  const work = fs.mkdtempSync(path.join(tmp, 'action-'));
+  const slash = (file) => file.split(path.sep).join('/');
+  const gitEnv = { ...process.env, ...isolatedGitEnv(work) };
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, env: gitEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const { refs: shas } = lanesFixture;
+
+  // The origin holds `report` and `conflict` only as pull-request heads, so
+  // their commits reach the working clone through the step's fetch alone.
+  const origin = path.join(work, 'origin.git');
+  git(work, 'clone', '--quiet', '--bare', `file://${slash(lanesFixture.dir)}`, origin);
+  git(origin, 'update-ref', 'refs/pull/11/head', shas.report);
+  git(origin, 'update-ref', 'refs/pull/12/head', shas.conflict);
+  git(origin, 'branch', '-D', 'report', 'conflict');
+  const clone = path.join(work, 'clone');
+  git(work, 'clone', '--quiet', `file://${slash(origin)}`, clone);
+  assert.throws(() => git(clone, 'cat-file', '-e', `${shas.report}^{commit}`), 'the clone already holds a pull request head');
+
+  const given = path.join(work, 'pulls-given.json');
+  fs.writeFileSync(given, JSON.stringify(pullsFor(shas).slice(1, 3)));
+  const stubs = path.join(work, 'bin');
+  fs.mkdirSync(stubs);
+  const marker = path.join(work, 'gh-ran');
+  const args = path.join(work, 'gh-args');
+  const stub = (body) => {
+    const file = path.join(stubs, 'gh');
+    fs.writeFileSync(file, `#!/bin/sh\nprintf '%s\\n' "$@" > '${slash(args)}'\n: > '${slash(marker)}'\n${body}\n`, { mode: 0o755 });
+    fs.chmodSync(file, 0o755);
+  };
+  const pathKey = Object.keys(process.env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
+
+  const runStep = (extra = {}) => {
+    const out = fs.mkdtempSync(path.join(work, 'out-'));
+    const outputs = path.join(out, 'github-output');
+    fs.writeFileSync(outputs, '');
+    fs.rmSync(marker, { force: true });
+    const ran = spawnSync('bash', ['--noprofile', '--norc', '-c', script], {
+      cwd: clone,
+      encoding: 'utf8',
+      env: {
+        ...gitEnv,
+        [pathKey]: [stubs, process.env[pathKey]].join(path.delimiter),
+        GITHUB_ACTION_PATH: slash(repoRoot),
+        GITHUB_REPOSITORY: 'octo/shop',
+        GITHUB_OUTPUT: slash(outputs),
+        OUT: slash(out),
+        BASE_SHA: shas.main,
+        HEAD_SHA: shas.rename,
+        RULES: 'architecture-rules.json',
+        PR_NUMBER: '10',
+        BASE_REF: 'main',
+        COLLISIONS: 'true',
+        COLLISIONS_LIMIT: '20',
+        COLLISIONS_SECONDS: '300',
+        GH_TOKEN: 'a-token',
+        ...extra,
+      },
+    });
+    assert.equal(ran.status, 0, `${ran.stdout}\n${ran.stderr}`);
+    const factsFile = path.join(out, 'pr-facts.json');
+    assert.ok(fs.existsSync(factsFile), `no facts were written:\n${ran.stdout}\n${ran.stderr}`);
+    return { ran, out, facts: JSON.parse(fs.readFileSync(factsFile, 'utf8')), outputs: fs.readFileSync(outputs, 'utf8') };
+  };
+
+  // (a) The token may not list pull requests: a stated reason, gh's own words never shown.
+  stub("echo 'gh: Resource not accessible by integration (HTTP 403)' >&2\nexit 1");
+  const refused = runStep();
+  assert.deepEqual(refused.facts.collisions,
+    { checked: false, reason: 'the token may not list pull requests (HTTP 403); grant pull-requests: read' });
+  assert.doesNotMatch(`${refused.ran.stdout}${refused.ran.stderr}`, /Resource not accessible/);
+  assert.deepEqual(fs.readdirSync(refused.out).sort(), ['github-output', 'pr-facts.json'], 'a scratch file of the step was left');
+  assert.match(refused.outputs, /^collisions=0$/m);
+
+  // (b) Listed: the heads are fetched with no ref written, and compared.
+  stub(`cat '${slash(given)}'`);
+  const listed = runStep();
+  const sent = fs.readFileSync(args, 'utf8').split('\n');
+  for (const arg of ['--method', 'GET', 'repos/octo/shop/pulls', 'state=open', 'base=main', 'sort=updated', 'direction=desc', 'per_page=22']) {
+    assert.ok(sent.includes(arg), `gh was not given ${arg}: ${sent.join(' ')}`);
+  }
+  assert.equal(listed.facts.collisions.checked, true, JSON.stringify(listed.facts.collisions));
+  assert.deepEqual(listed.facts.collisions.compared.map((c) => [c.number, c.verdict]), [[12, 'conflict'], [11, 'breaks-together']]);
+  assert.match(listed.outputs, /^collisions=2$/m);
+  assert.match(listed.outputs, /^red-flags=\d+$/m);
+  assert.equal(git(clone, 'for-each-ref', 'refs/pull', 'refs/mirofy'), '');
+  assert.doesNotMatch(git(clone, 'for-each-ref'), /refs\/pull|FETCH_HEAD/);
+  assert.equal(fs.existsSync(path.join(clone, '.git', 'FETCH_HEAD')), false);
+
+  // (c) No token: said, and gh never runs.
+  const tokenless = runStep({ GH_TOKEN: '' });
+  assert.deepEqual(tokenless.facts.collisions,
+    { checked: false, reason: 'github-token is empty (secrets are not passed to pull requests from forks)' });
+  assert.equal(fs.existsSync(marker), false, 'gh ran without a token');
+});
