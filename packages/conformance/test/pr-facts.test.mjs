@@ -841,7 +841,8 @@ test('[6.123] --refspecs lists the heads to fetch, and bad input exits 2 or is a
   assert.equal(listed.stdout, 'refs/pull/11/head\nrefs/pull/12/head\n');
   const none = runFacts('--refspecs', pulls, '--self', '10', '--collisions-limit', '0');
   assert.deepEqual([none.status, none.stdout], [0, '']);
-  assert.deepEqual([runFacts('--refspecs', path.join(work, 'absent.json')).status, runFacts('--refspecs', path.join(work, 'absent.json')).stdout], [0, '']);
+  const missing = runFacts('--refspecs', path.join(work, 'absent.json'));
+  assert.deepEqual([missing.status, missing.stdout], [0, '']);
 
   const out = path.join(work, 'facts.json');
   const zero = runFacts('--repo', dir, '--base', 'main', '--head', 'quiet', '--pulls', pulls, '--collisions-limit', '0', '--out', out);
@@ -864,4 +865,18 @@ test('[6.123] --refspecs lists the heads to fetch, and bad input exits 2 or is a
   refused(['--repo', dir, '--base', 'main', '--head', 'quiet', '--frobnicate', 'x', '--out', out], /unknown argument "--frobnicate"/);
   refused(['--repo', dir, '--base', 'main', '--head', 'quiet'], /--out is required/);
   refused(['--repo', dir, '--base', 'main', '--head', 'quiet', '--out', `${out}\nforged=1`], /line break/);
+  const asDirectory = path.join(work, 'a-directory');
+  fs.mkdirSync(asDirectory);
+  const unwritable = runFacts('--repo', dir, '--base', 'main', '--head', 'quiet', '--out', asDirectory);
+  assert.equal(unwritable.status, 2, unwritable.stderr);
+  assert.match(unwritable.stderr, /^pr-facts: cannot write --out: [A-Z]+\n$/);
+  assert.doesNotMatch(unwritable.stderr, /at |a-directory/);
+  const noOutput = runFacts('--repo', dir, '--base', 'main', '--head', 'quiet', '--out', out, '--github-output', work);
+  assert.equal(noOutput.status, 2, noOutput.stderr);
+  assert.match(noOutput.stderr, /^pr-facts: cannot write --github-output: [A-Z]+\n$/);
+  const noFacts = spawnSync(process.execPath, [reportBin, '--base', work, '--head', work, '--facts'], { encoding: 'utf8' });
+  assert.equal(noFacts.status, 2);
+  assert.match(noFacts.stderr, /--facts needs a pr-facts\.json file/);
+  const flagFacts = spawnSync(process.execPath, [reportBin, '--base', work, '--head', work, '--facts', '--out', out], { encoding: 'utf8' });
+  assert.equal(flagFacts.status, 2);
 });

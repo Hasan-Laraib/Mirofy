@@ -62,6 +62,8 @@ function usage(message) {
   process.exit(2);
 }
 
+if ('facts' in flags && (!flags.facts || flags.facts.startsWith('--'))) usage('--facts needs a pr-facts.json file.');
+
 /** A scan directory or a graph file, as the graph file. */
 function graphPath(value, side) {
   if (!value) usage(`--${side} <scan directory or evidence-graph.json> is required.`);

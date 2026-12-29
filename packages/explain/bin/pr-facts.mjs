@@ -101,15 +101,18 @@ try {
   }));
 } catch (error) {
   if (error instanceof ChangeSetError) fail(String(error.message).split('\n')[0]);
-  throw error;
+  // Only a code or a name: the message may hold text from the repository.
+  fail(`could not gather the facts: ${error?.code ?? error?.name ?? 'error'}`);
 }
 
 // Written whole or not at all: a crash must not leave half a file for pr-report to read.
-fs.mkdirSync(path.dirname(outFile), { recursive: true });
 const temp = `${outFile}.${process.pid}.tmp`;
 try {
+  fs.mkdirSync(path.dirname(outFile), { recursive: true });
   fs.writeFileSync(temp, `${inertJson(facts)}\n`);
   fs.renameSync(temp, outFile);
+} catch (error) {
+  fail(`cannot write --out: ${error?.code ?? 'error'}`);
 } finally {
   fs.rmSync(temp, { force: true });
 }
@@ -121,7 +124,11 @@ const colliding = facts.collisions.checked
 
 if (flags['github-output']) {
   // Integers and one absolute path, each on one line: nothing else may reach a step output.
-  fs.appendFileSync(flags['github-output'], `red-flags=${flagsFound}\ncollisions=${colliding}\nfacts-path=${outFile}\n`);
+  try {
+    fs.appendFileSync(flags['github-output'], `red-flags=${flagsFound}\ncollisions=${colliding}\nfacts-path=${outFile}\n`);
+  } catch (error) {
+    fail(`cannot write --github-output: ${error?.code ?? 'error'}`);
+  }
 }
 
 const compared = facts.collisions.checked ? facts.collisions.compared.length : 0;
