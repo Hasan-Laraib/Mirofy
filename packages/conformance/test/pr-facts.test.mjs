@@ -673,12 +673,52 @@ test('[6.122] an oversized report fits the comment limit, keeps every count and 
   assert.ok(markdown.includes('> More than 50 other open pull requests target `main`; only the 50 most recently updated were compared.'));
   assert.ok(markdown.includes('…and'));
   assert.ok(markdown.includes('The full lists are in pr-facts.json in the workflow artifact.'));
+  assert.ok(markdown.includes('not compared: the 300-second budget was spent'));
   assert.equal(countOf(markdown, '<details>'), countOf(markdown, '</details>'));
   for (const tag of tagsOf(markdown)) assert.ok(ALLOWED_TAGS.has(tag), tag);
 });
 
+test('[6.122] two conflicts sharing thousands of files keep every conflict and every not-compared reason, even in the shortest form', () => {
+  const shared = Array.from({ length: 2500 }, (_, i) => `src/shared/f${String(i).padStart(4, '0')}.js`);
+  const wide = (number) => collisionOf(number, 'conflict', { pair: pairWith(number, 'conflict', { overlap: shared, conflicts: shared }) });
+  const reasons = Array.from({ length: 12 }, (_, i) => `not compared: reason ${String.fromCharCode(65 + i)}`);
+  const notCompared = [
+    ...Array.from({ length: 180 }, (_, i) => ({ number: 400 + i, title: 'v'.repeat(400), reason: 'not compared: the 300-second budget was spent' })),
+    ...reasons.map((reason, i) => ({ number: 600 + i, title: 'w', reason })),
+  ];
+  const facts = handFacts({
+    collisions: { base: { sha: A, ref: 'main' }, limit: 20, seconds: 300, truncated: false, compared: [wide(300), wide(301)], notCompared },
+    hotspots: { revision: A, top: 20, ranked: 3, window: { since: '12.months', commits: 4, range: null }, touched: [],
+      gaps: Array.from({ length: 40 }, (_, i) => ({ kind: `kind-${i}`, reason: 'x'.repeat(400) })) },
+  });
+  // One collision's files no longer decide the comment's length: each list is cut and the cut is said.
+  const { markdown } = prReport({ drift: noDrift, hasRules: false, sections: prFactsSections(facts) });
+  assert.ok(markdown.length <= MAX_BODY, String(markdown.length));
+  assert.ok(markdown.includes('`#300`') && markdown.includes('`#301`'));
+  assert.ok(markdown.includes('  - …and 2480 more files in conflict'), markdown.slice(0, 4000));
+  assert.ok(markdown.includes('not compared: the 300-second budget was spent'));
+  assert.equal(countOf(markdown, '<details>'), countOf(markdown, '</details>'));
+  // The shortest form: one line per conflict, the reasons grouped with their counts, at most ten.
+  const collisions = prFactsSections(facts)[1].render(0);
+  const shortest = collisions.lines.join('\n');
+  assert.ok(shortest.includes('- **conflict** with `#300` Pull request 300 — `branch-300` by `dev300`'), shortest);
+  assert.ok(shortest.includes('- **conflict** with `#301` Pull request 301 — `branch-301` by `dev301`'), shortest);
+  assert.equal(shortest.includes('src/shared/'), false);
+  assert.ok(shortest.includes('<details><summary>Not compared (192)</summary>'), shortest);
+  assert.ok(shortest.includes('- 180: not compared: the 300-second budget was spent'), shortest);
+  assert.ok(shortest.includes('- 1: not compared: reason A'), shortest);
+  assert.ok(shortest.includes('- …and 3 more reasons'), shortest);
+  assert.equal(collisions.summary, '2 conflict of 2 compared');
+  assert.equal(countOf(shortest, '<details>'), countOf(shortest, '</details>'));
+  // Gaps are cut at the limit too, with the count kept.
+  const hotspots = prFactsSections(facts)[3].render(0).lines.join('\n');
+  assert.ok(hotspots.includes('> …and 39 more gap(s)'), hotspots);
+  assert.ok(hotspots.length < 2000, String(hotspots.length));
+});
+
 test('[6.122] a part not checked says why in its section and in the summary', () => {
   const reason = 'the token may not list pull requests (HTTP 403); grant pull-requests: read';
+  assert.ok(reportOf(handFacts()).includes('**Collisions:** none compared'));
   const markdown = reportOf(handFacts({ collisions: { checked: false, reason } }));
   assert.ok(markdown.includes(`### Collisions with open pull requests\n\nNot checked: ${reason}.`), markdown);
   assert.ok(markdown.includes('**Collisions:** not checked'));
@@ -720,7 +760,9 @@ test('[6.122] a flag lists what it could not read, and a collision shows its not
   assert.ok(markdown.includes('**Red flags:** New external packages, 2 not checked'), markdown);
   assert.ok(markdown.includes('- independent with `#11` Pull request 11 — `branch-11` by `dev11` (draft) (2 acknowledged gap(s))'), markdown);
   assert.ok(markdown.includes('  - Note: lane `#11` has no changes relative to `main`, so it cannot collide with anything.'), markdown);
-  assert.ok(markdown.includes('Not compared (1, 1 listed more than once)'), markdown);
+  assert.ok(markdown.includes('<details><summary>Not compared (1)</summary>'), markdown);
+  assert.ok(markdown.includes('<details><summary>Listed more than once (1)</summary>'), markdown);
+  assert.ok(markdown.includes('<details><summary>Cited (1, 1 not read)</summary>'), markdown);
   assert.ok(markdown.includes('- `#11` Older listing: the API listed this pull request more than once'), markdown);
   assert.ok(markdown.includes('**Collisions:** none of 1 compared collide'), markdown);
   assert.ok(markdown.includes('2 changed file(s) reach 1 file(s) by imports, 1 of them test(s). 1 more imported deleted files at the base.'), markdown);

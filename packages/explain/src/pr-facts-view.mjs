@@ -33,6 +33,7 @@ const pr = (number) => code(Number.isInteger(number) ? `#${number}` : '#?');
  * Prose from a pull request, inert: `text()` (no HTML, no markdown link or
  * emphasis, no mention, cut at 500 characters), and no autolink either: a
  * joiner after `#` or `GH-` before a digit, inside `://` and after `www`.
+ * A bare commit sha still autolinks to that commit; it posts nothing anywhere, so it is left as it is.
  */
 export function inert(value) {
   return text(value)
@@ -45,10 +46,10 @@ export function inert(value) {
 const FULL_LISTS = '> The full lists are in pr-facts.json in the workflow artifact.';
 
 /** A list cut at `limit`, with what was left out counted. `cut.any` says whether anything was. */
-function listed(items, limit, render, cut) {
+function listed(items, limit, render, cut, more = (n) => `- …and ${n} more`) {
   const lines = items.slice(0, limit).map(render);
   if (items.length > limit) {
-    lines.push(`- …and ${items.length - limit} more`);
+    lines.push(more(items.length - limit));
     cut.any = true;
   }
   return lines;
@@ -95,8 +96,10 @@ function redFlagsSection(part, limit) {
     const items = asArray(flag.items);
     const gaps = asArray(flag.gaps);
     lines.push(`- **${titleOf(flag)}** (${items.length})`);
-    lines.push(...collapsed(`Cited (${items.length})`, [...items.map((item) => ({ item })), ...gaps.map((gap) => ({ gap }))], limit,
-      (entry) => (entry.item ? flagItem(entry.item) : gapItem(entry.gap)), cut), '');
+    // Items and the files not read are cut each at the limit, so each "…and N more" counts what the summary counts.
+    lines.push('', `<details><summary>Cited (${items.length}${gaps.length ? `, ${gaps.length} not read` : ''})</summary>`, '',
+      ...listed(items, limit, flagItem, cut),
+      ...listed(gaps, limit, gapItem, cut, (n) => `- …and ${n} more not read`), '', '</details>', '');
     if (notRead(flag).length) lines.push(`Changed, not read for packages: ${listedInline(notRead(flag), limit, cut)}.`, '');
   }
   if (absent.length) lines.push(`Not found: ${absent.map(titleOf).join(', ')}.`, '');
@@ -129,6 +132,14 @@ const VERDICT_LABEL = {
 };
 const labelOf = (verdict) => VERDICT_LABEL[verdict] ?? inert(verdict);
 const DUPLICATE = 'the API listed this pull request more than once';
+// At limit 0 a title and a grouped reason are cut this short, so one line per pull request stays bounded.
+const BRIEF_TITLE = 80;
+const BRIEF_REASON = 200;
+const REASON_GROUPS = 10;
+const cutTo = (value, max) => {
+  const flat = String(value ?? '');
+  return flat.length > max ? `${flat.slice(0, max)}…` : flat;
+};
 
 /** A Lanes pair with every list its findings read, so a partial pair renders as what it holds. */
 const pairOf = (collision) => ({
@@ -137,16 +148,60 @@ const pairOf = (collision) => ({
   verdict: collision.verdict,
 });
 
+/**
+ * A pair cut for the comment: every list its findings read holds at most `max(limit, 1)` entries, and each cut
+ * is said as one more finding, so one collision with thousands of shared files cannot push the whole comment
+ * to its shortest form.
+ */
+function boundedPair(pair, limit) {
+  const keep = Math.max(limit, 1);
+  const more = [];
+  const cutList = (list, what, said = true) => {
+    const all = asArray(list);
+    if (said && all.length > keep) more.push(`…and ${all.length - keep} more ${what}`);
+    return all.slice(0, keep);
+  };
+  // A conflict lists its conflicting files when it has them, otherwise the files both change.
+  const showsConflicts = pair.verdict === 'conflict' && asArray(pair.conflicts).length > 0;
+  const bounded = {
+    ...pair,
+    conflicts: cutList(pair.conflicts, 'files in conflict', showsConflicts),
+    overlap: cutList(pair.overlap, 'files both change', !showsConflicts),
+    coupling: cutList(pair.coupling, 'import links'),
+    unproven: cutList(pair.unproven, 'unproven findings'),
+    notRead: cutList(pair.notRead, 'files not read'),
+  };
+  if (pair.together) {
+    const together = { unresolved: asArray(pair.together.unresolved), cycles: asArray(pair.together.cycles), rules: asArray(pair.together.rules) };
+    const total = together.unresolved.length + together.cycles.length + together.rules.length;
+    bounded.together = { ...pair.together, unresolved: together.unresolved.slice(0, keep), cycles: together.cycles.slice(0, keep), rules: together.rules.slice(0, keep) };
+    const shown = bounded.together.unresolved.length + bounded.together.cycles.length + bounded.together.rules.length;
+    if (total > shown) more.push(`…and ${total - shown} more found only together`);
+  }
+  return { pair: bounded, more };
+}
+
+/** Not-compared reasons with how many pull requests each holds, the most common first, at most REASON_GROUPS. */
+function reasonGroups(entries) {
+  const counts = new Map();
+  for (const entry of entries) counts.set(String(entry.reason), (counts.get(String(entry.reason)) ?? 0) + 1);
+  const groups = [...counts].sort((a, b) => b[1] - a[1]);
+  const lines = groups.slice(0, REASON_GROUPS).map(([reason, count]) => `- ${count}: ${inert(cutTo(reason, BRIEF_REASON))}`);
+  if (groups.length > REASON_GROUPS) lines.push(`- …and ${groups.length - REASON_GROUPS} more reasons`);
+  return lines;
+}
+
 /** Lanes' note for the other pull request; its "no changes" note names the lane and the base as code. */
 function noteText(note) {
   const empty = /^lane (#\d+) has no changes relative to (.+), so it cannot collide with anything\.$/.exec(String(note));
   return empty ? `lane ${code(empty[1])} has no changes relative to ${code(empty[2])}, so it cannot collide with anything.` : inert(note);
 }
 
-function collisionLine(collision, bold) {
+function collisionLine(collision, bold, brief = false) {
   const label = bold ? `**${labelOf(collision.verdict)}**` : labelOf(collision.verdict);
   const gaps = Number(collision.gaps) > 0 ? ` (${num(collision.gaps)} acknowledged gap(s))` : '';
-  return `- ${label} with ${pr(collision.number)} ${inert(collision.title)} — ${code(collision.headRef ?? '?')}`
+  const title = brief ? cutTo(collision.title, BRIEF_TITLE) : collision.title;
+  return `- ${label} with ${pr(collision.number)} ${inert(title)} — ${code(collision.headRef ?? '?')}`
     + ` by ${code(collision.author ?? '?')}${collision.draft ? ' (draft)' : ''}${gaps}`;
 }
 
@@ -168,14 +223,21 @@ function collisionsSection(part, limit) {
   const loud = compared.filter((c) => c.verdict === 'conflict' || c.verdict === 'breaks-together');
   const quiet = compared.filter((c) => !loud.includes(c));
   const noteLine = (collision) => (collision.note == null ? [] : [`  - Note: ${noteText(collision.note)}`]);
-  if (loud.length) {
+  if (loud.length && limit === 0) {
+    // The shortest form still names every conflict and breaks-together, one bounded line each; the findings go.
+    lines.push('', ...loud.map((collision) => collisionLine(collision, true, true)));
+    cut.any = true;
+  } else if (loud.length) {
     lines.push('');
     for (const collision of loud.slice(0, limit)) {
       const pair = pairOf(collision);
+      const { pair: bounded, more } = boundedPair(pair, limit);
+      if (more.length) cut.any = true;
       const other = `#${collision.number}`;
+      // noteFor keeps its own word limit and names at most eight files, so it is given the whole pair.
       const overlap = pair.overlap.length ? [{ other, files: pair.overlap }] : [];
       lines.push(collisionLine(collision, true),
-        ...pairFindings(pair, code, inert).map((finding) => `  - ${finding}`),
+        ...[...pairFindings(bounded, code, inert), ...more].map((finding) => `  - ${finding}`),
         `  - Heads-up: ${noteFor(SELF_NAME, asArray(pair.coupling), overlap, code)}`,
         ...noteLine(collision));
     }
@@ -188,13 +250,18 @@ function collisionsSection(part, limit) {
     lines.push(...collapsed(`Coupled, independent or unproven (${quiet.length})`, quiet, limit,
       (collision) => [collisionLine(collision, false), ...noteLine(collision)].join('\n'), cut));
   }
-  if (notCompared.length) {
-    // A pull request listed twice was compared once; its second listing is not a pull request left out.
-    const twice = notCompared.filter((entry) => entry.reason === DUPLICATE).length;
-    const others = notCompared.length - twice;
-    lines.push(...collapsed(`Not compared (${others}${twice ? `, ${twice} listed more than once` : ''})`, notCompared, limit,
-      (entry) => `- ${pr(entry.number)} ${inert(entry.title)}: ${inert(entry.reason)}`, cut));
+  // A pull request listed twice was compared once; its second listing is not a pull request left out.
+  const others = notCompared.filter((entry) => entry.reason !== DUPLICATE);
+  const twice = notCompared.filter((entry) => entry.reason === DUPLICATE);
+  const entryLine = (entry) => `- ${pr(entry.number)} ${inert(entry.title)}: ${inert(entry.reason)}`;
+  if (others.length && limit === 0) {
+    // The shortest form keeps every reason, grouped with how many pull requests it holds.
+    lines.push('', `<details><summary>Not compared (${others.length})</summary>`, '', ...reasonGroups(others), '', '</details>');
+    cut.any = true;
+  } else if (others.length) {
+    lines.push(...collapsed(`Not compared (${others.length})`, others, limit, entryLine, cut));
   }
+  if (twice.length) lines.push(...collapsed(`Listed more than once (${twice.length})`, twice, limit, entryLine, cut));
   if (part.truncated) {
     lines.push('', `> More than ${num(part.limit)} other open pull requests target ${code(ref)}; `
       + `only the ${num(part.limit)} most recently updated were compared.`);
@@ -205,13 +272,17 @@ function collisionsSection(part, limit) {
     counts.conflict ? `${counts.conflict} conflict` : null,
     counts['breaks-together'] ? `${counts['breaks-together']} breaks together` : null,
   ].filter(Boolean);
-  const summary = together.length ? `${together.join(', ')} of ${compared.length} compared` : `none of ${compared.length} compared collide`;
+  const summary = !compared.length ? 'none compared'
+    : together.length ? `${together.join(', ')} of ${compared.length} compared` : `none of ${compared.length} compared collide`;
   return { lines, summary };
 }
 
 // ---------------------------------------------------------------- reach and hotspots
 
 const gapLine = (gap) => `> ${code(gap.kind)} ${inert(gap.reason)}`;
+/** Gaps as quoted lines, cut at the limit (at least one stays, so the shortest form still says why). */
+const gapLines = (gaps, limit, cut) => listed(asArray(gaps), Math.max(limit, 1), gapLine, cut, (n) => `> …and ${n} more gap(s)`)
+  .flatMap((line) => ['', line]);
 const reachedLine = (entry) => `- ${code(entry.path)} depth ${num(entry.depth)}${entry.cite ? ` — ${code(short(entry.cite))}` : ''}`;
 
 function reachSection(part, limit) {
@@ -226,7 +297,7 @@ function reachSection(part, limit) {
     + `${Number(s.reachedAtBase) > 0 ? ` ${num(s.reachedAtBase)} more imported deleted files at the base.` : ''}`];
   if (files.length) lines.push(...collapsed(`Files reached (${files.length})`, files, limit, reachedLine, cut));
   if (tests.length) lines.push(...collapsed(`Tests reached (${tests.length})`, tests, limit, reachedLine, cut));
-  for (const gap of asArray(part.gaps)) lines.push('', gapLine(gap));
+  lines.push(...gapLines(part.gaps, limit, cut));
   if (cut.any) lines.push('', FULL_LISTS);
   lines.push('', '> Import reachability, not coverage: a reached test may never run the changed lines.');
   return { lines, summary: `${num(s.reached)} files, ${num(s.tests)} tests` };
@@ -245,7 +316,7 @@ function hotspotsSection(part, limit) {
     lines.push('', ...listed(touched, limit,
       (entry) => `- rank ${num(entry.rank)}: ${code(entry.path)} — ${num(entry.revisions)} commits — ${code(short(entry.cite))}`, cut));
   }
-  for (const gap of asArray(part.gaps)) lines.push('', gapLine(gap));
+  lines.push(...gapLines(part.gaps, limit, cut));
   if (cut.any) lines.push('', FULL_LISTS);
   return { lines, summary: `${touched.length} of top ${num(part.top)}` };
 }
