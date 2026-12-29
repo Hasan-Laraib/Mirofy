@@ -12,6 +12,8 @@ import {
 import { impactForRepository } from './impact-repo.mjs';
 import { hotspotsForRepository } from './hotspots-repo.mjs';
 import { assemblePrFacts, hotspotsTouched, reachOf, redFlags } from './pr-facts.mjs';
+import { COLLISIONS_LIMIT, COLLISIONS_SECONDS, collisionsForRepository } from './pr-collisions.mjs';
+import { lanesForRepository } from './lanes-repo.mjs';
 
 const isPackageJson = (file) => file === 'package.json' || file.endsWith('/package.json');
 
@@ -58,16 +60,25 @@ export function reasonOf(error, { rulesPath, scratch, rulesName }) {
   return text;
 }
 
+const COLLISIONS = Object.freeze({ enabled: 'true', pulls: null, gap: null, self: null, limit: COLLISIONS_LIMIT, seconds: COLLISIONS_SECONDS });
+
 /**
- * Reach, hotspots touched and red flags for a pull request, judged under the
- * base's rules. A part that fails is a stated reason for that part only; a base
- * or head that names no commit is the caller's error and propagates.
+ * Reach, hotspots touched, red flags and collisions with other open pull
+ * requests, judged under the base's rules. A part that fails is a stated reason
+ * for that part only; a base or head that names no commit is the caller's error
+ * and propagates.
  *
  * @param {string} dir
- * @param {{base: string, head: string, baseRef?: string|null, rulesName?: string}} options
+ * @param {{base: string, head: string, baseRef?: string|null, rulesName?: string,
+ *   collisions?: {enabled?: unknown, pulls?: unknown, gap?: string|null, self?: number|null, limit?: unknown, seconds?: unknown},
+ *   lanesOf?: import('./pr-collisions.mjs').LanesOf, now?: () => number}} options `collisions.pulls` is the REST API's list of open
+ *   pull requests into the base; `lanesOf` and `now` replace Lanes and the clock (tests)
  * @returns {Promise<{facts: object, warnings: string[]}>}
  */
-export async function prFactsForRepository(dir, { base, head, baseRef = null, rulesName = 'architecture-rules.json' }) {
+export async function prFactsForRepository(dir, {
+  base, head, baseRef = null, rulesName = 'architecture-rules.json', collisions: collisionOptions = COLLISIONS,
+  lanesOf = lanesForRepository, now = () => Date.now(),
+}) {
   const baseSha = resolveCommit(dir, base);
   const headSha = resolveCommit(dir, head);
   const common = mergeBase(dir, baseSha, headSha);
@@ -120,10 +131,25 @@ export async function prFactsForRepository(dir, { base, head, baseRef = null, ru
       flags = { checked: false, reason: `red flags could not be read: ${why(error)}` };
     }
 
+    // One scan cache for every pair: the base and this head are scanned once, each other head and its merge once.
+    let collisions;
+    try {
+      collisions = await collisionsForRepository(dir, {
+        ...COLLISIONS, ...collisionOptions, base: { sha: baseSha, ref: baseRef ?? base }, head: headSha,
+        rulesPath, scans: new Map(), lanesOf, now,
+      });
+      if (collisions.checked) {
+        collisions.notCompared = collisions.notCompared.map((entry) => ({ ...entry, reason: why(entry.reason) }));
+      } else {
+        collisions = { checked: false, reason: why(collisions.reason) };
+      }
+    } catch (error) {
+      collisions = { checked: false, reason: `collisions could not be read: ${why(error)}` };
+    }
+
     const facts = assemblePrFacts({
       base: { sha: baseSha, ref: baseRef ?? base }, head: { sha: headSha }, mergeBase: common,
-      reach, hotspots, redFlags: flags,
-      collisions: { checked: false, reason: 'collisions arrive in the next step' },
+      reach, hotspots, redFlags: flags, collisions,
     });
     return { facts, warnings };
   } finally {

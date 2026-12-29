@@ -17,6 +17,14 @@ stops being one.
 
 ## 2026-12-29
 
+### Collisions with open pull requests (unreleased)
+
+`collisionsForRepository` in `packages/explain/src/pr-collisions.mjs` compares this pull request with each other open pull request into the same base, through Lanes: the two heads as they would land on the base, and the merge git builds for the two, so a pair reads as a conflict, breaks together, coupled, unproven or independent, with the Lanes pair kept as its evidence. Conflicts and breaks-together come first. `prFactsForRepository` now fills its collisions part this way, under the base's rule file, with one scan cache for the run: the base and this head are scanned once, and each other pull request costs its own scan and one merge.
+
+The list of open pull requests is given as data, in the REST API's shape; the package reaches no network. The Action lists them and fetches their heads. The most recently updated are compared, ties by the higher number, up to `collisions-limit` (20 by default, at most 50), and a longer list says it was cut. `collisions-seconds` (300 by default) is read after each pair, so a pair already running finishes, and every pull request left is named as not compared with the budget as the reason. The budget is an input and the tests drive the clock, so the same budget outcome gives the same facts.
+
+Every way a comparison cannot happen is a stated reason, never an omission: switched off, a gap the caller states, a budget that is not a whole number in range, a shallow clone (never a row of "independent"), no list, a list that is not an array, an entry with no number or no head commit, a head this clone does not hold, or a pair Lanes could not compare. No ref is written: the heads are compared by commit and the merges are dangling commits. Titles, logins and branch names stay raw in the data; the renderers make them inert.
+
 ### Reach and hotspots touched for a pull request (unreleased)
 
 `prFactsForRepository` in `packages/explain/src/pr-facts-repo.mjs` now gathers what a change reaches by imports and which of the base's top 20 hotspots it changes, and joins them with the red flags into one facts object. Reach lists the files and tests the change reaches, each cited by the first link of its chain, with its gaps. Hotspots touched are named by rank and revision count only: the ranking is read in a temporary checkout of the base, so the pull request's own commits cannot make its files hotspots, and no score or factor is copied out. A shallow clone says so, as a gap.

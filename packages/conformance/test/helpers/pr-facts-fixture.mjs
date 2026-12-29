@@ -96,3 +96,26 @@ export function makePrFactsFixture(tmpDir) {
   git(['checkout', '-q', 'main']);
   return { dir, refs: { main, flags, wide, quiet, moved } };
 }
+
+/**
+ * Open pull requests into `main` of the lanes fixture, as the REST API lists
+ * them (most recently updated first): `#10` is this pull request (`rename`);
+ * `#11` `report`, `#12` `conflict` and `#13` `docs` (a draft) are the others;
+ * `#14` names a head this clone does not hold; `#15` gives no head commit.
+ *
+ * @param {Record<string, string>} refs the lanes fixture's shas
+ */
+export function pullsFor(refs) {
+  const pull = (number, title, ref, sha, day, extra = {}) => ({
+    number, title, state: 'open', draft: false, user: { login: `dev${number}` },
+    head: { ref, sha }, base: { ref: 'main' }, updated_at: `2026-03-${day}T00:00:00Z`, ...extra,
+  });
+  return [
+    pull(10, 'Rename math to arith', 'rename', refs.rename, 21),
+    pull(11, 'Add a report', 'report', refs.report, 20),
+    pull(12, 'Alias add in the app', 'conflict', refs.conflict, 19),
+    pull(13, 'Document elsewhere', 'docs', refs.docs, 18, { draft: true }),
+    pull(14, 'Pushed since listing', 'gone', 'f'.repeat(40), 17),
+    pull(15, 'No head commit', 'headless', undefined, 16, { head: { ref: 'headless' } }),
+  ];
+}

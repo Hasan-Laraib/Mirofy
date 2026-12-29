@@ -2535,6 +2535,26 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.121',
+    name: 'collisions with open pull requests: lanes on this head and each other head into the same base, by recency within a count and time budget, every pull request not compared named with the reason',
+    // The list of open pull requests is data the Action gives; nothing here
+    // touches the network. The most recently updated are compared, up to the
+    // count budget, and the cut is said; the time budget is read after each
+    // pair, so a pair already running finishes and the rest are named with the
+    // reason. A missing head, a shallow clone, a bad budget or no list is a
+    // stated reason, never an omission and never a row of "independent".
+    origin: 'N',
+    phase: 'P5',
+    proof: 'pr-facts.test.mjs',
+    testTitle: [
+      '[6.121] each open pull request into the base is compared with this head, conflicts and breaks-together first, with the lanes pair and its notes',
+      '[6.121] the most recently updated are compared up to the limit, and the cut is said',
+      '[6.121] a spent time budget leaves the rest not compared with the reason, after the pair already running',
+      '[6.121] a pair lanes cannot compare is not compared with its error, and the others still run',
+      '[6.121] no list, a stated gap, bad budgets and a shallow clone are reasons, never a throw',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

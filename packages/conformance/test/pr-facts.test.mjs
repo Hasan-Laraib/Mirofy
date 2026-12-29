@@ -6,13 +6,19 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { makePrFactsFixture } from './helpers/pr-facts-fixture.mjs';
+import { makePrFactsFixture, pullsFor } from './helpers/pr-facts-fixture.mjs';
+import { makeLanesFixture } from './helpers/lanes-fixture.mjs';
 import { isolatedGitEnv } from './helpers/autorun-fixture.mjs';
 import { redFlags, RED_FLAGS } from '../../explain/src/pr-facts.mjs';
 import { readRedFlagInputs, prFactsForRepository, reasonOf } from '../../explain/src/pr-facts-repo.mjs';
 import { assemblePrFacts } from '../../explain/src/pr-facts.mjs';
 import { isShallowRepository } from '../../explain/src/git-history.mjs';
 import { autorunSubject } from '../../explain/src/autorun.mjs';
+import { noteFor } from '../../explain/src/lanes.mjs';
+import { lanesForRepository } from '../../explain/src/lanes-repo.mjs';
+import {
+  COLLISIONS_LIMIT, COLLISIONS_MAX_LIMIT, COLLISIONS_SECONDS, PrFactsError, SELF_NAME, checkedBudget, collisionsForRepository, selectPulls,
+} from '../../explain/src/pr-collisions.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-prfacts-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -328,4 +334,170 @@ test('[6.120] a reason that carries the scratch copy of the rule file names the 
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
+});
+
+// Row 6.121. Collisions with other open pull requests, read through lanes on
+// the lanes fixture: this head is `rename`, the base `main`; see pullsFor.
+const lanesFixture = makeLanesFixture(tmp);
+const pulls = pullsFor(lanesFixture.refs);
+const collisionBase = { sha: lanesFixture.refs.main, ref: 'main' };
+const missingHead = 'head ffffffffffff is not in this clone (pushed since it was listed, or the fetch failed)';
+const lanesRefs = (cwd) => execFileSync('git', ['for-each-ref', 'refs/mirofy'],
+  { cwd, env: { ...process.env, ...isolatedGitEnv(tmp) }, encoding: 'utf8' });
+
+test('[6.121] each open pull request into the base is compared with this head, conflicts and breaks-together first, with the lanes pair and its notes', async () => {
+  const result = await collisionsForRepository(lanesFixture.dir, {
+    base: collisionBase, head: lanesFixture.refs.rename, pulls, self: 10, limit: 20, seconds: 300,
+  });
+  assert.equal(result.checked, true);
+  assert.equal(result.reason, null);
+  assert.deepEqual(result.base, collisionBase);
+  assert.deepEqual([result.limit, result.seconds, result.truncated], [20, 300, false]);
+  assert.deepEqual(result.compared.map((c) => [c.number, c.verdict]), [[12, 'conflict'], [11, 'breaks-together'], [13, 'independent']]);
+  const [conflict, together, docs] = result.compared;
+  assert.deepEqual(conflict.pair.conflicts, ['src/app.js']);
+  assert.deepEqual({ ...conflict, pair: undefined }, {
+    number: 12, title: 'Alias add in the app', author: 'dev12', headRef: 'conflict', headSha: lanesFixture.refs.conflict,
+    draft: false, verdict: 'conflict', pair: undefined,
+  });
+  assert.equal(together.pair.a, '#11');
+  assert.equal(together.pair.b, SELF_NAME);
+  assert.ok(together.pair.together.unresolved.length > 0, 'report imports the file this head renames: unresolved only in the merge');
+  assert.equal(docs.draft, true);
+  // The heads-up for this pull request is built from the pair alone.
+  const note = noteFor(SELF_NAME, conflict.pair.coupling, [{ other: '#12', files: conflict.pair.overlap }]);
+  assert.match(note, /#12 also changes src\/app\.js\./);
+  assert.deepEqual(result.notCompared, [
+    { number: 14, title: 'Pushed since listing', reason: missingHead },
+    { number: 15, title: 'No head commit', reason: 'the API gave no head commit' },
+  ]);
+  assert.equal(lanesRefs(lanesFixture.dir), '');
+});
+
+test('[6.121] the most recently updated are compared up to the limit, and the cut is said', () => {
+  const cut = selectPulls(pulls, { self: 10, limit: 2 });
+  assert.deepEqual(cut.selected.map((p) => p.number), [11, 12]);
+  assert.equal(cut.truncated, true);
+  assert.deepEqual(cut.refspecs, ['refs/pull/11/head', 'refs/pull/12/head']);
+  assert.deepEqual(cut.skipped, [{ number: 15, title: 'No head commit', reason: 'the API gave no head commit' }]);
+  assert.deepEqual(cut.selected[0], {
+    number: 11, title: 'Add a report', author: 'dev11', headRef: 'report', headSha: lanesFixture.refs.report,
+    draft: false, updatedAt: '2026-03-20T00:00:00Z',
+  });
+  // The API's order is not trusted: most recent first, ties by the higher number.
+  const tied = selectPulls([...pulls].reverse().concat([{ ...pulls[1], number: 16, title: 'Tied with #11' }]), { self: 10, limit: 20 });
+  assert.deepEqual(tied.selected.map((p) => p.number), [16, 11, 12, 13, 14]);
+  assert.equal(tied.truncated, false);
+  assert.throws(() => selectPulls({}, { self: 10, limit: 20 }), (error) => error instanceof PrFactsError
+    && error.name === 'PrFactsError' && /could not be read: not a JSON array/.test(error.message));
+  const badNumber = selectPulls([{ ...pulls[1], number: '11' }, null], { self: null, limit: 20 });
+  assert.deepEqual(badNumber.selected, []);
+  assert.deepEqual(badNumber.skipped, [
+    { number: null, title: 'Add a report', reason: 'the API gave no pull request number' },
+    { number: null, title: '', reason: 'the API gave no pull request number' },
+  ]);
+  assert.deepEqual(selectPulls([], { self: 10, limit: 20 }), { selected: [], skipped: [], truncated: false, refspecs: [] });
+  assert.deepEqual([COLLISIONS_LIMIT, COLLISIONS_MAX_LIMIT, COLLISIONS_SECONDS], [20, 50, 300]);
+});
+
+test('[6.121] a spent time budget leaves the rest not compared with the reason, after the pair already running', async () => {
+  const calls = [];
+  const lanesOf = async (dir, options) => {
+    calls.push({ dir, ...options });
+    return { report: { pairs: [{ a: '#11', b: SELF_NAME, verdict: 'coupled', overlap: [], conflicts: [], coupling: [], unproven: [], together: null }] }, warnings: [] };
+  };
+  const clock = [0, 400000];
+  const now = () => (clock.length > 1 ? clock.shift() : clock[0]);
+  const result = await collisionsForRepository(lanesFixture.dir, {
+    base: collisionBase, head: lanesFixture.refs.rename, pulls, self: 10, limit: 20, seconds: 300, rulesPath: '/rules.json', lanesOf, now,
+  });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].refs, [lanesFixture.refs.rename, lanesFixture.refs.report]);
+  assert.deepEqual(calls[0].names, [SELF_NAME, '#11']);
+  assert.equal(calls[0].base, lanesFixture.refs.main);
+  assert.equal(calls[0].rulesPath, '/rules.json');
+  assert.ok(calls[0].scans instanceof Map);
+  assert.equal(calls[0].prove ?? null, null);
+  assert.deepEqual(result.compared.map((c) => [c.number, c.verdict]), [[11, 'coupled']]);
+  const spent = 'not compared: the 300-second budget was spent';
+  assert.deepEqual(result.notCompared, [
+    { number: 12, title: 'Alias add in the app', reason: spent },
+    { number: 13, title: 'Document elsewhere', reason: spent },
+    { number: 14, title: 'Pushed since listing', reason: missingHead },
+    { number: 15, title: 'No head commit', reason: 'the API gave no head commit' },
+  ]);
+});
+
+test('[6.121] a pair lanes cannot compare is not compared with its error, and the others still run', async () => {
+  const lanesOf = async (dir, options) => {
+    if (options.names[1] === '#12') throw new Error('merge-tree failed\nsecond line');
+    return { report: { pairs: [{ a: options.names[1], b: SELF_NAME, verdict: 'independent', overlap: [], conflicts: [], coupling: [], unproven: [], together: null }] }, warnings: [] };
+  };
+  const result = await collisionsForRepository(lanesFixture.dir, {
+    base: collisionBase, head: lanesFixture.refs.rename, pulls, self: 10, limit: 20, seconds: 300, lanesOf,
+  });
+  assert.deepEqual(result.compared.map((c) => c.number), [11, 13]);
+  assert.deepEqual(result.notCompared[0], { number: 12, title: 'Alias add in the app', reason: 'not compared: merge-tree failed' });
+});
+
+test('[6.121] no list, a stated gap, bad budgets and a shallow clone are reasons, never a throw', async () => {
+  const given = { base: collisionBase, head: lanesFixture.refs.rename, self: 10 };
+  const reasonFor = async (options) => {
+    const result = await collisionsForRepository(lanesFixture.dir, { ...given, pulls, ...options });
+    assert.equal(result.checked, false);
+    return result.reason;
+  };
+  assert.equal(await reasonFor({ pulls: null, gap: null }), 'no list of open pull requests was given (--pulls)');
+  assert.equal(await reasonFor({ gap: 'collisions: false' }), 'collisions: false');
+  assert.equal(await reasonFor({ limit: '0' }), 'collisions-limit must be a whole number from 1 to 50, not "0"');
+  assert.equal(await reasonFor({ limit: '51' }), 'collisions-limit must be a whole number from 1 to 50, not "51"');
+  assert.equal(await reasonFor({ seconds: 'x' }), 'collisions-seconds must be a whole number from 1 to 3600, not "x"');
+  assert.equal(await reasonFor({ seconds: '3601' }), 'collisions-seconds must be a whole number from 1 to 3600, not "3601"');
+  assert.equal(await reasonFor({ enabled: 'yes' }), 'collisions must be true or false, not "yes"');
+  assert.equal(await reasonFor({ enabled: 'false' }), 'collisions: false');
+  // The order of checks: switched off before a stated gap, a stated gap before the budgets.
+  assert.equal(await reasonFor({ enabled: 'false', gap: 'this run is not for a pull request' }), 'collisions: false');
+  assert.equal(await reasonFor({ gap: 'this run is not for a pull request', limit: '0' }), 'this run is not for a pull request');
+  assert.equal(await reasonFor({ pulls: {} }), 'the list of open pull requests could not be read: not a JSON array');
+  assert.deepEqual(checkedBudget(undefined, { name: 'collisions-limit', max: 50, fallback: 20 }), { value: 20 });
+  assert.deepEqual(checkedBudget('7', { name: 'collisions-limit', max: 50, fallback: 20 }), { value: 7 });
+  assert.deepEqual(checkedBudget(7, { name: 'collisions-limit', max: 50, fallback: 20 }), { value: 7 });
+  assert.deepEqual(checkedBudget('1.5', { name: 'collisions-limit', max: 50, fallback: 20 }),
+    { reason: 'collisions-limit must be a whole number from 1 to 50, not "1.5"' });
+
+  const shallow = path.join(tmp, 'lanes-shallow');
+  const env = { ...process.env, ...isolatedGitEnv(tmp) };
+  execFileSync('git', ['clone', '--quiet', '--depth', '1', `file://${lanesFixture.dir.split(path.sep).join('/')}`, shallow],
+    { cwd: tmp, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const cut = await collisionsForRepository(shallow, { ...given, pulls });
+  assert.deepEqual(cut, { checked: false, reason: 'the clone is shallow; check out with fetch-depth: 0 to compare open pull requests' });
+
+  const seen = [];
+  const counted = (dir, options) => { seen.push(options); return lanesForRepository(dir, options); };
+  const { facts } = await prFactsForRepository(lanesFixture.dir, {
+    base: lanesFixture.refs.main, head: lanesFixture.refs.rename, baseRef: 'main', collisions: { enabled: 'true', pulls, self: 10 }, lanesOf: counted,
+  });
+  // One scan cache across the run, every side under the base's rule file copied outside the repository.
+  assert.equal(seen.length, 3);
+  assert.ok(seen.every((options) => options.scans === seen[0].scans && options.rulesPath === seen[0].rulesPath));
+  assert.equal(path.isAbsolute(seen[0].rulesPath), true);
+  assert.equal(fs.existsSync(seen[0].rulesPath), false, 'the scratch copy is removed afterwards');
+  // main and rename once; report, conflict and docs; the merges of rename with report and with docs (the conflict builds none).
+  assert.equal(seen[0].scans.size, 7);
+  assert.equal(facts.collisions.checked, true);
+  assert.deepEqual(facts.collisions.compared.map((c) => [c.number, c.verdict]), [[12, 'conflict'], [11, 'breaks-together'], [13, 'independent']]);
+  assert.deepEqual([facts.collisions.limit, facts.collisions.seconds], [20, 300]);
+  assert.equal(lanesRefs(lanesFixture.dir), '');
+  const unreadable = await prFactsForRepository(lanesFixture.dir, {
+    base: lanesFixture.refs.main, head: lanesFixture.refs.rename, collisions: { enabled: 'true', pulls: {}, self: 10 },
+  });
+  assert.deepEqual(unreadable.facts.collisions, { checked: false, reason: 'the list of open pull requests could not be read: not a JSON array' });
+  const thrown = await prFactsForRepository(lanesFixture.dir, {
+    base: lanesFixture.refs.main, head: lanesFixture.refs.rename,
+    collisions: { enabled: 'true', pulls, self: 10 }, lanesOf: () => { throw new Error('boom'); }, now: () => 0,
+  });
+  assert.equal(thrown.facts.collisions.checked, true);
+  assert.deepEqual(thrown.facts.collisions.notCompared.slice(0, 3).map((entry) => entry.reason), Array(3).fill('not compared: boom'));
+  const defaults = await prFactsForRepository(lanesFixture.dir, { base: lanesFixture.refs.main, head: lanesFixture.refs.rename });
+  assert.deepEqual(defaults.facts.collisions, { checked: false, reason: 'no list of open pull requests was given (--pulls)' });
 });
