@@ -17,6 +17,14 @@ stops being one.
 
 ## 2026-12-29
 
+### Red flags for a pull request (unreleased)
+
+`packages/explain/src/pr-facts.mjs` computes six red flags for a change, each a list of cited items and never a score: more than 50 files changed, test files deleted, CI or workflow files edited, new external packages, automatic triggers added or changed, and hidden Unicode added. The change set is read from the merge base, so the base's later commits never count as this change.
+
+Nothing a pull request can edit decides what counts. Test files are matched by the default test patterns, CI files by a fixed list of paths (`CI_GLOBS`), and the file threshold is a constant. A rename is not a deleted test, and a renamed or moved workflow is still CI edited. Packages are read from `package.json` only, and a changed manifest of another ecosystem (`go.mod`, `Cargo.toml`, `requirements.txt` and the like) is listed on that flag as changed and not read, so the gap is said rather than hidden. Triggers and hidden Unicode are compared with the base by counting equal keys, so a changed command is a new trigger and a moved line is not. If the autorun reader cannot run, its two flags say why and the other four still answer.
+
+`packages/explain/src/pr-facts-repo.mjs` reads the inputs: the diff, `package.json` on each side from git, and the autorun reader on each side, in a temporary checkout unless the head is the checked-out commit. Item text such as paths and commands stays raw in the data; the renderers make it inert.
+
 ### README: the first screen shows what each command proves (unreleased)
 
 The README opened with a tagline about diagrams and a picture, and a reader had to scroll past the install notes, the reader list and the pipeline to learn that Mirofy checks diagrams, claims, branches and instruction files. The first screen now says what it is for: proof, not prose, for code that agents and teammates write, every statement cited and anything unread a gap that never passes.

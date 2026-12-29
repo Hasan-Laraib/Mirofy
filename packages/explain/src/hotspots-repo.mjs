@@ -12,7 +12,7 @@ import { classifyTarget, componentIndex, deriveFromGraph, ownerOf } from '../../
 import { blobsAt, generatedPaths, readChangeHistory, withRevisionCheckout, workingTreeChanges } from './git-history.mjs';
 import { analyseHotspots, LINKAGE } from './hotspots.mjs';
 
-const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
+export const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
 
 /** The npm package a bare specifier names: `@scope/name` or `name`. */
 function packageNameOf(specifier) {

@@ -2492,6 +2492,22 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.119',
+    name: 'red flags for a pull request: many files, deleted tests, CI edited, new packages, automatic triggers and hidden Unicode added, each cited, none scored',
+    // Six cited facts about a change from its merge base. The test patterns,
+    // the CI paths and the threshold are constants a pull request cannot edit;
+    // a rename is not a deletion; a flag that could not be read says why.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'pr-facts.test.mjs',
+    testTitle: [
+      '[6.119] a pull request that deletes a test, edits CI, adds a package, an install script and hidden Unicode raises those five flags, each item cited',
+      '[6.119] more than 50 changed files is a flag listing them, and a quiet change raises none',
+      '[6.119] a renamed test is not a deleted test, and a moved workflow is CI edited',
+      '[6.119] when the autorun reader cannot run, its two flags say why and the other four still answer',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is
