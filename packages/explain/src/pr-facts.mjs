@@ -62,38 +62,57 @@ function surplus(base, head, keyOf) {
 const byPathLineName = (a, b) => compareText(a.path, b.path) || (a.line ?? 0) - (b.line ?? 0)
   || compareText(a.name ?? '', b.name ?? '');
 
+/** A manifest's text as an object, or why it is not one. */
 function parseManifest(text) {
-  if (text == null) return null;
+  let value;
   try {
-    const value = JSON.parse(text);
-    return value && typeof value === 'object' ? value : null;
+    value = JSON.parse(text);
   } catch {
-    return null;
+    return { value: null, why: 'not valid JSON' };
   }
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? { value, why: null }
+    : { value: null, why: 'not a JSON object' };
 }
 
-function newPackages(manifests, headSha) {
+/**
+ * One side of a manifest: its declared names, or a gap. `expected` says the
+ * diff status puts the file on this side, so missing text there is a failed
+ * read, not an absent file.
+ */
+function readSide(file, side, text, expected) {
+  if (text == null) return { value: null, gap: expected ? { path: file, side, reason: 'could not be read from git' } : null };
+  const { value, why } = parseManifest(text);
+  return { value, gap: value ? null : { path: file, side, reason: why } };
+}
+
+function newPackages(manifests, changes, headSha) {
   const items = [];
+  const gaps = [];
   for (const { path: file, before, after } of manifests) {
+    const change = changes.find((entry) => entry.path === file);
+    const status = change?.status;
+    const was = readSide(change?.from ?? file, 'base', before, status != null && status !== 'added');
+    const now = readSide(file, 'head', after, status != null && status !== 'deleted');
+    for (const gap of [was.gap, now.gap]) if (gap) gaps.push(gap);
     const declared = new Set();
-    const was = parseManifest(before);
-    for (const field of DEPENDENCY_FIELDS) for (const name of Object.keys(was?.[field] ?? {})) declared.add(name);
-    const now = parseManifest(after);
+    for (const field of DEPENDENCY_FIELDS) for (const name of Object.keys(was.value?.[field] ?? {})) declared.add(name);
+    const rows = after == null ? [] : String(after).split('\n');
     const emitted = new Set();
     for (const field of DEPENDENCY_FIELDS) {
-      const section = now?.[field];
+      const section = now.value?.[field];
       if (!section || typeof section !== 'object') continue;
       for (const name of Object.keys(section)) {
         if (declared.has(name) || emitted.has(name)) continue;
         emitted.add(name);
         const pattern = new RegExp(`^\\s*"${escapeRegExp(name)}"\\s*:`);
-        const index = String(after).split('\n').findIndex((row) => pattern.test(row));
+        const index = rows.findIndex((row) => pattern.test(row));
         const line = index < 0 ? null : index + 1;
         items.push({ name, field, path: file, line, cite: autorunCite(file, line, headSha) });
       }
     }
   }
-  return items.sort(byPathLineName);
+  return { items: items.sort(byPathLineName), gaps };
 }
 
 /**
@@ -101,15 +120,24 @@ function newPackages(manifests, headSha) {
  *
  * @param {{changes: Array<{status: string, path: string, from?: string}>, baseSha: string, headSha: string,
  *   manifests: Array<{path: string, before: string|null, after: string|null}>,
- *   autorun: {base: object, head: object}|{reason: string}}} input
+ *   autorun?: {base?: any, head?: any, reason?: string}}} input
  */
 export function redFlags({ changes, baseSha, headSha, manifests, autorun }) {
   // A deleted file exists only at the base, so it is cited there.
   const citeOf = (change) => autorunCite(change.path, null, change.status === 'deleted' ? baseSha : headSha);
   const sorted = [...changes].sort((a, b) => compareText(a.path, b.path));
-  const wrap = (id, items, extra = {}) => {
+  // A head-side gap on a flag with no items means the truth is unknown, so
+  // the flag is unchecked; with items it stays found and lists the gaps. A
+  // base-side gap only makes items noisier, so it is listed and no more.
+  const wrap = (id, items, extra = {}, gaps = []) => {
     const { title } = RED_FLAGS.find((flag) => flag.id === id);
-    return { id, title, checked: true, reason: null, found: items.length > 0, items, ...extra };
+    const head = gaps.filter((gap) => gap.side === 'head');
+    const blind = !items.length && head.length > 0;
+    return {
+      id, title, checked: !blind,
+      reason: blind ? head.map((gap) => `could not read ${gap.path} at head: ${gap.reason}`).join('; ') : null,
+      found: items.length > 0, items, gaps, ...extra,
+    };
   };
   const unchecked = (id, reason) => ({ ...wrap(id, []), checked: false, reason });
 
@@ -128,25 +156,31 @@ export function redFlags({ changes, baseSha, headSha, manifests, autorun }) {
     .filter((change) => matchesAny(manifestMatchers, baseName(change.path))
       || (change.from != null && matchesAny(manifestMatchers, baseName(change.from))))
     .map((change) => change.path))].sort(compareText);
-  const packages = wrap('new-packages', newPackages(manifests, headSha), { notRead });
+  const read = newPackages(manifests, changes, headSha);
+  const packages = wrap('new-packages', read.items, { notRead }, read.gaps);
 
   let triggers;
   let hidden;
-  if ('reason' in autorun) {
-    triggers = unchecked('autorun-added', autorun.reason);
-    hidden = unchecked('hidden-unicode-added', autorun.reason);
+  if (!autorun || !autorun.base || !autorun.head) {
+    const reason = autorun?.reason ?? 'autorun reader not run';
+    triggers = unchecked('autorun-added', reason);
+    hidden = unchecked('hidden-unicode-added', reason);
   } else {
+    const gaps = [
+      ...(autorun.base.gaps ?? []).map((gap) => ({ path: gap.path, side: 'base', reason: gap.reason })),
+      ...(autorun.head.gaps ?? []).map((gap) => ({ path: gap.path, side: 'head', reason: gap.reason })),
+    ];
     const added = surplus(autorun.base.entries, autorun.head.entries, autorunSubject).map((entry) => ({
       lane: entry.lane, trigger: entry.object, event: entry.event, name: entry.name, command: entry.command,
       path: entry.path, line: entry.line, cite: autorunCite(entry.path, entry.line, headSha),
     })).sort(byPathLineName);
-    triggers = wrap('autorun-added', added);
+    triggers = wrap('autorun-added', added, {}, gaps);
     const keyOf = (finding) => `${finding.path} · ${finding.codePoints.join(' ')}`;
     const seen = surplus(autorun.base.unicode, autorun.head.unicode, keyOf).map((finding) => ({
       path: finding.path, line: finding.line, column: finding.column, codePoints: finding.codePoints,
       cite: autorunCite(finding.path, finding.line, headSha),
     })).sort((a, b) => compareText(a.path, b.path) || a.line - b.line || a.column - b.column);
-    hidden = wrap('hidden-unicode-added', seen);
+    hidden = wrap('hidden-unicode-added', seen, {}, gaps);
   }
   return [many, deleted, ci, packages, triggers, hidden];
 }

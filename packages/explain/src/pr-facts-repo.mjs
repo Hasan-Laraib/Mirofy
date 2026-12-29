@@ -3,7 +3,7 @@
 // Nothing in the repository is run; scans read files.
 
 import { readAutorun } from '../../scanner/src/adapters/autorun.mjs';
-import { diffChanges, storedText, withRevisionCheckout } from './git-history.mjs';
+import { diffChanges, repositoryTop, storedText, withRevisionCheckout } from './git-history.mjs';
 
 const isPackageJson = (file) => file === 'package.json' || file.endsWith('/package.json');
 
@@ -26,7 +26,7 @@ export async function readRedFlagInputs(dir, { mergeBase, head, headInPlace }) {
   try {
     const base = await withRevisionCheckout(dir, mergeBase, async (_dir, root) => readAutorun(root));
     const headRead = headInPlace
-      ? readAutorun(dir)
+      ? readAutorun(repositoryTop(dir) ?? dir)
       : await withRevisionCheckout(dir, head, async (_dir, root) => readAutorun(root));
     autorun = { base, head: headRead };
   } catch (error) {

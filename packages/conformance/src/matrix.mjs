@@ -2505,6 +2505,11 @@ export const IMPORTED_ROWS = [
       '[6.119] more than 50 changed files is a flag listing them, and a quiet change raises none',
       '[6.119] a renamed test is not a deleted test, and a moved workflow is CI edited',
       '[6.119] when the autorun reader cannot run, its two flags say why and the other four still answer',
+      '[6.119] a package.json that cannot be read at the head is a gap, never a clean answer',
+      '[6.119] a file the autorun reader could not read at the head leaves its flags unchecked, or listed beside what was found',
+      '[6.119] the in-place head is read from the repository root, so a subdirectory run sees no new triggers',
+      '[6.119] a missing autorun input leaves both autorun flags unchecked',
+      '[6.119] a one-line package.json cites the file without a line, and nested CI and a deleted test directory are flagged',
     ],
   },
   {
