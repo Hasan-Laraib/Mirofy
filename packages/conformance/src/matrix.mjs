@@ -2474,6 +2474,22 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.118',
+    name: 'lanes takes display names, one rule file for every side and a shared scan cache, for comparing pull requests',
+    // Three options for a caller that runs Lanes on one head against many
+    // others: `names` so pairs read as given, `rulesPath` so one rule file
+    // (the base's) judges every lane and merge, and `scans` so the base and a
+    // repeated lane are scanned once across calls. Defaults are today's.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'lanes.test.mjs',
+    testTitle: [
+      '[6.118] lanes names each lane as given, and the pair, the notes and the merge order use the names',
+      '[6.118] with rulesPath every lane and merge is judged by that one rule file, so a lane that deletes a rule cannot hide what breaks only together',
+      '[6.118] a shared scans cache scans the base and a repeated lane once across calls',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

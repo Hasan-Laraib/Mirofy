@@ -31,6 +31,10 @@ Then Mirofy's own core packages as a Mermaid diagram (8 boxes, 11 arrows, each d
 
 ## 2026-12-28
 
+### Lanes options for comparing pull requests (unreleased)
+
+`lanesForRepository` in `packages/explain/src/lanes-repo.mjs` takes three options, so a caller can run Lanes on one head against each open pull request. `names` gives each ref a display name (one per ref, unique, not empty; refused for planned scopes), so a pair reads `this pull request` and `#34` where it read a sha; a lane keeps its `ref` and `sha`. `rulesPath` is passed to every scan, so one rule file, kept outside the repository, judges every lane and every merge and a lane that deletes or loosens a rule cannot hide what breaks only together. `scans` is a caller's `Map` of scans by commit, used in place of a fresh one, so the base and a repeated lane are scanned once across calls. `pairFindings` in `lanes-view.mjs` is exported. Every option defaults to today's behaviour; `mirofy lanes` is unchanged.
+
 ### Verify: fixes from the branch review (unreleased)
 
 `mirofy verify` no longer calls an arrow contradicted over code the scan did not follow. Besides what the claims engine now counts (above), `verifyDiagram` takes the scan's unresolved imports (`readWorkingSide`'s `unresolved`, passed by `verifyForRepository`) and hands them to `checkClaims`: each one, but a workspace package imported by name, in a component the arrow's tail reaches is a gap at its line, so a bare name no manifest declares holds a contradiction back as an alias does. `--model`/`--graph` and `verify_diagram` have no such list and rely on the engine's reading of the facts.
