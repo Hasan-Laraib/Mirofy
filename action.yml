@@ -291,6 +291,10 @@ runs:
     - name: Gather PR facts
       id: facts
       if: steps.base.outputs.ok == 'true'
+      # Every later step runs on an implicit success(): a dead bash or a
+      # cancelled step here must not skip the report, which then says the
+      # facts were not gathered.
+      continue-on-error: true
       shell: bash --noprofile --norc {0}
       env:
         OUT: ${{ steps.prepare.outputs.out }}
@@ -355,12 +359,15 @@ runs:
           fi
           rm -f "$OUT/gh-stderr"
         fi
+        # Nothing after the listing needs the token.
+        unset GH_TOKEN
         if [ "$listed" = "true" ]; then
           # The heads to compare, one pull-request head ref per line, read into
           # the arguments, so bash never parses the JSON. Fetched with no
           # destination: the commits arrive and no ref is written. A fork's head
-          # comes from the base repository's own pull-request refs. A failed
-          # fetch is not a reason here: pr-facts names each head it lacks.
+          # comes from the base repository's own pull-request refs, with no
+          # submodule fetched and no prompt for credentials. A failed fetch is
+          # not a reason here: pr-facts names each head it lacks.
           node "$GITHUB_ACTION_PATH/packages/explain/bin/pr-facts.mjs" --refspecs "$OUT/pulls.json" \
             --self "$PR_NUMBER" --collisions-limit "$COLLISIONS_LIMIT" > "$OUT/refspecs"
           set --
@@ -372,7 +379,7 @@ runs:
           done < "$OUT/refspecs"
           rm -f "$OUT/refspecs"
           if [ "$#" -gt 0 ]; then
-            git fetch --no-tags --no-write-fetch-head --quiet origin "$@" \
+            GIT_TERMINAL_PROMPT=0 git fetch --no-tags --no-write-fetch-head --no-recurse-submodules --quiet origin "$@" \
               || notice='Mirofy could not fetch every open pull request head; the report names each one not compared.'
           fi
         fi

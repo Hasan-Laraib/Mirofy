@@ -916,12 +916,15 @@ test('[6.124] the action gathers PR facts in a step that cannot fail the job, wi
   const step = stepNamed(text, 'Gather PR facts');
   assert.match(step, /\n {6}id: facts\n/);
   assert.match(step, /\n {6}shell: bash --noprofile --norc \{0\}\n/);
+  // A dead bash or a cancelled step must not skip the report after it.
+  assert.match(step, /\n {6}continue-on-error: true\n/);
   assert.match(step, /\n {8}GH_TOKEN: \$\{\{ inputs\.github-token \}\}\n/);
   assert.match(step, /\n {8}BASE_SHA: \$\{\{ steps\.prepare\.outputs\.base-sha \}\}\n/);
   assert.match(step, /\n {8}BASE_REF: \$\{\{ github\.event\.pull_request\.base\.ref \}\}\n/);
   const run = runOf(step);
   for (const needle of ['gh api --method GET', '-f base="$BASE_REF"', '-f sort=updated', '-f direction=desc',
-    'git fetch --no-tags --no-write-fetch-head', 'pr-facts.mjs" --refspecs', '::stop-commands::', '--base-ref "$BASE_REF"']) {
+    'git fetch --no-tags --no-write-fetch-head', 'pr-facts.mjs" --refspecs', '::stop-commands::', '--base-ref "$BASE_REF"',
+    'GIT_TERMINAL_PROMPT=0 git fetch', '--no-recurse-submodules', 'unset GH_TOKEN']) {
     assert.ok(run.includes(needle), `the gather step does not hold ${needle}`);
   }
   assert.doesNotMatch(run, /inputs\.github-token/, 'the token is interpolated into the script');
@@ -930,6 +933,9 @@ test('[6.124] the action gathers PR facts in a step that cannot fail the job, wi
   // The [6.27] per-step rule: no exit but exit 0, so the step cannot fail the job.
   assert.deepEqual(step.split('\n').filter((line) => /\bexit [1-9]/.test(line)), []);
   assert.match(run, /exit 0\n$/);
+  // The token is gone before anything but gh runs: the fetch and pr-facts never see it.
+  const unset = run.indexOf('unset GH_TOKEN');
+  assert.ok(unset > run.lastIndexOf('gh api') && unset < run.indexOf('pr-facts.mjs" --refspecs'), 'GH_TOKEN outlives the listing');
 
   assert.ok(stepNamed(text, 'Build the report').includes('--facts "$OUT/pr-facts.json"'), 'the report is not given the facts');
   assert.match(stepNamed(text, 'Upload the head diagram'), /\/pr-facts\.json\n/);
@@ -981,6 +987,7 @@ test('[6.124] the gather step turns a refused listing into a stated reason and c
   };
   const pathKey = Object.keys(process.env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
 
+  const secretToken = 'ghs_TokenValueNeverShown0123';
   const runStep = (extra = {}) => {
     const out = fs.mkdtempSync(path.join(work, 'out-'));
     const outputs = path.join(out, 'github-output');
@@ -1004,11 +1011,13 @@ test('[6.124] the gather step turns a refused listing into a stated reason and c
         COLLISIONS: 'true',
         COLLISIONS_LIMIT: '20',
         COLLISIONS_SECONDS: '300',
-        GH_TOKEN: 'a-token',
+        GH_TOKEN: secretToken,
         ...extra,
       },
     });
     assert.equal(ran.status, 0, `${ran.stdout}\n${ran.stderr}`);
+    assert.ok(!`${ran.stdout}${ran.stderr}`.includes(secretToken), 'the token was printed');
+    if (fs.existsSync(args)) assert.ok(!fs.readFileSync(args, 'utf8').includes(secretToken), 'the token was passed to gh as an argument');
     const factsFile = path.join(out, 'pr-facts.json');
     assert.ok(fs.existsSync(factsFile), `no facts were written:\n${ran.stdout}\n${ran.stderr}`);
     return { ran, out, facts: JSON.parse(fs.readFileSync(factsFile, 'utf8')), outputs: fs.readFileSync(outputs, 'utf8') };
@@ -1037,6 +1046,18 @@ test('[6.124] the gather step turns a refused listing into a stated reason and c
   assert.equal(git(clone, 'for-each-ref', 'refs/pull', 'refs/mirofy'), '');
   assert.doesNotMatch(git(clone, 'for-each-ref'), /refs\/pull|FETCH_HEAD/);
   assert.equal(fs.existsSync(path.join(clone, '.git', 'FETCH_HEAD')), false);
+
+  // A limit of 50 asks for one page of 52.
+  const widest = runStep({ COLLISIONS_LIMIT: '50' });
+  assert.ok(fs.readFileSync(args, 'utf8').split('\n').includes('per_page=52'), 'gh was not asked for 52 per page');
+  assert.equal(widest.facts.collisions.limit, 50);
+
+  // (d) Any other refusal: gh's exit code, never its words.
+  stub("echo 'gh: something secret (HTTP 500)' >&2\nexit 4");
+  const failed = runStep();
+  assert.deepEqual(failed.facts.collisions, { checked: false, reason: 'listing open pull requests failed (gh exited 4)' });
+  assert.doesNotMatch(`${failed.ran.stdout}${failed.ran.stderr}`, /secret/);
+  assert.deepEqual(fs.readdirSync(failed.out).sort(), ['github-output', 'pr-facts.json'], 'a scratch file of the step was left');
 
   // (c) No token: said, and gh never runs.
   const tokenless = runStep({ GH_TOKEN: '' });
