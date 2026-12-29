@@ -81,3 +81,42 @@ test('serialise: round-trips through parseStore, keeps key order, refuses an ove
 test('recordKey: kind|source|path|revert sha', () => {
   assert.equal(recordKey(make()), `alarm|revert|src/a.mjs|${B}`);
 });
+
+test('validRecord: t must round-trip exactly through toISOString', () => {
+  for (const t of ['2026-02-30T00:00:00.000Z', '2026-12-29Z', '2026-12-29T00:00Z', '2026-12-29T00:00:00Z', 'Dec 29 2026 00:00 UTC Z']) {
+    assert.equal(validRecord(make({ t })).ok, false, t);
+  }
+  assert.equal(validRecord(make({ t: '2026-12-29T00:00:00.000Z' })).ok, true);
+});
+
+test('strengthOf and tidy: an unparseable t is strength 0 and is removed', () => {
+  const broken = make({ t: 'nonsense' });
+  assert.equal(strengthOf(broken, NOW), 0);
+  assert.deepEqual(tidy([broken], NOW), { kept: [], removed: 1 });
+});
+
+test('tidy: the first record of a key decides, even if it has faded', () => {
+  const faded = atAge(400 * DAY);
+  const fresh = make();
+  assert.deepEqual(tidy([faded, fresh], NOW), { kept: [], removed: 2 });
+});
+
+test('validRecord: a . path segment is rejected', () => {
+  for (const path of ['a/./b', './a', 'a/.']) assert.equal(validRecord(make({ path })).ok, false, path);
+});
+
+test('multi-byte path over the byte limit is a gap and is refused by serialise', () => {
+  const path = '\u00e9'.repeat(600);
+  assert.ok(path.length < MAX_RECORD_BYTES);
+  assert.throws(() => serialise(make({ path })), ScentError);
+  const { records, gaps } = parseStore(JSON.stringify(make({ path })));
+  assert.equal(records.length, 0);
+  assert.equal(gaps.length, 1);
+});
+
+test('parseStore: a CRLF store parses', () => {
+  const text = `${serialise(make())}\r\n${serialise(make({ path: 'b.mjs' }))}\r\n`;
+  const { records, gaps } = parseStore(text);
+  assert.equal(records.length, 2);
+  assert.equal(gaps.length, 0);
+});

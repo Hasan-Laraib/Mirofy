@@ -38,6 +38,10 @@ const sameKeys = (value, keys) => {
   const own = Object.keys(value);
   return own.length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 };
+const roundTrips = (t) => {
+  const ms = Date.parse(t);
+  return Number.isFinite(ms) && new Date(ms).toISOString() === t;
+};
 /** @param {string} reason @returns {{ok:false, reason:string}} */
 const fail = (reason) => ({ ok: false, reason });
 
@@ -65,10 +69,10 @@ export function validRecord(input) {
   if (value.source !== 'revert') return fail('the record has an unknown source');
   const p = value.path;
   if (typeof p !== 'string' || p === '' || p.startsWith('/') || p.includes('\\') || /^[A-Za-z]:/.test(p)
-    || p.split('/').some((segment) => segment === '..' || segment === '')) {
+    || p.split('/').some((segment) => segment === '..' || segment === '.' || segment === '')) {
     return fail('the path is not a relative POSIX path inside the repository');
   }
-  if (typeof value.t !== 'string' || !value.t.endsWith('Z') || Number.isNaN(Date.parse(value.t))) {
+  if (typeof value.t !== 'string' || !value.t.endsWith('Z') || !roundTrips(value.t)) {
     return fail('the time is not an ISO-8601 UTC time');
   }
   if (typeof value.deposit !== 'number' || !Number.isFinite(value.deposit) || value.deposit <= 0 || value.deposit > MAX_DEPOSIT) {
@@ -123,17 +127,22 @@ export function parseStore(text) {
 /**
  * The strength of one mark at `nowMs`. A clock before the mark clamps to the deposit.
  *
+ * A record whose time cannot be read has strength 0.
+ *
  * @param {ScentRecord} record
  * @param {number} nowMs
  * @returns {number}
  */
 export function strengthOf(record, nowMs) {
   const age = Math.max(0, nowMs - Date.parse(record.t));
-  return record.deposit * 0.5 ** (age / record.halfLife);
+  const strength = record.deposit * 0.5 ** (age / record.halfLife);
+  return Number.isFinite(strength) ? strength : 0;
 }
 
 /**
- * Drop faded marks and repeated keys (the first is kept), in the given order.
+ * Drop repeated keys first (the first occurrence in store order is kept and
+ * decides), then drop marks weaker than REMOVE_BELOW. A faded first record
+ * therefore takes its later duplicates with it. Order is kept.
  *
  * @param {ScentRecord[]} records
  * @param {number} nowMs
@@ -144,9 +153,9 @@ export function tidy(records, nowMs) {
   const kept = [];
   for (const record of records) {
     const key = recordKey(record);
-    if (seen.has(key) || strengthOf(record, nowMs) < REMOVE_BELOW) continue;
+    if (seen.has(key)) continue;
     seen.add(key);
-    kept.push(record);
+    if (strengthOf(record, nowMs) >= REMOVE_BELOW) kept.push(record);
   }
   return { kept, removed: records.length - kept.length };
 }
