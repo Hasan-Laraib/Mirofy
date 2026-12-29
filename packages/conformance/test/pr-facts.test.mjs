@@ -153,6 +153,16 @@ test('[6.119] a file the autorun reader could not read at the head leaves its fl
   assert.deepEqual([found.checked, found.found, found.gaps.length], [true, true, 1]);
 });
 
+test('[6.119] a file the change did not touch that cannot be read stays a listed gap and leaves the flags checked', async () => {
+  const big = `# Agents\n${'x'.repeat(1048577)}\n`;
+  const repo = tinyRepo('oversized-unchanged', { 'AGENTS.md': big }, { 'docs/n.md': '# n\n' });
+  const flag = await tinyFlags(repo);
+  for (const id of ['autorun-added', 'hidden-unicode-added']) {
+    assert.deepEqual([flag[id].checked, flag[id].found, flag[id].reason], [true, false, null], id);
+    assert.deepEqual(flag[id].gaps.map((gap) => `${gap.side}:${gap.path}`), ['base:AGENTS.md', 'head:AGENTS.md']);
+  }
+});
+
 test('[6.119] the in-place head is read from the repository root, so a subdirectory run sees no new triggers', async () => {
   const repo = tinyRepo('subdir', {
     'package.json': '{"scripts": {"postinstall": "node root.js"}}\n',

@@ -86,11 +86,11 @@ function readSide(file, side, text, expected) {
   return { value, gap: value ? null : { path: file, side, reason: why } };
 }
 
-function newPackages(manifests, changes, headSha) {
+function newPackages(manifests, changeByPath, headSha) {
   const items = [];
   const gaps = [];
   for (const { path: file, before, after } of manifests) {
-    const change = changes.find((entry) => entry.path === file);
+    const change = changeByPath.get(file);
     const status = change?.status;
     const was = readSide(change?.from ?? file, 'base', before, status != null && status !== 'added');
     const now = readSide(file, 'head', after, status != null && status !== 'deleted');
@@ -126,12 +126,15 @@ export function redFlags({ changes, baseSha, headSha, manifests, autorun }) {
   // A deleted file exists only at the base, so it is cited there.
   const citeOf = (change) => autorunCite(change.path, null, change.status === 'deleted' ? baseSha : headSha);
   const sorted = [...changes].sort((a, b) => compareText(a.path, b.path));
+  const changeByPath = new Map(changes.map((change) => [change.path, change]));
+  const touched = new Set(changes.flatMap((change) => (change.from != null ? [change.path, change.from] : [change.path])));
   // A head-side gap on a flag with no items means the truth is unknown, so
   // the flag is unchecked; with items it stays found and lists the gaps. A
   // base-side gap only makes items noisier, so it is listed and no more.
   const wrap = (id, items, extra = {}, gaps = []) => {
     const { title } = RED_FLAGS.find((flag) => flag.id === id);
-    const head = gaps.filter((gap) => gap.side === 'head');
+    // A file the change did not touch is the same at both sides, so a gap on it hides nothing new.
+    const head = gaps.filter((gap) => gap.side === 'head' && touched.has(gap.path));
     const blind = !items.length && head.length > 0;
     return {
       id, title, checked: !blind,
@@ -156,7 +159,7 @@ export function redFlags({ changes, baseSha, headSha, manifests, autorun }) {
     .filter((change) => matchesAny(manifestMatchers, baseName(change.path))
       || (change.from != null && matchesAny(manifestMatchers, baseName(change.from))))
     .map((change) => change.path))].sort(compareText);
-  const read = newPackages(manifests, changes, headSha);
+  const read = newPackages(manifests, changeByPath, headSha);
   const packages = wrap('new-packages', read.items, { notRead }, read.gaps);
 
   let triggers;

@@ -2507,6 +2507,7 @@ export const IMPORTED_ROWS = [
       '[6.119] when the autorun reader cannot run, its two flags say why and the other four still answer',
       '[6.119] a package.json that cannot be read at the head is a gap, never a clean answer',
       '[6.119] a file the autorun reader could not read at the head leaves its flags unchecked, or listed beside what was found',
+      '[6.119] a file the change did not touch that cannot be read stays a listed gap and leaves the flags checked',
       '[6.119] the in-place head is read from the repository root, so a subdirectory run sees no new triggers',
       '[6.119] a missing autorun input leaves both autorun flags unchecked',
       '[6.119] a one-line package.json cites the file without a line, and nested CI and a deleted test directory are flagged',

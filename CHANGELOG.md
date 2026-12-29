@@ -23,7 +23,7 @@ stops being one.
 
 Nothing a pull request can edit decides what counts. Test files are matched by the default test patterns, CI files by a fixed list of paths (`CI_GLOBS`), and the file threshold is a constant. A rename is not a deleted test, and a renamed or moved workflow is still CI edited. Packages are read from `package.json` only, and a changed manifest of another ecosystem (`go.mod`, `Cargo.toml`, `requirements.txt` and the like) is listed on that flag as changed and not read, so the gap is said rather than hidden. Triggers and hidden Unicode are compared with the base by counting equal keys, so a changed command is a new trigger and a moved line is not. If the autorun reader cannot run, its two flags say why and the other four still answer.
 
-A file that could not be read is a gap, never a clean answer: a `package.json` that is not valid JSON, or an autorun file that is too large or unreadable, is listed on the flag with its side; at the head with nothing found the flag is unchecked and says which path, and a gap at the base is only listed.
+A file that could not be read is a gap, never a clean answer: a `package.json` that is not valid JSON, or an autorun file that is too large or unreadable, is listed on the flag with its side; at the head, on a file the change touched, with nothing found, the flag is unchecked and says which path; a gap at the base, or on a file the change left alone, is only listed.
 
 `packages/explain/src/pr-facts-repo.mjs` reads the inputs: the diff, `package.json` on each side from git, and the autorun reader on each side, in a temporary checkout unless the head is the checked-out commit. Item text such as paths and commands stays raw in the data; the renderers make it inert.
 
