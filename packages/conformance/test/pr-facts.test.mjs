@@ -9,7 +9,9 @@ import { execFileSync } from 'node:child_process';
 import { makePrFactsFixture } from './helpers/pr-facts-fixture.mjs';
 import { isolatedGitEnv } from './helpers/autorun-fixture.mjs';
 import { redFlags, RED_FLAGS } from '../../explain/src/pr-facts.mjs';
-import { readRedFlagInputs } from '../../explain/src/pr-facts-repo.mjs';
+import { readRedFlagInputs, prFactsForRepository } from '../../explain/src/pr-facts-repo.mjs';
+import { assemblePrFacts } from '../../explain/src/pr-facts.mjs';
+import { isShallowRepository } from '../../explain/src/git-history.mjs';
 import { autorunSubject } from '../../explain/src/autorun.mjs';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-prfacts-'));
@@ -191,4 +193,72 @@ test('[6.119] a one-line package.json cites the file without a line, and nested 
   assert.deepEqual(flag['new-packages'].items, [{ name: 'x', field: 'dependencies', path: 'package.json', line: null, cite: 'package.json@h' }]);
   assert.deepEqual(flag['ci-edited'].items.map((item) => item.path), ['.github/workflows/x/y.yaml']);
   assert.deepEqual(flag['tests-deleted'].items, [{ path: 'tests/unit/a.js', cite: 'tests/unit/a.js@b' }]);
+});
+
+// Row 6.120. Reach and hotspots touched, read under the base's rules.
+const scratchDirs = () => fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('mirofy-prfacts-'));
+
+test('[6.120] reach counts the files and tests the change reaches by imports, each cited by its first link', async () => {
+  const { facts } = await prFactsForRepository(dir, { base: refs.main, head: refs.flags });
+  assert.equal(facts.kind, 'pr-facts');
+  assert.equal(facts.mergeBase, refs.main);
+  const { reach } = facts;
+  assert.equal(reach.checked, true);
+  assert.deepEqual(reach.files.map((f) => [f.path, f.depth]), [['src/api.js', 1], ['test/core.test.js', 1], ['src/web.js', 2]]);
+  assert.equal(reach.files[0].cite, `src/api.js:1@${refs.flags}`);
+  assert.deepEqual(reach.tests.map((t) => [t.path, t.depth, t.side]), [['test/api.test.js', 0, 'base'], ['test/core.test.js', 1, 'head']]);
+  assert.equal(reach.summary.reached, 3);
+  const quiet = (await prFactsForRepository(dir, { base: refs.main, head: refs.quiet })).facts.reach;
+  assert.equal(quiet.summary.reached, 0);
+  assert.ok(quiet.gaps.some((gap) => gap.reason.includes('README.md') && /no code adapter/.test(gap.reason)));
+});
+
+test('[6.120] hotspots touched are the changed files in the base\'s top 20, by rank, with no score', async () => {
+  const { facts } = await prFactsForRepository(dir, { base: refs.main, head: refs.flags });
+  assert.deepEqual(facts.hotspots.touched, [{ path: 'src/core.js', rank: 1, revisions: 5, cite: `src/core.js@${refs.main}` }]);
+  assert.equal(facts.hotspots.revision, refs.main);
+  assert.equal(facts.hotspots.checked, true);
+  assert.doesNotMatch(JSON.stringify(facts.hotspots), /score|factor/);
+  const quiet = (await prFactsForRepository(dir, { base: refs.main, head: refs.quiet })).facts.hotspots;
+  assert.deepEqual(quiet.touched, []);
+  assert.equal(quiet.checked, true);
+});
+
+test('[6.120] a pull request that breaks its own rule file still gets reach, from the base\'s rules', async () => {
+  const env = { ...process.env, ...isolatedGitEnv(tmp), GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
+    GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid' };
+  const git = (...args) => execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false', ...args],
+    { cwd: dir, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  git('checkout', '-q', '-b', 'broken-rules', refs.flags);
+  fs.writeFileSync(path.join(dir, 'architecture-rules.json'), '{not json');
+  git('commit', '-q', '-am', 'break rules');
+  const broken = git('rev-parse', 'HEAD');
+  git('checkout', '-q', '--detach', refs.main);
+  const before = new Set(scratchDirs());
+  const { facts } = await prFactsForRepository(dir, { base: refs.main, head: broken });
+  assert.equal(facts.reach.checked, true);
+  const plain = (await prFactsForRepository(dir, { base: refs.main, head: refs.flags })).facts.reach;
+  assert.deepEqual(facts.reach.files.map((f) => f.path), plain.files.map((f) => f.path));
+  assert.deepEqual(scratchDirs().filter((name) => !before.has(name)), []);
+});
+
+test('[6.120] a shallow clone says its hotspots rest on a cut history, and each part fails on its own', async () => {
+  const shallow = path.join(tmp, 'shallow');
+  const env = { ...process.env, ...isolatedGitEnv(tmp) };
+  const run = (cwd, ...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  run(tmp, 'clone', '--quiet', '--depth', '2', `file://${dir.split(path.sep).join('/')}`, shallow);
+  run(shallow, 'fetch', '--quiet', '--depth', '2', 'origin', 'flags');
+  assert.equal(isShallowRepository(shallow), true);
+  assert.equal(isShallowRepository(dir), false);
+  const { facts } = await prFactsForRepository(shallow, { base: refs.main, head: refs.flags });
+  assert.equal(facts.hotspots.checked, true);
+  assert.ok(facts.hotspots.gaps.some((gap) => gap.kind === 'shallow-history'));
+  const given = assemblePrFacts({
+    base: { sha: refs.main, ref: 'main' }, head: { sha: refs.flags }, mergeBase: refs.main,
+    reach: { checked: false, reason: 'x' }, hotspots: facts.hotspots, redFlags: facts.redFlags.flags, collisions: facts.collisions,
+  });
+  assert.deepEqual(given.reach, { checked: false, reason: 'x' });
+  assert.equal(given.hotspots.checked, true);
+  assert.equal(given.redFlags.checked, true);
+  assert.equal(given.redFlags.flags.length, RED_FLAGS.length);
 });

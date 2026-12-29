@@ -2514,6 +2514,23 @@ export const IMPORTED_ROWS = [
     ],
   },
   {
+    id: '6.120',
+    name: 'reach and hotspots touched for a pull request, read under the base\'s rules, each part reported or said not checked',
+    // Reach is import reachability from the merge base; the hotspots are the
+    // base's own ranking, so the pull request's commits cannot rank its files.
+    // The base's rule file judges both, so a pull request that breaks its own
+    // rules still gets an answer. A part that fails says why and nothing else.
+    origin: 'N',
+    phase: 'P5',
+    proof: 'pr-facts.test.mjs',
+    testTitle: [
+      '[6.120] reach counts the files and tests the change reaches by imports, each cited by its first link',
+      '[6.120] hotspots touched are the changed files in the base\'s top 20, by rank, with no score',
+      '[6.120] a pull request that breaks its own rule file still gets reach, from the base\'s rules',
+      '[6.120] a shallow clone says its hotspots rest on a cut history, and each part fails on its own',
+    ],
+  },
+  {
     id: '6.60',
     name: 'known-violation baselines for the rule gate',
     // A gate that fails on every violation a legacy repository already has is

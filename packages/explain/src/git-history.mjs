@@ -1089,3 +1089,17 @@ export function blameLines(dir, relPath, lines) {
     return new Map();
   }
 }
+
+/**
+ * Whether the repository holds a cut history (a shallow clone).
+ *
+ * @param {string} dir
+ * @returns {boolean}
+ */
+export function isShallowRepository(dir) {
+  try {
+    return gitRunner(dir)(['rev-parse', '--is-shallow-repository']).trim() === 'true';
+  } catch {
+    return false;
+  }
+}

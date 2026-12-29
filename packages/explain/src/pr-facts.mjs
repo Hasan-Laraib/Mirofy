@@ -187,3 +187,105 @@ export function redFlags({ changes, baseSha, headSha, manifests, autorun }) {
   }
   return [many, deleted, ci, packages, triggers, hidden];
 }
+
+/** How many of the base's top-ranked files count as hotspots. */
+export const HOTSPOTS_TOP = 20;
+
+export const PR_FACTS_CLAIM = 'Facts about this change, read from git and from scans of both sides: what it reaches by imports, which of the base\'s top hotspots it changes, red flags each cited to a file, and how it collides with other open pull requests. None of it is a score, and none of it fails a build.';
+
+const PATHS_SHOWN = 10;
+
+/** A gap's reason, with the paths it holds named (cut at PATHS_SHOWN), so no gap is a bare count. */
+function gapReason(gap) {
+  const paths = Array.isArray(gap.paths) ? gap.paths.map(String) : [];
+  if (!paths.length) return String(gap.reason);
+  const shown = paths.slice(0, PATHS_SHOWN).join(', ');
+  const more = paths.length > PATHS_SHOWN ? ` …and ${paths.length - PATHS_SHOWN} more` : '';
+  return `${gap.reason} Files: ${shown}${more}.`;
+}
+
+/**
+ * What a change reaches by imports, trimmed from an impact report: counts, the
+ * reached files and tests each cited by the first link of their chain, and the
+ * gaps. Paths stay raw.
+ *
+ * @param {any} report an impact report for a range of revisions
+ */
+export function reachOf(report) {
+  const range = report.range ?? {};
+  const first = (chain, fallback) => (chain && chain.length ? chain[0].cite : fallback);
+  const files = [...report.files]
+    .map((file) => ({ path: file.path, depth: file.depth, cite: first(file.chain, null) }))
+    .sort((a, b) => a.depth - b.depth || compareText(a.path, b.path));
+  const tests = [...report.tests]
+    .map((test) => ({
+      path: test.path, depth: test.depth, side: test.side,
+      cite: first(test.chain, `${test.path}@${test.side === 'base' ? range.mergeBase : range.headSha}`),
+    }))
+    .sort((a, b) => compareText(a.path, b.path) || a.depth - b.depth || compareText(a.side, b.side));
+  const s = report.summary;
+  return {
+    summary: {
+      changed: s.changed, reached: s.reached, reachedAtBase: s.reachedAtBase, tests: s.tests,
+      impactedComponents: s.impactedComponents, mayAlsoAffect: s.mayAlsoAffect,
+    },
+    files, tests,
+    gaps: report.gaps.map((gap) => ({ kind: gap.kind, reason: gapReason(gap) })),
+  };
+}
+
+/**
+ * The changed files that sit in the base's top-ranked hotspots, by rank. The
+ * rank is a position in the ranking `mirofy hotspots` prints; no score or
+ * factor is copied.
+ *
+ * @param {any} report a hotspots report read at the base
+ * @param {Array<{path: string, from?: string}>} changes
+ */
+export function hotspotsTouched(report, changes, { top = HOTSPOTS_TOP } = {}) {
+  const changed = new Set(changes.flatMap((change) => (change.from != null ? [change.path, change.from] : [change.path])));
+  const ranking = report.files.slice(0, top);
+  const touched = ranking.filter((entry) => changed.has(entry.path)).map((entry) => ({
+    path: entry.path, rank: entry.rank, revisions: entry.revisions, cite: `${entry.path}@${report.revision}`,
+  }));
+  return {
+    revision: report.revision, top, ranked: report.files.length,
+    window: { since: report.window.since, commits: report.window.commits, range: report.window.range },
+    touched,
+    gaps: report.gaps.map((gap) => ({ kind: gap.kind, reason: gapReason(gap) })),
+  };
+}
+
+const notGathered = (name) => ({ checked: false, reason: `${name} was not gathered` });
+
+/** A part as given: unchecked stays unchecked with its reason; a value becomes checked. */
+function part(value, name) {
+  if (value == null) return notGathered(name);
+  if (value.checked === false) return { checked: false, reason: String(value.reason) };
+  if (value.checked === true) return value;
+  return { checked: true, reason: null, ...value };
+}
+
+/**
+ * One facts object. Each part is as given: a part that could not be gathered
+ * stays `{checked: false, reason}` and never turns into an empty answer.
+ */
+export function assemblePrFacts({ base, head, mergeBase, reach, hotspots, redFlags: flags, collisions }) {
+  let redPart;
+  if (Array.isArray(flags)) redPart = { checked: true, flags };
+  else if (flags == null) redPart = notGathered('red flags');
+  else if (flags.checked === false) redPart = { checked: false, reason: String(flags.reason) };
+  else redPart = flags;
+  return {
+    schemaVersion: 1,
+    kind: 'pr-facts',
+    base: { sha: base.sha, ref: base.ref ?? null },
+    head: { sha: head.sha },
+    mergeBase,
+    reach: part(reach, 'reach'),
+    hotspots: part(hotspots, 'hotspots'),
+    redFlags: redPart,
+    collisions: part(collisions, 'collisions'),
+    claim: PR_FACTS_CLAIM,
+  };
+}

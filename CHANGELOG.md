@@ -17,6 +17,12 @@ stops being one.
 
 ## 2026-12-29
 
+### Reach and hotspots touched for a pull request (unreleased)
+
+`prFactsForRepository` in `packages/explain/src/pr-facts-repo.mjs` now gathers what a change reaches by imports and which of the base's top 20 hotspots it changes, and joins them with the red flags into one facts object. Reach lists the files and tests the change reaches, each cited by the first link of its chain, with its gaps. Hotspots touched are named by rank and revision count only: the ranking is read in a temporary checkout of the base, so the pull request's own commits cannot make its files hotspots, and no score or factor is copied out. A shallow clone says so, as a gap.
+
+The base's rule file judges every section. It is read from the base commit and handed to the scan as a file outside the repository, so a pull request that loosens, deletes or breaks its own rules is still measured by the rules it is merging into. Each part is caught on its own: one that fails becomes `{checked: false, reason}` and the others are kept as they were. Collisions arrive in a later step and say so until then.
+
 ### Red flags for a pull request (unreleased)
 
 `packages/explain/src/pr-facts.mjs` computes six red flags for a change, each a list of cited items and never a score: more than 50 files changed, test files deleted, CI or workflow files edited, new external packages, automatic triggers added or changed, and hidden Unicode added. The change set is read from the merge base, so the base's later commits never count as this change.

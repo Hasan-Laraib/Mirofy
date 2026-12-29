@@ -2,8 +2,16 @@
 // base, `package.json` on each side, and the autorun reader on each side.
 // Nothing in the repository is run; scans read files.
 
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { readAutorun } from '../../scanner/src/adapters/autorun.mjs';
-import { diffChanges, repositoryTop, storedText, withRevisionCheckout } from './git-history.mjs';
+import {
+  ChangeSetError, diffChanges, mergeBase, repositoryTop, resolveCommit, storedText, withRevisionCheckout, workingTreeChanges,
+} from './git-history.mjs';
+import { impactForRepository } from './impact-repo.mjs';
+import { hotspotsForRepository } from './hotspots-repo.mjs';
+import { assemblePrFacts, hotspotsTouched, reachOf, redFlags } from './pr-facts.mjs';
 
 const isPackageJson = (file) => file === 'package.json' || file.endsWith('/package.json');
 
@@ -33,4 +41,69 @@ export async function readRedFlagInputs(dir, { mergeBase, head, headInPlace }) {
     autorun = { reason: `the automatic-trigger reader could not run: ${error.message}` };
   }
   return { changes, manifests, autorun };
+}
+
+const why = (error) => String(error?.message ?? error).split('\n')[0];
+
+/**
+ * Reach, hotspots touched and red flags for a pull request, judged under the
+ * base's rules. A part that fails is a stated reason for that part only; a base
+ * or head that names no commit is the caller's error and propagates.
+ *
+ * @param {string} dir
+ * @param {{base: string, head: string, baseRef?: string|null, rulesName?: string}} options
+ * @returns {Promise<{facts: object, warnings: string[]}>}
+ */
+export async function prFactsForRepository(dir, { base, head, baseRef = null, rulesName = 'architecture-rules.json' }) {
+  const baseSha = resolveCommit(dir, base);
+  const headSha = resolveCommit(dir, head);
+  const common = mergeBase(dir, baseSha, headSha);
+  if (!common) throw new ChangeSetError(`${base} and ${head} share no history, so there is no change between them to measure`);
+  /** @type {string[]} */
+  const warnings = [];
+
+  // The base's rule file judges every section, never the pull request's own.
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-prfacts-'));
+  try {
+    const rulesPath = path.join(scratch, 'rules.json');
+    const stored = storedText(dir, `${baseSha}:./${rulesName}`);
+    if (stored !== null) fs.writeFileSync(rulesPath, stored);
+
+    let reach;
+    try {
+      const { report } = await impactForRepository(dir, { base: baseSha, head: headSha, rulesPath });
+      warnings.push(...(report.warnings ?? []));
+      reach = reachOf(report);
+    } catch (error) {
+      reach = { checked: false, reason: `reach could not be read: ${why(error)}` };
+    }
+
+    let hotspots;
+    try {
+      const changes = diffChanges(dir, { from: common, to: headSha });
+      const report = await withRevisionCheckout(dir, baseSha, async (checkout) => (await hotspotsForRepository(checkout)).report, warnings);
+      hotspots = hotspotsTouched(report, changes);
+    } catch (error) {
+      hotspots = { checked: false, reason: `hotspots could not be read: ${why(error)}` };
+    }
+
+    let flags;
+    try {
+      const headInPlace = resolveCommit(dir, 'HEAD') === headSha
+        && (({ changed, deleted }) => changed.length === 0 && deleted.length === 0)(workingTreeChanges(dir));
+      const inputs = await readRedFlagInputs(dir, { mergeBase: common, head: headSha, headInPlace });
+      flags = redFlags({ ...inputs, baseSha: common, headSha });
+    } catch (error) {
+      flags = { checked: false, reason: `red flags could not be read: ${why(error)}` };
+    }
+
+    const facts = assemblePrFacts({
+      base: { sha: baseSha, ref: baseRef ?? base }, head: { sha: headSha }, mergeBase: common,
+      reach, hotspots, redFlags: flags,
+      collisions: { checked: false, reason: 'collisions arrive in the next step' },
+    });
+    return { facts, warnings };
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
 }
