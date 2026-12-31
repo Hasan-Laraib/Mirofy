@@ -97,6 +97,13 @@ size times fan-in, prints that formula with every answer, and lists pairs that
 change in the same commits — marking as **hidden** the pairs with no recorded
 dependency between them, which no import graph can show.
 
+Reverts leave marks that fade, in a store inside the git directory:
+
+```bash
+npx mirofy-cli scent backfill             # read the reverts in the last 12 months
+npx mirofy-cli scent --why src/token.js   # marks on a file, and on what it imports
+```
+
 And one answers the question a review starts with — what does this change reach?
 
 ```bash
@@ -121,7 +128,7 @@ nothing it reports can drift from what the CLI reports.
 npx skills add Hasan-Laraib/Mirofy
 ```
 
-**As an MCP server** — twenty tools that answer what depends on what, each answer
+**As an MCP server** — twenty-one tools that answer what depends on what, each answer
 carrying a file, a line and a commit rather than a recollection. Listed in the
 official registry as `io.github.Hasan-Laraib/mirofy`:
 

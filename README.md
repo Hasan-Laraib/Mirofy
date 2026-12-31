@@ -119,6 +119,7 @@ on trust: open the cited line and check.
 | [`impact`](#it-tells-you-what-a-change-reaches) | What does this change reach by imports, tests included? | no: it reports |
 | [`hotspots`](#it-tells-you-what-is-moving) | Where do churn, complexity and fan-in meet? | no: it reports |
 | [`delta`](#it-tells-you-what-is-moving) | What changed between two revisions, drawn on the diagram? | no: it reports |
+| [`scent`](docs/scent.md) | Were these files, or the files they import, in a change that was reverted? | no: it reports |
 | [`explain`](#it-answers-questions-about-your-system) | What points at this, what does it reach, what was not read? | no: it reports |
 | [`map`](#60-second-start) | What is the architecture? One offline HTML file. | no: it draws |
 | `class` · `erd` · `tree` | What are the class hierarchy, the schema, the directory tree? | no: it draws |
@@ -239,7 +240,7 @@ provenance classes, so `source-backed` and `inferred` never look alike.
 
 The same rule holds where a decision has to be made that evidence cannot
 settle. A derived component's kind is `package` — the scanner knows a manifest
-exists, not whether something is a "backend". 1,218 imports of Node builtins are
+exists, not whether something is a "backend". 1,263 imports of Node builtins are
 *counted and named*, not drawn and not dropped in silence. In Python a computed
 `importlib.import_module(name)` is a gap with its line, and docstrings are
 blanked before parsing — a docstring full of example imports would otherwise
@@ -955,8 +956,8 @@ npm run layout                  # view        → positioned document
 node packages/core/bin/mirofy.mjs render architecture scan/diagram.json out.html --repo-root .
 ```
 
-Against **this repository** it records **2,117 facts** across **342 files**,
-with **44 gaps** it could not read; derives **19 components and 34
+Against **this repository** it records **2,224 facts** across **366 files**,
+with **46 gaps** it could not read; derives **19 components and 34
 relationships** — every one citing the file and line it came from — and draws
 **twelve**, recording what it left out and why.
 
