@@ -43,7 +43,11 @@ git(dir, ['revert', '--no-edit', reverted], '2026-12-03T10:00:00Z');
 const revert = git(dir, ['rev-parse', 'HEAD']).trim();
 backfill(dir, { since: '12.months' });
 
-const withHook = { model: { components: [], relationships: [] }, graph: null, scentFor: (paths, options) => smell(dir, paths, options) };
+// A fixed clock: the fixture's revert has a fixed date, and against the real clock its mark would decay out.
+const NOW = Date.parse('2026-12-29T00:00:00Z');
+const hookFor = (root) => ({ model: { components: [], relationships: [] }, graph: null,
+  scentFor: (paths, options) => smell(root, paths, { ...options, now: NOW }) });
+const withHook = hookFor(dir);
 const withoutHook = { model: { components: [], relationships: [] }, graph: null };
 /** @param {object} args @param {any} [context] */
 const call = async (args, context = withHook, id = 1) => handleMessage(
@@ -107,6 +111,11 @@ test('scent_smell refuses a .. segment, an absolute path, bad shapes and extra a
 
 test('scent_smell never writes: the store file is unchanged by calls', async () => {
   const store = scentStorePath(dir);
+  // Something for each writer to change: tidy would drop this line, backfill would add this revert.
+  fs.appendFileSync(store, 'not a record\n');
+  write(dir, 'a.js', 'export const a = 2;\n');
+  const again = commit(dir, 'change a again', '2026-12-04T10:00:00Z');
+  git(dir, ['revert', '--no-edit', again], '2026-12-05T10:00:00Z');
   const before = fs.statSync(store);
   const bytes = fs.readFileSync(store);
   await call({ paths: ['a.js', 'c.js'] });
@@ -122,4 +131,21 @@ test('scent_smell without repository access answers unavailable', async () => {
   const response = await call({ paths: ['a.js'] }, withoutHook);
   assert.equal(response.result.isError, true);
   assert.match(response.result.content[0].text, /no access to the repository/);
+});
+
+test('scent_smell answers a fixed message, with no path, when the store cannot be read', async () => {
+  const plain = fs.mkdtempSync(path.join(tmp, 'plain-'));
+  const failing = { ...withHook, scentFor: () => { throw new Error(`EACCES: ${scentStorePath(dir)}`); } };
+  for (const context of [hookFor(plain), failing]) {
+    const response = await call({ paths: ['a.js'] }, context);
+    assert.equal(response.result.isError, true);
+    assert.equal(response.result.content[0].text, "scent_smell: could not read this repository's marks.");
+  }
+});
+
+test('scent_smell names an unknown argument inertly', async () => {
+  const response = await call({ paths: ['a.js'], ['x\u202ey']: 1 });
+  assert.equal(response.result.isError, true);
+  assert.doesNotMatch(response.result.content[0].text, /\u202e/);
+  assert.match(response.result.content[0].text, /unknown argument\(s\) "x\\u\{202E\}y"/);
 });

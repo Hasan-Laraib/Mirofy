@@ -28,7 +28,7 @@
 import { explain, VERBS, indexModel, incompletenessFor } from '../../explain/src/query.mjs';
 import { assertRules, OUTCOMES } from '../../explain/src/assert.mjs';
 import { applyBaseline, readBaseline } from '../../explain/src/baseline.mjs';
-import { autorunFromGraph, describeAutorunViolation } from '../../explain/src/autorun.mjs';
+import { autorunFromGraph, describeAutorunViolation, inert } from '../../explain/src/autorun.mjs';
 import { buildTimeline } from '../../explain/src/timeline.mjs';
 import { renderHotspotsText } from '../../explain/src/hotspots-view.mjs';
 import { renderImpactText } from '../../explain/src/impact-view.mjs';
@@ -876,7 +876,7 @@ function scentSmellTool(args, context) {
       + 'repository the model was built from.');
   }
   const unknown = Object.keys(args).filter((name) => name !== 'paths' && name !== 'spread');
-  if (unknown.length) return unavailable(`scent_smell: unknown argument(s) ${unknown.map((name) => JSON.stringify(name)).join(', ')}; it takes paths and spread.`);
+  if (unknown.length) return unavailable(`scent_smell: unknown argument(s) ${unknown.map((name) => inert(name)).join(', ')}; it takes paths and spread.`);
   const { paths, spread } = args;
   if (!Array.isArray(paths) || paths.length < 1 || paths.length > 50
     || paths.some((p) => typeof p !== 'string' || p.length < 1 || p.length > 1024)) {
@@ -885,14 +885,15 @@ function scentSmellTool(args, context) {
   if (spread !== undefined && typeof spread !== 'boolean') return unavailable('scent_smell: `spread` is true or false.');
   const outside = paths.some((p) => /^([/\\]|[A-Za-z]:)/.test(p) || p.split(/[/\\]/).includes('..'));
   if (outside) return unavailable('scent_smell: paths are relative to the repository top, with no .. segment.');
-  return Promise.resolve(context.scentFor(paths, { spread: spread !== false })).then((result) => ({
+  return Promise.resolve().then(() => context.scentFor(paths, { spread: spread !== false })).then((result) => ({
     content: [
       { type: 'text', text: scentText(result, { limit: 8 }) },
       // scentJsonText is the only safe serialisation: invisible characters leave as \uXXXX escapes.
       { type: 'text', text: scentJsonText(result) },
     ],
     isError: false,
-  }));
+    // The raw message can hold an absolute path, so none of it is passed on.
+  }), () => unavailable("scent_smell: could not read this repository's marks."));
 }
 
 /**

@@ -591,7 +591,9 @@ each as its CLI command does in a terminal:
   escaped in the text and JSON it returns.
 - `scent_smell` reads the marks that reverts of commits changing the given files
   left, each cited by the reverting and reverted commit, as a fact about history
-  and not a judgement. It never writes; `mirofy scent backfill` fills the store.
+  and not a judgement. It also returns, at half strength, the marks on the files
+  each given file imports, unless `spread` is false. It never writes;
+  `mirofy scent backfill` fills the store.
 
 These are structural only and never run a command: a command an agent
 sends is not one you typed, so `--prove` stays in the CLI and `receipt` refuses
