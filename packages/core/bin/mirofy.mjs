@@ -1624,8 +1624,8 @@ async function commandMcp(argv) {
   const { commitsForRepo } = await import(bundledModule('explain/src/git-log.mjs'));
   const { hotspotsForRepository } = await import(bundledModule('explain/src/hotspots-repo.mjs'));
   const { impactForRepository } = await import(bundledModule('explain/src/impact-repo.mjs'));
-  const [{ lanesForRepository }, { receiptForRepository }, { autorunForRepository }] = await Promise.all(
-    ['lanes-repo', 'receipt-repo', 'autorun-repo'].map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
+  const [{ lanesForRepository }, { receiptForRepository }, { autorunForRepository }, { smell }] = await Promise.all(
+    ['lanes-repo', 'receipt-repo', 'autorun-repo', 'scent-repo'].map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
   const graphPath = path.resolve(flags.graph);
 
   // `assert` and `timeline` need more than the model: rules to check, and a
@@ -1672,6 +1672,8 @@ async function commandMcp(argv) {
     }),
     // Read on demand: it opens the repository's files and asks git who wrote each line. Nothing is run.
     autorunFor: () => autorunForRepository(process.cwd()),
+    // The marks reverts left, read on demand with the server's clock; nothing is written.
+    scentFor: (paths, { spread }) => smell(process.cwd(), paths, { spread }),
     // The repository's file list, read once: `check_claims` needs it to say a service is absent.
     files,
   };

@@ -44,6 +44,7 @@ import { verifyDiagram, DEFAULT_DEPTH } from '../../explain/src/verify.mjs';
 import { readMapping, VerifyError } from '../../explain/src/verify-match.mjs';
 import { renderVerifyText } from '../../explain/src/verify-view.mjs';
 import { MAX_HOPS } from '../../explain/src/claims.mjs';
+import { scentJsonText, scentText } from '../../explain/src/scent-view.mjs';
 import { inertJson, renderAutorunMarkdown, renderAutorunText } from '../../explain/src/autorun-view.mjs';
 // inertJson: the assert and receipt reports carry autorun commands, so their JSON item is written as the autorun one is.
 
@@ -369,6 +370,24 @@ export const TOOLS = Object.freeze([
           description: 'Box node id or label to component id, or null for a box outside the code.' },
       },
       required: ['mermaid'],
+    },
+  },
+  {
+    name: 'scent_smell',
+    description: 'Read the marks left by reverts of commits that changed these files (phase 1: reverts only). Each mark '
+      + 'is cited by the reverting commit and the reverted commit, and fades with a 30-day half-life; a mark on a file '
+      + 'reaches the files that import it at half strength, unless `spread` is false. A mark is a fact about history, not '
+      + 'a judgement. This tool never writes, never runs a command and never backfills; `mirofy scent backfill` fills the '
+      + 'store. Paths are relative to the repository top, with no .. segment.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        paths: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'string', minLength: 1, maxLength: 1024 },
+          description: 'Files to read marks for, relative to the repository top.' },
+        spread: { type: 'boolean', description: 'Also show marks on the files each path imports, at half strength. Defaults to true.' },
+      },
+      required: ['paths'],
     },
   },
 ]);
@@ -843,6 +862,40 @@ function autorunTool(args, context) {
 }
 
 /**
+ * `scent_smell` over the repository the host stands in, through
+ * `context.scentFor`. It reads the store and, for the spread, the scan; it
+ * never writes, backfills or runs anything.
+ */
+function scentSmellTool(args, context) {
+  const sent = COMMAND_ARGUMENTS.filter((name) => Object.hasOwn(args, name));
+  if (sent.length) {
+    return unavailable(`scent_smell: ${sent.join(', ')} not accepted. scent_smell never runs a command. A command sent over MCP is not one the user typed.`);
+  }
+  if (typeof context.scentFor !== 'function') {
+    return unavailable('scent_smell: this session has no access to the repository. Start the server from inside the '
+      + 'repository the model was built from.');
+  }
+  const unknown = Object.keys(args).filter((name) => name !== 'paths' && name !== 'spread');
+  if (unknown.length) return unavailable(`scent_smell: unknown argument(s) ${unknown.map((name) => JSON.stringify(name)).join(', ')}; it takes paths and spread.`);
+  const { paths, spread } = args;
+  if (!Array.isArray(paths) || paths.length < 1 || paths.length > 50
+    || paths.some((p) => typeof p !== 'string' || p.length < 1 || p.length > 1024)) {
+    return unavailable('scent_smell: `paths` is 1 to 50 non-empty strings of at most 1024 characters.');
+  }
+  if (spread !== undefined && typeof spread !== 'boolean') return unavailable('scent_smell: `spread` is true or false.');
+  const outside = paths.some((p) => /^([/\\]|[A-Za-z]:)/.test(p) || p.split(/[/\\]/).includes('..'));
+  if (outside) return unavailable('scent_smell: paths are relative to the repository top, with no .. segment.');
+  return Promise.resolve(context.scentFor(paths, { spread: spread !== false })).then((result) => ({
+    content: [
+      { type: 'text', text: scentText(result, { limit: 8 }) },
+      // scentJsonText is the only safe serialisation: invisible characters leave as \uXXXX escapes.
+      { type: 'text', text: scentJsonText(result) },
+    ],
+    isError: false,
+  }));
+}
+
+/**
  * Run one tool and return MCP content.
  *
  * The nine query verbs share one shape and one formatter; `assert`,
@@ -860,6 +913,7 @@ export function callTool(name, args, context) {
   if (name === 'check_claims') return checkClaimsTool(args, context);
   if (name === 'receipt') return receiptTool(args, context);
   if (name === 'autorun') return autorunTool(args, context);
+  if (name === 'scent_smell') return scentSmellTool(args, context);
   if (name === 'verify_diagram') return verifyDiagramTool(args, context);
   return toolContent(runTool(name, args, context));
 }
@@ -910,6 +964,7 @@ function runTool(name, args, context) {
  *          receiptFor?: (options: {staged?: boolean, range?: string, claims?: unknown[], testPatterns?: string[],
  *            maxFiles: number}) => Promise<{receipt: object, warnings: string[]}>,
  *          autorunFor?: () => Promise<{report: object, warnings: string[]}>,
+ *          scentFor?: (paths: string[], options: {spread: boolean}) => Promise<object>,
  *          files?: string[]|null}} context
  * @returns {object|null|Promise<object>} the response, null for a notification, or a
  *   promise of the response for a tool that answers asynchronously (`hotspots`)
