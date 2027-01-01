@@ -17,39 +17,51 @@ stops being one.
 
 ## 2027-01-01
 
-### Scent phase 1: marks that fade, from reverts (unreleased)
+### Released as 0.16.0: Verify, pull-request facts and Scent
+
+`mirofy-cli` 0.16.0 ships what landed from 2026-12-28 to 2027-01-01 after 0.15.0:
+`mirofy verify` and the `verify_diagram` MCP tool (a Mermaid diagram checked arrow
+by arrow against the code), the README's `check:diagram`, the pull-request facts in
+the GitHub Action's comment (red flags, reach, hotspots touched and collisions with
+the other open pull requests, with the `collisions`, `collisions-limit` and
+`collisions-seconds` inputs and the `red-flags` and `collisions` outputs), and Scent
+phase 1 (`mirofy scent backfill`, `tidy` and `--why`, and the read-only
+`scent_smell` MCP tool), all described below. The GitHub Action pins in the README,
+`docs/github-action.md` and the example workflows move to v0.16.0.
+
+### Scent phase 1: marks that fade, from reverts
 
 `mirofy scent backfill` reads git history and leaves an alarm on each file of a reverted change, cited by the reverted and the reverting commit. The store is one append-only file in the common git directory, so linked worktrees share it and nothing is committed. `mirofy scent --why <path>` and the read-only MCP tool `scent_smell` show a file's marks, and at half strength those on the files it imports; `mirofy scent tidy` drops the faded ones. The half-life is 30 days, not the 7 the design names for alarms: a revert is rarer and stronger evidence than a failed command, and the first run needs recent history to show. Only reverts are read, because they are evidence already in the repository; hooks come later. It never gates (exit 0 or 2), and no benefit is claimed until a paired study. `docs/scent.md` describes it. The README totals and `assets/pipeline.svg` are re-derived, and the npm README's MCP tool count is updated to twenty-one. A reverted rename marks both names, since the revert restores the old one, and `tidy` keeps records it does not know, because a store is shared by worktrees that may run different versions.
 
 ## 2026-12-29
 
-### PR facts hardening (unreleased)
+### PR facts hardening
 
 The comment's size loop keeps the shortest render it has seen, so a longer last render can no longer replace a shorter one when nothing fits, and the shortest collisions form shows at most ten conflict lines and counts the rest. Reasons drop the path of any `mirofy-*` scratch directory under the system temp directory, in either slash style and any letter case. The hotspots line prints the window's cutoff date, as `mirofy hotspots` does, instead of `12.months`. The Action's `collisions-limit` check in bash accepts only a whole number with no leading zero, so `08` takes the default page and the facts say why. When `--github-output` cannot be written after the facts were, the log says the facts were written and the outputs were not set. The sample comment in `docs/github-action.md` is a real render.
 
-### PR facts documentation (unreleased)
+### PR facts documentation
 
 `docs/github-action.md` describes the four new sections (red flags, collisions, reach, hotspots touched), the three inputs and two outputs, the trust model for other pull requests' text, a step that gates on the outputs for those who want one, and the local `pr-facts` run; the sample comment shows them. It states what the step needs: git 2.29 or later on a self-hosted runner (`--no-write-fetch-head`), and that the fetch has no timeout of its own because a composite step cannot set `timeout-minutes`, so the job's timeout is the bound. The README names the sections in one paragraph. The size budget in `scripts/check-size-budget.mjs` goes from 11 MB to 12 MB: main measured 10.88 MB, and the facts' source, tests and fixtures bring the tree to 11.12 MB. That is reviewed source, not build output, which is what the gate exists to catch. No behaviour change.
 
-### The Action posts red flags, collisions, reach and hotspots (unreleased)
+### The Action posts red flags, collisions, reach and hotspots
 
 `action.yml` gains a `Gather PR facts` step after the architecture delta. It lists the open pull requests into the same base with `gh api` (one page, the most recently updated first, two more than the limit so a cut list is seen), turns that list into `refs/pull/<n>/head` refspecs with `pr-facts.mjs --refspecs`, and fetches those heads from the base repository with no destination, so the commits arrive and no ref is written; a fork's head comes from the same place. It then runs `pr-facts.mjs` with the base branch name, so a pull request into another base is skipped with its reason, and the report step reads the facts with `--facts`. The facts file goes into the workflow artifact. New inputs `collisions` (default `true`), `collisions-limit` (20) and `collisions-seconds` (300); new outputs `red-flags` and `collisions`, counts a caller may gate on in a step of their own. The Action has no gate on them: collisions change as strangers push.
 
 The step cannot fail the job. Not a pull request, `collisions` off, an empty token (a fork's run gets no secrets), no `gh`, a shallow clone, a token that may not list pull requests (HTTP 403) and a failed listing are each a stated reason in the facts; a failed fetch leaves each missing head named as not compared, and a helper that wrote nothing is said in the comment as not gathered. The token reaches `gh` only through `GH_TOKEN`, which is unset once the listing is done, every workflow value reaches the script through its environment, and `gh`'s stderr is only searched for the 403, then deleted, never shown. The fetch fetches no submodule and never prompts for credentials. The step is marked `continue-on-error`, so even a step that dies leaves the report to say the facts were not gathered. The fork-safe read-only workflow and this repository's own workflow gain `pull-requests: read`, which is enough to list; `examples/workflows/mirofy-pr.yml` spells out the three inputs. `SECURITY.md` now says the Action, not the CLI, is what makes those requests.
 
-### pr-facts and pr-report --facts (unreleased)
+### pr-facts and pr-report --facts
 
 `packages/explain/bin/pr-facts.mjs` writes the pull-request facts the Action posts, and `pr-report --facts <file>` puts them in the comment. It is a helper beside `pr-report.mjs`, not a `mirofy` command. It takes a repository, a base and a head, and the list of open pull requests the Action fetched; it reaches no network. `--refspecs` turns that list into the `refs/pull/<n>/head` refspecs to fetch, and prints nothing when the file or the limit cannot be read, so the facts step states why collisions were not compared. `--base-ref` is the branch name the listed pull requests must target.
 
 The file is written whole or not at all, with every character that could reorder or hide text escaped. The step outputs are two integers and one absolute path, each on one line, and a path that holds a line break is refused, so no value can forge another output. stderr holds counts only, because titles, branch names and paths come from people who are not the reader. It exits 0 whenever the facts were written, however many parts could not be checked, and 2 when it could not run. Given `--facts` and no readable facts file, `pr-report` says `PR facts were not gathered` and why; without `--facts` the comment is unchanged.
 
-### Red flags, collisions, reach and hotspots in the pull-request comment (unreleased)
+### Red flags, collisions, reach and hotspots in the pull-request comment
 
 `prFactsSections` in `packages/explain/src/pr-facts-view.mjs` turns the pull-request facts into four sections of the comment `pr-report.mjs` builds, after the rules and before the drift: red flags, each with its cited items in a collapsed list; collisions with other open pull requests, conflicts and breaks-together first with the Lanes findings, a heads-up and the Lanes note, the rest collapsed, and every pull request not compared named with its reason; reach, with the files and tests reached by imports; and the base's hotspots this change touches, by rank. The summary line gains one entry per section and the footer says none of them fails a build. A part that could not be gathered says why, in its section and in the summary, and `factsUnreadable` says so for a facts file that could not be read. Given no sections, the comment is what it was, byte for byte.
 
 Everything another pull request supplies is shown inert. Branch names, logins, paths and commands are code spans; titles, reasons and notes are escaped prose cut at 500 characters, which cannot ping, open a link, inject HTML or hide a character. A pull-request number is a code span, and a number, `GH-` reference or URL inside a title is broken with a joiner, because a bot comment that names `#34` posts a cross-reference into #34's timeline. A pull request the API listed twice was compared once, so its second listing is shown in its own list and not counted as one left out. Every list is cut to keep the comment under GitHub's limit, with the counts, the reasons and a pointer to `pr-facts.json` kept, and every collapsed list is closed. The files and links behind one collision are cut with the rest, so a pull request that shares thousands of files with this one cannot shorten the whole comment; in the shortest form every conflict and breaks-together keeps one line, and the reasons pull requests were not compared are grouped with how many each holds.
 
-### Collisions with open pull requests (unreleased)
+### Collisions with open pull requests
 
 `collisionsForRepository` in `packages/explain/src/pr-collisions.mjs` compares this pull request with each other open pull request into the same base, through Lanes: the two heads as they would land on the base, and the merge git builds for the two, so a pair reads as a conflict, breaks together, coupled, unproven or independent, with the Lanes pair kept as its evidence. Conflicts and breaks-together come first. `prFactsForRepository` now fills its collisions part this way, under the base's rule file, with one scan cache for the run: the base and this head are scanned once, and each other pull request costs its own scan and one merge.
 
@@ -57,7 +69,7 @@ The list of open pull requests is given as data, in the REST API's shape; the pa
 
 Every way a comparison cannot happen is a stated reason, never an omission: switched off, a gap the caller states, a budget that is not a whole number in range, a shallow clone (never a row of "independent"), no list, a list that is not an array, an entry with no number or no head commit, one listed twice (the most recently updated is kept), one into another base, a head this clone does not hold, a head that is this pull request's own, or a pair Lanes could not compare. Each comparison keeps Lanes' note for the other pull request and the count of acknowledged gaps behind it. No ref is written: the heads are compared by commit and the merges are dangling commits. Titles, logins and branch names stay raw in the data; the renderers make them inert.
 
-### Reach and hotspots touched for a pull request (unreleased)
+### Reach and hotspots touched for a pull request
 
 `prFactsForRepository` in `packages/explain/src/pr-facts-repo.mjs` now gathers what a change reaches by imports and which of the base's top 20 hotspots it changes, and joins them with the red flags into one facts object. Reach lists the files and tests the change reaches, each cited by the first link of its chain, with its gaps. Hotspots touched are named by rank and revision count only: the ranking is read in a temporary checkout of the base, so the pull request's own commits cannot make its files hotspots, and no score or factor is copied out. A shallow clone says so, as a gap.
 
@@ -65,7 +77,7 @@ The base's rule file judges every section. It is read from the base commit and h
 
 A stated reason never carries the scratch path of the copied rule file: it names the rule file instead, and the scratch directory is also removed if the run is interrupted. When the base is its own merge base, one temporary checkout serves the hotspot ranking and the base's trigger read.
 
-### Red flags for a pull request (unreleased)
+### Red flags for a pull request
 
 `packages/explain/src/pr-facts.mjs` computes six red flags for a change, each a list of cited items and never a score: more than 50 files changed, test files deleted, CI or workflow files edited, new external packages, automatic triggers added or changed, and hidden Unicode added. The change set is read from the merge base, so the base's later commits never count as this change.
 
@@ -75,7 +87,7 @@ A file that could not be read is a gap, never a clean answer: a `package.json` t
 
 `packages/explain/src/pr-facts-repo.mjs` reads the inputs: the diff, `package.json` on each side from git, and the autorun reader on each side, in a temporary checkout unless the head is the checked-out commit. Item text such as paths and commands stays raw in the data; the renderers make it inert.
 
-### README: the first screen shows what each command proves (unreleased)
+### README: the first screen shows what each command proves
 
 The README opened with a tagline about diagrams and a picture, and a reader had to scroll past the install notes, the reader list and the pipeline to learn that Mirofy checks diagrams, claims, branches and instruction files. The first screen now says what it is for: proof, not prose, for code that agents and teammates write, every statement cited and anything unread a gap that never passes.
 
@@ -88,13 +100,13 @@ Then Mirofy's own core packages as a Mermaid diagram (8 boxes, 11 arrows, each d
 `npm run check:diagram` runs `mirofy verify README.md . --ci` and is part of `npm run check`, after `check:readme`, so CI fails on every pull request and every push to `main` where the code contradicts an arrow of the README's own diagram. An arrow that becomes unproven (a renamed package, an unread file in the way) does not fail it: `--ci` fails only on a contradiction.
 
 
-### Lanes options for comparing pull requests (unreleased)
+### Lanes options for comparing pull requests
 
 `lanesForRepository` in `packages/explain/src/lanes-repo.mjs` takes three options, so a caller can run Lanes on one head against each open pull request. `names` gives each ref a display name (one per ref, unique, not empty; refused for planned scopes), so a pair reads `this pull request` and `#34` where it read a sha; a lane keeps its `ref` and `sha`. `rulesPath` is passed to every scan, so one rule file, kept outside the repository, judges every lane and every merge and a lane that deletes or loosens a rule cannot hide what breaks only together. `scans` is a caller's `Map` of scans by commit, used in place of a fresh one, so the base and a repeated lane are scanned once across calls. `pairFindings` in `lanes-view.mjs` is exported. The shared cache is keyed by absolute directory, absolute `rulesPath` and commit together, so a scan made under one rule file is never served to a call using another; the warnings a scan produced (a temporary checkout that could not be removed) are kept with it and replayed to each caller, and a scan that fails is dropped from the cache. Every option defaults to today's behaviour; `mirofy lanes` is unchanged.
 
 ## 2026-12-28
 
-### Verify: fixes from the branch review (unreleased)
+### Verify: fixes from the branch review
 
 `mirofy verify` no longer calls an arrow contradicted over code the scan did not follow. Besides what the claims engine now counts (above), `verifyDiagram` takes the scan's unresolved imports (`readWorkingSide`'s `unresolved`, passed by `verifyForRepository`) and hands them to `checkClaims`: each one, but a workspace package imported by name, in a component the arrow's tail reaches is a gap at its line, so a bare name no manifest declares holds a contradiction back as an alias does. `--model`/`--graph` and `verify_diagram` have no such list and rely on the engine's reading of the facts.
 
@@ -104,21 +116,21 @@ A mermaid fence inside a block quote, or indented four spaces or more as in a li
 
 An unresolved import that holds an arrow back is shown as such in the text and Markdown evidence (`src/util/a.ts:1 import "@/api/routes" not resolved`) instead of under its file's path as an unread file; the JSON keeps the gap as the claims engine gives it. The counts say lines and files apart: `counts.fileGaps` is new in the JSON, and the text and Markdown summaries say `line(s) not read` and `file gap(s)`, where a report listing a file gap used to end `0 not read`.
 
-### Claims: a path between components waits on what no reader followed (unreleased)
+### Claims: a path between components waits on what no reader followed
 
 A component `path-exists` or `no-path` claim, and `no-cycle`, said "No unread file could hide one" while a component owned a `.vue`, `.svelte`, `.astro` or `.mdx` file: `uses-package` already counted those as unread source, but the walk between components did not, so `mirofy verify` called `util --> api` contradicted when a `.vue` file in the util directory imported the api routes. The same answer came over an import the scan recorded as a package that names none: a path alias (`@/api/routes`, `~/api/routes`), a subpath import (`#lib/x`) or a path it could not resolve. `checkClaims` in `packages/explain/src/claims.mjs` now holds those answers back as unproven, naming each file no reader opens that a component owns and each such import at its line; a `file:` walk counts the unresolved imports in its reach. A file no component owns lies on no path between two, so it changes nothing, and a gap the caller passes that the scan finds again is named once.
 
 Only the components the claim's tail reaches count (for `no-cycle`, those `among` reaches), the tail included: a hidden import can only add an edge out of a component already reached, so a `.vue` file or an alias anywhere else cannot open the path. Counted repository-wide, one template-only `.vue` file that nothing reaches held back every contradiction, and `mirofy verify --ci` could never fail in a Vue, Svelte, Astro or MDX repository. `checkClaims` also takes `unresolved`, a scan side's list of imports it did not resolve, scoped the same way. `mirofy assert`'s `no-cycles` and `no-path` rules do not yet wait on unread component source or unresolved imports, so in such a repository `assert` can pass where `claims` answers unproven.
 
-### Verify documentation (unreleased)
+### Verify documentation
 
 `docs/verify.md` describes `mirofy verify` as built: what it reads (fences, `.mmd`, front matter, display lines, and the links and diagram kinds it does not), arrows as dependency claims, the matching order (mapping file, exact id, normalised name, path segment) and the `mirofy-verify.json` format with `null` for a box outside the code, every verdict with its reason, the dependencies a diagram leaves out, the four output formats with `--block`, `--badge` and `--out`, the exit codes, the files an output refuses to overwrite, why an uncommitted badge makes the next run cite `working-tree`, how diagram text is escaped, a GitHub Actions step that fails a pull request on a contradicted arrow, `verify_diagram` over MCP, and the limits: imports are not calls, only flowchart and graph diagrams are checked, and several candidates are never reduced to one. The README links it from the verify section. No behaviour change.
 
-### verify_diagram over MCP (unreleased)
+### verify_diagram over MCP
 
 The `verify_diagram` tool in `packages/mcp` checks Mermaid text an agent sends against the scan the session already holds, with the arrow semantics of `mirofy verify`: `mermaid` (up to 200,000 characters, one diagram or, with `markdown`, a Markdown file's mermaid blocks), an optional `depth` (1 to 64) and an optional `mapping` of box to component id or null. It answers the text report and the JSON report, both with every label, id and link text escaped, so a diagram that carries an escape sequence, a bidi override or a quote meant to close a node cannot reach the reader raw. It is read-only: nothing is written and nothing is run. A command argument and any unknown argument are refused before anything else, a session without an evidence graph is a tool error rather than an answer of unproven arrows, and a mapping naming a component the model does not hold is refused by key, as the mapping file is. The tool takes Mermaid text and not a path, so an agent cannot point it at a file it was not given. Conformance row 6.117; the README totals move to 188 rows, 166 proved, and the MCP tool count to 20.
 
-### Mermaid import reads every link, with its line (unreleased)
+### Mermaid import reads every link, with its line
 
 `importMermaid` now also returns `flow`, the positional read of a flowchart or graph that `mirofy verify` will judge: every node with the line it first appears on, every link with its line, its kind (directed, undirected or bidirectional) and the link as written, the direction from the header, and subgraphs nested with the nodes directly inside each. `flow` is `null` for sequence and state diagrams.
 
@@ -128,25 +140,25 @@ The reader is a character scanner and not one regular expression: a single expre
 
 Fixed after the branch review: a statement may end with one `;` outside quotes and node shapes, the canonical `graph TD;` / `A-->B;` style, which read as nothing at all, and `A --> B ;` is an edge again rather than a gap. `&` groups are bounded, since a 27 KB line of them drew nine million links and 120 KB ran Node out of memory: a line that would draw more than 1,000 links (`MAX_LINE_LINKS`) is a gap saying how many, and once a diagram holds 20,000 (`MAX_DIAGRAM_LINKS`) every later line with a link is a gap; the count is taken before any endpoint is read. A shaped node whose id holds a space (`x --> evil stuff["y"]`) is a gap, as `a b --> c` already was, and text after the `}` that closes an `accDescr` block (`accDescr { x } --> api`) is a gap rather than display text that dropped the arrow. A node line whose `"` count is odd, or whose label holds quotes other than one quoted string (`x["a\"q"] --> y["b"]`), is a gap: it was read as one box whose label swallowed the link.
 
-### Diagram blocks and box matching for verify (unreleased)
+### Diagram blocks and box matching for verify
 
 `verify-source` reads the Mermaid blocks of a file with the line each starts on, so an arrow can be cited as `<file>:<line>`: a Markdown file gives every fenced block whose info string begins `mermaid` (backtick or tilde fences of at most three spaces of indent, the closer at least as long as the opener, list indentation removed, front matter blanked with line numbers kept), a `.mmd` or `.mermaid` file is one block from line 1, and any other extension is refused. Every fence is tracked, so a mermaid fence quoted inside a `js` block is not a diagram. A fence never closed is read to the end of the file and reported as a gap.
 
 `verify-match` matches each box to a component by the mapping file first (an explicit statement beats an inferred one), then the exact component id, then the normalised name, then a segment of the component's directory. The first rule that finds anything decides; two or more components by that rule is `ambiguous` with every candidate listed, none is `unmatched`, and a box the mapping sets to `null` is `outside` the code. Matching guesses nothing between candidates, because a wrong guess would turn an arrow into a verdict about the wrong module. A mapping file with an unknown field, another schema version, a value that is not a component id or null, or a component the model does not hold is refused by key. Both modules are linear in the input. Conformance row 6.113; the README totals move to 184 rows, 162 proved.
 
-### Verify: arrows proven, contradicted or unproven (unreleased)
+### Verify: arrows proven, contradicted or unproven
 
 `verify` reads each arrow of a Mermaid flowchart as a dependency claim: `A --> B` says the component under box A depends on the component under box B, through a path of imports or model relationships. `verifyDiagram` in `packages/explain/src/verify.mjs` matches the boxes of every block and judges each arrow through the claims engine's own `path-exists`, two claims per distinct pair of components (one bounded by `--depth`, default 1, at most 64, and one unbounded), sent in sets of at most 200. An arrow is proven when a path exists within `--depth` hops, with the chain and one citation per hop. It is contradicted only when both boxes match a component, no path exists at any length, and no unread file in reach could hide one; a third claim then looks the other way, so an arrow drawn backwards names the path that does exist, with its citations. A contradiction that rests on an acknowledged gap says how many. Every other arrow is unproven with its reason: a box that matches no component (`unmatched`) or several (`ambiguous`, every candidate listed), both boxes on one component (`same-component`), a path only longer than `--depth` (`indirect`, which also names any unread file that could hide a path within `--depth`), unread files that block the answer (`blocked`, each named), or a component id a claim would read as a selector or refuse, such as one beginning `label:` (`unselectable`, never sent as a claim). An arrow with one box unmatched and the other ambiguous still lists the ambiguous box's candidates.
 
 A path longer than `--depth` is unproven rather than contradicted: the arrow draws a direct dependency and the code holds an indirect one, which is neither what the diagram says nor its opposite. Undirected links (`---`, `-.-`, `===`, `~~~`) and bidirectional ones (`<-->`) state no direction, so they are listed as not a dependency arrow and never judged, as are arrows touching a box the mapping file places outside the code. The report also lists what the diagram leaves out: each model relationship between two drawn components that no directed arrow shows, with its citations. Every block is reported with its starting line; a block that is not a flowchart or graph is not checkable, lines the importer cannot read are unread lines cited at their file line, and styling lines (`style`, `classDef`, `class`, `linkStyle`, `click`, `accTitle`, `accDescr`) are counted as display. The status is contradicted when any arrow is, matches only when every judged arrow is proven and nothing went unread, and unproven otherwise. A Markdown file with no mermaid block is refused. `MAX_HOPS` is now exported from `claims.mjs`. Conformance row 6.114; the README totals move to 185 rows, 163 proved.
 
-### Verify output: text, Markdown, the redrawn diagram and the badge (unreleased)
+### Verify output: text, Markdown, the redrawn diagram and the badge
 
 `verify-view` turns a verify report into four outputs, each a pure function of the report. The text lists every arrow with its verdict, its diagram line (`docs/architecture.md:9`) and its code citations, then the links not judged, the dependencies the diagram leaves out and the lines not read. The Markdown starts with a marker, draws each checkable block again in a `mermaid` fence and gives a table of arrows; it is fitted to the pull-request body limit by shrinking the rows per block, never by dropping the counts or the claim. The Mermaid output redraws one block with the diagram's own node ids, shapes and subgraphs, labels each arrow with a glyph and a word (`✓ proven`, `✗ contradicted`, `? unproven`, `not judged`), colours it from the viewer's palette, and adds each omitted dependency as a dashed `+ omitted` arrow; the importer reads the result back to the same boxes. The badge is an SVG naming the commit last matched, or how many arrows are contradicted, in the same bytes for the same report.
 
 A label, a node id, link text and a source path come from a repository, so every format escapes them its own way. In Mermaid a label is entity-escaped inside its quotes, controls become `#<decimal>;`, invisible and bidirectional characters are written `\u{XXXX}`, a backtick becomes `#96;`, and a comment line percent-encodes `%`, `{` and `}`; braces in a label are entity-escaped too, and a node whose id the flow lexer reads as a keyword (`click`, `accDescr`, `href`, `call`, `class` and the like, in any case) is renamed, because `accDescr {` opens a description that the first `}` closes. No emitted line starts with `click`, `style` or `classDef`, and `%%{` appears nowhere. `escapeMermaid` and the id rules moved to `packages/import/src/mermaid-syntax.mjs` because the import package ships and the export package does not; the Mermaid export imports them back and writes what it wrote before. Conformance row 6.115; the README totals move to 186 rows, 164 proved.
 
-### mirofy verify (unreleased)
+### mirofy verify
 
 `mirofy verify <diagram.md|diagram.mmd> [directory]` checks each arrow of a Mermaid flowchart against the code and prints every arrow with its verdict, its diagram line and its code citations. It scans the working tree in place (`readWorkingSide` in `packages/explain/src/impact-repo.mjs`, through the scan path impact and receipt already share), because a diagram is read against the code in front of its reader. Citations name the HEAD commit when the tree differs from it only in the files the command reads or writes (the diagram, the mapping file, `--out`, `--badge`), none of which is code; any other change and they say `working-tree`, so a citation never names a commit that does not hold the line it cites. `--model` and `--graph` check against an existing scan instead, as `mirofy claims` does. `--format text|json|markdown|mermaid` chooses the output, `--block n` the block `mermaid` redraws, `--out` a file for it, and `--badge` writes the SVG badge whatever the format. Files are written only once the report and every output are complete, and the same tree gives the same bytes. `--ci` exits 1 on a contradicted arrow and only then: an unproven arrow is a question the code cannot answer, not a failure. Every input it cannot read (a missing, unreadable or unsupported file, a Markdown file with no mermaid block, a stale mapping, a `--rules` file named but missing, a depth outside 1 to 64, a block that is not checkable, a directory that is not a repository with a commit and no `--model`) exits 2 with the reason and writes nothing, and so does a place it cannot write: both parents are created before either file is written, so a failed write is never a stack trace that `--ci` would read as a contradiction. Because its own files do not count as changes, `--out` and `--badge` are refused over a file the scan reads (source an import reader opens, a package manifest, a Compose file, or any file a reader, fact or gap of the scan names), over the diagram, over the mapping file and over each other. A diagram outside the scanned directory is cited by its path from the working directory, never by a home path.
 

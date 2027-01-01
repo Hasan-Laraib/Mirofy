@@ -102,5 +102,5 @@ by that check.
 
 ## Supported versions
 
-The latest release. This project is at `0.15.0` and moves quickly; fixes go to
+The latest release. This project is at `0.16.0` and moves quickly; fixes go to
 `main` and into the next version rather than back to older ones.

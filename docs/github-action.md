@@ -55,7 +55,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0   # the base commit must be reachable
-      - uses: Hasan-Laraib/Mirofy@v0.15.0
+      - uses: Hasan-Laraib/Mirofy@v0.16.0
 ```
 
 `v0.7.0` is the first release to ship the action. Until it is tagged, use
@@ -65,7 +65,7 @@ out, is at [`examples/workflows/mirofy-pr.yml`](../examples/workflows/mirofy-pr.
 To fail the build on a violated rule:
 
 ```yaml
-      - uses: Hasan-Laraib/Mirofy@v0.15.0
+      - uses: Hasan-Laraib/Mirofy@v0.16.0
         with:
           fail-on: rule-violation
 ```
@@ -501,7 +501,7 @@ value means the facts step was skipped or died before it wrote them. The comment
 says which case it was, so this gates only on a number above zero:
 
 ```yaml
-      - uses: Hasan-Laraib/Mirofy@v0.15.0
+      - uses: Hasan-Laraib/Mirofy@v0.16.0
         id: mirofy
       - if: steps.mirofy.outputs.collisions != '' && steps.mirofy.outputs.collisions != '0'
         run: |
