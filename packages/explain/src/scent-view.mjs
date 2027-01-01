@@ -6,7 +6,7 @@
 
 import { inert, inertJson } from './autorun.mjs';
 import { codeSpan as span } from './lanes-view.mjs';
-import { STORE_LABEL } from './scent-repo.mjs';
+import { STORE_LABEL } from './scent.mjs';
 
 const DAY_MS = 86400e3;
 

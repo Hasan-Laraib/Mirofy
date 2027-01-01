@@ -53,7 +53,8 @@ measured one. A mark is 1.00 on the day of the revert, 0.50 after 30 days and
 and `tidy` removes it. A `now` earlier than the mark counts as age zero.
 
 `--now <ISO time>` fixes the clock for `--why` and `tidy`, so the same store
-gives the same output.
+gives the same output. A time needs a zone (`2027-07-02T09:00:00Z` or
+`…+01:00`); a date alone (`2027-07-02`) is midnight UTC.
 
 ## Spread to importers
 
@@ -78,8 +79,8 @@ alarm for every file of every reverted change.
   revert counts like any other. A subject saying "revert" with no sha is not
   evidence and is not read.
 - **Which files:** those the reverted commit changed against its parent, under
-  the names that commit gave them. A rename is recorded under the new name, even
-  though reverting it restores the old one, and later renames are not followed.
+  the names that commit gave them. A rename marks both the old and the new name,
+  since reverting it restores the old one. Later renames are not followed.
 - **Window:** `--since` takes `all`, `<n>.days`, `<n>.weeks`, `<n>.months`,
   `<n>.years` or an ISO date; the default is `12.months`. It applies to the
   reverting commit and is counted back from `HEAD`'s committer date, not from
@@ -97,7 +98,8 @@ What could not be read is named, never skipped in silence.
 
 - the reverted commit is not in this repository's history;
 - the reverted commit is a merge, which has no single change set;
-- the reverted commit is at a shallow clone's boundary, so what it changed is
+- the reverted commit is at a shallow clone's boundary, or has no parent in a
+  shallow clone whose boundary list cannot be read, so what it changed is
   unknown;
 - git could not list the commit's files, or a file name cannot be stored.
 
@@ -105,6 +107,9 @@ What could not be read is named, never skipped in silence.
 
 - a line of the store that cannot be read (too long, not JSON, or not a mark);
   `tidy` drops it;
+- records from a newer Mirofy (a version, kind or source this one does not
+  know), reported once however many there are; `tidy` keeps those lines as they
+  are and does not count them;
 - a path outside the repository;
 - the scan for imports failed, in which case only direct marks are shown.
 

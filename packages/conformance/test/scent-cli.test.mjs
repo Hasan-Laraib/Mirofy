@@ -231,7 +231,7 @@ test('a bad --since is exit 2 with a one-line reason, never a stack', () => {
 
 test('--now takes ISO-8601 forms only', () => {
   const dir = revertedRepo();
-  for (const now of ['2026-11-10', '2026-11-10T00:00', '2026-11-10T00:00:00', '2026-11-10T00:00:00.5Z', '2026-11-10T01:00:00+01:00']) {
+  for (const now of ['2026-11-10', '2026-11-10T00:00Z', '2026-11-10T00:00:00Z', '2026-11-10T00:00:00.5Z', '2026-11-10T01:00:00+01:00']) {
     const r = run(dir, ['--why', 'a.js', '--now', now, '--json']);
     assert.equal(r.status, 0, `${now}: ${r.all}`);
   }
@@ -272,4 +272,31 @@ test('a directory named backfill or tidy is reached as ./backfill', () => {
   const why = run(parent, ['--why', 'backfill/a.js', './backfill', '--now', NOW, '--json']);
   assert.equal(why.status, 0, why.all);
   assert.equal(JSON.parse(why.out).marks.length, 1);
+});
+
+test('--now with a time needs a zone; a date alone is UTC midnight', () => {
+  const dir = revertedRepo();
+  for (const now of ['2027-07-02T00:00', '2027-07-02T00:00:00', '2027-07-02T00:00:00.5']) {
+    const r = run(dir, ['--why', 'a.js', '--now', now]);
+    assert.equal(r.status, 2, `${now}: ${r.all}`);
+    assert.match(r.err, /scent: --now must be an ISO time, not ".*"; a time needs a zone \(Z or ±HH:MM\)\./);
+  }
+  assert.equal(JSON.parse(run(dir, ['--why', 'a.js', '--now', '2026-11-10', '--json']).out).now, '2026-11-10T00:00:00.000Z');
+});
+
+test('--why from a subdirectory shows the mark through an import, as from the top', () => {
+  const dir = path.join(tmp, 'subdir');
+  fs.mkdirSync(dir);
+  git(dir, ['init', '-q', '-b', 'main']);
+  write(dir, 'src/token.js', 'export const t = 1;\n');
+  write(dir, 'src/session.js', "import { t } from './token.js';\nexport const s = t;\n");
+  commit(dir, 'base', '2026-11-01T10:00:00Z');
+  write(dir, 'src/token.js', 'export const t = 2;\n');
+  commit(dir, 'change token', '2026-11-02T10:00:00Z');
+  git(dir, ['revert', '--no-edit', 'HEAD'], '2026-11-03T10:00:00Z');
+  run(dir, ['backfill']);
+  const top = run(dir, ['--why', 'src/session.js', '--now', NOW]);
+  assert.match(top.out, /through an import of src\/token\.js/);
+  assert.equal(run(path.join(dir, 'src'), ['--why', 'session.js', '--now', NOW]).out, top.out);
+  assert.equal(run(dir, ['--why', 'src/session.js', 'src', '--now', NOW]).out, top.out);
 });

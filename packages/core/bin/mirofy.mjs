@@ -3727,8 +3727,9 @@ async function commandAutorun(argv) {
   }
 }
 
-// ISO-8601 only: a date, or a date and time with an optional zone. Date.parse alone also reads "2026" and "0".
-const ISO_TIME = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
+// ISO-8601 only: a date (UTC midnight), or a date and time with a zone, since a time without one would be
+// read as the machine's local time. Date.parse alone also reads "2026" and "0".
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?<zone>Z|[+-]\d{2}:\d{2})?)?$/;
 
 /**
  * `mirofy scent`: marks that fade, from reverts. `backfill` and `tidy` write the
@@ -3778,8 +3779,12 @@ async function commandScent(argv) {
   if (flags.noSpread && sub !== null) fail(`scent: --no-spread only applies to --why.`);
   let now = Date.now();
   if (flags.now !== undefined) {
-    now = ISO_TIME.test(flags.now) ? Date.parse(flags.now) : NaN;
-    if (!Number.isFinite(now)) fail(`scent: --now must be an ISO time, not ${inert(flags.now)}.`);
+    const shape = ISO_TIME.exec(flags.now);
+    const zoneless = shape !== null && flags.now.includes('T') && !shape.groups?.zone;
+    now = shape !== null && !zoneless ? Date.parse(flags.now) : NaN;
+    if (!Number.isFinite(now)) {
+      fail(`scent: --now must be an ISO time, not ${inert(flags.now)}${zoneless ? '; a time needs a zone (Z or ±HH:MM)' : ''}.`);
+    }
   }
   const target = path.resolve(positional[0] ?? '.');
   const typed = inert(positional[0] ?? '.');

@@ -120,3 +120,12 @@ test('parseStore: a CRLF store parses', () => {
   assert.equal(records.length, 2);
   assert.equal(gaps.length, 0);
 });
+
+test('parseStore: records from a newer Mirofy are one gap; a bad v1 revert alarm is still its own gap', () => {
+  const newer = [{ v: 2 }, { v: 1, kind: 'occupied' }, { v: 1, kind: 'alarm', source: 'hook' }].map((value) => JSON.stringify(value));
+  const { records, gaps } = parseStore([...newer, JSON.stringify(make({ deposit: -1 }))].join('\n'));
+  assert.deepEqual(records, []);
+  assert.equal(gaps.length, 2);
+  assert.deepEqual(gaps[0], { line: 1, reason: 'a record from a newer Mirofy (kind or version unknown); left as is' });
+  assert.match(gaps[1].reason, /deposit/);
+});

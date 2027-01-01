@@ -7,15 +7,16 @@
 // this file only asks git and moves bytes.
 
 import { Buffer } from 'node:buffer';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  ChangeSetError, canonicalPath, gitRunner, resolveCommit, resolveSince,
+  ChangeSetError, canonicalPath, gitRunner, repositoryTop, resolveCommit, resolveSince,
 } from './git-history.mjs';
 import os from 'node:os';
 import { readWorkingSide } from './impact-repo.mjs';
 import {
-  HALF_LIVES, REMOVE_BELOW, parseStore, recordKey, serialise, strengthOf, tidy, validRecord, ScentError,
+  HALF_LIVES, REMOVE_BELOW, STORE_LABEL, parseStore, recordKey, serialise, strengthOf, tidyText, validRecord, ScentError,
 } from './scent.mjs';
 
 const NUL = String.fromCharCode(0);
@@ -75,8 +76,9 @@ export function readStore(dir) {
 }
 
 /**
- * The files a commit changed against its first parent, as named after the
- * change (a rename gives its new name; a deletion still counts).
+ * The files a commit changed against its first parent. A rename gives both
+ * names (reverting it restores the old one), a copy only the new one, and a
+ * deletion still counts.
  *
  * @param {(args: string[]) => string} git
  * @param {string} sha
@@ -92,6 +94,7 @@ function filesOf(git, sha, root) {
     const status = tokens[i];
     if (status === '') continue;
     if (status[0] === 'R' || status[0] === 'C') {
+      if (status[0] === 'R') files.push(tokens[i + 1]);
       files.push(tokens[i + 2]);
       i += 2;
     } else {
@@ -103,20 +106,39 @@ function filesOf(git, sha, root) {
 }
 
 /**
- * The shas a shallow clone cuts history at; empty in a full clone. Git keeps
- * them in the `shallow` file of the common git directory.
+ * The shas a shallow clone cuts history at: empty in a full clone, null when
+ * the clone is shallow and the list cannot be read. Git keeps them in the
+ * `shallow` file of the common git directory.
  *
- * @param {(args: string[]) => string} git
- * @returns {Set<string>}
+ * @param {(args: string[]) => string} git run at `top`
+ * @param {string} top
+ * @returns {Set<string>|null}
  */
-function shallowBoundary(git) {
+export function shallowBoundary(git, top) {
   if (git(['rev-parse', '--is-shallow-repository']).trim() !== 'true') return new Set();
-  try {
-    const file = path.resolve(git(['rev-parse', '--path-format=absolute', '--git-path', 'shallow']).trim());
-    return new Set(fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean));
-  } catch {
-    return new Set();
+  // Git older than 2.31 echoes --path-format back instead of failing, so that
+  // answer is not a readable file either and the plain form is tried.
+  for (const format of [['--path-format=absolute'], []]) {
+    try {
+      const file = path.resolve(top, git(['rev-parse', ...format, '--git-path', 'shallow']).trim());
+      return new Set(fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean));
+    } catch { /* try the next form */ }
   }
+  return null;
+}
+
+/**
+ * Why a commit with no parent here has no known change set, or null when it is
+ * a true root commit.
+ *
+ * @param {string} sha
+ * @param {Set<string>|null} shallow from `shallowBoundary`
+ * @returns {string|null}
+ */
+export function boundaryReason(sha, shallow) {
+  const short = sha.slice(0, 7);
+  if (shallow === null) return `${short} has no parent here and the shallow list could not be read; its change set is unknown`;
+  return shallow.has(sha) ? `${short} is at the shallow boundary; its change set is unknown` : null;
 }
 
 const LOCK_WAIT_MS = 2000;
@@ -125,37 +147,46 @@ const LOCK_STALE_MS = 60000;
 
 /**
  * Run `fn` holding the store's lock: `scent.lock` beside the store, made with
- * exclusive create. A lock older than a minute is taken over as stale.
+ * exclusive create and holding this writer's nonce. A lock older than a minute
+ * is taken over as stale. Only a lock that still holds the nonce is released.
  *
  * @template T
  * @param {string} storeFile
  * @param {() => T} fn
  * @returns {T}
  */
-function withLock(storeFile, fn) {
+export function withLock(storeFile, fn) {
   const lock = path.join(path.dirname(storeFile), 'scent.lock');
+  const nonce = randomUUID();
   fs.mkdirSync(path.dirname(lock), { recursive: true });
   const deadline = Date.now() + LOCK_WAIT_MS;
   for (;;) {
     try {
-      fs.closeSync(fs.openSync(lock, 'wx'));
+      fs.writeFileSync(lock, nonce, { flag: 'wx' });
       break;
     } catch (error) {
       if (!error || error.code !== 'EEXIST') throw error;
     }
     try {
       if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) {
-        fs.rmSync(lock, { force: true });
+        // Renamed away first: of several waiters only one gets the stale file.
+        const stale = `${lock}.${nonce}.stale`;
+        fs.renameSync(lock, stale);
+        fs.rmSync(stale, { force: true });
         continue;
       }
-    } catch { /* released meanwhile: try again */ }
+    } catch { /* released or taken meanwhile: try again */ }
     if (Date.now() >= deadline) throw new ScentError(`another scent writer holds ${lock}; try again`);
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOCK_RETRY_MS);
   }
   try {
     return fn();
   } finally {
-    fs.rmSync(lock, { force: true });
+    let holder = null;
+    try {
+      holder = fs.readFileSync(lock, 'utf8');
+    } catch { /* already gone */ }
+    if (holder === nonce) fs.rmSync(lock, { force: true });
   }
 }
 
@@ -178,7 +209,8 @@ export function revertsSince(dir, { since = '12.months' } = {}) {
   /** @type {RevertGap[]} */
   const gaps = [];
   const seen = new Set();
-  const shallow = shallowBoundary(git);
+  const top = repositoryTop(dir) ?? dir;
+  const shallow = shallowBoundary(repoGit(top), top);
   for (const entry of log.split(NUL)) {
     const [revert, committed, ...rest] = entry.replace(/^\n+/, '').split(FIELD);
     const body = rest.join(FIELD);
@@ -198,8 +230,9 @@ export function revertsSince(dir, { since = '12.months' } = {}) {
         gaps.push({ commit: reverted, reason: `${short} is a merge; reverts a merge, so there is no single change set` });
         continue;
       }
-      if (parents === 0 && shallow.has(reverted)) {
-        gaps.push({ commit: reverted, reason: `${short} is at the shallow boundary; its change set is unknown` });
+      const unknown = parents === 0 ? boundaryReason(reverted, shallow) : null;
+      if (unknown !== null) {
+        gaps.push({ commit: reverted, reason: unknown });
         continue;
       }
       let files;
@@ -288,7 +321,8 @@ export function backfill(dir, { since } = {}) {
 }
 
 /**
- * Drop faded marks, repeated keys and unreadable lines. The kept marks go to a
+ * Drop faded marks, repeated keys and unreadable lines; lines from a newer
+ * Mirofy stay as they are. The result goes to a
  * temp file in the store's directory, which is then renamed over the store.
  *
  * @param {string} dir
@@ -301,19 +335,18 @@ export function tidyStore(dir, { now = Date.now() } = {}) {
   const nowMs = now instanceof Date ? now.getTime() : typeof now === 'number' ? now : Date.parse(now);
   if (!Number.isFinite(nowMs)) throw new ScentError('--now is not a time');
   return withLock(file, () => {
-    const { records, gaps } = readStore(dir);
-    const { kept, removed } = tidy(records, nowMs);
-    if (removed > 0 || gaps.length > 0) {
+    const { text, kept, removed, gaps } = tidyText(fs.readFileSync(file, 'utf8'), nowMs);
+    if (removed > 0 || gaps > 0) {
       const temp = `${file}.${process.pid}.tmp`;
       try {
-        fs.writeFileSync(temp, kept.map((record) => `${serialise(record)}\n`).join(''));
+        fs.writeFileSync(temp, text);
         fs.renameSync(temp, file);
       } catch (error) {
         fs.rmSync(temp, { force: true });
         throw error;
       }
     }
-    return { kept: kept.length, removed, gaps: gaps.length };
+    return { kept, removed, gaps };
   });
 }
 
@@ -377,7 +410,8 @@ export async function smell(dir, paths, { now = Date.now(), spread = true } = {}
   }
   if (spread && store.records.length > 0 && wanted.length > 0) {
     try {
-      const { side } = await readWorkingSide(dir);
+      // From the top, so that edges and queried paths share one root.
+      const { side } = await readWorkingSide(repositoryTop(dir) ?? dir);
       for (const edge of side.dependencies ?? []) {
         const mine = found.get(edge.from);
         if (!mine || !edge.to || edge.from === edge.to) continue;
@@ -402,7 +436,7 @@ export async function smell(dir, paths, { now = Date.now(), spread = true } = {}
   return { now, paths: wanted, marks, gaps, store: store.path, storeShown: shownStore(dir, store.path) };
 }
 
-export const STORE_LABEL = '<git-common-dir>/mirofy/scent.jsonl';
+export { STORE_LABEL };
 
 /** The store as printed: relative to the repository top when inside it, else a fixed label. Never an absolute path. */
 function shownStore(dir, file) {

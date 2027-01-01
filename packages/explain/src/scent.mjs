@@ -13,6 +13,9 @@ export const SCENT_VERSION = 1;
 export const REMOVE_BELOW = 0.05;
 /** The longest record line, in UTF-8 bytes. Longer lines are refused and read as gaps. */
 export const MAX_RECORD_BYTES = 1024;
+/** The store as named in output when it cannot be given relative to the repository. */
+export const STORE_LABEL = '<git-common-dir>/mirofy/scent.jsonl';
+const NEWER_REASON = 'a record from a newer Mirofy (kind or version unknown); left as is';
 /** Half-lives in milliseconds, by `kind:source`. */
 export const HALF_LIVES = Object.freeze({ 'alarm:revert': 30 * 86400e3 });
 
@@ -97,31 +100,86 @@ export function validRecord(input) {
 }
 
 /**
+ * Whether a parsed line was written in a format this version does not know: a
+ * later version, or a v1 kind or source added since. A v1 revert alarm that
+ * fails validation is not one.
+ *
+ * @param {unknown} input
+ */
+function isNewer(input) {
+  if (!isObject(input)) return false;
+  /** @type {any} */
+  const value = input;
+  if (!Number.isInteger(value.v) || value.v < SCENT_VERSION) return false;
+  if (value.v !== SCENT_VERSION) return true;
+  if (typeof value.kind !== 'string') return false;
+  return value.kind !== 'alarm' || (typeof value.source === 'string' && value.source !== 'revert');
+}
+
+/**
+ * What one line of the store is. A blank line is null.
+ *
+ * @param {string} raw a line without its newline; a trailing carriage return is allowed
+ * @returns {null | {record:ScentRecord} | {newer:true} | {reason:string}}
+ */
+function readLine(raw) {
+  const text = raw.replace(/\r$/, '');
+  if (text.trim() === '') return null;
+  if (Buffer.byteLength(text, 'utf8') > MAX_RECORD_BYTES) return { reason: `the line is longer than ${MAX_RECORD_BYTES} bytes` };
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return { reason: 'the line is not valid JSON' };
+  }
+  const checked = validRecord(value);
+  if (checked.ok === true) return { record: checked.record };
+  return isNewer(value) ? { newer: true } : { reason: checked.reason };
+}
+
+/**
+ * Lines from a newer Mirofy are reported by one gap, at the first of them.
+ *
  * @param {string} text
  * @returns {{records: ScentRecord[], gaps: {line:number, reason:string}[]}}
  */
 export function parseStore(text) {
   const records = [];
   const gaps = [];
-  String(text).split(/\r?\n/).forEach((raw, index) => {
-    if (raw.trim() === '') return;
-    const line = index + 1;
-    if (Buffer.byteLength(raw, 'utf8') > MAX_RECORD_BYTES) {
-      gaps.push({ line, reason: `the line is longer than ${MAX_RECORD_BYTES} bytes` });
-      return;
+  let newer = false;
+  String(text).split('\n').forEach((raw, index) => {
+    const read = readLine(raw);
+    if (read === null) return;
+    if ('record' in read) records.push(read.record);
+    else if ('reason' in read) gaps.push({ line: index + 1, reason: read.reason });
+    else if (!newer) {
+      newer = true;
+      gaps.push({ line: index + 1, reason: NEWER_REASON });
     }
-    let value;
-    try {
-      value = JSON.parse(raw);
-    } catch {
-      gaps.push({ line, reason: 'the line is not valid JSON' });
-      return;
-    }
-    const checked = validRecord(value);
-    if (checked.ok === true) records.push(checked.record);
-    else gaps.push({ line, reason: checked.reason });
   });
   return { records, gaps };
+}
+
+/**
+ * The store after a tidy-up: kept marks and lines from a newer Mirofy in their
+ * order, the latter byte for byte. Unreadable lines are left out and counted.
+ *
+ * @param {string} text
+ * @param {number} nowMs
+ * @returns {{text:string, kept:number, removed:number, gaps:number}}
+ */
+export function tidyText(text, nowMs) {
+  const lines = String(text).split('\n').map((raw) => ({ raw, read: readLine(raw) }));
+  const records = lines.flatMap(({ read }) => (read && 'record' in read ? [read.record] : []));
+  const { kept, removed } = tidy(records, nowMs);
+  const keeping = new Set(kept);
+  const out = lines.map(({ raw, read }) => {
+    if (read === null) return '';
+    if ('record' in read) return keeping.has(read.record) ? `${serialise(read.record)}\n` : '';
+    return 'newer' in read ? `${raw}\n` : '';
+  }).join('');
+  const gaps = lines.filter(({ read }) => read !== null && 'reason' in read).length;
+  return { text: out, kept: kept.length, removed, gaps };
 }
 
 /**

@@ -7,7 +7,9 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { ChangeSetError } from '../../explain/src/git-history.mjs';
 import { ScentError } from '../../explain/src/scent.mjs';
-import { backfill, readStore, revertsSince, scentStorePath, smell, tidyStore } from '../../explain/src/scent-repo.mjs';
+import {
+  backfill, boundaryReason, readStore, revertsSince, scentStorePath, shallowBoundary, smell, tidyStore, withLock,
+} from '../../explain/src/scent-repo.mjs';
 import { serialise } from '../../explain/src/scent.mjs';
 import { scentJsonText, scentMarkdown, scentText } from '../../explain/src/scent-view.mjs';
 
@@ -87,7 +89,7 @@ test('backfill appends once and is idempotent', () => {
   assert.equal(fs.readFileSync(store.path, 'utf8').split('\n').length, 3);
 });
 
-test('a revert of a rename names the path as it is after the rename', () => {
+test('a revert of a rename marks both the old and the new path', () => {
   const dir = newRepo();
   write(dir, 'old.js', 'one\ntwo\nthree\nfour\nfive\n');
   commit(dir, 'base', D1);
@@ -95,7 +97,7 @@ test('a revert of a rename names the path as it is after the rename', () => {
   const reverted = commit(dir, 'rename', D2);
   git(dir, ['revert', '--no-edit', reverted], D3);
   const { alarms } = revertsSince(dir);
-  assert.deepEqual(alarms.map((a) => a.path), ['new.js']);
+  assert.deepEqual(alarms.map((a) => a.path), ['new.js', 'old.js']);
 });
 
 test('a revert of a merge is a gap', () => {
@@ -401,4 +403,93 @@ test('smell: a scan error never carries an absolute path', async () => {
   } finally {
     restore();
   }
+});
+
+/** A git stub for the shallow-boundary lookup: `answers` maps the joined arguments to output or an Error. */
+const stubGit = (answers) => (args) => {
+  const answer = answers[args.join(' ')];
+  if (answer === undefined || answer instanceof Error) throw answer ?? new Error(`unexpected git ${args.join(' ')}`);
+  return answer;
+};
+const IS_SHALLOW = 'rev-parse --is-shallow-repository';
+const ABSOLUTE = 'rev-parse --path-format=absolute --git-path shallow';
+const PLAIN = 'rev-parse --git-path shallow';
+
+test('shallow boundary: a failed absolute lookup falls back to the path from the top; no answer is unknown', () => {
+  const top = fs.mkdtempSync(path.join(tmp, 'shallow-'));
+  const sha = 'c'.repeat(40);
+  fs.writeFileSync(path.join(top, 'shallow'), `${sha}\n`);
+  const failed = new Error('unknown option');
+  // Git older than 2.31 does not fail on --path-format: it echoes the flag back.
+  for (const first of [failed, '--path-format=absolute\nshallow\n']) {
+    const git = stubGit({ [IS_SHALLOW]: 'true\n', [ABSOLUTE]: first, [PLAIN]: 'shallow\n' });
+    assert.deepEqual(shallowBoundary(git, top), new Set([sha]));
+  }
+  assert.equal(shallowBoundary(stubGit({ [IS_SHALLOW]: 'true\n', [ABSOLUTE]: failed, [PLAIN]: failed }), top), null);
+  assert.equal(shallowBoundary(stubGit({ [IS_SHALLOW]: 'true\n', [ABSOLUTE]: failed, [PLAIN]: 'missing\n' }), top), null);
+  assert.deepEqual(shallowBoundary(stubGit({ [IS_SHALLOW]: 'false\n' }), top), new Set());
+});
+
+test('shallow boundary: an unknown list makes a parentless commit a gap', () => {
+  const sha = 'd'.repeat(40);
+  assert.equal(boundaryReason(sha, null),
+    'ddddddd has no parent here and the shallow list could not be read; its change set is unknown');
+  assert.match(boundaryReason(sha, new Set([sha])), /shallow boundary/);
+  assert.equal(boundaryReason(sha, new Set()), null, 'a true root commit keeps --root');
+});
+
+test('smell: from a subdirectory the marks still spread through imports', async () => {
+  const dir = newRepo();
+  write(dir, 'src/token.js', 'export const t = 1;\n');
+  write(dir, 'src/session.js', "import { t } from './token.js';\nexport const s = t;\n");
+  commit(dir, 'base', D1);
+  write(dir, 'src/token.js', 'export const t = 2;\n');
+  const reverted = commit(dir, 'change token', D2);
+  git(dir, ['revert', '--no-edit', reverted], D3);
+  backfill(dir);
+  const fromTop = await smell(dir, ['src/session.js'], { now: NOW });
+  assert.equal(fromTop.marks.length, 1);
+  const fromSub = await smell(path.join(dir, 'src'), ['src/session.js'], { now: NOW });
+  assert.deepEqual(fromSub.marks, fromTop.marks);
+  assert.deepEqual(fromSub.gaps, []);
+});
+
+test('tidyStore leaves a newer Mirofy record byte for byte, in place, and does not count it', async () => {
+  const { dir } = revertedRepo();
+  const { path: file } = backfill(dir);
+  const newer = ['{"v":2,"kind":"alarm","extra": [1, 2]}', '{"v":1,"kind":"occupied","path":"a.js",  "until":"x"}\r'];
+  const [first, second] = fs.readFileSync(file, 'utf8').split('\n');
+  fs.writeFileSync(file, `${first}\n${newer[0]}\n${second}\n${newer[1]}\n`);
+
+  const gaps = (await smell(dir, ['a.js'], { now: NOW, spread: false })).gaps;
+  assert.deepEqual(gaps, [{ line: 2, reason: 'a record from a newer Mirofy (kind or version unknown); left as is' }]);
+
+  const untouched = fs.readFileSync(file);
+  assert.deepEqual(tidyStore(dir, { now: '2026-11-10T00:00:00Z' }), { kept: 2, removed: 0, gaps: 0 });
+  assert.deepEqual(fs.readFileSync(file), untouched);
+
+  fs.appendFileSync(file, 'not json\n{"v":1,"kind":"alarm","source":"revert"}\n');
+  assert.deepEqual(tidyStore(dir, { now: '2026-11-10T00:00:00Z' }), { kept: 2, removed: 0, gaps: 2 });
+  assert.deepEqual(fs.readFileSync(file), untouched);
+
+  assert.deepEqual(tidyStore(dir, { now: '2030-01-01T00:00:00Z' }), { kept: 0, removed: 2, gaps: 0 });
+  assert.equal(fs.readFileSync(file, 'utf8'), `${newer[0]}\n${newer[1]}\n`);
+});
+
+test('the lock holds the writer nonce, and release leaves another writer\'s lock in place', () => {
+  const { dir } = revertedRepo();
+  const store = scentStorePath(dir);
+  const lock = path.join(path.dirname(store), 'scent.lock');
+  let mine = '';
+  withLock(store, () => {
+    mine = fs.readFileSync(lock, 'utf8');
+    fs.rmSync(lock);
+    fs.writeFileSync(lock, 'another writer');
+  });
+  assert.ok(mine.length >= 16);
+  assert.equal(fs.readFileSync(lock, 'utf8'), 'another writer');
+  const old = new Date(Date.now() - 120000);
+  fs.utimesSync(lock, old, old);
+  withLock(store, () => assert.notEqual(fs.readFileSync(lock, 'utf8'), 'another writer'));
+  assert.deepEqual(fs.readdirSync(path.dirname(lock)).filter((name) => name.startsWith('scent.lock')), []);
 });
