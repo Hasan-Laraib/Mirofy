@@ -149,7 +149,7 @@ test('a linked issue is a number, another repository\'s number, or an issue addr
   for (const text of ['Fixes #12', '#3', 'see octo/repo.js#4', 'https://github.com/o/r/issues/9']) {
     assert.deepEqual(body(text)['linked-issue-missing'].items, [], text);
   }
-  for (const text of ['', 'fixes it', 'colour#123abc', 'https://github.com/o/r/pull/9', '<!-- Fixes #123 -->', 'x\n<!-- #1']) {
+  for (const text of ['', 'fixes it', 'colour#123abc', 'https://github.com/o/r/pull/9', '<!-- Fixes #123 -->']) {
     const { items, applicable, checked } = body(text)['linked-issue-missing'];
     assert.equal(items.length, 1, text);
     assert.deepEqual([checked, applicable, items[0].path, items[0].line, 'cite' in items[0]], [true, true, null, null, false]);
@@ -201,7 +201,7 @@ test('each fixed phrasing drafts its requirement', () => {
   for (const text of ['Reference an issue.', 'OPEN AN ISSUE first.', 'link issue', 'Fixes #', '- `Closes #123`']) {
     assert.equal(draft('AGENTS.md', text).policy.require.linkedIssue, true, text);
   }
-  for (const text of ['Disclose any AI use.', 'State whether an LLM helped.', 'Mention if code was generated.', 'Note any assistance.', 'You must **disclose** that an agent wrote it.']) {
+  for (const text of ['Disclose any AI use.', 'State whether an LLM helped.', 'Mention if code was generated.', 'You must **disclose** that an agent wrote it.']) {
     const { require } = draft('AI_POLICY.md', text).policy;
     assert.equal(require.disclosure?.flags, 'i', text);
     assert.equal(require.disclosure.pattern, '(generated|assisted|written) (by|with)|\\bai\\b|\\bagent\\b');
@@ -248,4 +248,52 @@ test('what the draft writes reads back, with the first sentence for each field',
   ]);
   const back = read(JSON.stringify(out.policy, null, 2));
   assert.deepEqual(back.policy.require, out.policy.require);
+});
+
+test('a pattern that backtracks too long is reported as not decided', () => {
+  const policy = requiring({ disclosure: { pattern: 'a*a*a*b', because: 'x' } });
+  const started = Date.now();
+  const out = body('a'.repeat(20000), policy)['disclosure-missing'];
+  assert.ok(Date.now() - started < 3000);
+  assert.deepEqual(out, {
+    id: 'disclosure-missing', checked: false, applicable: true,
+    reason: 'the disclosure pattern took over 500 ms; not decided', items: [],
+  });
+});
+
+test('a sentence against opening an issue, or inviting a bug report, drafts no linked issue', () => {
+  for (const text of [
+    'Do not open an issue for typos.', "Don't open an issue, send the change.", 'Don’t open issue reports here; never open an issue.',
+    'Never open an issue for security reports.', 'Found a bug? Open an issue.', '## Found a bug?\n\nPlease open an issue.',
+    'Have a question? Open an issue.', 'If you find a bug, open an issue.',
+  ]) {
+    assert.deepEqual(draft('CONTRIBUTING.md', ...text.split('\n')).drafted, [], text);
+  }
+  for (const text of ['Submitting a change? Open an issue first.', "Don't forget to open an issue.", 'Fixing a bug? Link the related issue.']) {
+    assert.equal(draft('CONTRIBUTING.md', text).policy.require.linkedIssue, true, text);
+  }
+});
+
+test('a bare "note" asks for no disclosure', () => {
+  assert.deepEqual(draft('CONTRIBUTING.md', 'Note that generated files are committed.').drafted, []);
+});
+
+test('an unknown key in a protect or allow entry is refused', () => {
+  refuses({ protect: [{ path: 'a', because: 'x', becuase: 'y' }] }, /unknown key "protect\[0\]\.becuase"/);
+  refuses({ allow: [{ check: 'test-skipped', path: 'a', because: 'x', paths: 'b' }] }, /unknown key "allow\[0\]\.paths"/);
+});
+
+test('a comment that never closes hides nothing after its marker', () => {
+  assert.deepEqual(body('x <!-- see\n\nFixes #1')['linked-issue-missing'].items, []);
+  assert.deepEqual(body('<!-- a --> <!-- assisted by a tool')['disclosure-missing'].items, []);
+  assert.equal(body('<!-- #1 --> <!--')['linked-issue-missing'].items.length, 1);
+});
+
+test('only an allow entry for every path exempts a pull-request-text check', () => {
+  const { policy } = read({ allow: [
+    { check: 'linked-issue-missing', path: 'docs/**', because: 'docs' },
+    { check: 'linked-issue-missing', path: '**', because: 'no tracker' },
+  ] });
+  assert.deepEqual(allowed(policy, 'linked-issue-missing', null), { because: 'no tracker', index: 1 });
+  assert.equal(allowed(policy, 'disclosure-missing', null), null);
 });

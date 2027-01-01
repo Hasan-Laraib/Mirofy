@@ -6,6 +6,7 @@
 // silently turns a check off. Nothing here reads a file or runs a command.
 // Text taken from the repository is kept raw; the renderers make it inert.
 
+import vm from 'node:vm';
 import { autorunCite, inert, jsonQuote } from './autorun.mjs';
 import { DEFAULT_TEST_PATTERNS, compileGlob } from './impact.mjs';
 import { SOURCE_FILE, WEAKENING_CHECKS } from './weakening.mjs';
@@ -51,8 +52,11 @@ const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** The longest disclosure pattern compiled. */
 export const MAX_PATTERN_LENGTH = 200;
-// How much of a pull request's text a pattern from the repository is run over.
+// How much of a pull request's text a pattern from the repository is run over,
+// and for how long: several quantifiers in a row pass the checks below and can
+// still backtrack for minutes.
 const MAX_BODY_LENGTH = 20000;
+const MATCH_TIMEOUT_MS = 500;
 
 const QUANTIFIER = /^(?:[*+?]|\{(\d+)(,(\d*))?\})\??/;
 
@@ -202,8 +206,10 @@ export function readPolicy(text, where) {
 
   const protect = list('protect') ?? [];
   protect.forEach((entry, index) => {
-    glob(entry, `protect[${index}]`);
-    words(entry, 'because', `protect[${index}]`);
+    const at = `protect[${index}]`;
+    glob(entry, at);
+    words(entry, 'because', at);
+    known(entry, ['path', 'because'], `${at}.`);
   });
   const allow = list('allow') ?? [];
   allow.forEach((entry, index) => {
@@ -212,6 +218,7 @@ export function readPolicy(text, where) {
     if (checkId(entry.check) === 'gate-edited') fail(`${at} cannot name "gate-edited"; pass --allow-gate-changes for the run`);
     glob(entry, at);
     words(entry, 'because', at);
+    known(entry, ['check', 'path', 'because'], `${at}.`);
   });
 
   const require = { ...DEFAULT_POLICY.require, ...section('require') };
@@ -259,18 +266,22 @@ export function levelOf(policy, id) {
 }
 
 /**
- * The first `allow` entry exempting a check on a path, or null.
+ * The first `allow` entry exempting a check on a path, or null. A finding
+ * about no file, as one about the pull-request text is, has a null path, and
+ * only an entry for `**` exempts it.
  *
  * @returns {{because: string, index: number}|null}
  */
 export function allowed(policy, id, path) {
-  if (id === 'gate-edited' || path == null) return null;
-  const index = policy.allow.findIndex((entry) => entry.check === id && compileGlob(entry.path).test(path));
+  if (id === 'gate-edited') return null;
+  const covers = (glob) => (path == null ? glob === '**' : compileGlob(glob).test(path));
+  const index = policy.allow.findIndex((entry) => entry.check === id && covers(entry.path));
   return index < 0 ? null : { because: policy.allow[index].because, index };
 }
 
 const result = (id, items) => ({ id, checked: true, applicable: true, reason: null, items });
 const inapplicable = (id, reason) => ({ id, checked: true, applicable: false, reason, items: [] });
+const undecided = (id, reason) => ({ id, checked: false, applicable: true, reason, items: [] });
 
 /** Text without its HTML comments, which a pull request template fills with the very words asked for. */
 function written(body) {
@@ -279,7 +290,8 @@ function written(body) {
   for (let open = body.indexOf('<!--'); open >= 0; open = body.indexOf('<!--', from)) {
     out += `${body.slice(from, open)} `;
     const close = body.indexOf('-->', open + 4);
-    if (close < 0) return out;
+    // Never closed: drop the marker alone, so the text after it is still read.
+    if (close < 0) return out + body.slice(open + 4);
     from = close + 3;
   }
   return out + body.slice(from);
@@ -288,6 +300,16 @@ function written(body) {
 const ISSUE_LINKS = Object.freeze([
   /(^|\s)#\d+\b/, /(?<![\w.-])[\w.-]+\/[\w.-]+#\d+\b/, /https:\/\/github\.com\/[^\s]+\/issues\/\d+/,
 ]);
+
+/** Whether the pattern matches, or null when it was not decided in time. */
+function matchesInTime({ pattern, flags }, text) {
+  try {
+    return vm.runInNewContext('new RegExp(pattern, flags).test(text)', { pattern, flags, text }, { timeout: MATCH_TIMEOUT_MS });
+  } catch (error) {
+    if (error?.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') return null;
+    throw error;
+  }
+}
 
 /** Source files changed while no test file was added or modified. */
 function untested(changes, testPatterns) {
@@ -312,13 +334,15 @@ export function bodyChecks({ policy, body, changes, testPatterns = [] }) {
   const aboutText = (id, required, met, detail) => {
     if (!required) return inapplicable(id, 'not required by the policy');
     if (text === null) return inapplicable(id, 'no pull-request text given');
-    return result(id, met() ? [] : [{ path: null, line: null, detail }]);
+    const found = met();
+    if (found === null) return undecided(id, `the disclosure pattern took over ${MATCH_TIMEOUT_MS} ms; not decided`);
+    return result(id, found ? [] : [{ path: null, line: null, detail }]);
   };
   return [
     aboutText('linked-issue-missing', linkedIssue, () => ISSUE_LINKS.some((pattern) => pattern.test(text)),
       'the pull-request text links no issue'),
     aboutText('disclosure-missing', disclosure,
-      () => new RegExp(disclosure.pattern, disclosure.flags).test(text.slice(0, MAX_BODY_LENGTH)),
+      () => matchesInTime(disclosure, text.slice(0, MAX_BODY_LENGTH)),
       `the pull-request text has no disclosure: ${disclosure?.because}`),
     testsWithSource ? result('tests-missing', untested(changes, testPatterns)) : inapplicable('tests-missing', 'not required by the policy'),
   ];
@@ -356,7 +380,7 @@ const PHRASINGS = Object.freeze([
     /\b(?:link|reference|open)\s+(?:an?\s+|the\s+)?(?:related\s+)?issue\b/i, /\b(?:fixes|closes) #/i,
   ]) }),
   Object.freeze({ field: 'require.disclosure', patterns: Object.freeze([
-    /\b(?:disclose|state|mention|note)\b.{0,60}\b(?:ai\b|llms?\b|generated|assist|agent)/i,
+    /\b(?:disclose|state|mention)\b.{0,60}\b(?:ai\b|llms?\b|generated|assist|agent)/i,
   ]) }),
   Object.freeze({ field: 'require.testsWithSource', patterns: Object.freeze([/\b(?:include|add|write|must have)\b.{0,30}\btests?\b/i]) }),
   Object.freeze({ field: '$suggest.protect', patterns: Object.freeze([/workflow.{0,60}(?:maintainer|review|approval)/i]) }),
@@ -364,6 +388,17 @@ const PHRASINGS = Object.freeze([
 
 // A sentence saying something is not asked for must not draft a demand for it.
 const NOT_ASKED = /\b(?:no need|not (?:necessary|required|needed)|(?:do not|don['’]t|does not|doesn['’]t) (?:need|have) to|needn['’]t)\b/i;
+
+// Nor must one against opening an issue.
+const NEVER_ISSUE = /\b(?:do not|don['’]t|never)\s+open\s+(?:an?\s+|the\s+)?(?:new\s+|related\s+)?issue\b/i;
+// "Found a bug? Open an issue." invites a report; it asks nothing of a pull request.
+const OPEN_ISSUE = /\bopen\s+(?:an?\s+|the\s+)?(?:related\s+)?issue\b/i;
+const REPORTABLE = /\b(?:bug|problem|question|idea|suggestion)\b/i;
+const FOUND_ONE = /\b(?:found|find|spot|spotted|notice|noticed|have|has|got)\b.{0,40}\b(?:bug|problem|question|idea|suggestion)\b/i;
+
+/** Whether a sentence, after the one before it, invites a report. */
+const invitesReport = (plain, before) => OPEN_ISSUE.test(plain)
+  && (FOUND_ONE.test(plain) || (before.endsWith('?') && REPORTABLE.test(before)));
 
 const FENCE = /^\s*(?:```|~~~)/;
 const BLOCK_START = /^\s*(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|>|\|)/;
@@ -408,10 +443,14 @@ export function draftPolicy(files) {
   for (const source of DRAFT_SOURCES) {
     const file = files.find((entry) => entry.path === source);
     if (!file) continue;
+    let before = '';
     for (const { sentence, line } of sentences(file.text)) {
       const plain = unmarked(sentence);
+      const noIssue = NEVER_ISSUE.test(plain) || invitesReport(plain, before);
+      before = plain;
       if (NOT_ASKED.test(plain)) continue;
       for (const { field, patterns } of PHRASINGS) {
+        if (noIssue && field === 'require.linkedIssue') continue;
         if (!found.has(field) && patterns.some((pattern) => pattern.test(plain))) {
           found.set(field, { field, from: `${source}:${line}`, sentence });
         }
