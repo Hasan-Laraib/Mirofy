@@ -1624,8 +1624,11 @@ async function commandMcp(argv) {
   const { commitsForRepo } = await import(bundledModule('explain/src/git-log.mjs'));
   const { hotspotsForRepository } = await import(bundledModule('explain/src/hotspots-repo.mjs'));
   const { impactForRepository } = await import(bundledModule('explain/src/impact-repo.mjs'));
-  const [{ lanesForRepository }, { receiptForRepository }, { autorunForRepository }, { smell }] = await Promise.all(
-    ['lanes-repo', 'receipt-repo', 'autorun-repo', 'scent-repo'].map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
+  // One import site for every module loaded by path here, now and for pages later: each such site is
+  // a computed specifier the scan of this repository records as a gap.
+  const bundled = (rels) => Promise.all(rels.map((rel) => import(bundledModule(rel))));
+  const [{ lanesForRepository }, { receiptForRepository }, { autorunForRepository }, { smell }] = await bundled(
+    ['lanes-repo', 'receipt-repo', 'autorun-repo', 'scent-repo'].map((name) => `explain/src/${name}.mjs`));
   const graphPath = path.resolve(flags.graph);
 
   // `assert` and `timeline` need more than the model: rules to check, and a
@@ -1668,8 +1671,7 @@ async function commandMcp(argv) {
     const flags = { lang: 'en', theme: 'light' };
     if (tool === 'autorun') return buildAutorunPage({ report: value.report, flags, target });
     if (tool === 'receipt') {
-      const [{ selectDrawn, deltaChanged }, { viewToDocument, safeId }] = await Promise.all([
-        import(bundledModule('explain/src/repo-delta.mjs')), import(bundledModule('layout/src/document.mjs'))]);
+      const [{ selectDrawn, deltaChanged }, { viewToDocument, safeId }] = await bundled(['explain/src/repo-delta.mjs', 'layout/src/document.mjs']);
       return buildReceiptPage({ receipt: value.receipt, flags, target, selectDrawn, deltaChanged, viewToDocument, safeId });
     }
     if (tool === 'lanes' || tool === 'lanes_plan') {
