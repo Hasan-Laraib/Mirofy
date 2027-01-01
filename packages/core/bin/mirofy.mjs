@@ -1667,6 +1667,27 @@ async function commandMcp(argv) {
    * @param {{report?: any, receipt?: any, warnings?: string[]}} value
    */
   async function pageFor(tool, value) {
+    // bundledModule and rendererPath end the process when something is missing; a broken install
+    // must cost the page, never the session. So what the page needs is looked for first.
+    const needs = { receipt: ['explain/src/repo-delta.mjs', 'layout/src/document.mjs'],
+      lanes: ['explain/src/lanes-map.mjs', 'layout/src/document.mjs'] }[tool === 'lanes_plan' ? 'lanes' : tool] ?? [];
+    const missing = needs.filter((rel) => !stepCandidates(rel).some((candidate) => fs.existsSync(candidate)));
+    if (needs.length && !TYPES.has('architecture')) missing.push('the architecture renderer');
+    if (missing.length) {
+      process.stderr.write(`mirofy mcp: no ${tool} page: this build is missing ${missing.join(', ')}.${String.fromCharCode(10)}`);
+      return null;
+    }
+    try {
+      return await drawPage(tool, value);
+    } catch (error) {
+      // The answer goes without a page; the reason goes to stderr, never to stdout.
+      process.stderr.write(`mirofy mcp: no ${tool} page: ${String(error?.message ?? error).split(String.fromCharCode(10))[0]}${String.fromCharCode(10)}`);
+      return null;
+    }
+  }
+
+  /** @param {string} tool @param {{report?: any, receipt?: any, warnings?: string[]}} value */
+  async function drawPage(tool, value) {
     const target = process.cwd();
     const flags = { lang: 'en', theme: 'light' };
     if (tool === 'autorun') return buildAutorunPage({ report: value.report, flags, target });

@@ -288,7 +288,8 @@ try {
         .map(({ method, params }, index) => JSON.stringify({ jsonrpc: "2.0", id: index + 1, method, params: { ...params, _meta: {
           "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} } } }))
         .join(NEWLINE) + NEWLINE,
-      expect: /^(?=[\s\S]*"2026-07-28")(?=[\s\S]*text\/html;profile=mcp-app)/ },
+      // discover names the version; the read must answer with the viewer page itself.
+      expect: /^(?=[\s\S]*"supportedVersions":\["2026-07-28"\])(?=[\s\S]*"id":2,"result":\{"resultType":"complete","contents":\[\{"uri":"ui:\/\/mirofy\/viewer","mimeType":"text\/html;profile=mcp-app","text":"<!DOCTYPE html>)/ },
     // The four evidence commands, run from INSIDE the mapped subject with no
     // explicit paths. That is deliberate: each one defaults its model, graph
     // and rules against the working directory, and every one of them used to

@@ -1058,7 +1058,8 @@ export function handleMessage(message, context) {
 
   switch (message.method) {
     case 'initialize':
-      if (context.session) context.session.ui = supportsUi(message.params?.capabilities);
+      // Only a 2024-11-05 handshake is remembered: a 2026-07-28 client says what it can show on every request.
+      if (context.session && !modern) context.session.ui = supportsUi(message.params?.capabilities);
       return reply({
         protocolVersion: PROTOCOL_VERSION,
         capabilities: { tools: { listChanged: false }, resources: {} },

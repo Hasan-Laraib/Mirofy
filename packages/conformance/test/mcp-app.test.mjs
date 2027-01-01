@@ -151,6 +151,20 @@ test('legacy: initialize with UI support remembers it in the session; no session
   assert.equal((await legacy(context, 'tools/call', autorunCall))._meta, undefined);
 });
 
+test('only a legacy initialize writes the session: a modern one leaves it as it was', async () => {
+  const session = {};
+  const { context } = makeContext({ session });
+  await legacy(context, 'initialize', { capabilities: UI_CAPABILITIES });
+  assert.equal(session.ui, true);
+  await modern(context, 'initialize', { capabilities: {} }, {});
+  assert.equal(session.ui, true, 'a modern initialize without UI does not turn it off');
+  assert.equal((await legacy(context, 'tools/call', autorunCall))._meta[PAGE_META_KEY], PAGE);
+
+  const fresh = {};
+  await modern(makeContext({ session: fresh }).context, 'initialize', { capabilities: UI_CAPABILITIES }, UI_CAPABILITIES);
+  assert.deepEqual(fresh, {}, 'nor does a modern one with UI turn it on');
+});
+
 test('a page over 4 MB is not attached, and the content says so', async () => {
   const big = 'x'.repeat(PAGE_LIMIT_BYTES + 1);
   const { context } = makeContext({ page: big });
@@ -234,7 +248,10 @@ const serve = (capabilities) => serveAll(fixture.dir, env, [autorunCall], capabi
 /** The page `mirofy <args> --format html` writes, run in `cwd`. */
 function cliPage(cwd, runEnv, args, name) {
   const out = path.join(tmp, `cli-${name}.html`);
-  const cli = spawnSync(process.execPath, [MIROFY, ...args, '--format', 'html', '--out', out], { cwd, env: runEnv, encoding: 'utf8' });
+  // A temporary directory of its own: lanes-map.test.mjs, running beside this file, counts the scratch
+  // directories in the shared one.
+  const cli = spawnSync(process.execPath, [MIROFY, ...args, '--format', 'html', '--out', out],
+    { cwd, env: privateTmp(runEnv, path.join(tmp, `cli-scratch-${name}`)), encoding: 'utf8' });
   assert.equal(cli.status, 0, cli.stderr);
   return fs.readFileSync(out, 'utf8');
 }
