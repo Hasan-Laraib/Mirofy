@@ -1651,6 +1651,34 @@ async function commandMcp(argv) {
   let files = null;
   try { files = (await import(bundledModule('explain/src/git-history.mjs'))).filesOfState(process.cwd(), { worktree: true }); } catch { files = null; }
 
+  // A lanes report, and what drew it: the page needs the base architecture and the lanes as given.
+  /** @type {WeakMap<object, {analysed: any, given: string[]}>} */
+  const lanesDrawn = new WeakMap();
+  /**
+   * The page of a lanes, lanes_plan, receipt or autorun answer, built as
+   * --format html builds it (English, light), or null. Never writes to stdout,
+   * the protocol channel; a render that fails throws, and the answer goes
+   * without a page.
+   *
+   * @param {string} tool
+   * @param {{report?: any, receipt?: any, warnings?: string[]}} value
+   */
+  async function pageFor(tool, value) {
+    const target = process.cwd();
+    const flags = { lang: 'en', theme: 'light' };
+    if (tool === 'autorun') return buildAutorunPage({ report: value.report, flags, target });
+    if (tool === 'receipt') {
+      const [{ selectDrawn, deltaChanged }, { viewToDocument, safeId }] = await Promise.all([
+        import(bundledModule('explain/src/repo-delta.mjs')), import(bundledModule('layout/src/document.mjs'))]);
+      return buildReceiptPage({ receipt: value.receipt, flags, target, selectDrawn, deltaChanged, viewToDocument, safeId });
+    }
+    if (tool === 'lanes' || tool === 'lanes_plan') {
+      const held = lanesDrawn.get(value.report);
+      return held ? buildLanesPage({ analysed: held.analysed, given: held.given, flags, target }) : null;
+    }
+    return null;
+  }
+
   const context = {
     model: JSON.parse(fs.readFileSync(modelPath, 'utf8')),
     graph: fs.existsSync(graphPath) ? JSON.parse(fs.readFileSync(graphPath, 'utf8')) : null,
@@ -1662,7 +1690,12 @@ async function commandMcp(argv) {
     // history, and a session that never asks should not pay for either.
     hotspotsFor: async ({ since, maxCommits }) => (await hotspotsForRepository(process.cwd(), { since, maxCommits })).report,
     impactFor: async (options) => (await impactForRepository(process.cwd(), options)).report,
-    lanesFor: (options) => lanesForRepository(process.cwd(), { ...options, prove: null }),
+    lanesFor: async (options) => {
+      const analysed = await lanesForRepository(process.cwd(), { ...options, prove: null });
+      // Kept for the page, which draws the base architecture the report alone does not carry.
+      lanesDrawn.set(analysed.report, { analysed, given: options.refs ?? (options.scopes ?? []).map((scope) => scope.name) });
+      return analysed;
+    },
     // Never Proof: a command an agent sends is not one the user typed. Bounded as
     // change_impact is, and naming the repository for a range as `mirofy receipt` does,
     // so the same change gives the same receipt from both.
@@ -1676,6 +1709,10 @@ async function commandMcp(argv) {
     scentFor: (paths, { spread }) => smell(process.cwd(), paths, { spread }),
     // The repository's file list, read once: `check_claims` needs it to say a service is absent.
     files,
+    // The page a host that supports MCP Apps shows, from the same builders as --format html.
+    pageFor,
+    // What `initialize` learns about a 2024-11-05 client, for the life of this process.
+    session: {},
   };
   if (!context.graph) {
     process.stderr.write('mirofy mcp: no evidence graph beside the model; answers will report '
@@ -3832,6 +3869,19 @@ async function commandScent(argv) {
 }
 
 /**
+ * The autorun page as a string: what `autorun --format html` writes and what
+ * `mirofy mcp` shows in a host that supports MCP Apps. Prints nothing.
+ *
+ * @param {{report: object, flags: {lang?: string, theme?: string}, target: string}} input
+ * @returns {Promise<string>}
+ */
+async function buildAutorunPage({ report, flags, target }) {
+  const view = await import('../autorun/autorun-view.mjs');
+  const css = view.baseThemeCss(fs.readFileSync(path.join(skillRoot, 'assets/template.html'), 'utf8'));
+  return view.renderAutorunHtml({ report, css, title: path.basename(target), locale: flags.lang ?? 'en', theme: flags.theme ?? 'light' });
+}
+
+/**
  * `autorun --format html`: the autorun map as one offline page. The render is
  * synchronous, so, as `receiptPage` does, a signal is recorded and the page is
  * written only after the loop has turned twice with none recorded.
@@ -3839,15 +3889,13 @@ async function commandScent(argv) {
  * @param {{report: object, flags: object, target: string, outFile: string}} input
  */
 async function autorunPage({ report, flags, target, outFile }) {
-  const view = await import('../autorun/autorun-view.mjs');
   /** @type {NodeJS.Signals | null} */
   let caught = null;
   const interrupted = (/** @type {NodeJS.Signals} */ signal) => { caught = signal; };
   process.once('SIGINT', interrupted);
   process.once('SIGTERM', interrupted);
   try {
-    const css = view.baseThemeCss(fs.readFileSync(path.join(skillRoot, 'assets/template.html'), 'utf8'));
-    const page = view.renderAutorunHtml({ report, css, title: path.basename(target), locale: flags.lang ?? 'en', theme: flags.theme ?? 'light' });
+    const page = await buildAutorunPage({ report, flags, target });
     for (let turn = 0; turn < 2; turn += 1) await new Promise((resolve) => setImmediate(resolve));
     if (caught) throw deltaInterruption({ signal: caught, status: null }, 'building the autorun page', 'autorun');
     fs.mkdirSync(path.dirname(outFile), { recursive: true });
@@ -3860,22 +3908,29 @@ async function autorunPage({ report, flags, target, outFile }) {
   }
 }
 
+/** The part of a receipt's delta its page draws: nothing when the architecture did not change. */
+function receiptDrawn(receipt, flags, { selectDrawn, deltaChanged }) {
+  const budget = flags.budget ?? 24;
+  // An unchanged architecture is not drawn: a picture of it says nothing about the change.
+  return deltaChanged(receipt.delta) ? selectDrawn(receipt.delta, { budget }) : { budget, nodes: [], edges: [], omitted: [] };
+}
+
 /**
- * `receipt --format html`: the receipt as one offline page, its delta drawn
- * exactly as `delta` draws it. Nothing is drawn when the architecture did
- * not change: the page says so and still holds every table. Throws
- * DeltaFailure (exit 1) when the render fails; no page is written then.
+ * The receipt page as a string, its delta drawn exactly as `delta` draws it:
+ * what `receipt --format html` writes and what `mirofy mcp` shows in a host
+ * that supports MCP Apps. The diagram is rendered in a scratch directory that
+ * is always removed. Prints nothing to stdout; throws DeltaFailure when the
+ * render fails.
  *
- * @param {{receipt: object, flags: object, target: string, outFile: string, selectDrawn: Function, deltaChanged: Function,
- *   viewToDocument: Function, safeId: Function}} input
+ * @param {{receipt: object, flags: {lang?: string, theme?: string, budget?: number}, target: string, selectDrawn: Function,
+ *   deltaChanged: Function, viewToDocument: Function, safeId: Function}} input
+ * @returns {Promise<string>}
  */
-async function receiptPage({ receipt, flags, target, outFile, selectDrawn, deltaChanged, viewToDocument, safeId }) {
+async function buildReceiptPage({ receipt, flags, target, selectDrawn, deltaChanged, viewToDocument, safeId }) {
   const [deltaView, view] = await Promise.all([import('../delta/repository-delta-view.mjs'), import('../receipt/receipt-view.mjs')]);
   const { delta } = receipt;
   const locale = flags.lang ?? 'en';
-  const budget = flags.budget ?? 24;
-  // An unchanged architecture is not drawn: a picture of it says nothing about the change.
-  const drawn = deltaChanged(delta) ? selectDrawn(delta, { budget }) : { budget, nodes: [], edges: [], omitted: [] };
+  const drawn = receiptDrawn(receipt, flags, { selectDrawn, deltaChanged });
   const repository = delta.repository ?? await originWithoutCredentials(target).catch(() => null);
   const title = repository ? repository.replace(/\.git$/, '').split(/[/:]/).filter(Boolean).pop() : path.basename(target);
   let svg = null;
@@ -3883,13 +3938,6 @@ async function receiptPage({ receipt, flags, target, outFile, selectDrawn, delta
   let preset = 'classic';
   let ids = { nodeIds: new Map(), edgeIds: new Map() };
   let scratch = null;
-  // As lanesPage: the render is synchronous, so a signal is recorded, and
-  // the page is written only after the loop has turned with none recorded.
-  /** @type {NodeJS.Signals | null} */
-  let caught = null;
-  const interrupted = (/** @type {NodeJS.Signals} */ signal) => { caught = signal; };
-  process.once('SIGINT', interrupted);
-  process.once('SIGTERM', interrupted);
   try {
     if (drawn.nodes.length) {
       scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-receipt-')));
@@ -3911,17 +3959,41 @@ async function receiptPage({ receipt, flags, target, outFile, selectDrawn, delta
       preset = /<html[^>]*\sdata-preset="([^"]*)"/.exec(artifact)?.[1] ?? 'classic';
       svg = deltaView.annotateDeltaSvg(drawing, delta, ids, { locale });
     }
-    const page = view.renderReceiptHtml({
+    return view.renderReceiptHtml({
       receipt, drawn, svg, css, ...ids, title, locale, theme: flags.theme ?? 'light', preset,
     });
+  } finally {
+    if (scratch) removeDeltaScratch(scratch, 'receipt');
+  }
+}
+
+/**
+ * `receipt --format html`: the receipt as one offline page (buildReceiptPage).
+ * Nothing is drawn when the architecture did not change: the page says so and
+ * still holds every table. Throws DeltaFailure (exit 1) when the render fails;
+ * no page is written then.
+ *
+ * @param {{receipt: object, flags: object, target: string, outFile: string, selectDrawn: Function, deltaChanged: Function,
+ *   viewToDocument: Function, safeId: Function}} input
+ */
+async function receiptPage({ receipt, flags, target, outFile, selectDrawn, deltaChanged, viewToDocument, safeId }) {
+  // As lanesPage: the render is synchronous, so a signal is recorded, and
+  // the page is written only after the loop has turned with none recorded.
+  /** @type {NodeJS.Signals | null} */
+  let caught = null;
+  const interrupted = (/** @type {NodeJS.Signals} */ signal) => { caught = signal; };
+  process.once('SIGINT', interrupted);
+  process.once('SIGTERM', interrupted);
+  try {
+    const page = await buildReceiptPage({ receipt, flags, target, selectDrawn, deltaChanged, viewToDocument, safeId });
     for (let turn = 0; turn < 2; turn += 1) await new Promise((resolve) => setImmediate(resolve));
     if (caught) throw deltaInterruption({ signal: caught, status: null }, 'building the receipt page', 'receipt');
     fs.mkdirSync(path.dirname(outFile), { recursive: true });
     fs.writeFileSync(outFile, page);
     const files = receipt.change?.files ?? {};
+    const drawn = receiptDrawn(receipt, flags, { selectDrawn, deltaChanged });
     console.log(`mirofy receipt: ${files.changed ?? 0} changed file(s), ${drawn.nodes.length} component(s) drawn -> ${outFile}`);
   } finally {
-    if (scratch) removeDeltaScratch(scratch, 'receipt');
     process.removeListener('SIGINT', interrupted);
     process.removeListener('SIGTERM', interrupted);
   }
@@ -4035,13 +4107,18 @@ async function commandLanes(argv) {
 }
 
 /**
- * `lanes --format html`: the base architecture, one offline page, each lane
- * lettered in the order given. The diagram is rendered exactly as `delta`'s.
- * Throws DeltaFailure (exit 1) when the render fails; no page is written then.
+ * The lanes page as a string: the base architecture, each lane lettered in
+ * the order given, the diagram rendered exactly as `delta`'s. What
+ * `lanes --format html` writes and what `mirofy mcp` shows in a host that
+ * supports MCP Apps. The diagram is rendered in a scratch directory that is
+ * always removed. Prints nothing to stdout; throws DeltaFailure when the
+ * render fails.
  *
- * @param {{analysed: {report: object, warnings: string[], drawing: object}, given: string[], flags: object, target: string, headline: (report: object) => string}} input
+ * @param {{analysed: {report: object, warnings: string[], drawing: object}, given: string[],
+ *   flags: {lang?: string, theme?: string, budget?: number}, target: string}} input
+ * @returns {Promise<string>}
  */
-async function lanesPage({ analysed, given, flags, target, headline }) {
+async function buildLanesPage({ analysed, given, flags, target }) {
   const { report, warnings, drawing } = analysed;
   const [{ selectLanesDrawn, laneKeys }, { viewToDocument, safeId }, view] = await Promise.all([
     import(bundledModule('explain/src/lanes-map.mjs')),
@@ -4053,21 +4130,10 @@ async function lanesPage({ analysed, given, flags, target, headline }) {
   const keys = drawing.keys ?? laneKeys(given);
   const repository = await originWithoutCredentials(target).catch(() => null);
   const title = repository ? repository.replace(/\.git$/, '').split(/[/:]/).filter(Boolean).pop() : path.basename(target);
-  const outFile = path.resolve(flags.out ?? 'lanes.html');
   let svg = null;
   let css = '';
   let preset = 'classic';
   let scratch = null;
-  // Everything below runs synchronously, the render included (spawnSync), so a
-  // signal sent to this process waits until the event loop turns; a handler
-  // that exits can never run, and `finally` removed it, so the page was
-  // written and the run exited 0. The handler records the signal instead, and
-  // the page is written only after the loop has turned with none recorded.
-  /** @type {NodeJS.Signals | null} */
-  let caught = null;
-  const interrupted = (/** @type {NodeJS.Signals} */ signal) => { caught = signal; };
-  process.once('SIGINT', interrupted);
-  process.once('SIGTERM', interrupted);
   try {
     if (drawn.nodes.length) {
       scratch = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-lanes-map-')));
@@ -4088,18 +4154,42 @@ async function lanesPage({ analysed, given, flags, target, headline }) {
       preset = /<html[^>]*\sdata-preset="([^"]*)"/.exec(artifact)?.[1] ?? 'classic';
       svg = view.annotateLanesSvg(drawing_, drawn, keys, made, { locale });
     }
-    const page = view.renderLanesHtml({
+    return view.renderLanesHtml({
       report, drawn, keys, svg, css, title, locale, theme: flags.theme ?? 'light', preset, repository, warnings,
     });
+  } finally {
+    if (scratch) removeDeltaScratch(scratch, 'lanes');
+  }
+}
+
+/**
+ * `lanes --format html`: the lanes page (buildLanesPage) written to --out.
+ * Throws DeltaFailure (exit 1) when the render fails; no page is written then.
+ *
+ * @param {{analysed: {report: object, warnings: string[], drawing: object}, given: string[], flags: object, target: string, headline: (report: object) => string}} input
+ */
+async function lanesPage({ analysed, given, flags, target, headline }) {
+  const outFile = path.resolve(flags.out ?? 'lanes.html');
+  // Everything the page build does runs synchronously, the render included
+  // (spawnSync), so a signal sent to this process waits until the event loop
+  // turns; a handler that exits can never run, and `finally` removed it, so the
+  // page was written and the run exited 0. The handler records the signal
+  // instead, and the page is written only after the loop has turned with none recorded.
+  /** @type {NodeJS.Signals | null} */
+  let caught = null;
+  const interrupted = (/** @type {NodeJS.Signals} */ signal) => { caught = signal; };
+  process.once('SIGINT', interrupted);
+  process.once('SIGTERM', interrupted);
+  try {
+    const page = await buildLanesPage({ analysed, given, flags, target });
     // Two turns: the first may run before this turn's poll has read the
     // signal; the second runs only after a whole poll phase.
     for (let turn = 0; turn < 2; turn += 1) await new Promise((resolve) => setImmediate(resolve));
     if (caught) throw deltaInterruption({ signal: caught, status: null }, 'building the lanes page', 'lanes');
     fs.mkdirSync(path.dirname(outFile), { recursive: true });
     fs.writeFileSync(outFile, page);
-    console.log(`mirofy lanes: ${headline(report)} -> ${outFile}`);
+    console.log(`mirofy lanes: ${headline(analysed.report)} -> ${outFile}`);
   } finally {
-    if (scratch) removeDeltaScratch(scratch, 'lanes');
     process.removeListener('SIGINT', interrupted);
     process.removeListener('SIGTERM', interrupted);
   }

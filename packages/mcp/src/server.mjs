@@ -28,6 +28,7 @@
 // lives in bin/mcp.mjs and does nothing but read lines and write lines, so the
 // protocol can be tested without spawning anything.
 
+import { Buffer } from 'node:buffer';
 import { explain, VERBS, indexModel, incompletenessFor } from '../../explain/src/query.mjs';
 import { assertRules, OUTCOMES } from '../../explain/src/assert.mjs';
 import { applyBaseline, readBaseline } from '../../explain/src/baseline.mjs';
@@ -50,13 +51,29 @@ import { MAX_HOPS } from '../../explain/src/claims.mjs';
 import { scentJsonText, scentText } from '../../explain/src/scent-view.mjs';
 import { inertJson, renderAutorunMarkdown, renderAutorunText } from '../../explain/src/autorun-view.mjs';
 import { APP_MIME, MODERN_VERSION, UI_EXTENSION, decorate, requestEra, supportsUi } from './protocol.mjs';
-import { VIEWER_RESOURCE, VIEWER_URI, viewerHtml } from './app-view.mjs';
+import { PAGE_META_KEY, VIEWER_RESOURCE, VIEWER_URI, viewerHtml } from './app-view.mjs';
 // inertJson: the assert and receipt reports carry autorun commands, so their JSON item is written as the autorun one is.
 
 /** The MCP revision `initialize` answers with; the stateless one is MODERN_VERSION. */
 export const PROTOCOL_VERSION = '2024-11-05';
 
 const NEWLINE = String.fromCharCode(10);
+
+/** The tools whose result a host that supports MCP Apps shows as a page. */
+export const UI_TOOLS = Object.freeze(['lanes', 'lanes_plan', 'receipt', 'autorun']);
+
+/** The largest page attached to a result, in UTF-8 bytes. */
+export const PAGE_LIMIT_BYTES = 4 * 1024 * 1024;
+
+// What a UI tool rendered as text, kept on its answer for `pageFor`. A symbol
+// that is not enumerable: nothing copies it, and no response ever carries it.
+const PAGE_VALUE = Symbol('page value');
+
+/** The answer, with the value its page is drawn from attached out of sight. */
+function withPageValue(answer, value) {
+  Object.defineProperty(answer, PAGE_VALUE, { value });
+  return answer;
+}
 
 const JSONRPC = '2.0';
 
@@ -623,13 +640,13 @@ export function lanesToolText(report, warnings) {
 }
 
 function lanesAnswer(context, options) {
-  return Promise.resolve(context.lanesFor(options)).then(({ report, warnings }) => ({
+  return Promise.resolve(context.lanesFor(options)).then(({ report, warnings }) => withPageValue({
     content: [
       { type: 'text', text: lanesToolText(report, warnings ?? []) },
       { type: 'text', text: JSON.stringify(report, null, 2) },
     ],
     isError: false,
-  }));
+  }, { report, warnings: warnings ?? [] }));
 }
 
 /** Shared refusals of `lanes` and `lanes_plan`: no host function, or a command among the arguments. */
@@ -832,13 +849,13 @@ function receiptTool(args, context) {
   }))).then(({ receipt, warnings }) => {
     const body = args.format === 'markdown' ? renderReceiptMarkdown(receipt)
       : [...(warnings ?? []).map((warning) => `warning: ${warning}`), renderReceiptText(receipt, { top })].join('\n');
-    return {
+    return withPageValue({
       content: [
         { type: 'text', text: `${body}\n${RECEIPT_NO_COMMANDS}` },
         { type: 'text', text: inertJson(receipt) },
       ],
       isError: false,
-    };
+    }, { receipt, warnings: warnings ?? [] });
   });
 }
 
@@ -861,7 +878,7 @@ function autorunTool(args, context) {
   if (args.format !== undefined && args.format !== 'text' && args.format !== 'markdown') {
     return unavailable('autorun: `format` is text or markdown.');
   }
-  return Promise.resolve(context.autorunFor()).then(({ report, warnings }) => ({
+  return Promise.resolve(context.autorunFor()).then(({ report, warnings }) => withPageValue({
     content: [
       { type: 'text', text: args.format === 'markdown'
         ? [renderAutorunMarkdown(report), ...(warnings ?? []).map((warning) => `> warning: ${markdownText(warning)}`)].join('\n')
@@ -870,7 +887,7 @@ function autorunTool(args, context) {
       { type: 'text', text: inertJson(report) },
     ],
     isError: false,
-  }));
+  }, { report, warnings: warnings ?? [] }));
 }
 
 /**
@@ -957,6 +974,35 @@ function runTool(name, args, context) {
   });
 }
 
+/** A copy of a UI tool that names the viewer; any other tool as it is. `TOOLS` is never changed. */
+function withViewer(tool) {
+  return UI_TOOLS.includes(tool.name) ? { ...tool, _meta: { ui: { resourceUri: VIEWER_URI } } } : tool;
+}
+
+/**
+ * A UI tool's answer with its page in `_meta`, for a client that can show one.
+ * The content is never changed except to say a page was too large to attach;
+ * no page (no `pageFor`, null, a throw, a refusal) leaves the answer as it was.
+ */
+function attachPage(name, answer, context) {
+  if (!UI_TOOLS.includes(name) || typeof context.pageFor !== 'function' || !answer || answer.isError
+    || answer[PAGE_VALUE] === undefined) return answer;
+  return Promise.resolve()
+    .then(() => context.pageFor(name, answer[PAGE_VALUE]))
+    .then((page) => {
+      if (typeof page !== 'string') return answer;
+      const bytes = Buffer.byteLength(page, 'utf8');
+      if (bytes > PAGE_LIMIT_BYTES) {
+        return {
+          ...answer,
+          content: [...answer.content, { type: 'text', text: `The page was ${bytes} bytes, over the 4 MB an app view takes; `
+            + 'run the command with --format html to write it.' }],
+        };
+      }
+      return { ...answer, _meta: { ...answer._meta, [PAGE_META_KEY]: page } };
+    }, () => answer);
+}
+
 /**
  * Handle one JSON-RPC message.
  *
@@ -983,6 +1029,8 @@ function runTool(name, args, context) {
  *            maxFiles: number}) => Promise<{receipt: object, warnings: string[]}>,
  *          autorunFor?: () => Promise<{report: object, warnings: string[]}>,
  *          scentFor?: (paths: string[], options: {spread: boolean}) => Promise<object>,
+ *          pageFor?: (tool: 'lanes'|'lanes_plan'|'receipt'|'autorun',
+ *            value: {report?: object, receipt?: object, warnings?: string[]}) => Promise<string|null>|string|null,
  *          files?: string[]|null, session?: {ui?: boolean}}} context
  * @returns {object|null|Promise<object>} the response, null for a notification, or a
  *   promise of the response for a tool that answers asynchronously (`hotspots`)
@@ -1005,6 +1053,8 @@ export function handleMessage(message, context) {
 
   const serverInfo = context.serverInfo ?? { name: 'mirofy', version: '0.1.0' };
   const reply = (value, options) => result(message.id, modern ? decorate(value, serverInfo, options) : value);
+  // Whether this client can show a page: said on each modern request, or once in a legacy `initialize`.
+  const ui = modern ? supportsUi(era.capabilities) : context.session?.ui === true;
 
   switch (message.method) {
     case 'initialize':
@@ -1036,7 +1086,7 @@ export function handleMessage(message, context) {
       return null;
 
     case 'tools/list':
-      return reply({ tools: TOOLS }, { cacheable: true });
+      return reply({ tools: ui ? TOOLS.map(withViewer) : TOOLS }, { cacheable: true });
 
     case 'tools/call': {
       const { name, arguments: args = {} } = message.params ?? {};
@@ -1050,7 +1100,8 @@ export function handleMessage(message, context) {
         // An asynchronous tool answers with a promise of the same response,
         // and its failure is tool content exactly like a synchronous one's.
         if (answer && typeof answer.then === 'function') {
-          return answer.then((value) => reply(value), asContent);
+          return answer.then((value) => (ui ? attachPage(name, value, context) : value))
+            .then((value) => reply(value), asContent);
         }
         return reply(answer);
       } catch (error) {

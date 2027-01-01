@@ -191,8 +191,8 @@ try {
   // written down here, so adding a command to usage() without teaching this
   // guard to exercise it fails the publish instead of shipping untested.
   const cli = path.join(installed, "bin/mirofy.mjs");
-  const run = (argv, cwd) => spawnSync(process.execPath, [cli, ...argv],
-    { cwd: cwd || probe, encoding: "utf8" });
+  const run = (argv, cwd, input) => spawnSync(process.execPath, [cli, ...argv],
+    { cwd: cwd || probe, encoding: "utf8", ...(input === undefined ? {} : { input }) });
 
   // A second throwaway repository for `lanes`, with two branches off one base,
   // built with fixed authors and dates. It lives under the probe, so it is
@@ -276,13 +276,19 @@ try {
       "--out", path.join(probe, "mscan"), "--quiet"], cwd: repo,
       also: [["map", ".", path.join(probe, "ma.html"), "--out", path.join(probe, "mascan"), "--quiet", "--autorun"]] },
     // Runs AFTER map, and depends on it: the model it serves is the one map
-    // just wrote into probe/mscan. spawnSync hands it a stdin that is already
-    // closed, so the server reads EOF, shuts down and exits 0 -- which
-    // exercises the whole path (resolve the staged module, load a real model,
-    // speak the protocol) without hanging the publish the way preview would.
+    // just wrote into probe/mscan. Its stdin is two 2026-07-28 requests, then
+    // EOF, so the server answers, shuts down and exits 0 -- which exercises the
+    // whole path (resolve the staged module, load a real model, speak the
+    // protocol, serve the viewer page) without hanging the publish the way
+    // preview would.
     mcp: { mode: "runs", argv: ["mcp",
       "--model", path.join(probe, "mscan", "model.json"),
-      "--graph", path.join(probe, "mscan", "evidence-graph.json")] },
+      "--graph", path.join(probe, "mscan", "evidence-graph.json")],
+      input: [{ method: "server/discover", params: {} }, { method: "resources/read", params: { uri: "ui://mirofy/viewer" } }]
+        .map(({ method, params }, index) => JSON.stringify({ jsonrpc: "2.0", id: index + 1, method, params: { ...params, _meta: {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} } } }))
+        .join(NEWLINE) + NEWLINE,
+      expect: /^(?=[\s\S]*"2026-07-28")(?=[\s\S]*text\/html;profile=mcp-app)/ },
     // The four evidence commands, run from INSIDE the mapped subject with no
     // explicit paths. That is deliberate: each one defaults its model, graph
     // and rules against the working directory, and every one of them used to
@@ -418,7 +424,7 @@ try {
   const walked = [];
   for (const [name, spec] of Object.entries(WALK)) {
     for (const argv of [spec.argv, ...(spec.also ?? [])]) {
-      const result = run(argv, argv === spec.argv ? spec.cwd : (spec.alsoCwd ?? spec.cwd));
+      const result = run(argv, argv === spec.argv ? spec.cwd : (spec.alsoCwd ?? spec.cwd), argv === spec.argv ? spec.input : undefined);
       const output = String(result.stdout ?? "") + String(result.stderr ?? "");
       // The packaging failure, in every spelling Node gives it.
       if (/Cannot find module|ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND/.test(output)) {
