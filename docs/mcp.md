@@ -6,6 +6,12 @@ speaks, its resources, and the pages it shows in hosts that support MCP Apps.
 
 ## Pointing a client at it
 
+What this page describes beyond the 2024-11-05 tools (2026-07-28, resources and
+app pages) is not in the published `mirofy-cli` 0.16.0. It arrives with the next
+release; until then, run `mirofy mcp` from a checkout of this repository
+(`node <checkout>/packages/core/bin/mirofy.mjs mcp`, started in the repository you
+are asking about).
+
 ```json
 { "mcpServers": { "mirofy": { "command": "npx", "args": ["-y", "mirofy-cli", "mcp"] } } }
 ```
@@ -70,7 +76,7 @@ described below.
   "instructions": "Mirofy answers questions about this repository's architecture from a scanned evidence graph: ...",
   "ttlMs": 3600000,
   "cacheScope": "public",
-  "_meta": { "io.modelcontextprotocol/serverInfo": { "name": "mirofy", "version": "0.16.0" } }
+  "_meta": { "io.modelcontextprotocol/serverInfo": { "name": "mirofy", "version": "<version>" } }
 }
 ```
 
@@ -86,6 +92,7 @@ described below.
 | `-32602` | a 2026-07-28 request without `io.modelcontextprotocol/clientCapabilities` (an object); `server/discover` without `_meta`; `resources/read` of anything but the viewer; `tools/call` with no tool name |
 | `-32601` | unknown method |
 | `-32600`, `-32700` | not a JSON-RPC 2.0 request, not JSON |
+| `-32603` | an unexpected failure in the server. The response has `id: null`, not the request's id, and the server keeps serving |
 
 An unknown resource is an error, never an empty `contents`: that would read as
 "this resource is empty". A tool that cannot run, or is given a bad argument,
@@ -122,11 +129,13 @@ carries the page in the result:
 ```
 
 The page is the one `--format html` writes with its default options (English,
-light), built by the same code from the same report.
+light), built by the same code from the same report. Over MCP, `receipt` stops
+at 2000 reached files, where `mirofy receipt` defaults to 5000
+(`--max-files`), so for a change that reaches more than 2000 the two differ.
 
 **The page is never in `content`.** The text is what the model reads, and it is
-the same with or without app support. A page is hundreds of kilobytes of
-markup and drawing that would fill the model's context and tell it nothing the
+the same with or without app support. A page is tens to hundreds of
+kilobytes of markup and drawing that would fill the model's context and tell it nothing the
 text does not; `_meta` is for the host and its view.
 
 **A page over 4 MB** (4 × 1024 × 1024 UTF-8 bytes) is not attached. One more
@@ -135,9 +144,9 @@ to write it. This is the one case where the content differs. A refused or
 failed call has no page, and if drawing fails the result is returned without
 one.
 
-The viewer shows the page from the first result that carries one, one page per
-view. A result without a page is shown as its text, as plain text and never as
-markup. It answers the host's `ping` and `ui/resource-teardown`, and refuses
+Until a page has been shown, a result without one is shown as its text, as plain
+text and never as markup; after a page, later results are ignored (one page per
+view). The viewer answers the host's `ping` and `ui/resource-teardown`, and refuses
 other requests with `-32601`.
 
 ## Limits
@@ -146,6 +155,8 @@ other requests with `-32601`.
   render is synchronous.
 - A server killed while drawing can leave a temporary directory
   (`mirofy-lanes-map-*` or `mirofy-receipt-*`) in the system temp directory.
+- The viewer has been tested in a browser against a stand-in host, not yet in a
+  shipping MCP Apps host.
 
 ## Not supported
 

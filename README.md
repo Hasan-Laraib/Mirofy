@@ -607,7 +607,9 @@ JSON. Most clients feed the text to the model and drop the rest.
 The server speaks MCP 2026-07-28 (no handshake, `server/discover`) and
 2024-11-05 from one process. In hosts that support MCP Apps, `lanes`,
 `lanes_plan`, `receipt` and `autorun` also show their offline page beside the
-answer; the page never enters the text the model reads. See
+answer; the page never enters the text the model reads. 2026-07-28, resources
+and these pages are not in the published 0.16.0; they arrive with the next
+release, and until then `mirofy mcp` run from a checkout has them. See
 [docs/mcp.md](docs/mcp.md).
 
 ### In CI
