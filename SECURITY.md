@@ -46,6 +46,9 @@ than mitigating them:
   The GitHub Action (`action.yml`), not the CLI, is what lists the open pull
   requests (`gh api`) and fetches their heads (`git fetch`), read-only, with
   the token you give it.
+- **What `mirofy scent` keeps stays on this machine.** Its store lives in the
+  git directory, holds only paths, commit shas and times, and is never
+  committed.
 - **No telemetry.** Nothing is collected, so nothing can leak.
 - **The published artifact is one file.** It opens from disk with no server.
   Its only external reference is an optional webfont (JetBrains Mono), loaded

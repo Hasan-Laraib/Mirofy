@@ -225,6 +225,22 @@ try {
     "right", "2026-01-03T12:00:00Z");
   laneGit(["checkout", "-q", "main"], "2026-01-03T12:00:00Z");
 
+  // One commit changed and then reverted, for `scent`: backfill must find exactly one alarm.
+  const scentRepo = path.join(probe, "scent-subject");
+  fs.mkdirSync(scentRepo, { recursive: true });
+  const scentGit = (args, date) => execFileSync("git", ["-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", ...args], {
+    cwd: scentRepo, stdio: "ignore",
+    env: { ...process.env, GIT_AUTHOR_NAME: "probe", GIT_AUTHOR_EMAIL: "probe@local", GIT_COMMITTER_NAME: "probe",
+      GIT_COMMITTER_EMAIL: "probe@local", GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+  });
+  scentGit(["init", "-q", "-b", "main"], "2026-01-01T12:00:00Z");
+  fs.writeFileSync(path.join(scentRepo, "flaky.js"), "export const one = 1;" + NEWLINE);
+  scentGit(["add", "-A"], "2026-01-01T12:00:00Z");
+  scentGit(["commit", "-qm", "base"], "2026-01-01T12:00:00Z");
+  fs.writeFileSync(path.join(scentRepo, "flaky.js"), "export const one = 2;" + NEWLINE);
+  scentGit(["commit", "-qam", "change"], "2026-01-02T12:00:00Z");
+  scentGit(["revert", "--no-edit", "HEAD"], "2026-01-03T12:00:00Z");
+
   const helpText = run(["--help"]).stdout || "";
   const advertised = new Set();
   for (const line of helpText.split(NEWLINE)) {
@@ -335,6 +351,15 @@ try {
     autorun: { mode: "runs", argv: ["autorun", autorunDir], expect: /postinstall/,
       also: [["autorun", autorunDir, "--format", "json"], ["autorun", autorunDir, "--format", "markdown"], ["autorun", autorunDir, "--ci"],
         ["autorun", autorunDir, "--format", "html", "--out", path.join(probe, "autorun.html")]] },
+    // Marks from reverts, from the installed package. One commit was changed and reverted, so backfill
+    // must write exactly one alarm (the store, the lock and the git reads all work installed), and
+    // --why must then show it. The other forms walk tidy, JSON and the no-spread path.
+    scent: { mode: "runs", argv: ["scent", "backfill"], cwd: scentRepo, expect: /scent backfill: added 1, already 0, gaps 0/,
+      also: [["scent", "--why", "flaky.js", "--now", "2026-01-04T00:00:00Z"], ["scent", "--why", "flaky.js", "--now", "2026-01-04T00:00:00Z", "--json"],
+        ["scent", "--why", "flaky.js", "--no-spread", "--format", "markdown"], ["scent", "backfill"],
+        ["scent", "tidy", "--now", "2026-01-04T00:00:00Z"]],
+      alsoExpect: { "scent --why flaky.js --now 2026-01-04T00:00:00Z": /alarm\s+flaky\.js\s+reverted in/,
+        "scent backfill": /added 0, already 1/ } },
     // Explicit output paths: by default tree writes into <repo>/scan/, which
     // drift below reads as its evidence graph.
     tree: { mode: "runs", argv: ["tree", ".", path.join(probe, "t.html"),
@@ -403,6 +428,11 @@ try {
       }
       if (spec.expect && argv === spec.argv && !spec.expect.test(output)) {
         refuse(`mirofy ${argv.join(" ")}: ran, but its output did not contain ${spec.expect}.`
+          + NEWLINE + output.slice(0, 800));
+      }
+      const alsoWant = argv === spec.argv ? undefined : spec.alsoExpect?.[argv.join(" ")];
+      if (alsoWant && !alsoWant.test(output)) {
+        refuse(`mirofy ${argv.join(" ")}: ran, but its output did not contain ${alsoWant}.`
           + NEWLINE + output.slice(0, 800));
       }
       if (spec.mode === "runs" && result.status !== 0) {

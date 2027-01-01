@@ -15,6 +15,12 @@ stops being one.
 
 ---
 
+## 2027-01-01
+
+### Scent phase 1: marks that fade, from reverts (unreleased)
+
+`mirofy scent backfill` reads git history and leaves an alarm on each file of a reverted change, cited by the reverted and the reverting commit. The store is one append-only file in the common git directory, so linked worktrees share it and nothing is committed. `mirofy scent --why <path>` and the read-only MCP tool `scent_smell` show a file's marks, and at half strength those on the files it imports; `mirofy scent tidy` drops the faded ones. The half-life is 30 days, not the 7 the design names for alarms: a revert is rarer and stronger evidence than a failed command, and the first run needs recent history to show. Only reverts are read, because they are evidence already in the repository; hooks come later. It never gates (exit 0 or 2), and no benefit is claimed until a paired study. `docs/scent.md` describes it. The README totals and `assets/pipeline.svg` are re-derived, and the npm README's MCP tool count is updated to twenty-one. A reverted rename marks both names, since the revert restores the old one, and `tidy` keeps records it does not know, because a store is shared by worktrees that may run different versions.
+
 ## 2026-12-29
 
 ### PR facts hardening (unreleased)
