@@ -1,0 +1,156 @@
+# mirofy mcp
+
+The same engine as the CLI, as 21 tools a coding agent calls over the Model
+Context Protocol. This page covers the protocol: which revisions the server
+speaks, its resources, and the pages it shows in hosts that support MCP Apps.
+
+## Pointing a client at it
+
+```json
+{ "mcpServers": { "mirofy": { "command": "npx", "args": ["-y", "mirofy-cli", "mcp"] } } }
+```
+
+The server speaks JSON-RPC over stdio, one message a line. It reads
+`./scan/model.json` and `./scan/evidence-graph.json`, relative to the directory
+the client starts it in (`mirofy map . out.html --out ./scan` writes them);
+`--model` and `--graph` override. With no model it exits 2 and says how to make
+one. With a model and no evidence graph it starts, and warns on stderr.
+
+## Two eras, told apart per request
+
+One process serves both. There is nothing to configure.
+
+| | 2026-07-28 | 2024-11-05 |
+| --- | --- | --- |
+| Recognised by | `params._meta` has `io.modelcontextprotocol/protocolVersion` | anything else |
+| Handshake | none; `server/discover` says what is offered | `initialize`, `notifications/initialized` |
+| Remembered between requests | nothing | whether `initialize` said the client can show a page |
+
+A 2026-07-28 request names its version, and what the client can do, every time:
+
+```json
+{ "jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": { "_meta": {
+  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+  "io.modelcontextprotocol/clientCapabilities": {} } } }
+```
+
+Its successful results carry `resultType: "complete"` (a tool's `isError`
+result included) and the server's name and version in
+`_meta["io.modelcontextprotocol/serverInfo"]`. Four are cacheable and say for
+how long, `ttlMs: 3600000` (one hour):
+
+| Method | `cacheScope` |
+| --- | --- |
+| `server/discover` | `public` |
+| `tools/list` | `private`: what it says depends on what the client advertises |
+| `resources/list` | `public` |
+| `resources/read` | `public` |
+
+A 2026-07-28 notification draws no response, and none is acted on.
+`initialize` sent with 2026-07-28 `_meta` is still answered (with
+`protocolVersion: "2024-11-05"`), for clients that try both.
+
+A 2024-11-05 client sees what it saw before, except that `initialize` now
+advertises `resources`, `resources/list` and `resources/read` answer,
+`server/discover` without `_meta` is `-32602` rather than an unknown method,
+and a client that advertises MCP Apps in `initialize` gets the page metadata
+described below.
+
+## server/discover
+
+```json
+{
+  "resultType": "complete",
+  "supportedVersions": ["2026-07-28"],
+  "capabilities": {
+    "tools": { "listChanged": false },
+    "resources": {},
+    "extensions": { "io.modelcontextprotocol/ui": { "mimeTypes": ["text/html;profile=mcp-app"] } }
+  },
+  "instructions": "Mirofy answers questions about this repository's architecture from a scanned evidence graph: ...",
+  "ttlMs": 3600000,
+  "cacheScope": "public",
+  "_meta": { "io.modelcontextprotocol/serverInfo": { "name": "mirofy", "version": "0.16.0" } }
+}
+```
+
+`supportedVersions` lists only 2026-07-28. A 2024-11-05 client uses
+`initialize`; that version named in `_meta` is refused like any other.
+`server/discover` without the `_meta` is `-32602`.
+
+## Errors
+
+| Code | When |
+| --- | --- |
+| `-32022` | `_meta` names a version other than `2026-07-28`. `data` is `{ "supported": ["2026-07-28"], "requested": "..." }` |
+| `-32602` | a 2026-07-28 request without `io.modelcontextprotocol/clientCapabilities` (an object); `server/discover` without `_meta`; `resources/read` of anything but the viewer; `tools/call` with no tool name |
+| `-32601` | unknown method |
+| `-32600`, `-32700` | not a JSON-RPC 2.0 request, not JSON |
+
+An unknown resource is an error, never an empty `contents`: that would read as
+"this resource is empty". A tool that cannot run, or is given a bad argument,
+is not a protocol error: it answers with `isError: true` and says why.
+
+## Resources
+
+There is one, in both eras: `ui://mirofy/viewer`, mimeType
+`text/html;profile=mcp-app`, with `_meta.ui.prefersBorder: true`. It is the
+page a host puts beside a tool result. It is one self-contained file and loads
+nothing from the network.
+
+## Pages in hosts that support MCP Apps
+
+Four tools have a page: `lanes`, `lanes_plan`, `receipt` and `autorun`.
+
+A page is offered when both are true:
+
+1. The client advertises the extension `io.modelcontextprotocol/ui` with the
+   mimeType `text/html;profile=mcp-app`: on each request under 2026-07-28, in
+   `initialize`'s capabilities under 2024-11-05.
+2. The server can draw pages. `mirofy mcp` can. The development host in this
+   repository (`packages/mcp/bin/mcp.mjs`) cannot, so it never names the viewer
+   on a tool, though it still serves the resource and lists the extension in
+   `server/discover`.
+
+Then `tools/list` gives those four tools
+`_meta.ui.resourceUri: "ui://mirofy/viewer"`, and a successful `tools/call`
+carries the page in the result:
+
+```json
+{ "content": [ "...the text, as without app support..." ],
+  "_meta": { "io.github.hasan-laraib/page": "<!DOCTYPE html>..." } }
+```
+
+The page is the one `--format html` writes with its default options (English,
+light), built by the same code from the same report.
+
+**The page is never in `content`.** The text is what the model reads, and it is
+the same with or without app support. A page is hundreds of kilobytes of
+markup and drawing that would fill the model's context and tell it nothing the
+text does not; `_meta` is for the host and its view.
+
+**A page over 4 MB** (4 × 1024 × 1024 UTF-8 bytes) is not attached. One more
+text item then gives its size and says to run the command with `--format html`
+to write it. This is the one case where the content differs. A refused or
+failed call has no page, and if drawing fails the result is returned without
+one.
+
+The viewer shows the page from the first result that carries one, one page per
+view. A result without a page is shown as its text, as plain text and never as
+markup. It answers the host's `ping` and `ui/resource-teardown`, and refuses
+other requests with `-32601`.
+
+## Limits
+
+- While a page is drawn the server answers nothing else on that connection: the
+  render is synchronous.
+- A server killed while drawing can leave a temporary directory
+  (`mirofy-lanes-map-*` or `mirofy-receipt-*`) in the system temp directory.
+
+## Not supported
+
+- Subscriptions and `subscriptions/listen`, multi round-trip requests
+  (`input_required`), sampling, elicitation, logging, prompts, resource
+  templates, the HTTP transport.
+- Resources other than the viewer: the model and graph are not resources.
+- Calls from the view back to the server (`tools/call` from the app).

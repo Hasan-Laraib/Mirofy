@@ -17,6 +17,16 @@ stops being one.
 
 ## 2027-01-01
 
+### MCP 2026-07-28, resources and the viewer as an app (unreleased)
+
+The MCP server now answers MCP 2026-07-28 beside 2024-11-05 from one process. A request that names its version in `params._meta` is served statelessly, with `server/discover`, `resultType`, cache hints and the `-32022` and `-32602` errors; any other is answered as before. The era is decided per request because 2026-07-28 has no handshake to decide it at, and a modern-only server was rejected because clients still on `initialize` would break. What a 2024-11-05 client sees changes only in that `initialize` advertises `resources`, `resources/list` and `resources/read` answer, `server/discover` without `_meta` is `-32602` rather than an unknown method, and a client that advertises MCP Apps gets the page metadata. A modern `initialize` is still answered, since a client that tries both may send one. `server/discover` offers only `2026-07-28`, because a client retrying with `2024-11-05` in `_meta` would be refused again. A modern `tools/list` is cached `private` and the other three cacheable results `public`: the list names the viewer only for a client that can show it, so a shared cache could hand one client another's list.
+
+`resources/list` and `resources/read` serve one resource, `ui://mirofy/viewer`. In a host that supports MCP Apps, `lanes`, `lanes_plan`, `receipt` and `autorun` show the same offline page `--format html` writes. The page travels in the result's `_meta`, never in `content`, so the model reads the same text as without it and is not sent hundreds of kilobytes of markup. Pages over 4 MB are not attached and the text says to use `--format html`. The server renders them rather than the view drawing from JSON, which would be a second renderer to drift from the first. Only `mirofy mcp` can draw pages; the in-repo development host cannot, so it does not name the viewer on its tools.
+
+In `packages/core`, the page building inside the `lanes`, `receipt` and `autorun` commands moved into `buildLanesPage`, `buildReceiptPage` and `buildAutorunPage`, shared by `--format html` and `mirofy mcp`; the commands still write the same files. The prepublish guard's `mcp` probe now sends a `server/discover` and a `resources/read`, and the core drift manifest is re-baselined.
+
+Two limits are accepted for now: drawing a page is synchronous, so the server answers nothing else on that connection meanwhile, and a server killed mid-render can leave a temporary directory. Subscriptions, sampling, elicitation, prompts, the HTTP transport and calls from the view back to the server are not supported. The viewer has not been tried in a shipping MCP Apps host; it was checked against a stand-in host in a browser. `docs/mcp.md` describes all of it.
+
 ### Released as 0.16.0: Verify, pull-request facts and Scent
 
 `mirofy-cli` 0.16.0 ships what landed from 2026-12-28 to 2027-01-01 after 0.15.0:
