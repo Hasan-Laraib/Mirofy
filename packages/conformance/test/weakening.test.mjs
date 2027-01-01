@@ -203,17 +203,125 @@ test('weakeningInText applies the added-text checks for the file kind', () => {
   assert.deepEqual(ids('.eslintrc.json', '"eqeqeq": "off"'), []);
 });
 
+test('a check is unchecked when a file of its kind could not be read', () => {
+  const unreadable = (name) => ({ ...file(name), unreadable: 'not text (binary or UTF-16)' });
+  const unchecked = (name) => run([unreadable(name)]).filter((check) => !check.checked).map((check) => check.id);
+  assert.deepEqual(unchecked('test/a.test.js'), ['test-skipped', 'assertions-removed', 'checks-silenced']);
+  assert.deepEqual(unchecked('src/a.js'), ['checks-silenced']);
+  assert.deepEqual(unchecked(workflow), ['ci-loosened', 'config-loosened']);
+  assert.deepEqual(unchecked('package.json'), ['scripts-loosened', 'config-loosened']);
+  assert.deepEqual(unchecked('tsconfig.json'), ['config-loosened']);
+  assert.deepEqual(unchecked('test/fixtures/a.png'), []);
+  const [check] = run([unreadable('src/a.js')]).filter((each) => !each.checked);
+  assert.equal(check.reason, 'could not read src/a.js: not text (binary or UTF-16)');
+});
+
+test('a command that gains a prefix or a wrapper is still run', () => {
+  const after_ = ['cd web && npm test', 'CI=1 npm test', 'sudo -E npm test', 'xvfb-run -a npm test', 'env FOO="a b" npm test',
+    'time npm test', 'docker compose run --rm web npm test', 'npm ci; npm test', 'npm ci || npm test'];
+  for (const command of after_) {
+    const files = [file(workflow, { removed: [[7, '      - run: npm test']], added: [[7, `      - run: ${command}`]] })];
+    assert.deepEqual(itemsOf('ci-loosened', files), [], command);
+  }
+  const echoed = [file(workflow, { removed: [[7, '      - run: npm test']], added: [[7, '      - run: echo "npm test"']] })];
+  assert.equal(itemsOf('ci-loosened', echoed).length, 1);
+  const prefixed = [file(workflow, { removed: [[7, '      - run: cd web && CI=1 npm test']] })];
+  assert.equal(itemsOf('ci-loosened', prefixed).length, 1);
+});
+
+test('an unrelated removed marker does not hide a newly added one', () => {
+  const cases = [
+    ['  - run: rm -f x || true', '  - run: npm test || true'],
+    ['  - run: npm run clean || true', '  - run: npm test || true'],
+  ];
+  for (const [was, is] of cases) {
+    assert.equal(itemsOf('ci-loosened', [file(workflow, { removed: [[1, was]], added: [[1, is]] })]).length, 1, is);
+  }
+  const apart = (rows) => rows.map(([line, text, hunk]) => Object.defineProperty({ line, text }, 'hunk', { value: hunk }));
+  const moved = { path: workflow, status: 'modified', removed: apart([[3, '    continue-on-error: true', 1]]), added: apart([[30, '    continue-on-error: true', 2]]) };
+  assert.equal(itemsOf('ci-loosened', [moved]).length, 1);
+  const hooks = [file('.husky/pre-push', { removed: [[1, 'git fetch --no-verify']], added: [[1, 'npm publish --no-verify']] })];
+  assert.equal(itemsOf('scripts-loosened', hooks).length, 1);
+});
+
+test('|| true and ; exit 0 count only in commands', () => {
+  const added = [[1, "    if: github.ref == 'x' || true"], [2, '    name: build || true'], [3, '      NOTE: a; exit 0']];
+  assert.deepEqual(itemsOf('ci-loosened', [file(workflow, { added })]), []);
+  assert.equal(itemsOf('ci-loosened', [file(workflow, { added: [[1, '    script: make || true'], [2, '  - make || true']] })]).length, 2);
+});
+
+test('a quoted coverage key is matched without a stray quote', () => {
+  const found = itemsOf('config-loosened', [file('package.json', { removed: [[8, '"lines": 80,']], added: [[8, '"lines": 60,']] })]);
+  assert.equal(found[0].matched, 'lines: 60');
+});
+
+test('every ESLint rule on a line is read', () => {
+  const files = [file('.eslintrc.json', {
+    removed: [[3, '"rules": { "a": "off", "eqeqeq": "error", "no-undef": 2 }']],
+    added: [[3, '"rules": { "a": "off", "eqeqeq": "off", "no-undef": 0 }']],
+  })];
+  assert.deepEqual(itemsOf('config-loosened', files).map((item) => item.matched).sort(), ['"eqeqeq": "off"', '"no-undef": 0']);
+});
+
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-weakening-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
-test('diffLines reports line numbers, renames, deletions, binaries and untracked files', () => {
-  const dir = path.join(tmp, 'repo');
+function repository(name) {
+  const dir = path.join(tmp, name);
   fs.mkdirSync(dir);
   const env = { ...process.env, ...isolatedGitEnv(tmp), GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
     GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid' };
   const git = (...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { cwd: dir, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  const write = (name, text) => fs.writeFileSync(path.join(dir, name), text);
+  const write = (file_, text) => fs.writeFileSync(path.join(dir, file_), text);
+  const commit = () => { git('add', '-A'); git('commit', '-q', '-m', 'c'); return git('rev-parse', 'HEAD').trim(); };
   git('init', '-q', '-b', 'main');
+  return { dir, git, write, commit };
+}
+
+test('a file marked -diff or holding a NUL byte is still read line by line', () => {
+  const { dir, write, commit } = repository('attributes');
+  write('.gitattributes', '*.test.js -diff\n');
+  write('a.test.js', 'one\n');
+  write('b.js', 'one\n');
+  write('wide.test.ts', 'one\n');
+  const from = commit();
+  write('a.test.js', "one\nit.skip('x', f)\n");
+  write('b.js', `one\n// @ts-ignore\n// ${'x'.repeat(40)}\0\n`);
+  write('wide.test.ts', Buffer.from("\ufeffit.skip('x', f)\n", 'utf16le'));
+  const to = commit();
+  const files = diffLines(dir, { from, to });
+  const checks = Object.fromEntries(run(files).map((check) => [check.id, check]));
+  assert.deepEqual(checks['test-skipped'].items.map((item) => item.path), ['a.test.js']);
+  assert.deepEqual(checks['checks-silenced'].items.map((item) => item.path), ['b.js']);
+  assert.equal(checks['test-skipped'].checked, false);
+  assert.match(checks['test-skipped'].reason, /wide\.test\.ts/);
+
+  write('c.test.js', "it.skip('y', f)\n// \0\n");
+  write('d.bin', Buffer.from([0, 1, 2]));
+  const tree = Object.fromEntries(diffLines(dir, { worktree: true }).map((entry) => [entry.path, entry]));
+  assert.equal(tree['c.test.js'].added.length, 2);
+  assert.equal(tree['d.bin'].unreadable, 'not text (binary or UTF-16)');
+});
+
+// A pair on which git's myers and patience algorithms choose different hunks.
+const ALGORITHM = ['y\nx\n{\n}\n}\n', 'x\n}\nx\ny\n}\n'];
+
+test("a user's diff settings do not move a hunk", () => {
+  const { dir, git, write, commit } = repository('settings');
+  write('a.py', ALGORITHM[0]);
+  write('b.py', 'def a():\n    pass\n\ndef c():\n    pass\n');
+  const from = commit();
+  write('a.py', ALGORITHM[1]);
+  write('b.py', 'def a():\n    pass\n\ndef b():\n    pass\n\ndef c():\n    pass\n');
+  const to = commit();
+  const expected = JSON.stringify(diffLines(dir, { from, to }));
+  git('config', 'diff.algorithm', 'patience');
+  git('config', 'diff.indentHeuristic', 'false');
+  assert.equal(JSON.stringify(diffLines(dir, { from, to })), expected);
+});
+
+test('diffLines reports line numbers, renames, deletions, binaries and untracked files', () => {
+  const { dir, git, write } = repository('repo');
   write('a b.txt', 'one\ntwo\nthree\n');
   write('old.txt', 'k1\nk2\nk3\nk4\nk5\n');
   write('gone.txt', '-- dashes\n');
@@ -236,7 +344,7 @@ test('diffLines reports line numbers, renames, deletions, binaries and untracked
     added: lines([2, 'TWO'], [4, '++ plus']), removed: lines([2, 'two']) });
   assert.deepEqual(got['new.txt'], { path: 'new.txt', from: 'old.txt', status: 'renamed', added: lines([5, 'K5']), removed: lines([5, 'k5']) });
   assert.deepEqual(got['gone.txt'], { path: 'gone.txt', status: 'deleted', added: [], removed: lines([1, '-- dashes']) });
-  assert.deepEqual(got['bin.dat'], { path: 'bin.dat', status: 'modified', added: [], removed: [] });
+  assert.deepEqual(got['bin.dat'], { path: 'bin.dat', status: 'modified', added: [], removed: [], unreadable: 'not text (binary or UTF-16)' });
 
   write('a b.txt', 'one\nTWO\nthree\n++ plus\nfive\n');
   write('fresh.txt', 'x\r\ny\r\n');

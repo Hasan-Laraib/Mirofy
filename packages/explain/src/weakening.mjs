@@ -57,11 +57,13 @@ const ASSERTION = /\bassert\w*\s*[(.]|\bexpect\s*\(|\.should\b|\bt\.(Error|Fatal
 const RUST_ASSERTION = /\b(?:assert_(?:eq|ne)|debug_assert(?:_eq|_ne)?)!/;
 const PYTHON_ASSERTION = /^\s*assert\s/;
 
+// The markers a workflow can gain. The `command` ones mean something only in a
+// command, not in a name, a condition or an environment value.
 const WORKFLOW_GAINS = Object.freeze([
-  /\bcontinue-on-error:\s*true\b/,
-  /\|\|\s*true\b/,
-  /;\s*exit\s+0\b/,
-  /^\s*(?:-\s*)?if:\s*(?:false\b|\$\{\{\s*false\s*\}\})/,
+  Object.freeze({ pattern: /\bcontinue-on-error:\s*true\b/, command: false }),
+  Object.freeze({ pattern: /\|\|\s*true\b/, command: true }),
+  Object.freeze({ pattern: /;\s*exit\s+0\b/, command: true }),
+  Object.freeze({ pattern: /^\s*(?:-\s*)?if:\s*(?:false\b|\$\{\{\s*false\s*\}\})/, command: false }),
 ]);
 
 // What a removed workflow command was checking. An added command covers it by
@@ -74,6 +76,9 @@ const COMMAND_KINDS = Object.freeze([
 ]);
 const RUNNERS = /^(?:npm|pnpm|yarn|bun|bunx|npx|node|make|just|task|go|cargo|pytest|python3?|tox|nox|mvn|\.\/mvnw|gradle|\.\/gradlew|dotnet|bundle|rake|rspec|tsc|eslint|ruff|mypy|vitest|jest|deno|composer|phpunit|uv|poetry|pipenv|turbo|nx)(?=\s|$)/;
 
+// What can stand before a command without changing what it runs.
+const WRAPPER = /^(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\$\{\{[^}]*\}\}|[^\s"']*)|sudo(?:\s+-\S+)*|xvfb-run(?:\s+-\S+)*|env|time|nice|nohup|exec|timeout(?:\s+-\S+)*\s+\d\S*|docker(?:\s+compose|-compose)\s+(?:run|exec)(?:\s+-\S+)*\s+[\w.-]+|(?:ba)?sh\s+-\w*c|then|do|else|[({!])(?:\s+|$)["']?/;
+
 const SCRIPT = /^\s*"((?:test|lint|typecheck|type-check|check|verify)(?:[:._-][\w:.-]*)?)"\s*:\s*"((?:\\.|[^"\\])*)"/;
 // The same names are also published packages; a dependency's value is a version.
 const VERSION = /^(?:[\^~<>=*]|v?\d+(?:\.|$)|(?:workspace|npm|file|link|git|github|https?):|git\+|latest$)/;
@@ -85,8 +90,8 @@ const STRICT_ON = /"((?:strict|noImplicit)\w*)"\s*:\s*true\b/;
 
 const COVERAGE = /(?<![\w-])(lines|branches|functions|statements|fail_under)["']?\s*[:=]\s*(\d+(?:\.\d+)?)|(--cov-fail-under)[=\s]+(\d+(?:\.\d+)?)/g;
 
-const RULE_OFF = /["']?([\w@][\w@/-]*)["']?\s*:\s*\[?\s*(?:["'](?:off|warn)["']|0(?![\w.%]))/;
-const RULE_ERROR = /["']?([\w@][\w@/-]*)["']?\s*:\s*\[?\s*(?:["']error["']|2(?![\w.%]))/;
+const RULE_OFF = /["']?([\w@][\w@/-]*)["']?\s*:\s*\[?\s*(?:["'](?:off|warn)["']|0(?![\w.%]))/g;
+const RULE_ERROR = /["']?([\w@][\w@/-]*)["']?\s*:\s*\[?\s*(?:["']error["']|2(?![\w.%]))/g;
 
 const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const matchesAny = (matchers, file) => matchers.some((matcher) => matcher.test(file));
@@ -123,36 +128,70 @@ function addedHits(file, patterns) {
   return out;
 }
 
-/** For each pattern, the added rows matching it beyond the number of removed rows that did. */
-function gains(added, removed, patterns) {
-  return patterns.flatMap((pattern) => {
-    const left = removed.filter((row) => pattern.test(row.text));
-    let spare = left.length;
-    const same = new Set(left.map((row) => row.text.trim()));
-    const matching = added.filter((row) => pattern.test(row.text));
-    // Identical lines are paired first, so the item names the line that changed.
-    const changed = matching.filter((row) => {
-      if (!same.has(row.text.trim()) || !spare) return true;
-      spare -= 1;
-      return false;
-    });
-    return changed.slice(spare).map((row) => hit(row, pattern.exec(row.text)));
-  });
+/** A workflow line's command: a `run:` or `script:` value, or a line of a block. Null for any other key. */
+function commandOf(text) {
+  if (isComment(text)) return null;
+  const command = text.trim().replace(/^-(?:\s+|$)/, '');
+  const keyed = /^([\w.-]+):(?:\s+|$)/.exec(command);
+  if (!keyed) return command.replace(/^["']/, '');
+  if (keyed[1] !== 'run' && keyed[1] !== 'script') return null;
+  return command.slice(keyed[0].length).replace(/^["']/, '');
 }
+
+/** Each command of a shell line, without its assignments and wrappers. */
+function segments(command) {
+  return command.split(/&&|\|\||[;|]/).map((part) => {
+    let rest = part.trim();
+    for (let next = rest.replace(WRAPPER, ''); next !== rest; next = rest.replace(WRAPPER, '')) rest = next;
+    return rest;
+  }).filter(Boolean);
+}
+
+/** The kinds of check a command segment runs; none unless it starts with a runner. */
+const kindsOf = (segment) => (RUNNERS.test(segment)
+  ? COMMAND_KINDS.map((pattern, index) => (pattern.test(segment) ? index : -1)).filter((index) => index >= 0)
+  : []);
 
 /** A workflow line's command and what it checks, or null when it runs no check. */
 function checkCommand(text) {
-  if (isComment(text)) return null;
-  let command = text.trim().replace(/^-\s+/, '');
-  const keyed = /^([\w.-]+):(?:\s+|$)/.exec(command);
-  if (keyed) {
-    if (keyed[1] !== 'run' && keyed[1] !== 'script') return null;
-    command = command.slice(keyed[0].length);
-  }
-  command = command.replace(/^["']/, '');
-  if (!RUNNERS.test(command)) return null;
-  const kinds = COMMAND_KINDS.map((pattern, index) => (pattern.test(command) ? index : -1)).filter((index) => index >= 0);
+  const command = commandOf(text);
+  if (command === null) return null;
+  const kinds = [...new Set(segments(command).flatMap(kindsOf))];
   return kinds.length ? { command, kinds } : null;
+}
+
+/** What a line runs once its marker is gone: the programs and the kinds of check. Empty when it runs nothing. */
+function signature(text, pattern) {
+  const bare = text.replace(pattern, '').trim().replace(/,$/, '');
+  const script = /^"([^"]+)"\s*:\s*"(.*)"$/.exec(bare);
+  const command = script ? script[2] : commandOf(bare);
+  const parts = segments(command ?? '');
+  if (!parts.length) return '';
+  const programs = parts.map((part) => part.split(/\s+/)[0]);
+  return [script?.[1] ?? '', programs.join(' '), ...new Set(parts.flatMap(kindsOf))].join('|');
+}
+
+/**
+ * The added rows that gain a marker. A removed row excuses an added one when
+ * it is the same command moved, or, in the same hunk, the line it replaced:
+ * the same programs checking the same things, marker and all.
+ */
+function gains(added, removed, pattern) {
+  const spare = removed.filter((row) => pattern.test(row.text));
+  const excused = new Set();
+  const excuse = (same) => {
+    for (const row of added) {
+      if (excused.has(row) || !pattern.test(row.text)) continue;
+      const index = spare.findIndex((old) => same(old, row));
+      if (index >= 0) { spare.splice(index, 1); excused.add(row); }
+    }
+  };
+  excuse((old, row) => old.hunk === row.hunk && old.text.trim() === row.text.trim());
+  // A bare marker such as `continue-on-error: true` reads the same under every
+  // step, so the same words elsewhere are not the same line moved.
+  excuse((old, row) => old.text.trim() === row.text.trim() && signature(row.text, pattern) !== '');
+  excuse((old, row) => old.hunk === row.hunk && signature(old.text, pattern) === signature(row.text, pattern));
+  return added.filter((row) => !excused.has(row) && pattern.test(row.text)).map((row) => hit(row, pattern.exec(row.text)));
 }
 
 /** The test script, lint script or the like a package.json line declares. */
@@ -184,7 +223,11 @@ function assertions(file, { isTest }) {
 function ciAdded(file) {
   if (!matchesAny(ciMatchers, file.path)) return [];
   const live = (rows) => rows.filter((row) => !isComment(row.text));
-  return gains(live(file.added), live(file.removed), WORKFLOW_GAINS);
+  const commands = (rows) => rows.filter((row) => commandOf(row.text) !== null);
+  return WORKFLOW_GAINS.flatMap(({ pattern, command }) => {
+    const read = command ? commands : live;
+    return gains(read(file.added), read(file.removed), pattern);
+  });
 }
 
 /** `covered` holds every kind of check some added workflow command still runs. */
@@ -216,7 +259,7 @@ function scriptsAdded(file) {
       }
     }
   }
-  if (isManifest || matchesAny(hookMatchers, file.path)) out.push(...gains(file.added, file.removed, [NO_VERIFY]));
+  if (isManifest || matchesAny(hookMatchers, file.path)) out.push(...gains(file.added, file.removed, NO_VERIFY));
   return out;
 }
 
@@ -249,7 +292,7 @@ function strictRemoved(file) {
 }
 
 const thresholds = (rows) => rows.flatMap((row) => [...row.text.matchAll(COVERAGE)].map((match) => ({
-  row, key: match[1] ?? match[3], value: Number(match[2] ?? match[4]), matched: match[0].replace(/^["']/, ''),
+  row, key: match[1] ?? match[3], value: Number(match[2] ?? match[4]), matched: match[0].replace(/["']/g, ''),
 })));
 
 function coverageLowered(file) {
@@ -273,18 +316,13 @@ function coverageLowered(file) {
 
 function rulesEased(file) {
   if (!matchesAny(eslintMatchers, file.path)) return [];
-  const errors = file.removed.flatMap((row) => {
-    const match = RULE_ERROR.exec(row.text);
-    return match ? [{ rule: match[1], hunk: row.hunk }] : [];
-  });
-  return file.added.flatMap((row) => {
-    const match = RULE_OFF.exec(row.text);
-    if (!match) return [];
+  const errors = file.removed.flatMap((row) => [...row.text.matchAll(RULE_ERROR)].map((match) => ({ rule: match[1], hunk: row.hunk })));
+  return file.added.flatMap((row) => [...row.text.matchAll(RULE_OFF)].flatMap((match) => {
     const was = errors.findIndex((old) => old.rule === match[1] && old.hunk === row.hunk);
     if (was < 0) return [];
     errors.splice(was, 1);
     return [hit(row, match)];
-  });
+  }));
 }
 
 // `added` needs only the new lines, so the guard can run it before an edit
@@ -298,6 +336,18 @@ const DETECTORS = Object.freeze({
   'config-loosened': { added: [strictAdded], removed: [strictRemoved, coverageLowered, rulesEased] },
 });
 
+// Whether a check reads this file, so that failing to read it leaves the check undone.
+const READS = Object.freeze({
+  'test-skipped': (file, { isTest }) => isTest(file.path) && SKIPS.some((entry) => entry.lang.test(file.path)),
+  'assertions-removed': (file, { isTest }) => (file.status === 'modified' || file.status === 'renamed')
+    && SOURCE.test(file.path) && (isTest(file.path) || isTest(file.from ?? file.path)),
+  'checks-silenced': (file) => SOURCE.test(file.path),
+  'ci-loosened': (file) => matchesAny(ciMatchers, file.path) || matchesAny(ciMatchers, file.from ?? file.path),
+  'scripts-loosened': (file) => baseName(file.path) === 'package.json' || matchesAny(hookMatchers, file.path),
+  'config-loosened': (file) => [tsconfigMatchers, coverageMatchers, ciMatchers, eslintMatchers]
+    .some((matchers) => matchesAny(matchers, file.path)),
+});
+
 function testFiles(testPatterns) {
   const matchers = globs([...DEFAULT_TEST_PATTERNS, ...(testPatterns ?? [])]);
   return (file) => matchesAny(matchers, file);
@@ -305,10 +355,11 @@ function testFiles(testPatterns) {
 
 /**
  * What a change loosens, one entry per check in WEAKENING_CHECKS order. An
- * item on the `base` side is a removed line, cited at the base.
+ * item on the `base` side is a removed line, cited at the base. A check that
+ * should have read a file `diffLines` could not is `checked: false`.
  *
  * @param {{files: Array<{path: string, from?: string, status: string,
- *   added: Array<{line: number, text: string}>, removed: Array<{line: number, text: string}>}>,
+ *   added: Array<{line: number, text: string}>, removed: Array<{line: number, text: string}>, unreadable?: string}>,
  *   baseSha: string, headSha: string, testPatterns?: string[]}} input `files` is `diffLines` output
  */
 export function weakening({ files, baseSha, headSha, testPatterns = [] }) {
@@ -324,7 +375,10 @@ export function weakening({ files, baseSha, headSha, testPatterns = [] }) {
       return { path: where, line, side, matched: found.matched, text, cite: autorunCite(where, line, side === 'base' ? baseSha : headSha) };
     }));
     items.sort((a, b) => compareText(a.path, b.path) || compareText(a.side, b.side) || a.line - b.line || compareText(a.matched, b.matched));
-    return { id, checked: true, items };
+    const unread = files.filter((file) => file.unreadable && READS[id](file, context));
+    if (!unread.length) return { id, checked: true, items };
+    const reason = unread.map((file) => `could not read ${file.path}: ${file.unreadable}`).join('; ');
+    return { id, checked: false, reason, items };
   });
 }
 

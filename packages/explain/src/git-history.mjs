@@ -989,21 +989,44 @@ function parsePatch(patch) {
   return byPath;
 }
 
-/** Every line of an untracked file, as added; none for a binary, a link or a directory. */
+/** Every line of an untracked file, as added; a link is the one line git would store, its target. */
 function untrackedLines(full) {
-  if (!fs.lstatSync(full).isFile()) return [];
-  const bytes = fs.readFileSync(full);
-  // git's own test for a binary file: a NUL in the first 8000 bytes.
-  if (bytes.subarray(0, 8000).includes(0)) return [];
-  const rows = bytes.toString('utf8').split(NEWLINE);
+  let text;
+  try {
+    const stat = fs.lstatSync(full);
+    if (stat.isSymbolicLink()) text = fs.readlinkSync(full);
+    else if (stat.isFile()) text = fs.readFileSync(full, 'utf8');
+    else return { added: [], removed: [], unreadable: 'not a file' };
+  } catch (error) {
+    return { added: [], removed: [], unreadable: error.code ?? error.message };
+  }
+  const rows = text.split(NEWLINE);
   if (rows[rows.length - 1] === '') rows.pop();
-  return rows.map((text, index) => diffLine(index + 1, text, 1));
+  return { added: rows.map((row, index) => diffLine(index + 1, row, 1)), removed: [] };
+}
+
+/**
+ * Lines that are not text: binary, or an encoding that puts a NUL beside every
+ * letter. A stray NUL or two in source is still source, and is read.
+ */
+function notText({ added, removed }) {
+  let size = 0;
+  let nuls = 0;
+  for (const rows of [added, removed]) {
+    for (const { text } of rows) {
+      size += text.length;
+      for (let at = text.indexOf(NUL); at >= 0; at = text.indexOf(NUL, at + 1)) nuls += 1;
+    }
+  }
+  return nuls * 10 > size;
 }
 
 /**
  * What changed, line by line: `diffChanges`'s files, each with the lines the
  * change added (numbered on the new side) and removed (numbered on the old).
- * The same three questions; a binary file has no lines.
+ * The same three questions. Every file is read as text, whatever its
+ * attributes say, so that `-diff` cannot hide a line; one whose lines cannot
+ * be read has none and says why in `unreadable`.
  *
  * @param {string} dir
  * @param {{from?: string, to?: string, cached?: boolean, worktree?: boolean}} what
@@ -1011,23 +1034,27 @@ function untrackedLines(full) {
 export function diffLines(dir, { from, to, cached = false, worktree = false }) {
   const changes = diffChanges(dir, { from, to, cached, worktree });
   // Every setting of a user's that changes the shape of a patch is named.
-  const base = ['diff', '-U0', '--inter-hunk-context=0', '-M', '--relative', '--no-color', '--no-ext-diff', '--no-textconv',
-    '--submodule=short', '--src-prefix=a/', '--dst-prefix=b/'];
+  const base = ['diff', '-U0', '--inter-hunk-context=0', '--diff-algorithm=myers', '--indent-heuristic', '--text',
+    '-M', '--relative', '--no-color', '--no-ext-diff', '--no-textconv', '--submodule=short', '--src-prefix=a/', '--dst-prefix=b/'];
   let args;
   if (cached) args = [...base, '--cached', 'HEAD'];
   else if (worktree) args = [...base, 'HEAD'];
   else args = [...base, String(from), String(to)];
   const byPath = parsePatch(gitRunner(dir)([...args, '--', '.']));
   return changes.map((change) => {
-    const found = change.untracked
-      ? { added: untrackedLines(path.join(dir, change.path)), removed: [] }
+    let found = change.untracked
+      ? untrackedLines(path.join(dir, change.path))
       : byPath.get(change.path) ?? { added: [], removed: [] };
+    if (notText(found)) found = { added: [], removed: [], unreadable: 'not text (binary or UTF-16)' };
+    // Against the index, git prints no patch for a path still in conflict.
+    else if (change.status === 'unmerged' && !byPath.has(change.path)) found = { added: [], removed: [], unreadable: 'in conflict' };
     return {
       path: change.path,
       ...(change.from != null ? { from: change.from } : {}),
       status: LINE_STATUSES.has(change.status) ? change.status : 'modified',
       added: found.added,
       removed: found.removed,
+      ...(found.unreadable ? { unreadable: found.unreadable } : {}),
     };
   });
 }
