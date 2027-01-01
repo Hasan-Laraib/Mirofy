@@ -50,6 +50,7 @@ import { MAX_HOPS } from '../../explain/src/claims.mjs';
 import { scentJsonText, scentText } from '../../explain/src/scent-view.mjs';
 import { inertJson, renderAutorunMarkdown, renderAutorunText } from '../../explain/src/autorun-view.mjs';
 import { APP_MIME, MODERN_VERSION, UI_EXTENSION, decorate, requestEra, supportsUi } from './protocol.mjs';
+import { VIEWER_RESOURCE, VIEWER_URI, viewerHtml } from './app-view.mjs';
 // inertJson: the assert and receipt reports carry autorun commands, so their JSON item is written as the autorun one is.
 
 /** The MCP revision `initialize` answers with; the stateless one is MODERN_VERSION. */
@@ -1059,6 +1060,25 @@ export function handleMessage(message, context) {
         // error is not shown to the model in most clients.
         return asContent(error);
       }
+    }
+
+    case 'resources/list':
+      if (isNotification) return null;
+      return reply({ resources: [VIEWER_RESOURCE] }, { cacheable: true });
+
+    case 'resources/read': {
+      if (isNotification) return null;
+      const uri = message.params?.uri;
+      if (uri !== VIEWER_URI) {
+        // An empty `contents` would read as "this resource is empty"; the
+        // caller asked for something that is not here, and is told so.
+        const named = uri === undefined ? ': resources/read needs params.uri'
+          : typeof uri === 'string' ? ` ${JSON.stringify(uri)}` : ': params.uri must be a string';
+        return failure(message.id, ERRORS.INVALID_PARAMS, `Unknown resource${named}.`);
+      }
+      return reply({
+        contents: [{ uri, mimeType: APP_MIME, text: viewerHtml(), _meta: { ui: { prefersBorder: true } } }],
+      }, { cacheable: true });
     }
 
     case 'ping':
