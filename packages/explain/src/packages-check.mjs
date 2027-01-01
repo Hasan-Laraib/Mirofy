@@ -87,6 +87,23 @@ function readPyproject(text) {
   return out;
 }
 
+const UNREAD_TABLE = /^(?:project\.optional-dependencies|dependency-groups|tool\.poetry\.(?:dev-dependencies|group\.[^.]+\.dependencies))(?=\.|$)/;
+
+/** The tables of a pyproject.toml that hold dependencies and are not read. */
+function unreadTables(text) {
+  const found = new Set();
+  let section = '';
+  for (const raw of text.split('\n')) {
+    const row = raw.trim();
+    const header = /^\[{1,2}\s*([^\]]+?)\s*\]{1,2}\s*(?:#.*)?$/.exec(row);
+    if (header) section = header[1].replace(/["'\s]/g, '');
+    const table = UNREAD_TABLE.exec(section)?.[0]
+      ?? (section === 'project' && /^optional-dependencies\b/.test(row) ? 'project.optional-dependencies' : null);
+    if (table) found.add(table);
+  }
+  return [...found];
+}
+
 const pythonReader = (file) => {
   const name = baseName(file);
   if (name === 'pyproject.toml') return readPyproject;
@@ -126,7 +143,8 @@ function npmTarget(item, spec) {
  * @returns {{deps: Array<{ecosystem: 'npm'|'pypi', name: string, path: string, line: number|null, field: string,
  *   cite: string, alias?: string, registry?: false}>, declared: {npm: string[], pypi: string[]},
  *   notRead: string[], gaps: Array<{path: string, side: string, reason: string}>}}
- *   `declared` is what the manifests named at base; `notRead` is changed manifests of other ecosystems.
+ *   `declared` is what the manifests named at base; `notRead` is changed manifests of other ecosystems,
+ *   and `<path> [<table>]` for each pyproject.toml table of optional or group dependencies.
  */
 export function newDependencies({ changes, manifests, headSha }) {
   const changeByPath = new Map(changes.map((change) => [change.path, change]));
@@ -161,9 +179,14 @@ export function newDependencies({ changes, manifests, headSha }) {
     }
   }
 
-  const notRead = [...new Set(changes
-    .filter((change) => [change.path, change.from].some((file) => file != null && otherManifests.some((glob) => glob.test(baseName(file)))))
-    .map((change) => change.path))].sort(compareText);
+  const notRead = [...new Set([
+    ...changes
+      .filter((change) => [change.path, change.from].some((file) => file != null && otherManifests.some((glob) => glob.test(baseName(file)))))
+      .map((change) => change.path),
+    ...manifests
+      .filter(({ path, after }) => baseName(path) === 'pyproject.toml' && after != null)
+      .flatMap(({ path, after }) => unreadTables(String(after)).map((table) => `${path} [${table}]`)),
+  ])].sort(compareText);
 
   deps.sort((a, b) => compareText(a.path, b.path) || (a.line ?? 0) - (b.line ?? 0) || compareText(a.name, b.name));
   return {
@@ -252,10 +275,8 @@ export function lookalike(name, ecosystem, declared = []) {
 
 // --- Lockfiles ----------------------------------------------------------
 
-/** The lockfiles at head that cover a dependency: in its manifest's directory or at the root. */
-function locksFor(dep, lockTexts) {
-  // poetry.lock and uv.lock lock a pyproject.toml, never a requirements file.
-  if (dep.ecosystem === 'pypi' && baseName(dep.path) !== 'pyproject.toml') return [];
+/** The lockfiles of the dependency's ecosystem in its manifest's directory or at the root. */
+function locksBeside(dep, lockTexts) {
   const dirs = new Set([dirName(dep.path), '']);
   const out = [];
   for (const dir of dirs) {
@@ -266,14 +287,26 @@ function locksFor(dep, lockTexts) {
   return out;
 }
 
+// poetry.lock and uv.lock lock a pyproject.toml, never a requirements file.
+const isRequirements = (dep) => dep.ecosystem === 'pypi' && baseName(dep.path) !== 'pyproject.toml';
+
+/** The lockfiles at head that cover a dependency. */
+const locksFor = (dep, lockTexts) => (isRequirements(dep) ? [] : locksBeside(dep, lockTexts));
+
+/** Why no dependency has a lockfile to be checked against. */
+function noLockReason(deps, lockTexts) {
+  const names = [...new Set(deps.filter(isRequirements).flatMap((dep) => locksBeside(dep, lockTexts).map((lock) => baseName(lock.path))))];
+  return names.length ? `locked by ${names.join(', ')}; requirements files are not matched against it` : 'no lockfile';
+}
+
 function mentions(text, dep) {
   if (dep.ecosystem === 'pypi') {
     const name = escapeRegExp(normalise(dep.name));
-    return new RegExp(`"${name}"|(?<![a-z0-9-])${name}(?:==|@)|^${name} = |/${name}/`, 'm').test(normalise(String(text)));
+    return new RegExp(`"${name}"|(?<![a-z0-9-])${name}(?:==|@)|^${name} = |(?<!@[a-z0-9~-]+)/${name}/`, 'm').test(normalise(String(text)));
   }
   const name = escapeRegExp(dep.name);
   // `pad@` must not be found inside `left-pad@` or `@scope/pad@`.
-  return new RegExp(`"${name}"|(?<![\\w.-])(?<!@[\\w.-]+/)${name}@|/${name}/`).test(String(text));
+  return new RegExp(`"${name}"|(?<![\\w.-])(?<!@[\\w.-]+/)${name}@|(?<!@[\\w.~-]+)/${name}/`).test(String(text));
 }
 
 /** 'locked', 'missing', 'unread' (a lockfile could not be read and no other names it) or 'none'. */
@@ -307,41 +340,155 @@ const PRIVATE = 'a private registry is configured for this name; not looked up';
 // An address that is the public registry itself configures nothing private.
 const PUBLIC = /^["']?https?:\/\/(?:registry\.npmjs\.org|registry\.yarnpkg\.com|pypi\.org\/simple|pypi\.python\.org\/simple)\/?["']?$/i;
 
+/** True when a setting names addresses and every one is a public registry. */
+function publicOnly(value) {
+  const addresses = String(value).match(/https?:\/\/[^\s"',\]}]+/g);
+  return addresses != null && addresses.every((address) => PUBLIC.test(address));
+}
+
+/** Each row of a TOML file with the table it is in; `header` rows open one. */
+function* tomlRows(text) {
+  let section = '';
+  for (const raw of text.split('\n')) {
+    const row = raw.trim();
+    const header = /^\[{1,2}\s*([^\]]+?)\s*\]{1,2}\s*(?:#.*)?$/.exec(row);
+    if (header) section = header[1].replace(/["'\s]/g, '');
+    const pair = header ? null : /^("[^"]*"|'[^']*'|[\w.-]+)\s*=\s*(.*)$/.exec(row);
+    yield { row, section, header: Boolean(header), key: pair?.[1].replace(/["']/g, ''), value: pair?.[2] };
+  }
+}
+
+// Each reader takes a file's text and returns what it makes private: every
+// npm name (`all`), some scopes, or PyPI.
+
+function npmrc(text) {
+  const out = { all: false, scopes: [] };
+  for (const row of text.split('\n')) {
+    const set = /^\s*(?:(@[^:=\s]+):)?registry\s*=\s*(\S+)/.exec(row);
+    if (!set || PUBLIC.test(set[2])) continue;
+    if (set[1]) out.scopes.push(set[1]);
+    else out.all = true;
+  }
+  return out;
+}
+
+/** Yarn 1: `registry "url"` and `"@scope:registry" "url"`. */
+function yarnrc(text) {
+  const out = { all: false, scopes: [] };
+  for (const row of text.split('\n')) {
+    const set = /^\s*["']?(?:(@[^:"'\s]+):)?registry["']?\s*[\s:=]\s*(\S+)/.exec(row);
+    if (!set || PUBLIC.test(set[2])) continue;
+    if (set[1]) out.scopes.push(set[1]);
+    else out.all = true;
+  }
+  return out;
+}
+
+/** Yarn 2+: `npmRegistryServer`, at the top or under one of `npmScopes`. */
+function yarnrcYml(text) {
+  const out = { all: false, scopes: [] };
+  let inScopes = false;
+  let depth = null;
+  let scope = null;
+  for (const raw of text.split('\n')) {
+    const row = raw.replace(/(?:^|\s)#.*$/, '').trimEnd();
+    if (!row) continue;
+    const indent = row.length - row.trimStart().length;
+    const server = /npmRegistryServer["']?\s*:\s*([^\s,}]+)/.exec(row)?.[1];
+    const isPrivateServer = server != null && !PUBLIC.test(server);
+    if (indent === 0) {
+      inScopes = /^["']?npmScopes["']?\s*:/.test(row);
+      depth = null;
+      // Written on one line, which scope it belongs to is not read: every name counts.
+      if (isPrivateServer) out.all = true;
+    } else if (inScopes) {
+      depth ??= indent;
+      if (indent === depth) {
+        scope = /^\s*["']?@?([^"':\s]+)["']?\s*:/.exec(row)?.[1] ?? null;
+      }
+      if (isPrivateServer && scope) out.scopes.push(`@${scope}`);
+    }
+  }
+  return out;
+}
+
+/** bun: `[install] registry` and `[install.scopes]`. */
+function bunfig(text) {
+  const out = { all: false, scopes: [] };
+  const scopes = new Map();
+  for (const { section, header, key, value } of tomlRows(text)) {
+    const own = /^install\.scopes\.@?(.+)$/.exec(section)?.[1];
+    if (own && header) scopes.set(own, scopes.get(own) ?? '');
+    if (key == null) continue;
+    const path = section ? `${section}.${key}` : key;
+    const entry = /^install\.scopes\.@?([^.]+)/.exec(path)?.[1];
+    if (entry) scopes.set(entry, `${scopes.get(entry) ?? ''} ${value}`);
+    else if ((path === 'install.registry' || path === 'install.registry.url') && !publicOnly(value)) out.all = true;
+    else if (path === 'install.scopes') out.all = true;
+  }
+  for (const [scope, settings] of scopes) if (!publicOnly(settings)) out.scopes.push(`@${scope}`);
+  return out;
+}
+
+function requirementsIndex(text) {
+  return text.split('\n').some((row) => {
+    const index = /^\s*(?:--(?:extra-)?index-url(?:\s+|\s*=\s*)|-i\s*)(\S+)/.exec(row);
+    return index != null && !PUBLIC.test(index[1]);
+  });
+}
+
+/** Index settings in pyproject.toml (`under` = 'tool.uv') or uv.toml (`under` = ''). */
+function uvIndex(text, under) {
+  const at = (name) => [under, name].filter(Boolean).join('.');
+  const tables = new Set([under, at('pip')]);
+  for (const { section, header, key, value } of tomlRows(text)) {
+    if (header && section === at('index')) return true;
+    if (under && header && section === 'tool.poetry.source') return true;
+    if (!tables.has(section) || !['index', 'index-url', 'extra-index-url'].includes(key)) continue;
+    if (!/^\[\s*\]/.test(value) && !publicOnly(value)) return true;
+  }
+  return false;
+}
+
+const NPM_CONFIGS = new Map([['.npmrc', npmrc], ['.yarnrc', yarnrc], ['.yarnrc.yml', yarnrcYml], ['bunfig.toml', bunfig]]);
+
+const pypiConfig = (name) => {
+  if (name === 'pip.conf' || name === 'pip.ini') return () => true;
+  if (name === 'pyproject.toml') return (text) => uvIndex(text, 'tool.uv');
+  if (name === 'uv.toml') return (text) => uvIndex(text, '');
+  return REQUIREMENTS.test(name) ? requirementsIndex : null;
+};
+
+/** The root and every directory down to the file's own. */
+const ancestors = (file) => ['', ...file.split('/').slice(0, -1).map((part, i, parts) => `${parts.slice(0, i + 1).join('/')}/`)];
+
 /**
  * Which names must not be asked of the public registries, from the texts of the
  * repository's configuration files at head.
  *
- * @param {Map<string, string|null>} files .npmrc, pip.conf, pip.ini, requirements*.txt and pyproject.toml
- *   by path; null is a file that exists and could not be read, which counts as configured.
- * @param {string[]} [manifestPaths] the package.json files with new dependencies: an .npmrc counts at
- *   the root or beside one of them.
+ * @param {Map<string, string|null>} files .npmrc, .yarnrc, .yarnrc.yml, bunfig.toml, pip.conf, pip.ini,
+ *   uv.toml, requirements*.txt and pyproject.toml by path; null is a file that exists and could not be
+ *   read, which counts as configured.
+ * @param {string[]} [manifestPaths] the package.json files with new dependencies: an npm, Yarn or bun
+ *   file counts in any directory from the root down to one of them.
  * @returns {{npm: {all: boolean, scopes: string[]}, pypi: boolean}}
  */
 export function readPrivateRegistries(files, manifestPaths = []) {
-  const npmDirs = new Set(['', ...manifestPaths.map(dirName)]);
+  const npmDirs = new Set(['', ...manifestPaths.flatMap(ancestors)]);
   const scopes = new Set();
   let all = false;
   let pypi = false;
   for (const [file, text] of files) {
     const name = baseName(file);
-    if (name === '.npmrc') {
+    const npm = NPM_CONFIGS.get(name);
+    if (npm) {
       if (!npmDirs.has(dirName(file))) continue;
-      if (text == null) { all = true; continue; }
-      for (const row of String(text).split('\n')) {
-        const set = /^\s*(?:(@[^:=\s]+):)?registry\s*=\s*(\S+)/.exec(row);
-        if (!set || PUBLIC.test(set[2])) continue;
-        if (set[1]) scopes.add(set[1]);
-        else all = true;
-      }
-    } else if (name === 'pip.conf' || name === 'pip.ini') {
-      pypi = true;
-    } else if (name === 'pyproject.toml' || REQUIREMENTS.test(name)) {
-      if (text == null) { pypi = true; continue; }
-      for (const row of String(text).split('\n')) {
-        if (/^\s*\[\[\s*tool\.(?:poetry\.source|uv\.index)\s*\]\]/.test(row)) pypi = true;
-        const index = /^\s*(?:--(?:extra-)?index-url(?:\s+|\s*=\s*)|-i\s*)(\S+)/.exec(row);
-        if (index && !PUBLIC.test(index[1])) pypi = true;
-      }
+      const found = text == null ? { all: true, scopes: [] } : npm(String(text));
+      all ||= found.all;
+      for (const scope of found.scopes) scopes.add(scope);
+    } else {
+      const read = pypiConfig(name);
+      if (read) pypi ||= text == null || read(String(text));
     }
   }
   return { npm: { all, scopes: [...scopes].sort(compareText) }, pypi };
@@ -448,7 +595,7 @@ export function packageChecks({ deps, declared = {}, gaps = [], lockTexts, regis
   const noLock = states.length > 0 && states.every((entry) => entry.state === 'none') && !unreadManifests.length;
   const unlocked = check('package-not-locked', states.filter((entry) => entry.state === 'missing').map((entry) => entry.dep), {
     unread: [...unreadManifests, ...unreadLocks],
-    ...(!input ? empty : noLock ? { applicable: false, reason: 'no lockfile' } : {}),
+    ...(!input ? empty : noLock ? { applicable: false, reason: noLockReason(deps, lockTexts) } : {}),
   });
 
   const checks = [check('package-lookalike', alike, { unread: unreadManifests, ...(input ? {} : empty) }), unlocked];

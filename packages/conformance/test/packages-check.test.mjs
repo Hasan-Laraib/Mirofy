@@ -236,6 +236,74 @@ test('a name with a private registry is never sent out and never reads as not fo
   assert.match(check.reason, /@acme\/secret: a private registry/);
 });
 
+test('uv index settings in pyproject.toml and uv.toml are private PyPI', () => {
+  const pypi = (file, text) => readPrivateRegistries(new Map([[file, text]])).pypi;
+  for (const [file, text] of [
+    ['pyproject.toml', '[tool.uv]\nindex-url = "https://x.example/simple"'],
+    ['pyproject.toml', '[tool.uv]\nextra-index-url = [\n  "https://x.example/simple",\n]'],
+    ['pyproject.toml', '[tool.uv.pip]\nextra-index-url = ["https://pypi.org/simple", "https://x.example/simple"]'],
+    ['pyproject.toml', '[tool.uv]\nindex = [{ url = "https://x.example/simple" }]'],
+    ['pyproject.toml', '[[tool.uv.index]]\nname = "acme"\nurl = "https://x.example/simple"'],
+    ['uv.toml', 'index-url = "https://x.example/simple"'], ['svc/uv.toml', 'extra-index-url = ["https://x.example/simple"]'],
+    ['uv.toml', '[[index]]\nurl = "https://x.example/simple"'], ['uv.toml', '[pip]\nindex-url = "https://x.example/simple"'],
+  ]) assert.equal(pypi(file, text), true, `${file} ${text}`);
+  assert.equal(pypi('uv.toml', 'index-url = "https://pypi.org/simple"\n# index-url = "https://x.example"'), false);
+  assert.equal(pypi('pyproject.toml', '[tool.other]\nindex-url = "https://x.example"'), false);
+});
+
+test('an .npmrc in any directory from the root down to a manifest applies', () => {
+  const read = (file) => readPrivateRegistries(new Map([[file, 'registry=https://x.example']]), ['apps/web/ui/package.json']).npm.all;
+  for (const file of ['.npmrc', 'apps/.npmrc', 'apps/web/.npmrc', 'apps/web/ui/.npmrc']) assert.equal(read(file), true, file);
+  for (const file of ['apps/api/.npmrc', 'apps/web/ui/src/.npmrc']) assert.equal(read(file), false, file);
+});
+
+test('yarn and bun registry settings are read like .npmrc', () => {
+  const read = (file, text) => readPrivateRegistries(new Map([[file, text]]), ['package.json']).npm;
+  const all = { all: true, scopes: [] };
+  const acme = { all: false, scopes: ['@acme'] };
+  const none = { all: false, scopes: [] };
+  assert.deepEqual(read('.yarnrc.yml', 'nodeLinker: pnp\nnpmRegistryServer: "https://x.example"\n'), all);
+  assert.deepEqual(read('.yarnrc.yml', 'npmScopes:\n  acme:\n    npmRegistryServer: https://x.example # ours\n  open:\n    npmRegistryServer: "https://registry.yarnpkg.com"\n'), acme);
+  assert.deepEqual(read('.yarnrc.yml', 'npmRegistryServer: https://registry.npmjs.org\n'), none);
+  assert.deepEqual(read('.yarnrc', 'registry "https://x.example"\n'), all);
+  assert.deepEqual(read('.yarnrc', '"@acme:registry" "https://x.example"\n'), acme);
+  assert.deepEqual(read('.yarnrc', 'registry "https://registry.yarnpkg.com"\n'), none);
+  assert.deepEqual(read('bunfig.toml', '[install]\nregistry = "https://x.example"\n'), all);
+  assert.deepEqual(read('bunfig.toml', '[install]\nregistry = { url = "https://x.example", token = "t" }\n'), all);
+  assert.deepEqual(read('bunfig.toml', '[install.registry]\nurl = "https://x.example"\n'), all);
+  assert.deepEqual(read('bunfig.toml', '[install.scopes]\nacme = "https://x.example"\n"@open" = "https://registry.npmjs.org/"\n'), acme);
+  assert.deepEqual(read('bunfig.toml', '[install.scopes.acme]\ntoken = "t"\nurl = "https://x.example"\n'), acme);
+  assert.deepEqual(read('bunfig.toml', '[install]\nregistry = "https://registry.npmjs.org"\n[test]\nregistry = "https://x.example"\n'), none);
+});
+
+test('a scoped package in a lockfile is not the unscoped one', () => {
+  for (const text of ['  /@types/react/18.2.0:\n', '  resolved "https://registry.yarnpkg.com/@types/react/-/react-18.2.0.tgz"\n', '"node_modules/@types/react": {}']) {
+    assert.equal(notLocked({ dep: dep('react'), lockTexts: new Map([['pnpm-lock.yaml', text]]) }), true, text);
+  }
+  assert.equal(notLocked({ dep: dep('@types/react'), lockTexts: new Map([['pnpm-lock.yaml', '  /@types/react/18.2.0:\n']]) }), false);
+});
+
+test('a requirements file beside a Python lockfile says why it is not matched', () => {
+  const six = dep('six', { ecosystem: 'pypi', path: 'svc/requirements.txt' });
+  const check = (lockTexts) => byId(packageChecks({ deps: [six], lockTexts, registry: null, now: NOW }))['package-not-locked'];
+  const beside = check(new Map([['svc/uv.lock', ''], ['poetry.lock', '']]));
+  assert.deepEqual([beside.applicable, beside.reason], [false, 'locked by uv.lock, poetry.lock; requirements files are not matched against it']);
+  assert.equal(check(new Map([['poetry.lock', '']])).reason, 'locked by poetry.lock; requirements files are not matched against it');
+  assert.equal(check(new Map()).reason, 'no lockfile');
+});
+
+test('optional dependencies and Poetry groups are listed as not read', () => {
+  const after = [
+    '[project]', 'dependencies = []', '[project.optional-dependencies]', 'dev = ["a-one"]',
+    '[tool.poetry.group.docs.dependencies]', 'b-two = "1"', '[tool.poetry.dev-dependencies]', 'c-three = "1"',
+  ].join('\n');
+  const out = newDependencies({ changes: [{ status: 'added', path: 'pyproject.toml' }], manifests: [{ path: 'pyproject.toml', before: null, after }], headSha: HEAD });
+  assert.deepEqual(out.deps, []);
+  assert.deepEqual(out.notRead, [
+    'pyproject.toml [project.optional-dependencies]', 'pyproject.toml [tool.poetry.dev-dependencies]', 'pyproject.toml [tool.poetry.group.docs.dependencies]',
+  ]);
+});
+
 test('package checks offline', () => {
   const checks = packageChecks({ deps: [dep('expresss')], declared: { npm: [], pypi: [] }, lockTexts: new Map(), registry: null, now: NOW });
   assert.deepEqual(checks.map((c) => c.id), ['package-lookalike', 'package-not-locked', 'package-not-found', 'package-brand-new']);
