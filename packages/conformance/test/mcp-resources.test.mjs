@@ -97,7 +97,7 @@ function fakeBrowser() {
   const writes = [];
   const calls = [];
   const listeners = [];
-  const observed = [];
+  const observers = [];
   // Round-tripped through JSON, as postMessage clones it: objects made in the
   // vm context have that context's prototypes, which strict equality refuses.
   const parent = { postMessage: (message, origin) => posts.push({ message: JSON.parse(JSON.stringify(message)), origin }) };
@@ -115,11 +115,20 @@ function fakeBrowser() {
     set textContent(value) { this.content = value; this.children = []; },
     appendChild(child) { this.children.push(child); return child; },
   };
+  const rootElement = () => {
+    const root = { box: { width: 320.4, height: 200 } };
+    return { ...root, getBoundingClientRect() { return { ...this.box }; } };
+  };
   const document = {
     body,
-    documentElement: { scrollWidth: 320.4, scrollHeight: 200 },
+    documentElement: rootElement(),
     createElement: element,
-    open: () => calls.push('open'),
+    // As browsers do: opening the document drops every listener and starts a new root.
+    open: () => {
+      calls.push('open');
+      listeners.length = 0;
+      document.documentElement = rootElement();
+    },
     write: (html) => { calls.push('write'); writes.push(html); },
     close: () => calls.push('close'),
   };
@@ -129,14 +138,24 @@ function fakeBrowser() {
   };
   class ResizeObserver {
     constructor(callback) { this.callback = callback; }
-    observe(target) { observed.push(target); }
+    observe(target) { observers.push({ callback: this.callback, target }); }
   }
   const sandbox = vm.createContext({ window, document, ResizeObserver });
   const run = (source) => vm.runInContext(source, sandbox);
-  /** Deliver a message event to the most recently registered listener. @type {(data: any, source?: object) => void} */
-  const deliver = (data, source = parent) => listeners.at(-1)?.({ data, source });
+  /** Deliver a message event to every registered listener. @type {(data: any, source?: object) => void} */
+  const deliver = (data, source = parent) => {
+    for (const listener of [...listeners]) listener({ data, source });
+  };
+  /** Change the current root's size and tell the observers watching it. */
+  const resize = (width, height) => {
+    const root = document.documentElement;
+    root.box = { width, height };
+    for (const { callback, target } of observers) if (target === root) callback([]);
+  };
   const sent = () => posts.map((post) => post.message);
-  return { posts, writes, calls, listeners, observed, body, run, deliver, sent, parent };
+  const sizes = () => sent().filter((message) => message.method === 'ui/notifications/size-changed')
+    .map((message) => message.params);
+  return { posts, writes, calls, listeners, observers, body, document, run, deliver, resize, sent, sizes, parent };
 }
 
 function bootedView() {
@@ -167,9 +186,10 @@ test('the view introduces itself, then says it is ready once the host answers', 
   assert.deepEqual(initialized, [{ jsonrpc: '2.0', method: 'ui/notifications/initialized' }]);
 });
 
-test('a result with a page replaces the document with the page and the tail', () => {
+test('a result with a page replaces the document, and the view keeps answering the host', () => {
   const browser = bootedView();
   browser.deliver({ jsonrpc: '2.0', id: 1, result: {} });
+  assert.deepEqual(browser.sizes(), [{ width: 321, height: 200 }]);
   const page = '<!DOCTYPE html><html><body><h1>Lanes</h1></body></html>';
   browser.deliver({
     jsonrpc: '2.0',
@@ -177,28 +197,39 @@ test('a result with a page replaces the document with the page and the tail', ()
     params: { content: [{ type: 'text', text: 'lanes text' }], _meta: { [PAGE_META_KEY]: page } },
   });
   assert.deepEqual(browser.calls, ['open', 'write', 'close']);
-  assert.equal(browser.writes.length, 1);
-  const [written] = browser.writes;
-  assert.ok(written.startsWith(page));
-  const tail = written.slice(page.length);
-  const [tailScript] = scriptsOf(tail);
-  assert.ok(tailScript, 'the tail is a script');
-  assert.equal(tail, `<script>${tailScript}</script>`);
+  assert.deepEqual(browser.writes, [page], 'the page is written exactly as it came');
   assert.equal(browser.body.children.length, 0, 'the text is not rendered beside the page');
+  assert.equal(browser.listeners.length, 1, 'the listener is added again after document.open dropped it');
+  assert.ok(browser.observers.some(({ target }) => target === browser.document.documentElement),
+    'the new root is observed');
 
-  // The tail, run in the page that replaced the view, answers the host and reports its size.
-  const before = browser.posts.length;
-  browser.run(tailScript);
-  assert.equal(browser.observed.length, 1);
-  const sizes = browser.sent().slice(before).filter((message) => message.method === 'ui/notifications/size-changed');
-  assert.deepEqual(sizes, [{ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { width: 321, height: 200 } }]);
+  // The same size as before is not reported again; a change in either direction is.
+  assert.deepEqual(browser.sizes(), [{ width: 321, height: 200 }]);
+  browser.resize(320.4, 200);
+  assert.deepEqual(browser.sizes(), [{ width: 321, height: 200 }]);
+  browser.resize(640, 900.2);
+  browser.resize(300, 120);
+  assert.deepEqual(browser.sizes(), [{ width: 321, height: 200 }, { width: 640, height: 901 }, { width: 300, height: 120 }]);
+
   browser.deliver({ jsonrpc: '2.0', id: 9, method: 'ui/resource-teardown', params: {} });
   browser.deliver({ jsonrpc: '2.0', id: 10, method: 'ping' });
   browser.deliver({ jsonrpc: '2.0', id: 11, method: 'ping' }, {});
-  assert.deepEqual(browser.sent().slice(-2), [
+  browser.deliver({ jsonrpc: '2.0', id: 12, method: 'ui/open-link', params: {} });
+  assert.deepEqual(browser.sent().slice(-3), [
     { jsonrpc: '2.0', id: 9, result: {} },
     { jsonrpc: '2.0', id: 10, result: {} },
+    { jsonrpc: '2.0', id: 12, error: { code: -32601, message: 'Method not found' } },
   ]);
+
+  // One result per view: a later result or cancellation does not draw over the page.
+  browser.deliver({
+    jsonrpc: '2.0',
+    method: 'ui/notifications/tool-result',
+    params: { content: [{ type: 'text', text: 'again' }], _meta: { [PAGE_META_KEY]: '<p>second</p>' } },
+  });
+  browser.deliver({ jsonrpc: '2.0', method: 'ui/notifications/tool-cancelled', params: { reason: 'late' } });
+  assert.deepEqual(browser.writes, [page]);
+  assert.equal(browser.body.children.length, 0);
 });
 
 test('a result without a page is shown as text, never as markup', () => {
@@ -214,7 +245,11 @@ test('a result without a page is shown as text, never as markup', () => {
   assert.deepEqual(browser.calls, []);
   const texts = browser.body.children.map((child) => child.textContent);
   assert.deepEqual(texts, [hostile]);
-  assert.equal(browser.sent().at(-1).method, 'ui/notifications/size-changed');
+  // The text is shorter than the placeholder: the view reports that it shrank.
+  assert.deepEqual(browser.sizes(), [{ width: 321, height: 200 }]);
+  browser.document.documentElement.box = { width: 321, height: 80 };
+  browser.deliver({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { content: [] } });
+  assert.deepEqual(browser.sizes(), [{ width: 321, height: 200 }, { width: 321, height: 80 }]);
 });
 
 test('an error result is labelled as one', () => {
@@ -242,6 +277,20 @@ test('a cancelled call says so, as text', () => {
   const browser = bootedView();
   browser.deliver({ jsonrpc: '2.0', method: 'ui/notifications/tool-cancelled', params: { reason: '<b>user</b>' } });
   assert.deepEqual(browser.body.children.map((child) => child.textContent), ['Cancelled: <b>user</b>']);
+});
+
+test('host data that is not a string is described, never handed to String()', () => {
+  // {"toString": 1} makes String() throw; JSON text is shown instead.
+  const hostile = JSON.parse('{"toString":1}');
+  const cancelled = bootedView();
+  cancelled.deliver({ jsonrpc: '2.0', method: 'ui/notifications/tool-cancelled', params: { reason: hostile } });
+  assert.deepEqual(cancelled.body.children.map((child) => child.textContent), ['Cancelled: {"toString":1}']);
+
+  const refused = bootedView();
+  refused.deliver({ jsonrpc: '2.0', id: 1, error: { code: -32000, message: hostile } });
+  assert.deepEqual(refused.body.children.map((child) => child.textContent),
+    ['error', 'The host did not accept the view: {"toString":1}']);
+  assert.equal(refused.sent().some((message) => message.method === 'ui/notifications/initialized'), false);
 });
 
 test('the view answers ping and teardown, and refuses other requests', () => {

@@ -29,38 +29,19 @@ export const VIEWER_RESOURCE = Object.freeze({
   _meta: Object.freeze({ ui: Object.freeze({ prefersBorder: true }) }),
 });
 
-// Appended to a rendered page. `document.open` drops the listeners this page
-// registered, so the replacement answers the host's liveness and teardown
-// requests itself and keeps reporting its size. It must never contain a
-// closing script tag's text: it travels inside the script below.
-const TAIL_SCRIPT = `(function () {
-  var host = window.parent;
-  function post(message) { host.postMessage(message, '*'); }
-  function size() {
-    var root = document.documentElement;
-    post({ jsonrpc: '2.0', method: 'ui/notifications/size-changed',
-      params: { width: Math.ceil(root.scrollWidth), height: Math.ceil(root.scrollHeight) } });
-  }
-  window.addEventListener('message', function (event) {
-    if (event.source !== host) return;
-    var message = event.data;
-    if (!message || message.jsonrpc !== '2.0' || message.id === undefined || message.id === null) return;
-    if (message.method === 'ping' || message.method === 'ui/resource-teardown') {
-      post({ jsonrpc: '2.0', id: message.id, result: {} });
-    }
-  });
-  if (typeof ResizeObserver === 'function') new ResizeObserver(size).observe(document.documentElement);
-  size();
-})();`;
-
 // The view's own script. Kept as one string so the page ships exactly what the
 // tests run.
+//
+// A rendered page replaces this document through `document.open`, which drops
+// every listener the view registered, but the script's closure survives: the
+// same listener and size observer are added again once the page is written.
 const SCRIPT = `(function () {
   var PAGE_KEY = ${JSON.stringify(PAGE_META_KEY)};
-  var TAIL = '<script>' + ${JSON.stringify(TAIL_SCRIPT)} + '<\\/script>';
   var host = window.parent;
   var INITIALIZE_ID = 1;
   var initialized = false;
+  var rendered = false;
+  var lastSize = null;
 
   function post(message) { host.postMessage(message, '*'); }
   function notify(method, params) {
@@ -68,10 +49,28 @@ const SCRIPT = `(function () {
     if (params !== undefined) message.params = params;
     post(message);
   }
+  // Host data is never handed to String(): an object can make it throw.
+  function describe(value) {
+    if (typeof value === 'string') return value;
+    try {
+      var text = JSON.stringify(value);
+      return typeof text === 'string' ? text : 'no reason given';
+    } catch (error) {
+      return 'an unreadable value';
+    }
+  }
+  // Sizes are sent only once the host has answered ui/initialize, and never twice the same.
   function size() {
-    var root = document.documentElement;
-    notify('ui/notifications/size-changed',
-      { width: Math.ceil(root.scrollWidth), height: Math.ceil(root.scrollHeight) });
+    if (!initialized) return;
+    var box = document.documentElement.getBoundingClientRect();
+    var width = Math.ceil(box.width);
+    var height = Math.ceil(box.height);
+    if (lastSize && lastSize.width === width && lastSize.height === height) return;
+    lastSize = { width: width, height: height };
+    notify('ui/notifications/size-changed', { width: width, height: height });
+  }
+  function observe() {
+    if (typeof ResizeObserver === 'function') new ResizeObserver(size).observe(document.documentElement);
   }
   function show(label, text) {
     var body = document.body;
@@ -91,9 +90,13 @@ const SCRIPT = `(function () {
     var meta = result && result._meta;
     var page = meta && typeof meta === 'object' ? meta[PAGE_KEY] : undefined;
     if (typeof page === 'string') {
+      rendered = true;
       document.open();
-      document.write(page + TAIL);
+      document.write(page);
       document.close();
+      window.addEventListener('message', onMessage);
+      observe();
+      size();
       return;
     }
     var content = result && Array.isArray(result.content) ? result.content : [];
@@ -105,19 +108,20 @@ const SCRIPT = `(function () {
     show(result && result.isError ? 'error' : '', texts.join('\\n\\n'));
   }
 
-  window.addEventListener('message', function (event) {
+  function onMessage(event) {
     if (event.source !== host) return;
     var message = event.data;
     if (!message || message.jsonrpc !== '2.0') return;
     var hasId = message.id !== undefined && message.id !== null;
     if (typeof message.method !== 'string') {
-      if (hasId && message.id === INITIALIZE_ID && !initialized) {
+      if (hasId && message.id === INITIALIZE_ID && !initialized && !rendered) {
         if (message.error) {
-          show('error', 'The host did not accept the view: ' + String(message.error.message));
+          show('error', 'The host did not accept the view: ' + describe(message.error.message));
           return;
         }
         initialized = true;
         notify('ui/notifications/initialized');
+        observe();
         size();
       }
       return;
@@ -130,14 +134,17 @@ const SCRIPT = `(function () {
       }
       return;
     }
+    // One result per view: once a page has replaced the view, later results are not drawn over it.
+    if (rendered) return;
     if (message.method === 'ui/notifications/tool-result') {
       render(message.params);
     } else if (message.method === 'ui/notifications/tool-cancelled') {
       var reason = message.params && message.params.reason;
-      show('', 'Cancelled: ' + (reason === undefined || reason === null ? 'no reason given' : String(reason)));
+      show('', 'Cancelled: ' + (reason === undefined || reason === null ? 'no reason given' : describe(reason)));
     }
-  });
+  }
 
+  window.addEventListener('message', onMessage);
   post({ jsonrpc: '2.0', id: INITIALIZE_ID, method: 'ui/initialize', params: {
     appInfo: { name: 'mirofy-viewer', version: '1' },
     appCapabilities: {},
