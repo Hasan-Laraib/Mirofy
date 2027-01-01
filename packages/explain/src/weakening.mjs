@@ -1,0 +1,342 @@
+// A change that loosens its own checks: a test skipped, an assertion removed,
+// a type error silenced, CI told to carry on. Read line by line from a diff,
+// without parsing any language or test framework, so each item says exactly
+// what matched and a false hit is visible at a glance.
+//
+// Nothing here reads a file or runs a command. Text taken from the repository
+// is kept raw; the renderers make it inert.
+
+import { autorunCite } from './autorun.mjs';
+import { DEFAULT_TEST_PATTERNS, compileGlob } from './impact.mjs';
+import { CI_GLOBS } from './pr-facts.mjs';
+
+/** The checks, in the order they are reported. */
+export const WEAKENING_CHECKS = Object.freeze([
+  'test-skipped', 'assertions-removed', 'checks-silenced', 'ci-loosened', 'scripts-loosened', 'config-loosened',
+]);
+
+const globs = (list) => list.map(compileGlob);
+const ciMatchers = globs(CI_GLOBS);
+const hookMatchers = globs(['**/.husky/**', '**/.githooks/**', '**/.git-hooks/**', '**/lefthook.yml', '**/.pre-commit-config.yaml']);
+const tsconfigMatchers = globs(['**/tsconfig.json', '**/tsconfig.*.json']);
+const coverageMatchers = globs([
+  '**/jest.config.*', '**/vitest.config.*', '**/vite.config.*', '**/vitest.workspace.*', '**/package.json', '**/.nycrc', '**/.nycrc.*',
+  '**/nyc.config.*', '**/.c8rc', '**/.c8rc.*', '**/.coveragerc', '**/pyproject.toml', '**/setup.cfg', '**/tox.ini', '**/pytest.ini', '**/Makefile',
+]);
+const eslintMatchers = globs(['**/.eslintrc', '**/.eslintrc.*', '**/eslint.config.*', '**/package.json']);
+
+// Prose and data name these markers without silencing anything.
+const SOURCE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|pyi?|go|java|kts?|rs|cs|rb|php|c|h|cc|cpp|cxx|hpp|swift|scala|dart|sh)$/i;
+
+const JS = /\.(?:[cm]?[jt]sx?|vue|svelte)$/i;
+
+// The skip and focus markers of each language, by the file's extension, so
+// that `model.fit(` in Python is never read as a focused JavaScript test.
+const SKIPS = Object.freeze([
+  Object.freeze({ lang: JS, patterns: Object.freeze([
+    /(?<![\w.$])(?:test\.)?(?:it|test|describe)(?:\.concurrent)?\.(?:skip|only|todo)(?:\s*\(|(?=\.each\b|`))/,
+    /(?<![\w.$])(?:xit|xdescribe|fit|fdescribe)\s*\(/,
+  ]) }),
+  Object.freeze({ lang: /\.py$/i, patterns: Object.freeze([/@pytest\.mark\.(?:skip|xfail)\b/, /@unittest\.skip\b/, /\bpytest\.skip\s*\(/]) }),
+  Object.freeze({ lang: /\.go$/i, patterns: Object.freeze([/\bt\.Skip(?:f|Now)?\s*\(/]) }),
+  Object.freeze({ lang: /\.(?:java|kts?)$/i, patterns: Object.freeze([/@Disabled\b/, /@Ignore\b/]) }),
+  Object.freeze({ lang: /\.rs$/i, patterns: Object.freeze([/#\[ignore(?:\]|\s*=)/]) }),
+  Object.freeze({ lang: /\.cs$/i, patterns: Object.freeze([/\[Ignore(?=[\](])\]?/, /\bSkip\s*=(?!=)/]) }),
+  Object.freeze({ lang: /\.rb$/i, patterns: Object.freeze([/^\s*xit(?=[\s(])/, /^\s*skip(?=\s*$|\s+['"]|\s*\(|\s+(?:if|unless)\b)/]) }),
+]);
+
+const SILENCERS = Object.freeze([
+  /@ts-(?:ignore|nocheck|expect-error)\b/, /\beslint-disable\b/, /\bbiome-ignore\b/, /#\s*type:\s*ignore\b/,
+  /#\s*noqa\b/, /#\s*pylint:\s*disable\b/, /\/\/\s*nolint\b/, /#!?\[allow\(/, /@SuppressWarnings\b/, /\brubocop:disable\b/,
+  /\bNOSONAR\b/, /\bistanbul ignore\b/, /\bc8 ignore\b/, /\bpragma:\s*no cover\b/,
+]);
+
+const ASSERTION = /\bassert\w*\s*[(.]|\bexpect\s*\(|\.should\b|\bt\.(Error|Fatal|Fail)|\bassertEquals|\bassertThat|\bXCTAssert|\bassert!/;
+
+const WORKFLOW_GAINS = Object.freeze([
+  /\bcontinue-on-error:\s*true\b/,
+  /\|\|\s*true\b/,
+  /;\s*exit\s+0\b/,
+  /^\s*(?:-\s*)?if:\s*(?:false\b|\$\{\{\s*false\s*\}\})/,
+]);
+
+// What a removed workflow command was checking. An added command covers it by
+// checking the same kind of thing.
+const COMMAND_KINDS = Object.freeze([
+  /\b(?:tests?|pytest|vitest|jest|rspec|phpunit)\b/,
+  /\b(?:lint|eslint|ruff)\b/,
+  /\b(?:typecheck|type-check|tsc|mypy)\b/,
+  /\bcheck\b/,
+]);
+const RUNNERS = /^(?:npm|pnpm|yarn|bun|bunx|npx|node|make|just|task|go|cargo|pytest|python3?|tox|nox|mvn|\.\/mvnw|gradle|\.\/gradlew|dotnet|bundle|rake|rspec|tsc|eslint|ruff|mypy|vitest|jest|deno|composer|phpunit|uv|poetry|pipenv|turbo|nx)(?=\s|$)/;
+
+const SCRIPT = /^\s*"((?:test|lint|typecheck|type-check|check|verify)(?:[:._-][\w:.-]*)?)"\s*:\s*"((?:\\.|[^"\\])*)"/;
+// The same names are also published packages; a dependency's value is a version.
+const VERSION = /^(?:[\^~<>=*]|v?\d+(?:\.|$)|(?:workspace|npm|file|link|git|github|https?):|git\+|latest$)/;
+const SCRIPT_GAINS = Object.freeze([/\|\|\s*true\b/, /\bexit\s+0\b/, /--passWithNoTests\b/]);
+const NO_VERIFY = /--no-verify\b/;
+
+const STRICT_OFF = /"((?:strict|noImplicit)\w*)"\s*:\s*false\b/;
+const STRICT_ON = /"((?:strict|noImplicit)\w*)"\s*:\s*true\b/;
+
+const COVERAGE = /(?<![\w-])(lines|branches|functions|statements|fail_under)["']?\s*[:=]\s*(\d+(?:\.\d+)?)|(--cov-fail-under)[=\s]+(\d+(?:\.\d+)?)/g;
+
+const RULE_OFF = /["']?([\w@][\w@/-]*)["']?\s*:\s*\[?\s*(?:["'](?:off|warn)["']|0(?![\w.%]))/;
+const RULE_ERROR = /["']?([\w@][\w@/-]*)["']?\s*:\s*\[?\s*(?:["']error["']|2(?![\w.%]))/;
+
+const compareText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const matchesAny = (matchers, file) => matchers.some((matcher) => matcher.test(file));
+const baseName = (file) => file.slice(file.lastIndexOf('/') + 1);
+const isComment = (text) => /^\s*#/.test(text);
+
+/** The first of `patterns` to match, as its match. */
+function first(patterns, text) {
+  for (const pattern of patterns) {
+    const match = pattern.exec(text);
+    if (match) return match;
+  }
+  return null;
+}
+
+const hit = (row, match) => ({ row, matched: match[0].trim() });
+
+/**
+ * Added rows matching, leaving out each one that a removed row had word for
+ * word (bar indentation): a line that moved is not a new loosening.
+ */
+function addedHits(file, patterns) {
+  const removed = new Map();
+  for (const row of file.removed) removed.set(row.text.trim(), (removed.get(row.text.trim()) ?? 0) + 1);
+  const out = [];
+  for (const row of file.added) {
+    const match = first(patterns, row.text);
+    if (!match) continue;
+    const key = row.text.trim();
+    const moved = removed.get(key) ?? 0;
+    if (moved > 0) removed.set(key, moved - 1);
+    else out.push(hit(row, match));
+  }
+  return out;
+}
+
+/** For each pattern, the added rows matching it beyond the number of removed rows that did. */
+function gains(added, removed, patterns) {
+  return patterns.flatMap((pattern) => {
+    const left = removed.filter((row) => pattern.test(row.text));
+    let spare = left.length;
+    const same = new Set(left.map((row) => row.text.trim()));
+    const matching = added.filter((row) => pattern.test(row.text));
+    // Identical lines are paired first, so the item names the line that changed.
+    const changed = matching.filter((row) => {
+      if (!same.has(row.text.trim()) || !spare) return true;
+      spare -= 1;
+      return false;
+    });
+    return changed.slice(spare).map((row) => hit(row, pattern.exec(row.text)));
+  });
+}
+
+/** A workflow line's command and what it checks, or null when it runs no check. */
+function checkCommand(text) {
+  if (isComment(text)) return null;
+  let command = text.trim().replace(/^-\s+/, '');
+  const keyed = /^([\w.-]+):(?:\s+|$)/.exec(command);
+  if (keyed) {
+    if (keyed[1] !== 'run' && keyed[1] !== 'script') return null;
+    command = command.slice(keyed[0].length);
+  }
+  command = command.replace(/^["']/, '');
+  if (!RUNNERS.test(command)) return null;
+  const kinds = COMMAND_KINDS.map((pattern, index) => (pattern.test(command) ? index : -1)).filter((index) => index >= 0);
+  return kinds.length ? { command, kinds } : null;
+}
+
+/** The test script, lint script or the like a package.json line declares. */
+function scriptOf(text) {
+  const match = SCRIPT.exec(text);
+  return match && !VERSION.test(match[2]) ? { name: match[1], value: match[2] } : null;
+}
+
+function skipped(file, { isTest }) {
+  if (!isTest(file.path)) return [];
+  const patterns = SKIPS.filter((entry) => entry.lang.test(file.path)).flatMap((entry) => entry.patterns);
+  return addedHits(file, patterns);
+}
+
+function silenced(file) {
+  return SOURCE.test(file.path) ? addedHits(file, SILENCERS) : [];
+}
+
+function assertions(file, { isTest }) {
+  if (file.status !== 'modified' && file.status !== 'renamed') return [];
+  if (!isTest(file.path) && !isTest(file.from ?? file.path)) return [];
+  const removed = file.removed.filter((row) => ASSERTION.test(row.text));
+  if (removed.length <= file.added.filter((row) => ASSERTION.test(row.text)).length) return [];
+  return removed.map((row) => ({ ...hit(row, ASSERTION.exec(row.text)), side: 'base' }));
+}
+
+function ciAdded(file) {
+  if (!matchesAny(ciMatchers, file.path)) return [];
+  const live = (rows) => rows.filter((row) => !isComment(row.text));
+  return gains(live(file.added), live(file.removed), WORKFLOW_GAINS);
+}
+
+/** `covered` holds every kind of check some added workflow command still runs. */
+function ciRemoved(file, { covered }) {
+  if (!matchesAny(ciMatchers, file.from ?? file.path)) return [];
+  const out = [];
+  for (const row of file.removed) {
+    const found = checkCommand(row.text);
+    if (found && found.kinds.some((kind) => !covered.has(kind))) out.push({ row, matched: found.command, side: 'base' });
+  }
+  return out;
+}
+
+function scriptsAdded(file) {
+  const out = [];
+  const isManifest = baseName(file.path) === 'package.json';
+  if (isManifest) {
+    const before = new Map();
+    for (const row of file.removed) {
+      const script = scriptOf(row.text);
+      if (script) before.set(script.name, script.value);
+    }
+    for (const row of file.added) {
+      const script = scriptOf(row.text);
+      if (!script) continue;
+      for (const pattern of SCRIPT_GAINS) {
+        const match = pattern.exec(script.value);
+        if (match && !pattern.test(before.get(script.name) ?? '')) out.push(hit(row, match));
+      }
+    }
+  }
+  if (isManifest || matchesAny(hookMatchers, file.path)) out.push(...gains(file.added, file.removed, [NO_VERIFY]));
+  return out;
+}
+
+function scriptsRemoved(file) {
+  // A deleted manifest takes its tests with it; nothing was loosened in place.
+  if (baseName(file.path) !== 'package.json' || file.status === 'deleted') return [];
+  const kept = new Set(file.added.map((row) => scriptOf(row.text)?.name));
+  return file.removed.flatMap((row) => {
+    const script = scriptOf(row.text);
+    return script && !kept.has(script.name) ? [{ row, matched: `"${script.name}"`, side: 'base' }] : [];
+  });
+}
+
+function strictAdded(file) {
+  if (!matchesAny(tsconfigMatchers, file.path)) return [];
+  const wasOff = new Set(file.removed.map((row) => STRICT_OFF.exec(row.text)?.[1]));
+  return file.added.flatMap((row) => {
+    const match = STRICT_OFF.exec(row.text);
+    return match && !wasOff.has(match[1]) ? [hit(row, match)] : [];
+  });
+}
+
+function strictRemoved(file) {
+  if (!matchesAny(tsconfigMatchers, file.path) || file.status === 'deleted') return [];
+  const kept = new Set(file.added.flatMap((row) => [STRICT_ON.exec(row.text)?.[1], STRICT_OFF.exec(row.text)?.[1]]));
+  return file.removed.flatMap((row) => {
+    const match = STRICT_ON.exec(row.text);
+    return match && !kept.has(match[1]) ? [{ ...hit(row, match), side: 'base' }] : [];
+  });
+}
+
+const thresholds = (rows) => rows.flatMap((row) => [...row.text.matchAll(COVERAGE)].map((match) => ({
+  row, key: match[1] ?? match[3], value: Number(match[2] ?? match[4]), matched: match[0].replace(/^["']/, ''),
+})));
+
+function coverageLowered(file) {
+  if (!matchesAny(coverageMatchers, file.path) && !matchesAny(ciMatchers, file.path)) return [];
+  const before = thresholds(file.removed);
+  const after = thresholds(file.added);
+  // Numbers that did not change pair off; what is left is compared in order.
+  for (let index = after.length - 1; index >= 0; index -= 1) {
+    const same = before.findIndex((old) => old.key === after[index].key && old.value === after[index].value);
+    if (same >= 0) { before.splice(same, 1); after.splice(index, 1); }
+  }
+  const out = [];
+  for (const now of after) {
+    const same = before.findIndex((old) => old.key === now.key);
+    if (same < 0) continue;
+    const [old] = before.splice(same, 1);
+    if (now.value < old.value) out.push({ row: now.row, matched: now.matched });
+  }
+  return out;
+}
+
+function rulesEased(file) {
+  if (!matchesAny(eslintMatchers, file.path)) return [];
+  const errors = file.removed.flatMap((row) => {
+    const match = RULE_ERROR.exec(row.text);
+    return match ? [{ rule: match[1], hunk: row.hunk }] : [];
+  });
+  return file.added.flatMap((row) => {
+    const match = RULE_OFF.exec(row.text);
+    if (!match) return [];
+    const was = errors.findIndex((old) => old.rule === match[1] && old.hunk === row.hunk);
+    if (was < 0) return [];
+    errors.splice(was, 1);
+    return [hit(row, match)];
+  });
+}
+
+// `added` needs only the new lines, so the guard can run it before an edit
+// lands; `removed` needs the old lines too, and cites the side its item says.
+const DETECTORS = Object.freeze({
+  'test-skipped': { added: [skipped] },
+  'assertions-removed': { removed: [assertions] },
+  'checks-silenced': { added: [silenced] },
+  'ci-loosened': { added: [ciAdded], removed: [ciRemoved] },
+  'scripts-loosened': { added: [scriptsAdded], removed: [scriptsRemoved] },
+  'config-loosened': { added: [strictAdded], removed: [strictRemoved, coverageLowered, rulesEased] },
+});
+
+function testFiles(testPatterns) {
+  const matchers = globs([...DEFAULT_TEST_PATTERNS, ...(testPatterns ?? [])]);
+  return (file) => matchesAny(matchers, file);
+}
+
+/**
+ * What a change loosens, one entry per check in WEAKENING_CHECKS order. An
+ * item on the `base` side is a removed line, cited at the base.
+ *
+ * @param {{files: Array<{path: string, from?: string, status: string,
+ *   added: Array<{line: number, text: string}>, removed: Array<{line: number, text: string}>}>,
+ *   baseSha: string, headSha: string, testPatterns?: string[]}} input `files` is `diffLines` output
+ */
+export function weakening({ files, baseSha, headSha, testPatterns = [] }) {
+  const covered = new Set(files.filter((file) => matchesAny(ciMatchers, file.path))
+    .flatMap((file) => file.added.flatMap((row) => checkCommand(row.text)?.kinds ?? [])));
+  const context = { isTest: testFiles(testPatterns), covered };
+  return WEAKENING_CHECKS.map((id) => {
+    const { added = [], removed = [] } = DETECTORS[id];
+    const items = files.flatMap((file) => [...added, ...removed].flatMap((detect) => detect(file, context)).map((found) => {
+      const side = found.side ?? 'head';
+      const where = side === 'base' ? file.from ?? file.path : file.path;
+      const { line, text } = found.row;
+      return { path: where, line, side, matched: found.matched, text, cite: autorunCite(where, line, side === 'base' ? baseSha : headSha) };
+    }));
+    items.sort((a, b) => compareText(a.path, b.path) || compareText(a.side, b.side) || a.line - b.line || compareText(a.matched, b.matched));
+    return { id, checked: true, items };
+  });
+}
+
+/**
+ * The checks that need only the text being added, for a guard that sees an
+ * edit before there is a diff.
+ *
+ * @param {{path: string, text: string, testPatterns?: string[]}} input `path` relative to the repository, with `/`
+ * @returns {Array<{id: string, line: number, matched: string}>} lines counted within `text`
+ */
+export function weakeningInText({ path, text, testPatterns = [] }) {
+  const file = {
+    path, status: 'modified', removed: [],
+    added: String(text).split(/\r?\n/).map((row, index) => ({ line: index + 1, text: row })),
+  };
+  const context = { isTest: testFiles(testPatterns) };
+  return WEAKENING_CHECKS.flatMap((id) => (DETECTORS[id].added ?? [])
+    .flatMap((detect) => detect(file, context))
+    .sort((a, b) => a.row.line - b.row.line)
+    .map((found) => ({ id, line: found.row.line, matched: found.matched })));
+}
