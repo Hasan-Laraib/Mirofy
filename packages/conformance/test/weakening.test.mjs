@@ -97,6 +97,18 @@ test('two removed expects and one added is assertions-removed with the two remov
   assert.deepEqual(itemsOf('assertions-removed', [file('a.test.js', { status: 'deleted', removed: [[5, 'assert(a)']] })]), []);
 });
 
+test('removed bare Python assert statements are found', () => {
+  const found = itemsOf('assertions-removed', [file('tests/test_a.py', { removed: [[4, '    assert x == y'], [5, '    assert ok, "why"']] })]);
+  assert.deepEqual(found.map((item) => [item.line, item.matched]), [[4, 'assert'], [5, 'assert']]);
+  assert.deepEqual(itemsOf('assertions-removed', [file('test/a.js', { removed: [[4, 'assert x == y']] })]), []);
+});
+
+test('removed Rust assert_eq!, assert_ne! and debug_assert! macros are found', () => {
+  const removed = [[1, '    assert_eq!(a, b);'], [2, '    assert_ne!(a, b);'], [3, '    debug_assert!(ok);'], [4, '    debug_assert_eq!(a, b);']];
+  const found = itemsOf('assertions-removed', [file('tests/a.rs', { removed })]);
+  assert.deepEqual(found.map((item) => item.matched), ['assert_eq!', 'assert_ne!', 'debug_assert!', 'debug_assert_eq!']);
+});
+
 test('a renamed test file cites its removed assertions at the old path', () => {
   const found = itemsOf('assertions-removed', [file('test/b.js', { status: 'renamed', from: 'test/a.js', removed: [[2, 'assert.ok(x);']] })]);
   assert.deepEqual([found[0].path, found[0].cite], ['test/a.js', `test/a.js:2@${BASE}`]);

@@ -52,6 +52,10 @@ const SILENCERS = Object.freeze([
 ]);
 
 const ASSERTION = /\bassert\w*\s*[(.]|\bexpect\s*\(|\.should\b|\bt\.(Error|Fatal|Fail)|\bassertEquals|\bassertThat|\bXCTAssert|\bassert!/;
+// Forms the pattern above misses: Rust's other assertion macros, and Python's
+// bare `assert` statement, which is a statement only in Python.
+const RUST_ASSERTION = /\b(?:assert_(?:eq|ne)|debug_assert(?:_eq|_ne)?)!/;
+const PYTHON_ASSERTION = /^\s*assert\s/;
 
 const WORKFLOW_GAINS = Object.freeze([
   /\bcontinue-on-error:\s*true\b/,
@@ -170,9 +174,11 @@ function silenced(file) {
 function assertions(file, { isTest }) {
   if (file.status !== 'modified' && file.status !== 'renamed') return [];
   if (!isTest(file.path) && !isTest(file.from ?? file.path)) return [];
-  const removed = file.removed.filter((row) => ASSERTION.test(row.text));
-  if (removed.length <= file.added.filter((row) => ASSERTION.test(row.text)).length) return [];
-  return removed.map((row) => ({ ...hit(row, ASSERTION.exec(row.text)), side: 'base' }));
+  const patterns = [ASSERTION, RUST_ASSERTION, ...(/\.py$/i.test(file.path) ? [PYTHON_ASSERTION] : [])];
+  const asserting = (rows) => rows.filter((row) => first(patterns, row.text));
+  const removed = asserting(file.removed);
+  if (removed.length <= asserting(file.added).length) return [];
+  return removed.map((row) => ({ ...hit(row, first(patterns, row.text)), side: 'base' }));
 }
 
 function ciAdded(file) {
