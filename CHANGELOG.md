@@ -17,7 +17,18 @@ stops being one.
 
 ## 2027-01-01
 
-### MCP 2026-07-28, resources and the viewer as an app (unreleased)
+### Released as 0.17.0: MCP 2026-07-28 and the pages as an app
+
+`mirofy-cli` 0.17.0 ships the MCP work described just below: the server answers
+2026-07-28 requests (`server/discover`, per-request `_meta`) beside 2024-11-05
+`initialize`, serves `resources/list` and `resources/read` with the
+`ui://mirofy/viewer` page, and, for hosts that support MCP Apps, attaches the
+`lanes`, `lanes_plan`, `receipt` and `autorun` pages to those tools' results. It
+also carries the minimatch development-dependency update. The GitHub Action pins in
+the README, `docs/github-action.md` and the example workflows move to v0.17.0, and
+the README and `docs/mcp.md` stop calling the MCP work unreleased.
+
+### MCP 2026-07-28, resources and the viewer as an app
 
 The MCP server now answers MCP 2026-07-28 beside 2024-11-05 from one process. A request that names its version in `params._meta` is served statelessly, with `server/discover`, `resultType`, cache hints and the `-32022` and `-32602` errors; any other is answered as before. The era is decided per request because 2026-07-28 has no handshake to decide it at, and a modern-only server was rejected because clients still on `initialize` would break. What a 2024-11-05 client sees changes only in that `initialize` advertises `resources`, `resources/list` and `resources/read` answer, `server/discover` without `_meta` is `-32602` rather than an unknown method, and a client that advertises MCP Apps gets the page metadata. A modern `initialize` is still answered, since a client that tries both may send one. `server/discover` offers only `2026-07-28`, because a client retrying with `2024-11-05` in `_meta` would be refused again. A modern `tools/list` is cached `private` and the other three cacheable results `public`: the list names the viewer only for a client that can show it, so a shared cache could hand one client another's list.
 
