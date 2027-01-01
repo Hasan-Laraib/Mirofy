@@ -86,7 +86,8 @@ function readSide(file, side, text, expected) {
   return { value, gap: value ? null : { path: file, side, reason: why } };
 }
 
-function newPackages(manifests, changeByPath, headSha) {
+/** Names a package.json declares at head that it did not at base, with the gaps found reading it. */
+export function newPackages(manifests, changeByPath, headSha) {
   const items = [];
   const gaps = [];
   for (const { path: file, before, after } of manifests) {
