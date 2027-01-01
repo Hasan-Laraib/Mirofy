@@ -26,7 +26,7 @@ const coverageMatchers = globs([
 const eslintMatchers = globs(['**/.eslintrc', '**/.eslintrc.*', '**/eslint.config.*', '**/package.json']);
 
 // Prose and data name these markers without silencing anything.
-const SOURCE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|pyi?|go|java|kts?|rs|cs|rb|php|c|h|cc|cpp|cxx|hpp|swift|scala|dart|sh)$/i;
+export const SOURCE_FILE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|pyi?|go|java|kts?|rs|cs|rb|php|c|h|cc|cpp|cxx|hpp|swift|scala|dart|sh)$/i;
 
 const JS = /\.(?:[cm]?[jt]sx?|vue|svelte)$/i;
 
@@ -207,7 +207,7 @@ function skipped(file, { isTest }) {
 }
 
 function silenced(file) {
-  return SOURCE.test(file.path) ? addedHits(file, SILENCERS) : [];
+  return SOURCE_FILE.test(file.path) ? addedHits(file, SILENCERS) : [];
 }
 
 function assertions(file, { isTest }) {
@@ -340,8 +340,8 @@ const DETECTORS = Object.freeze({
 const READS = Object.freeze({
   'test-skipped': (file, { isTest }) => isTest(file.path) && SKIPS.some((entry) => entry.lang.test(file.path)),
   'assertions-removed': (file, { isTest }) => (file.status === 'modified' || file.status === 'renamed')
-    && SOURCE.test(file.path) && (isTest(file.path) || isTest(file.from ?? file.path)),
-  'checks-silenced': (file) => SOURCE.test(file.path),
+    && SOURCE_FILE.test(file.path) && (isTest(file.path) || isTest(file.from ?? file.path)),
+  'checks-silenced': (file) => SOURCE_FILE.test(file.path),
   'ci-loosened': (file) => matchesAny(ciMatchers, file.path) || matchesAny(ciMatchers, file.from ?? file.path),
   'scripts-loosened': (file) => baseName(file.path) === 'package.json' || matchesAny(hookMatchers, file.path),
   'config-loosened': (file) => [tsconfigMatchers, coverageMatchers, ciMatchers, eslintMatchers]
