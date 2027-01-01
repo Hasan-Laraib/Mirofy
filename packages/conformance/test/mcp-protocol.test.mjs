@@ -136,7 +136,30 @@ test('another version is refused with what is supported and what was asked', () 
 test('a version that cannot be made a string is refused, not thrown on', () => {
   const response = send('ping', { _meta: modernMeta({ [META.protocolVersion]: JSON.parse('{"toString":1}') }) });
   assert.equal(response.error.code, -32022);
-  assert.equal(typeof response.error.data.requested, 'string');
+  assert.equal(response.error.data.requested, 'a non-string value');
+});
+
+test('a deeply nested array version is refused on the request id, not overflowed on', () => {
+  let version = [];
+  for (let depth = 0; depth < 100000; depth += 1) version = [version];
+  const response = send('tools/list', { _meta: modernMeta({ [META.protocolVersion]: version }) });
+  assert.equal(response.id, 7);
+  assert.equal(response.error.code, -32022);
+  assert.equal(response.error.data.requested, 'a non-string value');
+});
+
+test('a modern unknown method is not found, on the request id', () => {
+  const response = modern('nonesuch/method');
+  assert.equal(response.id, 7);
+  assert.equal(response.error.code, -32601);
+  assert.equal('result' in response, false);
+});
+
+test('a modern tools/call without a name is invalid params', () => {
+  const response = modern('tools/call', { arguments: {} });
+  assert.equal(response.id, 7);
+  assert.equal(response.error.code, -32602);
+  assert.equal('result' in response, false);
 });
 
 test('a modern request without client capabilities is never served', () => {

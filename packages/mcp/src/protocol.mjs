@@ -28,13 +28,12 @@ const UNSUPPORTED_VERSION = -32022;
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-/** A version as text, even one such as `{"toString": 1}` that `String` refuses. */
+/**
+ * A version as text. Objects and arrays are not described: `String` can throw
+ * on one (`{"toString": 1}`) and overflow the stack on a deeply nested array.
+ */
 function versionText(value) {
-  try {
-    return String(value);
-  } catch {
-    return JSON.stringify(value);
-  }
+  return value !== null && typeof value === 'object' ? 'a non-string value' : String(value);
 }
 
 /**
