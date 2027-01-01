@@ -21,6 +21,9 @@
 // because row 6.9 keeps this repository at zero runtime dependencies and MCP
 // over stdio is newline-delimited JSON-RPC 2.0 -- small enough to own.
 //
+// Two revisions are served from the one process: the 2024-11-05 handshake and
+// the stateless 2026-07-28, told apart request by request (protocol.mjs).
+//
 // Everything here is a pure function of (message, context). The stdio wiring
 // lives in bin/mcp.mjs and does nothing but read lines and write lines, so the
 // protocol can be tested without spawning anything.
@@ -46,9 +49,10 @@ import { renderVerifyText } from '../../explain/src/verify-view.mjs';
 import { MAX_HOPS } from '../../explain/src/claims.mjs';
 import { scentJsonText, scentText } from '../../explain/src/scent-view.mjs';
 import { inertJson, renderAutorunMarkdown, renderAutorunText } from '../../explain/src/autorun-view.mjs';
+import { APP_MIME, MODERN_VERSION, UI_EXTENSION, decorate, requestEra, supportsUi } from './protocol.mjs';
 // inertJson: the assert and receipt reports carry autorun commands, so their JSON item is written as the autorun one is.
 
-/** The MCP revision this server implements. */
+/** The MCP revision `initialize` answers with; the stateless one is MODERN_VERSION. */
 export const PROTOCOL_VERSION = '2024-11-05';
 
 const NEWLINE = String.fromCharCode(10);
@@ -62,7 +66,14 @@ export const ERRORS = Object.freeze({
   METHOD_NOT_FOUND: -32601,
   INVALID_PARAMS: -32602,
   INTERNAL: -32603,
+  UNSUPPORTED_VERSION: -32022,
 });
+
+/** What `server/discover` tells a client this server is for. */
+const INSTRUCTIONS = "Mirofy answers questions about this repository's architecture from a scanned evidence graph: "
+  + 'what calls or depends on a component, what a change reaches, whether rules and claims hold, and what runs '
+  + 'automatically. Every answer cites file:line and names what it could not read, so an empty result means '
+  + '"not found", not "does not exist".';
 
 const componentArg = {
   type: 'object',
@@ -953,7 +964,12 @@ function runTool(name, args, context) {
  * host supplies them, so this stays a pure function of (message, context) and
  * the tests drive it without a filesystem or a repository.
  *
- * @param {object} message
+ * A request naming 2026-07-28 in `params._meta` gets that revision's result
+ * shape; any other is answered as a 2024-11-05 one. `session` is a plain
+ * object the host keeps for the life of the process, where `initialize` notes
+ * what the client can show.
+ *
+ * @param {any} message
  * @param {{model: object, graph: object|null, serverInfo?: object,
  *          rules?: Array<object>|null, acknowledgedGaps?: Array<object>,
  *          commitsFor?: (path: string) => Array<object>,
@@ -966,7 +982,7 @@ function runTool(name, args, context) {
  *            maxFiles: number}) => Promise<{receipt: object, warnings: string[]}>,
  *          autorunFor?: () => Promise<{report: object, warnings: string[]}>,
  *          scentFor?: (paths: string[], options: {spread: boolean}) => Promise<object>,
- *          files?: string[]|null}} context
+ *          files?: string[]|null, session?: {ui?: boolean}}} context
  * @returns {object|null|Promise<object>} the response, null for a notification, or a
  *   promise of the response for a tool that answers asynchronously (`hotspots`)
  */
@@ -979,25 +995,52 @@ export function handleMessage(message, context) {
   // protocol violation that clients report as a stray message.
   const isNotification = message.id === undefined || message.id === null;
 
+  const era = requestEra(message);
+  if (era.era === 'invalid') {
+    return isNotification ? null : failure(message.id, era.code, era.message, era.data);
+  }
+  const modern = era.era === 'modern';
+  if (modern && isNotification) return null;
+
+  const serverInfo = context.serverInfo ?? { name: 'mirofy', version: '0.1.0' };
+  const reply = (value, options) => result(message.id, modern ? decorate(value, serverInfo, options) : value);
+
   switch (message.method) {
     case 'initialize':
-      return result(message.id, {
+      if (context.session) context.session.ui = supportsUi(message.params?.capabilities);
+      return reply({
         protocolVersion: PROTOCOL_VERSION,
-        capabilities: { tools: { listChanged: false } },
-        serverInfo: context.serverInfo ?? { name: 'mirofy', version: '0.1.0' },
+        capabilities: { tools: { listChanged: false }, resources: {} },
+        serverInfo,
       });
+
+    case 'server/discover':
+      if (!modern) {
+        if (isNotification) return null;
+        return failure(message.id, ERRORS.INVALID_PARAMS,
+          'server/discover needs io.modelcontextprotocol/protocolVersion and clientCapabilities in params._meta.');
+      }
+      return reply({
+        supportedVersions: [MODERN_VERSION],
+        capabilities: {
+          tools: { listChanged: false },
+          resources: {},
+          extensions: { [UI_EXTENSION]: { mimeTypes: [APP_MIME] } },
+        },
+        instructions: INSTRUCTIONS,
+      }, { cacheable: true });
 
     case 'notifications/initialized':
     case 'initialized':
       return null;
 
     case 'tools/list':
-      return result(message.id, { tools: TOOLS });
+      return reply({ tools: TOOLS }, { cacheable: true });
 
     case 'tools/call': {
       const { name, arguments: args = {} } = message.params ?? {};
       if (!name) return failure(message.id, ERRORS.INVALID_PARAMS, 'tools/call needs a tool name.');
-      const asContent = (error) => result(message.id, {
+      const asContent = (error) => reply({
         content: [{ type: 'text', text: String(error.message ?? error) }],
         isError: true,
       });
@@ -1006,23 +1049,20 @@ export function handleMessage(message, context) {
         // An asynchronous tool answers with a promise of the same response,
         // and its failure is tool content exactly like a synchronous one's.
         if (answer && typeof answer.then === 'function') {
-          return answer.then((value) => result(message.id, value), asContent);
+          return answer.then((value) => reply(value), asContent);
         }
-        return result(message.id, answer);
+        return reply(answer);
       } catch (error) {
         // A bad component id is the caller's mistake, not a server fault, and
         // it comes back as tool content rather than a protocol error: the
         // agent needs to read the message and correct itself, and a JSON-RPC
         // error is not shown to the model in most clients.
-        return result(message.id, {
-          content: [{ type: 'text', text: String(error.message ?? error) }],
-          isError: true,
-        });
+        return asContent(error);
       }
     }
 
     case 'ping':
-      return result(message.id, {});
+      return reply({});
 
     default:
       if (isNotification) return null;
