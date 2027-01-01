@@ -7,10 +7,7 @@ speaks, its resources, and the pages it shows in hosts that support MCP Apps.
 ## Pointing a client at it
 
 What this page describes beyond the 2024-11-05 tools (2026-07-28, resources and
-app pages) is not in the published `mirofy-cli` 0.16.0. It arrives with the next
-release; until then, run `mirofy mcp` from a checkout of this repository
-(`node <checkout>/packages/core/bin/mirofy.mjs mcp`, started in the repository you
-are asking about).
+app pages) needs `mirofy-cli` 0.17.0 or later.
 
 ```json
 { "mcpServers": { "mirofy": { "command": "npx", "args": ["-y", "mirofy-cli", "mcp"] } } }
