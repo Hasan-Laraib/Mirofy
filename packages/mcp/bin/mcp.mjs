@@ -64,6 +64,9 @@ const context = {
   scentFor: (paths, { spread }) => smell(repoRoot, paths, { spread }),
   // The repository's file list, for claims that need to know a file was never there.
   files: (() => { try { return filesOfState(repoRoot, { worktree: true }); } catch { return null; } })(),
+  // What `initialize` learns about a 2024-11-05 client, for the life of this process. No pageFor here:
+  // pages are drawn by `mirofy mcp`, which carries the renderers.
+  session: {},
 };
 
 if (!context.graph) {

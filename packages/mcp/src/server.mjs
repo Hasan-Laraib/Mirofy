@@ -21,10 +21,14 @@
 // because row 6.9 keeps this repository at zero runtime dependencies and MCP
 // over stdio is newline-delimited JSON-RPC 2.0 -- small enough to own.
 //
+// Two revisions are served from the one process: the 2024-11-05 handshake and
+// the stateless 2026-07-28, told apart request by request (protocol.mjs).
+//
 // Everything here is a pure function of (message, context). The stdio wiring
 // lives in bin/mcp.mjs and does nothing but read lines and write lines, so the
 // protocol can be tested without spawning anything.
 
+import { Buffer } from 'node:buffer';
 import { explain, VERBS, indexModel, incompletenessFor } from '../../explain/src/query.mjs';
 import { assertRules, OUTCOMES } from '../../explain/src/assert.mjs';
 import { applyBaseline, readBaseline } from '../../explain/src/baseline.mjs';
@@ -46,12 +50,30 @@ import { renderVerifyText } from '../../explain/src/verify-view.mjs';
 import { MAX_HOPS } from '../../explain/src/claims.mjs';
 import { scentJsonText, scentText } from '../../explain/src/scent-view.mjs';
 import { inertJson, renderAutorunMarkdown, renderAutorunText } from '../../explain/src/autorun-view.mjs';
+import { APP_MIME, MODERN_VERSION, UI_EXTENSION, decorate, requestEra, supportsUi } from './protocol.mjs';
+import { PAGE_META_KEY, VIEWER_RESOURCE, VIEWER_URI, viewerHtml } from './app-view.mjs';
 // inertJson: the assert and receipt reports carry autorun commands, so their JSON item is written as the autorun one is.
 
-/** The MCP revision this server implements. */
+/** The MCP revision `initialize` answers with; the stateless one is MODERN_VERSION. */
 export const PROTOCOL_VERSION = '2024-11-05';
 
 const NEWLINE = String.fromCharCode(10);
+
+/** The tools whose result a host that supports MCP Apps shows as a page. */
+export const UI_TOOLS = Object.freeze(['lanes', 'lanes_plan', 'receipt', 'autorun']);
+
+/** The largest page attached to a result, in UTF-8 bytes. */
+export const PAGE_LIMIT_BYTES = 4 * 1024 * 1024;
+
+// What a UI tool rendered as text, kept on its answer for `pageFor`. A symbol
+// that is not enumerable: nothing copies it, and no response ever carries it.
+const PAGE_VALUE = Symbol('page value');
+
+/** The answer, with the value its page is drawn from attached out of sight. */
+function withPageValue(answer, value) {
+  Object.defineProperty(answer, PAGE_VALUE, { value });
+  return answer;
+}
 
 const JSONRPC = '2.0';
 
@@ -62,7 +84,14 @@ export const ERRORS = Object.freeze({
   METHOD_NOT_FOUND: -32601,
   INVALID_PARAMS: -32602,
   INTERNAL: -32603,
+  UNSUPPORTED_VERSION: -32022,
 });
+
+/** What `server/discover` tells a client this server is for. */
+const INSTRUCTIONS = "Mirofy answers questions about this repository's architecture from a scanned evidence graph: "
+  + 'what calls or depends on a component, what a change reaches, whether rules and claims hold, and what runs '
+  + 'automatically. Every answer cites file:line and names what it could not read, so an empty result means '
+  + '"not found", not "does not exist".';
 
 const componentArg = {
   type: 'object',
@@ -611,13 +640,13 @@ export function lanesToolText(report, warnings) {
 }
 
 function lanesAnswer(context, options) {
-  return Promise.resolve(context.lanesFor(options)).then(({ report, warnings }) => ({
+  return Promise.resolve(context.lanesFor(options)).then(({ report, warnings }) => withPageValue({
     content: [
       { type: 'text', text: lanesToolText(report, warnings ?? []) },
       { type: 'text', text: JSON.stringify(report, null, 2) },
     ],
     isError: false,
-  }));
+  }, { report, warnings: warnings ?? [] }));
 }
 
 /** Shared refusals of `lanes` and `lanes_plan`: no host function, or a command among the arguments. */
@@ -820,13 +849,13 @@ function receiptTool(args, context) {
   }))).then(({ receipt, warnings }) => {
     const body = args.format === 'markdown' ? renderReceiptMarkdown(receipt)
       : [...(warnings ?? []).map((warning) => `warning: ${warning}`), renderReceiptText(receipt, { top })].join('\n');
-    return {
+    return withPageValue({
       content: [
         { type: 'text', text: `${body}\n${RECEIPT_NO_COMMANDS}` },
         { type: 'text', text: inertJson(receipt) },
       ],
       isError: false,
-    };
+    }, { receipt, warnings: warnings ?? [] });
   });
 }
 
@@ -849,7 +878,7 @@ function autorunTool(args, context) {
   if (args.format !== undefined && args.format !== 'text' && args.format !== 'markdown') {
     return unavailable('autorun: `format` is text or markdown.');
   }
-  return Promise.resolve(context.autorunFor()).then(({ report, warnings }) => ({
+  return Promise.resolve(context.autorunFor()).then(({ report, warnings }) => withPageValue({
     content: [
       { type: 'text', text: args.format === 'markdown'
         ? [renderAutorunMarkdown(report), ...(warnings ?? []).map((warning) => `> warning: ${markdownText(warning)}`)].join('\n')
@@ -858,7 +887,7 @@ function autorunTool(args, context) {
       { type: 'text', text: inertJson(report) },
     ],
     isError: false,
-  }));
+  }, { report, warnings: warnings ?? [] }));
 }
 
 /**
@@ -945,6 +974,35 @@ function runTool(name, args, context) {
   });
 }
 
+/** A copy of a UI tool that names the viewer; any other tool as it is. `TOOLS` is never changed. */
+function withViewer(tool) {
+  return UI_TOOLS.includes(tool.name) ? { ...tool, _meta: { ui: { resourceUri: VIEWER_URI } } } : tool;
+}
+
+/**
+ * A UI tool's answer with its page in `_meta`, for a client that can show one.
+ * The content is never changed except to say a page was too large to attach;
+ * no page (no `pageFor`, null, a throw, a refusal) leaves the answer as it was.
+ */
+function attachPage(name, answer, context) {
+  if (!UI_TOOLS.includes(name) || typeof context.pageFor !== 'function' || !answer || answer.isError
+    || answer[PAGE_VALUE] === undefined) return answer;
+  return Promise.resolve()
+    .then(() => context.pageFor(name, answer[PAGE_VALUE]))
+    .then((page) => {
+      if (typeof page !== 'string') return answer;
+      const bytes = Buffer.byteLength(page, 'utf8');
+      if (bytes > PAGE_LIMIT_BYTES) {
+        return {
+          ...answer,
+          content: [...answer.content, { type: 'text', text: `The page was ${bytes} bytes, over the 4 MB an app view takes; `
+            + 'run the command with --format html to write it.' }],
+        };
+      }
+      return { ...answer, _meta: { ...answer._meta, [PAGE_META_KEY]: page } };
+    }, () => answer);
+}
+
 /**
  * Handle one JSON-RPC message.
  *
@@ -953,7 +1011,12 @@ function runTool(name, args, context) {
  * host supplies them, so this stays a pure function of (message, context) and
  * the tests drive it without a filesystem or a repository.
  *
- * @param {object} message
+ * A request naming 2026-07-28 in `params._meta` gets that revision's result
+ * shape; any other is answered as a 2024-11-05 one. `session` is a plain
+ * object the host keeps for the life of the process, where `initialize` notes
+ * what the client can show.
+ *
+ * @param {any} message
  * @param {{model: object, graph: object|null, serverInfo?: object,
  *          rules?: Array<object>|null, acknowledgedGaps?: Array<object>,
  *          commitsFor?: (path: string) => Array<object>,
@@ -966,7 +1029,9 @@ function runTool(name, args, context) {
  *            maxFiles: number}) => Promise<{receipt: object, warnings: string[]}>,
  *          autorunFor?: () => Promise<{report: object, warnings: string[]}>,
  *          scentFor?: (paths: string[], options: {spread: boolean}) => Promise<object>,
- *          files?: string[]|null}} context
+ *          pageFor?: (tool: 'lanes'|'lanes_plan'|'receipt'|'autorun',
+ *            value: {report?: object, receipt?: object, warnings?: string[]}) => Promise<string|null>|string|null,
+ *          files?: string[]|null, session?: {ui?: boolean}}} context
  * @returns {object|null|Promise<object>} the response, null for a notification, or a
  *   promise of the response for a tool that answers asynchronously (`hotspots`)
  */
@@ -979,25 +1044,58 @@ export function handleMessage(message, context) {
   // protocol violation that clients report as a stray message.
   const isNotification = message.id === undefined || message.id === null;
 
+  const era = requestEra(message);
+  if (era.era === 'invalid') {
+    return isNotification ? null : failure(message.id, era.code, era.message, era.data);
+  }
+  const modern = era.era === 'modern';
+  if (modern && isNotification) return null;
+
+  const serverInfo = context.serverInfo ?? { name: 'mirofy', version: '0.1.0' };
+  const reply = (value, options) => result(message.id, modern ? decorate(value, serverInfo, options) : value);
+  // Whether this client can show a page: said on each modern request, or once in a legacy `initialize`.
+  const ui = modern ? supportsUi(era.capabilities) : context.session?.ui === true;
+
   switch (message.method) {
     case 'initialize':
-      return result(message.id, {
+      // Only a 2024-11-05 handshake is remembered: a 2026-07-28 client says what it can show on every request.
+      if (context.session && !modern) context.session.ui = supportsUi(message.params?.capabilities);
+      return reply({
         protocolVersion: PROTOCOL_VERSION,
-        capabilities: { tools: { listChanged: false } },
-        serverInfo: context.serverInfo ?? { name: 'mirofy', version: '0.1.0' },
+        capabilities: { tools: { listChanged: false }, resources: {} },
+        serverInfo,
       });
+
+    case 'server/discover':
+      if (!modern) {
+        if (isNotification) return null;
+        return failure(message.id, ERRORS.INVALID_PARAMS,
+          'server/discover needs io.modelcontextprotocol/protocolVersion and clientCapabilities in params._meta.');
+      }
+      return reply({
+        supportedVersions: [MODERN_VERSION],
+        capabilities: {
+          tools: { listChanged: false },
+          resources: {},
+          extensions: { [UI_EXTENSION]: { mimeTypes: [APP_MIME] } },
+        },
+        instructions: INSTRUCTIONS,
+      }, { cacheable: true });
 
     case 'notifications/initialized':
     case 'initialized':
       return null;
 
     case 'tools/list':
-      return result(message.id, { tools: TOOLS });
+      // The viewer is named only when this client can show it and this host can draw the page;
+      // the list then varies by client, so no shared cache may keep it.
+      return reply({ tools: ui && typeof context.pageFor === 'function' ? TOOLS.map(withViewer) : TOOLS },
+        { cacheable: true, cacheScope: 'private' });
 
     case 'tools/call': {
       const { name, arguments: args = {} } = message.params ?? {};
       if (!name) return failure(message.id, ERRORS.INVALID_PARAMS, 'tools/call needs a tool name.');
-      const asContent = (error) => result(message.id, {
+      const asContent = (error) => reply({
         content: [{ type: 'text', text: String(error.message ?? error) }],
         isError: true,
       });
@@ -1006,23 +1104,40 @@ export function handleMessage(message, context) {
         // An asynchronous tool answers with a promise of the same response,
         // and its failure is tool content exactly like a synchronous one's.
         if (answer && typeof answer.then === 'function') {
-          return answer.then((value) => result(message.id, value), asContent);
+          return answer.then((value) => (ui ? attachPage(name, value, context) : value))
+            .then((value) => reply(value), asContent);
         }
-        return result(message.id, answer);
+        return reply(answer);
       } catch (error) {
         // A bad component id is the caller's mistake, not a server fault, and
         // it comes back as tool content rather than a protocol error: the
         // agent needs to read the message and correct itself, and a JSON-RPC
         // error is not shown to the model in most clients.
-        return result(message.id, {
-          content: [{ type: 'text', text: String(error.message ?? error) }],
-          isError: true,
-        });
+        return asContent(error);
       }
     }
 
+    case 'resources/list':
+      if (isNotification) return null;
+      return reply({ resources: [VIEWER_RESOURCE] }, { cacheable: true });
+
+    case 'resources/read': {
+      if (isNotification) return null;
+      const uri = message.params?.uri;
+      if (uri !== VIEWER_URI) {
+        // An empty `contents` would read as "this resource is empty"; the
+        // caller asked for something that is not here, and is told so.
+        const named = uri === undefined ? ': resources/read needs params.uri'
+          : typeof uri === 'string' ? ` ${JSON.stringify(uri)}` : ': params.uri must be a string';
+        return failure(message.id, ERRORS.INVALID_PARAMS, `Unknown resource${named}.`);
+      }
+      return reply({
+        contents: [{ uri, mimeType: APP_MIME, text: viewerHtml(), _meta: { ui: { prefersBorder: true } } }],
+      }, { cacheable: true });
+    }
+
     case 'ping':
-      return result(message.id, {});
+      return reply({});
 
     default:
       if (isNotification) return null;

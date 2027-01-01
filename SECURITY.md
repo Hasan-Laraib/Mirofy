@@ -46,6 +46,10 @@ than mitigating them:
   The GitHub Action (`action.yml`), not the CLI, is what lists the open pull
   requests (`gh api`) and fetches their heads (`git fetch`), read-only, with
   the token you give it.
+- **The page `mirofy mcp` shows inside a host loads nothing from the
+  network.** The viewer is self-contained, a page travels only in the tool
+  result's `_meta`, not in the text the model reads, and a result without a page
+  is shown as plain text, never as markup.
 - **What `mirofy scent` keeps stays on this machine.** Its store lives in the
   git directory, holds only paths, commit shas and times, and is never
   committed.
