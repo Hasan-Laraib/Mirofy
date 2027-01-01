@@ -78,11 +78,12 @@ test('server/discover says what is served, cacheably', () => {
   assert.match(result.instructions, /file:line/);
 });
 
-test('a modern tools/list is the legacy list, decorated and cacheable', () => {
+test('a modern tools/list is the legacy list, decorated and cacheable by this client alone', () => {
   const { result } = modern('tools/list');
   assert.equal(result.resultType, 'complete');
   assert.equal(result.ttlMs, 3600000);
-  assert.equal(result.cacheScope, 'public');
+  // Its _meta varies with each client's UI support, so no shared cache may keep it.
+  assert.equal(result.cacheScope, 'private');
   assert.deepEqual(result._meta, { [META.serverInfo]: serverInfo });
   assert.deepEqual(result.tools, send('tools/list').result.tools);
 });

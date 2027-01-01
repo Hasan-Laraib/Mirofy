@@ -16,7 +16,10 @@ export const META = Object.freeze({
   serverInfo: 'io.modelcontextprotocol/serverInfo',
 });
 
-/** How long a client may keep a cacheable result: the lists are static per server version. */
+/**
+ * How long a client may keep a cacheable result: the lists are static per server version.
+ * A result that varies with the client's own capabilities passes `cacheScope: 'private'`.
+ */
 export const CACHE = Object.freeze({ ttlMs: 3600000, cacheScope: 'public' });
 
 /** The MCP Apps extension, and the mime type a host must accept to show a page. */
@@ -77,13 +80,13 @@ export function supportsUi(capabilities) {
  *
  * @param {any} resultObject
  * @param {object} serverInfo
- * @param {{cacheable?: boolean}} [options]
+ * @param {{cacheable?: boolean, cacheScope?: 'public'|'private'}} [options]
  */
-export function decorate(resultObject, serverInfo, { cacheable } = {}) {
+export function decorate(resultObject, serverInfo, { cacheable, cacheScope } = {}) {
   return {
     resultType: 'complete',
     ...resultObject,
-    ...(cacheable ? CACHE : {}),
+    ...(cacheable ? { ...CACHE, ...(cacheScope ? { cacheScope } : {}) } : {}),
     _meta: { ...resultObject._meta, [META.serverInfo]: serverInfo },
   };
 }

@@ -1086,7 +1086,10 @@ export function handleMessage(message, context) {
       return null;
 
     case 'tools/list':
-      return reply({ tools: ui ? TOOLS.map(withViewer) : TOOLS }, { cacheable: true });
+      // The viewer is named only when this client can show it and this host can draw the page;
+      // the list then varies by client, so no shared cache may keep it.
+      return reply({ tools: ui && typeof context.pageFor === 'function' ? TOOLS.map(withViewer) : TOOLS },
+        { cacheable: true, cacheScope: 'private' });
 
     case 'tools/call': {
       const { name, arguments: args = {} } = message.params ?? {};

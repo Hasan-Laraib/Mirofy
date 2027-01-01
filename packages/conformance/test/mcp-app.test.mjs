@@ -79,8 +79,19 @@ test('tools/list names the viewer on exactly the four UI tools, for a client tha
   const without = await modern(context, 'tools/list', {}, {});
   assert.ok(without.tools.every((tool) => tool._meta === undefined));
   assert.ok(TOOLS.every((tool) => tool._meta === undefined), 'TOOLS is never changed');
+  assert.equal(withUi.cacheScope, 'private');
+  assert.equal(withUi.ttlMs, 3600000);
   // The copies differ from TOOLS in _meta alone.
   assert.deepEqual(withUi.tools.map(({ _meta, ...tool }) => tool), JSON.parse(JSON.stringify(TOOLS)));
+});
+
+test('a host without pageFor never names the viewer, even to a client that can show it', async () => {
+  const context = { ...makeContext().context, pageFor: undefined };
+  const modernList = await modern(context, 'tools/list', {});
+  assert.ok(modernList.tools.every((tool) => tool._meta === undefined));
+  const session = { ...context, session: {} };
+  await legacy(session, 'initialize', { capabilities: UI_CAPABILITIES });
+  assert.ok((await legacy(session, 'tools/list', {})).tools.every((tool) => tool._meta === undefined));
 });
 
 test('a modern autorun call with UI support carries the page; its content is the same as without', async () => {
