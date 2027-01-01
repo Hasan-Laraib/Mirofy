@@ -226,31 +226,27 @@ function closest(name, targets, fold, limit) {
  * @param {string} name
  * @param {'npm'|'pypi'} ecosystem
  * @param {string[]} declared names the repository already depends on
- * @returns {{target: string, reason: 'edit-distance'|'normalised'|'scope'|'declared'}|null}
+ * @returns {{target: string, reason: 'edit-distance'|'scope'|'declared'}|null}
  */
 export function lookalike(name, ecosystem, declared = []) {
-  // PyPI ignores case, and any run of - _ . is the same project as one -.
+  // PyPI ignores case and reads any run of - _ . as one -, so spellings that
+  // differ only there are one project, never a look-alike.
   const fold = ecosystem === 'pypi' ? normalise : (text) => text.toLowerCase();
-  const typed = name.toLowerCase();
+  const typed = fold(name);
   const popular = POPULAR[ecosystem];
-  if (popular.has(typed) || declared.some((other) => fold(other) === fold(name))) return null;
+  if (popular.has(typed) || declared.some((other) => fold(other) === typed)) return null;
 
   const targets = popularOf(ecosystem);
-  const flat = normalise(name);
-  const same = targets.find((target) => normalise(target) === flat);
-  if (same) return { target: same, reason: 'normalised' };
-
   const scope = scopeOf(typed);
   if (scope && scope !== '@types' && !popularScopes.has(scope) && !declared.some((other) => scopeOf(other) === scope)) {
     const bare = typed.slice(scope.length + 1);
     if (popular.has(bare)) return { target: bare, reason: 'scope' };
   }
 
-  const key = fold(name);
-  if (key.length < MIN_DISTANCE_LENGTH) return null;
-  const near = closest(key, targets, fold, key.length >= 8 ? 2 : 1);
+  if (typed.length < MIN_DISTANCE_LENGTH) return null;
+  const near = closest(typed, targets, fold, typed.length >= 8 ? 2 : 1);
   if (near) return { target: near, reason: 'edit-distance' };
-  const own = closest(key, [...declared].sort(compareText), fold, 1);
+  const own = closest(typed, [...declared].sort(compareText), fold, 1);
   return own ? { target: own, reason: 'declared' } : null;
 }
 
@@ -305,7 +301,56 @@ const VALID_NAME = Object.freeze({
   pypi: /^[A-Za-z0-9](?:[\w.-]*[A-Za-z0-9])?$/,
 });
 
-const keyOf = (dep) => `${dep.ecosystem}:${dep.name}`;
+const keyOf = (dep) => `${dep.ecosystem}:${dep.ecosystem === 'pypi' ? normalise(dep.name) : dep.name}`;
+
+const PRIVATE = 'a private registry is configured for this name; not looked up';
+// An address that is the public registry itself configures nothing private.
+const PUBLIC = /^["']?https?:\/\/(?:registry\.npmjs\.org|registry\.yarnpkg\.com|pypi\.org\/simple|pypi\.python\.org\/simple)\/?["']?$/i;
+
+/**
+ * Which names must not be asked of the public registries, from the texts of the
+ * repository's configuration files at head.
+ *
+ * @param {Map<string, string|null>} files .npmrc, pip.conf, pip.ini, requirements*.txt and pyproject.toml
+ *   by path; null is a file that exists and could not be read, which counts as configured.
+ * @param {string[]} [manifestPaths] the package.json files with new dependencies: an .npmrc counts at
+ *   the root or beside one of them.
+ * @returns {{npm: {all: boolean, scopes: string[]}, pypi: boolean}}
+ */
+export function readPrivateRegistries(files, manifestPaths = []) {
+  const npmDirs = new Set(['', ...manifestPaths.map(dirName)]);
+  const scopes = new Set();
+  let all = false;
+  let pypi = false;
+  for (const [file, text] of files) {
+    const name = baseName(file);
+    if (name === '.npmrc') {
+      if (!npmDirs.has(dirName(file))) continue;
+      if (text == null) { all = true; continue; }
+      for (const row of String(text).split('\n')) {
+        const set = /^\s*(?:(@[^:=\s]+):)?registry\s*=\s*(\S+)/.exec(row);
+        if (!set || PUBLIC.test(set[2])) continue;
+        if (set[1]) scopes.add(set[1]);
+        else all = true;
+      }
+    } else if (name === 'pip.conf' || name === 'pip.ini') {
+      pypi = true;
+    } else if (name === 'pyproject.toml' || REQUIREMENTS.test(name)) {
+      if (text == null) { pypi = true; continue; }
+      for (const row of String(text).split('\n')) {
+        if (/^\s*\[\[\s*tool\.(?:poetry\.source|uv\.index)\s*\]\]/.test(row)) pypi = true;
+        const index = /^\s*(?:--(?:extra-)?index-url(?:\s+|\s*=\s*)|-i\s*)(\S+)/.exec(row);
+        if (index && !PUBLIC.test(index[1])) pypi = true;
+      }
+    }
+  }
+  return { npm: { all, scopes: [...scopes].sort(compareText) }, pypi };
+}
+
+function isPrivate({ ecosystem, name }, configured) {
+  if (ecosystem === 'pypi') return Boolean(configured?.pypi);
+  return Boolean(configured?.npm?.all || configured?.npm?.scopes?.includes(scopeOf(name)));
+}
 
 function registryUrl({ ecosystem, name }) {
   if (ecosystem === 'pypi') return `https://pypi.org/pypi/${encodeURIComponent(name)}/json`;
@@ -323,12 +368,17 @@ function createdOf(ecosystem, body) {
 
 /**
  * One read per new name: is it there, and since when. A failed read is
- * `error`, never a pass.
+ * `error`, never a pass. A name a private registry is configured for is
+ * `error` too and is never sent out, so it neither reads as not-found nor
+ * leaks; `privateRegistries` is what readPrivateRegistries returns.
  *
+ * @param {Array<{ecosystem: 'npm'|'pypi', name: string, registry?: false}>} deps
+ * @param {{fetch?: typeof globalThis.fetch, now?: number, timeoutMs?: number, max?: number,
+ *   privateRegistries?: ReturnType<typeof readPrivateRegistries>}} [options]
  * @returns {Promise<Array<{ecosystem: 'npm'|'pypi', name: string, status: 'found'|'not-found'|'error',
  *   created: string|null, fetchedAt: string, reason?: string}>>}
  */
-export async function registryCheck(deps, { fetch = globalThis.fetch, now = Date.now(), timeoutMs = 5000, max = 50 } = {}) {
+export async function registryCheck(deps, { fetch = globalThis.fetch, now = Date.now(), timeoutMs = 5000, max = 50, privateRegistries } = {}) {
   const names = [...new Map(deps.filter((dep) => dep.registry !== false).map((dep) => [keyOf(dep), dep])).values()];
   const fetchedAt = new Date(now).toISOString();
   const results = new Array(names.length);
@@ -345,14 +395,19 @@ export async function registryCheck(deps, { fetch = globalThis.fetch, now = Date
       return row('error', null, String(error?.message ?? error));
     }
   };
+  const refused = ({ ecosystem, name }, reason) => ({ ecosystem, name, status: 'error', created: null, fetchedAt, reason });
+  // Private names are settled first, so they take none of the limit.
+  const asked = [];
+  names.forEach((dep, index) => {
+    if (isPrivate(dep, privateRegistries)) results[index] = refused(dep, PRIVATE);
+    else asked.push(index);
+  });
   let next = 0;
   await Promise.all(Array.from({ length: IN_FLIGHT }, async () => {
-    while (next < names.length) {
-      const index = next++;
-      const { ecosystem, name } = names[index];
-      results[index] = index < max
-        ? await read(names[index])
-        : { ecosystem, name, status: 'error', created: null, fetchedAt, reason: `over the ${max}-name limit` };
+    while (next < asked.length) {
+      const turn = next++;
+      const index = asked[turn];
+      results[index] = turn < max ? await read(names[index]) : refused(names[index], `over the ${max}-name limit`);
     }
   }));
   return results;

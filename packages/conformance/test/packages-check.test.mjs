@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { POPULAR } from '../../explain/src/popular-packages.mjs';
-import { lookalike, newDependencies, notLocked, packageChecks, registryCheck } from '../../explain/src/packages-check.mjs';
+import { lookalike, newDependencies, notLocked, packageChecks, readPrivateRegistries, registryCheck } from '../../explain/src/packages-check.mjs';
 
 const HEAD = 'a'.repeat(40);
 const NOW = Date.parse('2027-01-01T00:00:00Z');
@@ -16,22 +16,23 @@ const json = (status, body) => ({ status, ok: status >= 200 && status < 300, jso
 test('the popular lists hold well-known names in both ecosystems', () => {
   assert.ok(POPULAR.npm.size > 900 && POPULAR.pypi.size > 900);
   for (const name of ['express', 'react', '@types/node']) assert.ok(POPULAR.npm.has(name), name);
-  for (const name of ['requests', 'django', 'python-dateutil', 'typing-extensions', 'typing_extensions']) assert.ok(POPULAR.pypi.has(name), name);
+  for (const name of ['requests', 'django', 'python-dateutil', 'typing-extensions', 'ruamel-yaml']) assert.ok(POPULAR.pypi.has(name), name);
 });
 
 test('look-alike names', () => {
   assert.deepEqual(lookalike('expresss', 'npm', []), { target: 'express', reason: 'edit-distance' });
   assert.equal(lookalike('express', 'npm', []), null);
   assert.deepEqual(lookalike('exrpess', 'npm', []), { target: 'express', reason: 'edit-distance' });
-  assert.deepEqual(lookalike('Python_Dateutil', 'pypi', []), { target: 'python-dateutil', reason: 'normalised' });
-  assert.deepEqual(lookalike('lodash-debounce', 'npm', []), { target: 'lodash.debounce', reason: 'normalised' });
+  assert.deepEqual(lookalike('Python_Dateutil2', 'pypi', []), { target: 'python-dateutil', reason: 'edit-distance' });
+  assert.deepEqual(lookalike('lodash-debounce', 'npm', []), { target: 'lodash.debounce', reason: 'edit-distance' });
   assert.deepEqual(lookalike('@evil/react', 'npm', []), { target: 'react', reason: 'scope' });
   assert.deepEqual(lookalike('acme-billling', 'npm', ['acme-billing']), { target: 'acme-billing', reason: 'declared' });
 });
 
 test('names that are not look-alikes', () => {
   // A registry treats these spellings as the same project.
-  for (const name of ['Django', 'PyYAML', 'typing-extensions', 'typing_extensions']) assert.equal(lookalike(name, 'pypi', []), null, name);
+  for (const name of ['Python_Dateutil', 'Django', 'PyYAML', 'typing_extensions', 'Typing.Extensions', 'ruamel.yaml']) assert.equal(lookalike(name, 'pypi', []), null, name);
+  assert.equal(lookalike('Acme.Billing_Core', 'pypi', ['acme-billing-core']), null);
   // Only the owner of a scope can publish in it.
   assert.equal(lookalike('@types/nodf', 'npm', []), null);
   assert.equal(lookalike('@babel/cora', 'npm', []), null);
@@ -192,6 +193,47 @@ test('registry: a request that never answers times out', async () => {
   });
   const [result] = await registryCheck([dep('slow')], { fetch, timeoutMs: 20, now: NOW });
   assert.equal(result.status, 'error');
+});
+
+test('private registries are read from configuration texts', () => {
+  const read = (entries, manifests) => readPrivateRegistries(new Map(entries), manifests);
+  const none = { npm: { all: false, scopes: [] }, pypi: false };
+  assert.deepEqual(read([]), none);
+  assert.deepEqual(read([['.npmrc', 'save-exact=true\n# registry=https://x.example\n//x.example/:_authToken=t\nregistry=https://registry.npmjs.org/\n']]), none);
+  assert.deepEqual(read([['.npmrc', '@acme:registry=https://npm.acme.example\r\n']]).npm, { all: false, scopes: ['@acme'] });
+  assert.equal(read([['.npmrc', 'registry = https://npm.acme.example']]).npm.all, true);
+  assert.equal(read([['web/.npmrc', 'registry=https://npm.acme.example']], ['web/package.json']).npm.all, true);
+  assert.equal(read([['docs/.npmrc', 'registry=https://npm.acme.example']], ['web/package.json']).npm.all, false);
+  assert.equal(read([['.npmrc', null]]).npm.all, true);
+  for (const [file, text] of [
+    ['pip.conf', ''], ['ci/pip.ini', '[global]'], ['pyproject.toml', '[[tool.poetry.source]]\nname = "acme"'],
+    ['pyproject.toml', '[[tool.uv.index]]\nurl = "https://x.example"'], ['requirements.txt', '--index-url https://x.example/simple'],
+    ['requirements-dev.txt', '--extra-index-url=https://x.example/simple'], ['requirements.txt', '-i https://x.example/simple'],
+  ]) assert.equal(read([[file, text]]).pypi, true, `${file} ${text}`);
+  assert.equal(read([['requirements.txt', 'six\n--index-url https://pypi.org/simple'], ['pyproject.toml', '[tool.poetry]']]).pypi, false);
+});
+
+test('a name with a private registry is never sent out and never reads as not found', async () => {
+  const seen = [];
+  const fetch = async (url) => { seen.push(url); return json(404, {}); };
+  const deps = [dep('@acme/secret'), dep('@other/open'), dep('plain'), dep('internal-lib', { ecosystem: 'pypi' })];
+  const run = (privateRegistries, extra = {}) => registryCheck(deps, { fetch, now: NOW, privateRegistries, ...extra });
+  const reason = 'a private registry is configured for this name; not looked up';
+
+  const scoped = await run({ npm: { all: false, scopes: ['@acme'] }, pypi: true }, { max: 2 });
+  assert.deepEqual(scoped.map((r) => [r.name, r.status, r.reason]), [
+    ['@acme/secret', 'error', reason], ['@other/open', 'not-found', undefined], ['plain', 'not-found', undefined], ['internal-lib', 'error', reason],
+  ]);
+  assert.deepEqual(seen, ['https://registry.npmjs.org/@other%2Fopen', 'https://registry.npmjs.org/plain']);
+
+  seen.length = 0;
+  const all = await run({ npm: { all: true, scopes: [] }, pypi: false });
+  assert.deepEqual(all.map((r) => r.status), ['error', 'error', 'error', 'not-found']);
+  assert.deepEqual(seen, ['https://pypi.org/pypi/internal-lib/json']);
+
+  const check = byId(packageChecks({ deps, registry: scoped, lockTexts: new Map(), now: NOW }))['package-not-found'];
+  assert.deepEqual([check.items.map((i) => i.name), check.checked], [['@other/open', 'plain'], false]);
+  assert.match(check.reason, /@acme\/secret: a private registry/);
 });
 
 test('package checks offline', () => {

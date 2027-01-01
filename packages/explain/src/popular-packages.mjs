@@ -8,9 +8,8 @@
 // Nothing here is fetched at run time.
 //
 // PyPI names are written as the registry displays them, lower-cased; the set
-// also holds each one's normalised spelling (runs of - _ . as one -), which
-// the registry treats as the same project, and the _ and . spellings that
-// widely used projects are written with in their own metadata and docs.
+// holds each one normalised (PEP 503: runs of - _ . as one -), so a name is
+// normalised the same way before it is looked up.
 
 const NPM = `
 @11ty/eleventy @actions/core @actions/exec @actions/github @actions/io @actions/tool-cache @angular/animations
@@ -291,15 +290,9 @@ widgetsnbextension wrapt wsproto wxpython xarray xdg-base-dirs xformers xgboost 
 yarl yaspin yfinance yt-dlp zappa zarr zipline-reloaded zipp zmq zope.interface
 `;
 
-const OWN_SPELLINGS = `
-typing_extensions typing_inspection annotated_types importlib_metadata charset_normalizer pydantic_core pydantic_settings
-python_multipart python_dotenv huggingface_hub sentence_transformers pytest_asyncio pytest_cov pytest_mock pytest_xdist
-pyasn1_modules et_xmlfile jaraco.classes zope.interface ruamel.yaml ruamel.yaml.clib flask_cors google_auth google_api_core
-`;
-
 const words = (text) => text.trim().split(/\s+/);
 
 export const POPULAR = Object.freeze({
   npm: new Set(words(NPM)),
-  pypi: new Set(words(PYPI).flatMap((name) => [name, name.replace(/[-_.]+/g, '-')]).concat(words(OWN_SPELLINGS))),
+  pypi: new Set(words(PYPI).map((name) => name.replace(/[-_.]+/g, '-'))),
 });
