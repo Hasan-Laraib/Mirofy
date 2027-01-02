@@ -17,7 +17,16 @@ stops being one.
 
 ## 2027-01-02
 
-### Gate and Guard: one policy, checked while the agent edits, at push and on the pull request (unreleased)
+### Released as 0.18.0: Gate and Guard
+
+`mirofy-cli` 0.18.0 ships Gate and Guard, described just below: `mirofy gate`,
+`mirofy guard` with its agent hooks and the pre-push hook, the Action's `gate`,
+`registry` and `allow-gate-changes` inputs with `fail-on: gate-block`, and the MCP
+`gate` tool. The GitHub Action pins in the README, `docs/github-action.md` and the
+example workflows move to v0.18.0, and this repository's own `mirofy-gate.json`
+drops the allow entry that covered `action.yml` while its gate step was new.
+
+### Gate and Guard: one policy, checked while the agent edits, at push and on the pull request
 
 `mirofy gate` gives one verdict for a change (the working tree, `--staged`, or
 `--range base..head`): `pass`, `block` or `unproven`, under the repository's
