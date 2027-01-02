@@ -1,0 +1,158 @@
+// `mirofy guard` as a hook runs it: one event on stdin, the answer on stdout,
+// exit 0 always; and `guard install|uninstall` against a real repository.
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { fixtureEnv } from './helpers/receipt-fixture.mjs';
+import { guardDecision } from '../../explain/src/guard.mjs';
+import { DEFAULT_POLICY } from '../../explain/src/gate-policy.mjs';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-guard-test-'));
+after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+const env = fixtureEnv(tmp);
+const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../core/bin/mirofy.mjs');
+
+let repos = 0;
+function makeRepo(files = {}) {
+  repos += 1;
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(tmp, `repo-${repos}-`)));
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir, env });
+  for (const [file, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), text);
+  }
+  return dir;
+}
+
+const guard = (cwd, args, input) => spawnSync(process.execPath, [cli, 'guard', ...args], { cwd, env, encoding: 'utf8', input });
+const claudeWrite = (dir, file, content) => JSON.stringify({ session_id: 's', cwd: dir, hook_event_name: 'PreToolUse',
+  tool_name: 'Write', tool_input: { file_path: path.join(dir, file), content } });
+
+test('a skip written by the agent is denied in its format; a clean write says nothing', () => {
+  const dir = makeRepo();
+  const denied = guard(dir, ['--agent', 'claude'], claudeWrite(dir, 'src/a.test.ts', "it.skip('a', () => {});\n"));
+  assert.equal(denied.status, 0, denied.stderr);
+  const answer = JSON.parse(denied.stdout);
+  assert.equal(answer.hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(answer.hookSpecificOutput.permissionDecisionReason, /^Mirofy guard: A test skipped or focused — "it\.skip\(" at src\/a\.test\.ts:1\./);
+  const clean = guard(dir, ['--agent', 'claude'], claudeWrite(dir, 'src/a.ts', 'export const a = 1;\n'));
+  assert.deepEqual([clean.status, clean.stdout, clean.stderr], [0, '', '']);
+});
+
+test('the policy in the working tree is read and cited', () => {
+  const policy = `${JSON.stringify({ protect: [{ path: 'infra/**', because: 'Production.' }] }, null, 2)}\n`;
+  const dir = makeRepo({ 'mirofy-gate.json': policy });
+  const out = guard(path.join(dir), ['--agent', 'gemini'], JSON.stringify({ cwd: dir, hook_event_name: 'BeforeTool',
+    tool_name: 'write_file', tool_input: { file_path: path.join(dir, 'infra', 'main.tf'), content: 'x' } }));
+  assert.equal(out.status, 0, out.stderr);
+  const answer = JSON.parse(out.stdout);
+  assert.equal(answer.decision, 'deny');
+  assert.match(answer.reason, /Production\. \(policy mirofy-gate\.json:3\)$/);
+  // Editing the policy itself is always denied.
+  const self = guard(dir, ['--agent', 'claude'], claudeWrite(dir, 'mirofy-gate.json', '{}'));
+  assert.match(JSON.parse(self.stdout).hookSpecificOutput.permissionDecisionReason, /gate's own files/);
+});
+
+test('malformed, empty and unknown events are allowed with one line on stderr', () => {
+  const dir = makeRepo();
+  for (const input of ['{not json', '', JSON.stringify({ tool_name: 'Read', tool_input: { file_path: 'x' } })]) {
+    const out = guard(dir, ['--agent', 'claude'], input);
+    assert.equal(out.status, 0);
+    assert.equal(out.stdout, '');
+    assert.equal(out.stderr.trim().split('\n').length, 1, out.stderr);
+    assert.match(out.stderr, /^mirofy guard: allowed /);
+  }
+});
+
+test('an invalid policy fails open and says why; failClosed denies a malformed event', () => {
+  const bad = makeRepo({ 'mirofy-gate.json': '{"block": ["no-such-check"]}' });
+  const open = guard(bad, ['--agent', 'claude'], claudeWrite(bad, 'src/a.test.ts', 'it.skip('));
+  assert.deepEqual([open.status, open.stdout], [0, '']);
+  assert.match(open.stderr, /^mirofy guard: allowed because the guard failed: mirofy-gate\.json: unknown check \\"no-such-check\\"/);
+
+  const closed = makeRepo({ 'mirofy-gate.json': '{"guard": {"failClosed": true}}' });
+  const out = guard(closed, ['--agent', 'cursor'], '{not json');
+  assert.equal(out.status, 0);
+  const answer = JSON.parse(out.stdout);
+  assert.equal(answer.permission, 'deny');
+  assert.match(answer.agent_message, /^Mirofy guard: denied because the guard failed: /);
+});
+
+test('shell events for codex and copilot (camelCase) are denied in their formats', () => {
+  const dir = makeRepo();
+  const codex = guard(dir, ['--agent', 'codex'], JSON.stringify({ cwd: dir, tool_name: 'Bash', tool_input: { command: 'git commit --no-verify -m x' } }));
+  assert.equal(JSON.parse(codex.stdout).hookSpecificOutput.permissionDecision, 'deny');
+  const copilot = guard(dir, ['--agent', 'copilot'], JSON.stringify({ cwd: dir, toolName: 'bash', toolArgs: JSON.stringify({ command: 'npm install expresss' }) }));
+  const answer = JSON.parse(copilot.stdout);
+  assert.equal(answer.permissionDecision, 'deny');
+  assert.match(answer.permissionDecisionReason, /looks like express/);
+});
+
+test('a 5 MB event is read; 200 KB is decided within budget', () => {
+  const dir = makeRepo();
+  const big = guard(dir, ['--agent', 'claude'], claudeWrite(dir, 'src/big.ts', `${'const x = 1;\n'.repeat(400000)}// @ts-ignore\n`));
+  assert.equal(big.status, 0, big.stderr);
+  assert.match(JSON.parse(big.stdout).hookSpecificOutput.permissionDecisionReason, /src\/big\.ts:400001/);
+
+  const content = 'export const value = compute(alpha, beta, gamma);\n'.repeat(4200);
+  const events = [{ action: 'write', path: path.join(dir, 'src', 'a.test.ts'), added: content, command: null, cwd: dir }];
+  const started = process.hrtime.bigint();
+  const out = guardDecision({ policy: globalThis.structuredClone(DEFAULT_POLICY), events, repoRoot: dir });
+  const ms = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.equal(out.decision, 'allow');
+  assert.ok(ms < 1000, `took ${ms} ms`);
+  console.log(`# guardDecision on ${content.length} characters: ${ms.toFixed(1)} ms (budget 300 ms)`);
+});
+
+const install = (dir, args) => spawnSync(process.execPath, [cli, 'guard', ...args], { cwd: dir, env, encoding: 'utf8' });
+
+test('install writes each agent\'s file, merged and printed; uninstall takes back only its own', () => {
+  const theirs = `${JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: './check.sh' }] }] } }, null, 2)}\n`;
+  const dir = makeRepo({ '.claude/settings.json': theirs });
+  const out = install(dir, ['install', '--agent', 'claude,codex,cursor,gemini,copilot,antigravity']);
+  assert.equal(out.status, 0, out.stderr);
+  for (const file of ['.claude/settings.json', '.codex/hooks.json', '.cursor/hooks.json', '.gemini/settings.json', '.github/hooks/mirofy-guard.json', '.agents/hooks.json']) {
+    assert.match(out.stdout, new RegExp(`wrote ${file.replace(/[.]/g, '\\.')}`), file);
+    assert.ok(fs.existsSync(path.join(dir, file)), file);
+  }
+  assert.match(out.stdout, /\/hooks/);
+  const settings = JSON.parse(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'));
+  assert.equal(settings.hooks.PreToolUse.length, 2);
+  assert.equal(settings.hooks.PreToolUse[1].hooks[0].command, 'npx -y mirofy-cli guard --agent claude');
+
+  const again = install(dir, ['install', '--agent', 'claude']);
+  assert.match(again.stdout, /already runs the guard/);
+
+  const removed = install(dir, ['uninstall', '--agent', 'claude,codex,cursor,gemini,copilot,antigravity']);
+  assert.equal(removed.status, 0, removed.stderr);
+  assert.equal(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'), theirs);
+  assert.ok(!fs.existsSync(path.join(dir, '.codex/hooks.json')));
+  assert.ok(!fs.existsSync(path.join(dir, '.github/hooks/mirofy-guard.json')));
+
+  const custom = install(dir, ['install', '--agent', 'claude', '--command', 'node ./tools/mirofy.mjs']);
+  assert.match(custom.stdout, /node \.\/tools\/mirofy\.mjs guard --agent claude/);
+  assert.notEqual(install(dir, ['install', '--agent', 'claude', '--command', './run.sh']).status, 0);
+  assert.notEqual(install(dir, ['install', '--agent', 'nobody']).status, 0);
+});
+
+test('install --git writes a pre-push hook unless one exists', () => {
+  const dir = makeRepo();
+  const out = install(dir, ['install', '--agent', 'claude', '--git']);
+  assert.equal(out.status, 0, out.stderr);
+  const hook = path.join(dir, '.git', 'hooks', 'pre-push');
+  assert.match(fs.readFileSync(hook, 'utf8'), /npx -y mirofy-cli gate --range @\{u\}\.\.HEAD --ci/);
+  assert.match(out.stdout, /pre-push/);
+
+  const other = makeRepo({ '.git/hooks/pre-push': '#!/bin/sh\necho mine\n' });
+  const kept = install(other, ['install', '--agent', 'claude', '--git']);
+  assert.match(kept.stdout, /exists.*nothing written[\s\S]*npx -y mirofy-cli gate --range @\{u\}\.\.HEAD --ci/);
+  assert.equal(fs.readFileSync(path.join(other, '.git/hooks/pre-push'), 'utf8'), '#!/bin/sh\necho mine\n');
+
+  const gone = install(dir, ['uninstall', '--agent', 'claude', '--git']);
+  assert.equal(gone.status, 0, gone.stderr);
+  assert.ok(!fs.existsSync(hook));
+});

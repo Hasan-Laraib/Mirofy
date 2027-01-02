@@ -88,6 +88,7 @@ function usage() {
   ${SELF} impact [directory] [output.html] [--repo path] [--base ref] [--head ref] [--files a,b | --files -] [--staged | --working-tree] [--depth N] [--max-files 5000] [--test-pattern glob] [--rules path] [--no-base-scan] [--top 40] [--format text|json|markdown|html] [--json] [--out dir]   what a change reaches by imports: files, components, tests, cycles and rules, every link cited
   ${SELF} receipt [directory] [--repo path] [--staged | --range base..head] [--claims file|-] [--rules path] [--baseline file | --no-baseline] [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]] [--test-pattern glob]... [--max-files 5000] [--top 40] [--format text|json|markdown|html] [--out file] [--budget 24] [--theme light|dark] [--lang en] [--ci] [--allow-unproven] [--allow-gate-changes]   one receipt for a change (default: the working tree against HEAD): the architecture delta, what it reaches, the rules it crosses, the claims checked, and Proof only when you pass --prove
 ${GATE_USAGE.map((line) => `  ${SELF} gate ${line}`).join(NEWLINE)}
+${GUARD_USAGE.map((line) => `  ${SELF} guard ${line}`).join(NEWLINE)}
   ${SELF} autorun [directory] [--format text|json|markdown|html] [--out file] [--theme light|dark] [--lang en] [--no-blame] [--ci]   what the repository runs by itself and when (agent hooks and MCP servers, editor tasks, devcontainer commands, install scripts, git hooks, CI events and steps, permission grants), each cited with the commit that added it, and hidden Unicode in instruction files; nothing is run; --ci exits 1 on hidden Unicode (html: one offline page, the map)
   ${SELF} scent backfill|tidy|--why <path> [directory] [--since spec] [--now iso] [--no-spread] [--format text|markdown|json] [--json]   scent — marks that fade, from reverts: which files were reverted recently, and which files import them
   ${SELF} timeline --diagram <out.timeline.json> [--title text] [--events 60]   tags and hotfix/revert/incident commits as a timeline
@@ -3713,6 +3714,230 @@ const GATE_USAGE = [
   'init [directory] [--print] [--force]   draft mirofy-gate.json from CONTRIBUTING, AGENTS.md and the pull-request template, each drafted field citing its sentence',
 ];
 
+const GUARD_USAGE = [
+  '--agent claude|codex|cursor|gemini|copilot|antigravity [--policy file] [--test-pattern glob]...   a coding agent\'s pre-edit and pre-shell hook: reads one event on stdin and denies it, in that agent\'s format and with the reason cited, when it would skip or focus a test, silence a check, loosen CI, a check script or a strictness setting, add an automatic trigger or hidden Unicode, touch a protected path or the gate\'s own files, delete or rewrite a test from the shell, skip git hooks, or install a package named like a well-known one; reads only the event and mirofy-gate.json from the working tree; any failure allows the event (one line on stderr) unless the policy sets guard.failClosed',
+  'install --agent <agent>[,<agent>...] [--git] [--command "<how to run mirofy>"] [directory]   write the guard\'s hook entry into each agent\'s project configuration (merged: other hooks are kept), print each file written; --command defaults to "npx -y mirofy-cli"; --git also writes a pre-push hook running the gate on what is pushed, unless one exists',
+  'uninstall --agent <agent>[,<agent>...] [--git] [directory]   remove only the entries guard install wrote',
+];
+
+/** The gate's policy in the working tree, for the guard: the event it judges has not happened yet. */
+async function guardPolicy(given) {
+  const [{ gateFileLocation }, { repositoryTop }, { POLICY_FILE, readPolicy }] = await Promise.all(
+    ['gate-repo', 'git-history', 'gate-policy'].map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
+  const here = process.cwd();
+  const location = gateFileLocation(here, given ?? POLICY_FILE);
+  const repoRoot = location.fromTop === null
+    ? repositoryTop(here) ?? here
+    : path.resolve(location.full, ...location.fromTop.split('/').map(() => '..'));
+  let stat = null;
+  try { stat = fs.lstatSync(location.full); } catch { /* no policy: the default */ }
+  if (stat === null && given !== undefined) throw new Error(`there is no policy ${location.shown}`);
+  // A link is never followed: the policy that judges is the file at that path.
+  if (stat?.isSymbolicLink()) throw new Error(`the policy ${location.shown} is a link, which the guard does not follow`);
+  const text = stat === null ? null : fs.readFileSync(location.full, 'utf8');
+  const { policy, lines, source } = readPolicy(text, location.shown);
+  return { policy, lines, repoRoot, policyFile: source === 'default' ? null : location.fromTop ?? location.shown };
+}
+
+/** The most a hook event on stdin may hold. */
+const MAX_GUARD_EVENT_BYTES = 32 * 1024 * 1024;
+
+/**
+ * `mirofy guard --agent <x>`: one hook event on stdin, allowed (no output) or
+ * denied in the agent's own format, always with exit 0. Any failure allows
+ * the event and says why in one line on stderr, unless the policy sets
+ * guard.failClosed, when it denies with that reason.
+ */
+async function commandGuard(argv) {
+  if (argv[0] === 'install' || argv[0] === 'uninstall') {
+    await commandGuardInstall(argv[0], argv.slice(1));
+    return;
+  }
+  if (argv.includes('--help') || argv.includes('-h')) {
+    console.log(`Usage:${NEWLINE}${GUARD_USAGE.map((line) => `  ${SELF} guard ${line}`).join(NEWLINE)}`);
+    return;
+  }
+  const flags = {};
+  const testPatterns = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const value = argv[i];
+    if (value === '--agent' || value === '--policy' || value === '--test-pattern') {
+      const next = argv[i + 1];
+      if (next === undefined || next.startsWith('--')) fail(`guard: ${value} needs a value.`);
+      if (value === '--test-pattern') testPatterns.push(next); else flags[value.slice(2)] = next;
+      i += 1;
+      continue;
+    }
+    fail(`guard: unknown argument ${value}.${NEWLINE}${NEWLINE}${usage()}`);
+  }
+  const [{ AGENTS, readEvents, denyOutput }, { guardDecision, guardReasonText }, { jsonQuote }] = await Promise.all(
+    ['guard-agents', 'guard', 'autorun'].map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
+  if (!AGENTS.includes(flags.agent)) fail(`guard: --agent must be one of ${AGENTS.join(', ')}.`);
+  const { agent } = flags;
+  let failClosed = false;
+  let camelCase = false;
+  const say = (line) => process.stderr.write(`mirofy guard: ${line}${NEWLINE}`);
+  const deny = (text) => {
+    const answer = denyOutput(agent, text, { camelCase });
+    process.stdout.write(answer.stdout);
+    process.exitCode = answer.exitCode;
+  };
+  process.exitCode = 0;
+  try {
+    const raw = fs.readFileSync(0);
+    if (raw.length > MAX_GUARD_EVENT_BYTES) throw new Error(`the event is ${raw.length} bytes, over the ${MAX_GUARD_EVENT_BYTES}-byte limit`);
+    const { policy, lines, repoRoot, policyFile } = await guardPolicy(flags.policy);
+    failClosed = policy.guard.failClosed === true;
+    const events = readEvents(agent, raw.toString('utf8'));
+    camelCase = events.some((event) => event.camelCase === true);
+    if (events.every((event) => event.action === 'other')) {
+      const tool = events[0]?.tool;
+      const what = `an event it does not read${tool ? ` (tool ${jsonQuote(tool)})` : ''}`;
+      if (failClosed) deny(`Mirofy guard: denied ${what}, because the policy sets guard.failClosed.`);
+      else say(`allowed ${what}`);
+      return;
+    }
+    const { decision, reasons } = guardDecision({ policy, events, repoRoot, testPatterns, lines, policyFile });
+    if (decision === 'deny') deny(guardReasonText(reasons));
+  } catch (error) {
+    const first = jsonQuote(String(error?.message ?? error).split(/\r?\n/)[0]).slice(1, -1);
+    if (failClosed) deny(`Mirofy guard: denied because the guard failed: ${first}`);
+    else say(`allowed because the guard failed: ${first}`);
+  }
+}
+
+const PRE_PUSH_MARK = '# Written by mirofy guard install --git: the gate judges what is pushed.';
+
+/** The pre-push hook `guard install --git` writes, and the line it asks to add to one that exists. */
+function prePushHook(runner) {
+  const line = `${runner} gate --range @{u}..HEAD --ci`;
+  const text = ['#!/bin/sh', PRE_PUSH_MARK,
+    '# A branch with no upstream yet is judged on its pull request instead.',
+    'if git rev-parse --abbrev-ref --symbolic-full-name @{u} >/dev/null 2>&1; then',
+    `  ${line}`,
+    'fi', ''].join('\n');
+  return { line, text };
+}
+
+/** Refuses a path inside `root` that passes through a link: a file is never written through one. */
+function throughLink(root, relative) {
+  let at = root;
+  for (const part of relative.split('/')) {
+    at = path.join(at, part);
+    try {
+      if (fs.lstatSync(at).isSymbolicLink()) return path.relative(root, at).split(path.sep).join('/');
+    } catch { return null; }
+  }
+  return null;
+}
+
+/**
+ * `mirofy guard install|uninstall`: the guard's hook entry in each agent's
+ * project configuration, inside the repository only. Install merges and
+ * prints each file it wrote; uninstall removes only the entries it wrote.
+ */
+async function commandGuardInstall(verb, argv) {
+  const positional = [];
+  const flags = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const value = argv[i];
+    if (value === '--git') { flags.git = true; continue; }
+    if (value === '--agent' || (value === '--command' && verb === 'install')) {
+      const next = argv[i + 1];
+      if (next === undefined || next.startsWith('--')) fail(`guard ${verb}: ${value} needs a value.`);
+      flags[value.slice(2)] = next;
+      i += 1;
+      continue;
+    }
+    if (value.startsWith('--')) fail(`guard ${verb}: unknown flag ${value}.${NEWLINE}${NEWLINE}${usage()}`);
+    positional.push(value);
+  }
+  if (positional.length > 1) fail(`guard ${verb}: one directory at a time, not ${positional.length}.`);
+  const [{ AGENTS, installSpec }, { repositoryTop, gitRunner }] = await Promise.all(
+    ['guard-agents', 'git-history'].map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
+  const agents = String(flags.agent ?? '').split(',').map((agent) => agent.trim()).filter(Boolean);
+  if (!agents.length) fail(`guard ${verb}: --agent names one or more of ${AGENTS.join(', ')}, separated by commas.`);
+  for (const agent of agents) if (!AGENTS.includes(agent)) fail(`guard ${verb}: unknown agent ${JSON.stringify(agent)}; the agents are ${AGENTS.join(', ')}.`);
+  const runner = String(flags.command ?? 'npx -y mirofy-cli').trim();
+  if (/(?:^|\s)guard(?:\s|$)/.test(runner)) {
+    fail(`guard install: --command is how to run Mirofy, such as "node ./bin/mirofy.mjs"; "guard --agent <agent>" is added for each agent.`);
+  }
+  const target = path.resolve(positional[0] ?? '.');
+  if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) fail(`No such directory: ${target}`);
+  const top = repositoryTop(target);
+  if (flags.git && top === null) fail(`guard ${verb}: --git needs a git repository, and ${target} is in none.`);
+  const root = top ?? target;
+  const label = `mirofy guard ${verb}`;
+
+  for (const agent of [...new Set(agents)]) {
+    let spec;
+    try {
+      spec = installSpec(agent, { command: runner });
+    } catch (error) {
+      fail(`guard ${verb}: ${error.message}`);
+    }
+    const linked = throughLink(root, spec.file);
+    if (linked) fail(`guard ${verb}: ${linked} is a link; Mirofy writes no file through a link. Add the entry to ${spec.file} by hand.`);
+    const full = path.join(root, ...spec.file.split('/'));
+    const existing = fs.existsSync(full) ? fs.readFileSync(full, 'utf8') : null;
+    if (verb === 'install') {
+      let merged;
+      try { merged = spec.merge(existing); } catch (error) { fail(`guard install: ${error.message}`); }
+      if (merged === existing) {
+        console.log(`${label}: ${spec.file} already runs the guard for ${agent}`);
+      } else {
+        fs.mkdirSync(path.dirname(full), { recursive: true });
+        fs.writeFileSync(full, merged);
+        console.log(`${label}: wrote ${spec.file} (${agent}: ${spec.command})`);
+      }
+      if (agent === 'codex') {
+        console.log('  codex runs a project hook only once it is trusted: open /hooks in a codex session and trust this one; a changed hook must be trusted again.');
+      }
+      continue;
+    }
+    if (existing === null) { console.log(`${label}: no ${spec.file}; nothing to remove for ${agent}`); continue; }
+    let left;
+    try { left = spec.remove(existing); } catch (error) { fail(`guard uninstall: ${error.message}`); }
+    if (left === existing) { console.log(`${label}: ${spec.file} has no guard entry for ${agent}`); continue; }
+    const rest = JSON.parse(left.replace(/^\uFEFF/, ''));
+    if (Object.keys(rest).every((key) => key === 'version')) {
+      fs.unlinkSync(full);
+      console.log(`${label}: removed ${spec.file}, which held only the guard's entry`);
+    } else {
+      fs.writeFileSync(full, left);
+      console.log(`${label}: removed the guard's entry from ${spec.file}`);
+    }
+  }
+
+  if (!flags.git) return;
+  const git = gitRunner(root);
+  const hookFile = path.resolve(root, git(['rev-parse', '--git-path', 'hooks/pre-push']).trim());
+  const common = path.resolve(root, git(['rev-parse', '--git-common-dir']).trim());
+  const inside = (dir) => { const rel = path.relative(dir, hookFile); return rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
+  const { line, text } = prePushHook(runner);
+  if (verb === 'uninstall') {
+    const current = fs.existsSync(hookFile) ? fs.readFileSync(hookFile, 'utf8') : null;
+    if (current !== null && current.includes(PRE_PUSH_MARK) && current.replace(/\r\n/g, '\n') === text) {
+      fs.unlinkSync(hookFile);
+      console.log(`${label}: removed the pre-push hook ${hookFile}`);
+    } else console.log(`${label}: no pre-push hook written by guard install at ${hookFile}; nothing removed`);
+    return;
+  }
+  if (!inside(root) && !inside(common)) {
+    console.log(`${label}: git's hooks are outside this repository (core.hooksPath); nothing written. Add this line to your pre-push hook:${NEWLINE}  ${line}`);
+    return;
+  }
+  if (fs.existsSync(hookFile)) {
+    const current = fs.readFileSync(hookFile, 'utf8');
+    if (current.replace(/\r\n/g, '\n') === text) console.log(`${label}: ${hookFile} already runs the gate`);
+    else console.log(`${label}: a pre-push hook exists at ${hookFile}; nothing written. Add this line to it:${NEWLINE}  ${line}`);
+    return;
+  }
+  fs.mkdirSync(path.dirname(hookFile), { recursive: true });
+  fs.writeFileSync(hookFile, text, { mode: 0o755 });
+  console.log(`${label}: wrote ${hookFile} (pre-push: ${line})`);
+}
+
 /**
  * `mirofy gate`: one verdict for one change, in this process. Everything the
  * user passed is checked before anything is read. Without --ci it reports and
@@ -4470,6 +4695,9 @@ switch (command) {
     break;
   case 'gate':
     await commandGate(args);
+    break;
+  case 'guard':
+    await commandGuard(args);
     break;
   case 'autorun':
     await commandAutorun(args);
