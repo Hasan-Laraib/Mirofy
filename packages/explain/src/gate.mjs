@@ -20,6 +20,12 @@ import { allowed, levelOf } from './gate-policy.mjs';
 export const GATE_CLAIM = 'One verdict for one change under the policy the repository owns, read from the base side. Each check matches '
   + 'lines, files and scans, never runs the change, and cites what it found. A check that had input and could not read it is never a pass.';
 
+/** What the output's two lists of lesser things hold, carried in the JSON so a reader need not guess. */
+export const GATE_LEGEND = Object.freeze({
+  warnings: 'warn-level findings, each {id, title, fix, policyLine, items} like a reason; they never change the verdict',
+  notes: 'strings: what the run could not do, cut or did not read, and gate edits that do not block',
+});
+
 export const VERDICTS = Object.freeze(['pass', 'block', 'unproven']);
 
 /** What each check is called, in the order they are reported. */
@@ -92,10 +98,9 @@ export function fixFor(id, item, policy) {
   const template = FIX_HINTS[id] ?? '';
   const because = id === 'disclosure-missing' ? policy?.require?.disclosure?.because ?? REQUIRE_KEYS[id]
     : REQUIRE_KEYS[id] ?? item?.because ?? '';
-  return template
-    .replace('{target}', String(item?.target ?? '?'))
-    .replace('{days}', String(item?.days ?? '?'))
-    .replace('{because}', String(because).replace(/[.\s]+$/, ''));
+  // A function, so a `$&` in repository text is kept as it is.
+  const values = { target: String(item?.target ?? '?'), days: String(item?.days ?? '?'), because: String(because).replace(/[.\s]+$/, '') };
+  return template.replace(/\{(target|days|because)\}/g, (_match, key) => values[key]);
 }
 
 /**
@@ -118,7 +123,8 @@ function lineCite(policySource, policyLines, key) {
  * @param {Map<string, number>} [input.policyLines] readPolicy().lines
  * @param {{base: any, head: any, mode: string}} input.change
  * @param {Array<{id: string, checked?: boolean, applicable?: boolean, reason?: string|null, items?: any[]}>} input.checks
- * @param {string[]} [input.warnings] what the run could not do or cut, said beside the verdict
+ * @param {string[]} [input.warnings] strings: what the run could not do or cut, said beside the verdict. They go to
+ *   `notes` in the output; the output's `warnings` are the warn-level findings, in the shape of `reasons`.
  * @param {boolean} [input.allowGateChanges] the run accepts edits to the gate's own files
  * @param {any[]|null} [input.registry] registryCheck() results, with their fetch time, or null when not asked
  */
@@ -189,6 +195,7 @@ export function assembleGate({ policy, policySource, policyLines = new Map(), ch
     checks: shaped,
     registry: registry ? registry.map((entry) => ({ ...entry })) : null,
     notes: [...warnings],
+    legend: GATE_LEGEND,
     claim: GATE_CLAIM,
   };
 }
@@ -203,8 +210,10 @@ export function policyWords(policy) {
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
-/** The verdict's first line: `BLOCK  3 reasons · 2 warnings · policy mirofy-gate.json@abc1234`. */
+/** The verdict's first line: `BLOCK  3 reasons · 2 warnings · policy mirofy-gate.json@abc1234`, then ` · N not applicable` when N > 0. */
 export function verdictLine(gate) {
   const counted = gate.verdict === 'unproven' ? `${asArray(gate.unproven).length} unproven` : plural(asArray(gate.reasons).length, 'reason');
-  return `${String(gate.verdict).toUpperCase()}  ${counted} \u00B7 ${plural(asArray(gate.warnings).length, 'warning')} \u00B7 ${policyWords(gate.policy)}`;
+  const notApplicable = asArray(gate.notApplicable).length;
+  return `${String(gate.verdict).toUpperCase()}  ${counted} \u00B7 ${plural(asArray(gate.warnings).length, 'warning')} \u00B7 ${policyWords(gate.policy)}`
+    + (notApplicable ? ` \u00B7 ${notApplicable} not applicable` : '');
 }

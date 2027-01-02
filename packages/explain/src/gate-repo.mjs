@@ -14,10 +14,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readAutorun } from '../../scanner/src/adapters/autorun.mjs';
 import {
-  ChangeSetError, blobsAt, diffLines, filesOfState, gitRunner, isIgnoredByGit, mergeBase, repositoryTop, resolveCommit,
+  ChangeSetError, blobsAt, canonicalPath, diffLines, filesOfState, gitRunner, isIgnoredByGit, mergeBase, repositoryTop, resolveCommit,
   storedText, withIndexCheckout, withRevisionCheckout, workingTreeChanges,
 } from './git-history.mjs';
-import { rulesLocation } from './impact-repo.mjs';
 import { compileGlob } from './impact.mjs';
 import { readClaims } from './claims.mjs';
 import { parseRange } from './receipt.mjs';
@@ -48,6 +47,29 @@ const isManifest = (file) => {
 const result = (id, items, extra = {}) => ({ id, checked: true, applicable: true, reason: null, items, ...extra });
 const inapplicable = (id, reason) => ({ id, checked: true, applicable: false, reason, items: [] });
 const undecided = (id, reason, items = []) => ({ id, checked: false, applicable: true, reason, items });
+
+const within = (relative) => relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+
+/**
+ * Where a file that defines the gate is (the policy, the rule file), found
+ * lexically: only the repository's top and `dir` are made canonical, never
+ * the file, so a link at that path is the link, not the file it points to. A
+ * change that turns the policy into a link to a looser file then changes the
+ * path's blob, and is the change editing its own gate.
+ *
+ * @returns {{shown: string, fromTop: string|null, full: string}}
+ */
+export function gateFileLocation(dir, given) {
+  const text = String(given);
+  const top = repositoryTop(dir);
+  const from = canonicalPath(dir);
+  let full = path.isAbsolute(text) ? path.resolve(text) : path.resolve(from, text);
+  // An absolute path spelled through another name for the same directory: its directory, never the file, made canonical.
+  if (top !== null && path.isAbsolute(text) && !within(path.relative(top, full))) full = path.join(canonicalPath(path.dirname(full)), path.basename(full));
+  const fromTop = top === null ? null : path.relative(top, full);
+  if (fromTop === null || !within(fromTop)) return { shown: text.split('\\').join('/'), fromTop: null, full };
+  return { shown: path.relative(from, full).split(path.sep).join('/'), fromTop: fromTop.split(path.sep).join('/'), full };
+}
 
 /** The root of a checkout made for the directory `inside` it, given the directory's path from the top. */
 function rootOf(inside, prefix) {
@@ -93,7 +115,7 @@ export async function gateForRepository(dir, {
   let text = body === null || body === undefined ? null : String(body);
   if (text !== null && text.length > MAX_BODY_CHARACTERS) {
     text = text.slice(0, MAX_BODY_CHARACTERS);
-    notes.push(`the pull-request text is over 64 KB; only its first ${MAX_BODY_CHARACTERS} characters were read`);
+    notes.push(`the pull-request text is over 64 K characters; only its first ${MAX_BODY_CHARACTERS} were read`);
   }
 
   // 2. The two sides.
@@ -123,9 +145,23 @@ export async function gateForRepository(dir, {
     try { return fs.readFileSync(path.join(dir, file), 'utf8').replace(/\r\n/g, '\n'); } catch { return null; }
   };
   const baseText = (file) => storedText(dir, `${baseSha}:./${file}`);
+  /**
+   * A file that defines the gate, at the head, by its path from the top. In the
+   * working tree a link is never followed: it is read as git would store it,
+   * its target's path.
+   */
+  const gateFileAtHead = ({ fromTop, full }) => {
+    if (parsed) return storedText(dir, `${headSha}:${fromTop}`);
+    if (staged) return storedText(dir, `:${fromTop}`);
+    let stat;
+    try { stat = fs.lstatSync(full); } catch { return null; }
+    if (stat.isSymbolicLink()) return fs.readlinkSync(full).split(path.sep).join('/');
+    if (isIgnoredByGit(dir, full)) return storedText(dir, `${baseSha}:${fromTop}`);
+    try { return fs.readFileSync(full, 'utf8').replace(/\r\n/g, '\n'); } catch { return null; }
+  };
 
   // 3. The policy, from the base side unless the base has none.
-  const policyLocation = rulesLocation(dir, policyPath ?? POLICY_FILE);
+  const policyLocation = gateFileLocation(dir, policyPath ?? POLICY_FILE);
   let policyText = null;
   let policyHead = null;
   let policySource = { source: 'default', path: null, revision: null };
@@ -133,18 +169,14 @@ export async function gateForRepository(dir, {
   if (policyLocation.fromTop === null) {
     // Outside the repository: one file, the same on both sides.
     try {
-      policyText = fs.readFileSync(policyLocation.outside, 'utf8');
+      policyText = fs.readFileSync(policyLocation.full, 'utf8');
     } catch (error) {
       throw new ChangeSetError(`could not read the policy ${policyLocation.shown}: ${message(error)}`);
     }
     policySource = { source: 'given', path: policyLocation.shown, revision: null };
   } else {
     const before = storedText(dir, `${baseSha}:${policyLocation.fromTop}`);
-    const full = path.resolve(dir, policyPath ?? POLICY_FILE);
-    if (parsed) policyHead = storedText(dir, `${headSha}:${policyLocation.fromTop}`);
-    else if (staged) policyHead = storedText(dir, `:${policyLocation.fromTop}`);
-    else if (isIgnoredByGit(dir, full)) policyHead = before;
-    else { try { policyHead = fs.readFileSync(full, 'utf8').replace(/\r\n/g, '\n'); } catch { policyHead = null; } }
+    policyHead = gateFileAtHead(policyLocation);
     if (before !== null) {
       policyText = before;
       policySource = { source: 'base', path: policyLocation.shown, revision: baseSha };
@@ -242,8 +274,11 @@ export async function gateForRepository(dir, {
   const packageResults = packageChecks({ deps: found.deps, declared, gaps: found.gaps, lockTexts, registry: registryResults, now });
   for (const entry of packageResults) {
     if (entry.id === 'package-brand-new') {
-      const at = registryResults?.[0] ? Date.parse(registryResults[0].fetchedAt) : now;
-      entry.items = entry.items.map((item) => ({ ...item, days: Math.max(0, Math.floor((at - Date.parse(item.created)) / 86_400_000)) }));
+      // Each name is dated against its own read.
+      const fold = (dep) => `${dep.ecosystem}:${dep.ecosystem === 'pypi' ? dep.name.toLowerCase().replace(/[-_.]+/g, '-') : dep.name}`;
+      const readAt = new Map(asArray(registryResults).map((read) => [fold(read), Date.parse(read.fetchedAt)]));
+      entry.items = entry.items.map((item) => ({ ...item,
+        days: Math.max(0, Math.floor(((readAt.get(fold(item)) ?? now) - Date.parse(item.created)) / 86_400_000)) }));
     }
     if (entry.id === 'package-lookalike' && found.notRead.length) entry.notRead = found.notRead;
     checks.push(entry);
@@ -256,12 +291,17 @@ export async function gateForRepository(dir, {
 
   // 8. Rules, claims and the rule file's own edits: the receipt, only when there is a rule file or a claim to read.
   const gateItems = policyChange ? [policyChange] : [];
-  const rulesAt = rulesLocation(dir, rulesPath ?? RULE_FILE);
+  const rulesAt = gateFileLocation(dir, rulesPath ?? RULE_FILE);
   const rulesBefore = rulesAt.fromTop === null ? null : storedText(dir, `${baseSha}:${rulesAt.fromTop}`);
-  const rulesAfter = rulesAt.fromTop === null ? null : headText(path.relative(dir, path.resolve(dir, rulesPath ?? RULE_FILE)).split(path.sep).join('/'));
+  const rulesAfter = rulesAt.fromTop === null ? null : gateFileAtHead(rulesAt);
+  // The rule file's own edit, by its blob at that path: known whether or not its rules can be read, and never through a link.
+  const rulesEdited = rulesBefore !== null && rulesBefore !== rulesAfter
+    ? [{ path: rulesAt.shown, line: null, code: rulesAfter === null ? 'rule-file-removed' : 'rule-file-changed',
+      detail: `the change ${rulesAfter === null ? 'removes' : 'edits'} the rule file ${rulesAt.shown}` }]
+    : [];
   const rulesSomewhere = rulesAt.fromTop === null ? Boolean(rulesPath) : rulesBefore !== null || rulesAfter !== null;
   const hasClaims = claims !== null && claims !== undefined;
-  let gateEdited = result('gate-edited', gateItems);
+  let gateEdited = result('gate-edited', [...gateItems, ...rulesEdited]);
   if (!rulesSomewhere && !hasClaims) {
     checks.push(inapplicable('rule-violation', 'no rule file'), inapplicable('claim-contradicted', 'no claims given'));
   } else {
@@ -271,19 +311,17 @@ export async function gateForRepository(dir, {
       });
       checks.push(ruleCheck(receipt.rules), claimCheck(receipt.claims));
       const edits = asArray(receipt.gateChanges);
-      const blocking = edits.filter((entry) => entry.ci || entry.code === 'rule-file-changed');
-      gateEdited = result('gate-edited', [...gateItems, ...blocking.map((entry) => ({ path: null, line: null, code: entry.code, detail: entry.message }))]);
-      for (const entry of edits) if (!blocking.includes(entry)) notes.push(entry.message);
+      // The rule file's own edit is read above, by path; the receipt adds what it knows besides (rules removed, the baseline).
+      const own = new Set(['rule-file-changed', 'rule-file-removed']);
+      const blocking = edits.filter((entry) => entry.ci && !own.has(entry.code));
+      gateEdited = result('gate-edited', [...gateItems, ...rulesEdited,
+        ...blocking.map((entry) => ({ path: null, line: null, code: entry.code, detail: entry.message }))]);
+      for (const entry of edits) if (!blocking.includes(entry) && !own.has(entry.code)) notes.push(entry.message);
     } catch (error) {
       const why = `the rules and claims could not be read: ${message(error)}`;
       checks.push(rulesSomewhere ? undecided('rule-violation', why) : inapplicable('rule-violation', 'no rule file'),
         hasClaims ? undecided('claim-contradicted', why) : inapplicable('claim-contradicted', 'no claims given'));
-      // What the change did to the rule file is still known when its rules cannot be read.
-      const edited = rulesBefore !== null && rulesBefore !== rulesAfter
-        ? [{ path: rulesAt.shown, line: null, code: 'rule-file-changed',
-          detail: `the change ${rulesAfter === null ? 'removes' : 'edits'} the rule file ${rulesAt.shown}, and its rules could not be read` }]
-        : [];
-      if (rulesSomewhere) gateEdited = undecided('gate-edited', why, [...gateItems, ...edited]);
+      if (rulesSomewhere) gateEdited = undecided('gate-edited', why, [...gateItems, ...rulesEdited]);
     }
   }
   checks.push(gateEdited);

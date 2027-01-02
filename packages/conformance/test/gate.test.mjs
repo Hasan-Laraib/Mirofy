@@ -162,3 +162,15 @@ test('the card page: every gate string in all 12 locales, Arabic right to left, 
   assert.match(html, /\\u\{202E\}/);
   assert.match(html, /<code dir="ltr">/);
 });
+
+test('fix hints keep replacement patterns in repository text as they are', () => {
+  assert.equal(fixFor('package-lookalike', { target: "$&$'x" }), "Check the name: it looks like $&$'x.");
+  assert.equal(fixFor('protected-path', { because: 'keep $` and $1' }), 'This path needs a maintainer: keep $` and $1');
+});
+
+test('the first line counts what was not applicable, and the JSON says what warnings and notes hold', () => {
+  const out = gate([check('rule-violation', [], { applicable: false, reason: 'no rule file' })]);
+  assert.match(verdictLine(out), /^PASS {2}0 reasons · 0 warnings · policy mirofy-gate\.json@bbbbbbb · 1 not applicable$/);
+  assert.match(out.legend.warnings, /warn-level findings/);
+  assert.match(out.legend.notes, /strings/);
+});

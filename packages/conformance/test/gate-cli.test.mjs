@@ -223,3 +223,48 @@ test('a deleted test file blocks, by the default patterns and by --test-pattern'
   assert.equal(patterned.status, 1);
   assert.deepEqual(deleted(JSON.parse(patterned.stdout)), ['checks/foo.check.js', 'src/math.test.js']);
 });
+
+test('a policy turned into a link to a looser file is the change editing its own gate', () => {
+  const strict = `${JSON.stringify({ version: 1 }, null, 2)}\n`;
+  const loose = `${JSON.stringify({ block: [], warn: [] }, null, 2)}\n`;
+  const repo = makeRepo({ 'mirofy-gate.json': strict, 'docs/loose.json': loose });
+  repo.git('checkout', '-q', '-b', 'swap');
+  repo.write({ 'src/math.test.js': SKIPPED });
+  repo.git('add', 'src/math.test.js');
+  // A link (mode 120000) whose blob is the target path, made without touching the disk.
+  const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo.dir, env, input: 'docs/loose.json', encoding: 'utf8' }).trim();
+  repo.git('update-index', '--add', '--cacheinfo', `120000,${blob},mirofy-gate.json`);
+  repo.git('commit', '-q', '-m', 'swap');
+  // The checkout at the head holds the link, where the platform can make one.
+  let linked = false;
+  try {
+    fs.rmSync(path.join(repo.dir, 'mirofy-gate.json'));
+    fs.symlinkSync('docs/loose.json', path.join(repo.dir, 'mirofy-gate.json'));
+    linked = true;
+  } catch { /* no links here: the range is still read from git */ }
+  const out = run(repo.dir, ['--range', 'main..swap', '--format', 'json']);
+  assert.equal(out.status, 0, out.stderr);
+  const gate = JSON.parse(out.stdout);
+  assert.equal(gate.policy.path, 'mirofy-gate.json');
+  assert.equal(gate.policy.source, 'base');
+  assert.equal(gate.verdict, 'block');
+  assert.deepEqual(gate.reasons.map((reason) => reason.id), ['test-skipped', 'gate-edited']);
+  if (linked) {
+    // The working tree against the swap commit: the link is read as a link, never followed.
+    repo.git('checkout', '-q', 'swap');
+    const here = JSON.parse(run(repo.dir, ['--format', 'json']).stdout);
+    assert.equal(here.policy.path, 'mirofy-gate.json');
+  }
+});
+
+test('the first line says how many checks were not applicable', () => {
+  const repo = makeRepo();
+  const out = run(repo.dir, []);
+  assert.match(out.stdout, /^PASS {2}0 reasons · 0 warnings · policy default · \d+ not applicable\n/);
+});
+
+test('a pull-request text over 64 K characters is cut, and the note says so in characters', async () => {
+  const repo = makeRepo();
+  const { gate } = await gateForRepository(repo.dir, { body: 'x'.repeat(70000) });
+  assert.ok(gate.notes.some((note) => /over 64 K characters; only its first 65536 were read/.test(note)), gate.notes.join('\n'));
+});
