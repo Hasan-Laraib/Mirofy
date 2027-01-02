@@ -60,7 +60,7 @@ range passes under it, with `--allow-gate-changes` for the commit that adds it.
 The `registry` input's description no longer lists the look-alike check, which
 is offline. The README, `SECURITY.md`, the npm README, `SKILL.md` and the
 example workflows describe all of it, and the README's self-scan figures and
-`assets/pipeline.svg` move to 2,361 facts, 387 files and 51 gaps.
+`assets/pipeline.svg` move to 2,361 facts, 387 files and 51 gaps. The skill bundle (`npm run build:skill`) now ships `packages/core/gate`, the gate's page view, which it had refused to build without.
 
 ## 2027-01-01
 

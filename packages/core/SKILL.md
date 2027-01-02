@@ -14,8 +14,7 @@ Create a self-contained, interactive HTML diagram from a small typed JSON specif
 
 ## Scan-first: derive the diagram from a real repository
 
-When the diagram must describe code that exists, do not author it from
-memory. Derive it:
+When the diagram must describe code that exists, do not author it from memory. Derive it:
 
 ```bash
 npm run scan      # repository -> evidence graph (facts and gaps)
@@ -28,30 +27,9 @@ file it could not analyse, `compile` records every object it omitted and why.
 Carry those forward to the user; a diagram that silently omits half a system
 is worse than one that says what it left out.
 
-Use the fast path below when the user is describing something that does not
-exist yet, or when no repository is available.
+Use the fast path below when the user is describing something that does not exist yet, or when no repository is available.
 
-## Before saying a change is done: the gate
-
-When you have changed code in a repository, check the change against the
-repository's own policy (`mirofy-gate.json`, or the default) before you report
-it finished:
-
-```bash
-node bin/mirofy.mjs gate                          # the working tree against HEAD
-node bin/mirofy.mjs gate --staged                 # the index
-node bin/mirofy.mjs gate --range main..HEAD --ci  # a branch; exit 1 on block or unproven
-```
-
-It answers `pass`, `block` or `unproven`, each reason cited `file:line@commit`
-with a fix: a skipped or focused test, removed assertions, a silenced check,
-loosened CI, scripts or strictness settings, a package named like a well-known
-one or missing from the lockfile, a new automatic trigger, hidden Unicode, a
-protected path. Fix the cause; never skip the test or add a silencer to get a
-pass, and never edit `mirofy-gate.json` yourself: a change to it blocks. If the
-repository installed the guard (`mirofy guard install --agent <agent>`), an
-edit it denies comes back with the same cited reason. Over MCP the same check
-is the `gate` tool. Report `unproven` as unproven, never as a pass.
+**Before saying a code change is done**, run `node bin/mirofy.mjs gate` (the working tree; `--staged`, or `--range main..HEAD --ci` for a branch; the MCP `gate` tool is the same check). It answers `pass`, `block` or `unproven` under the repository's `mirofy-gate.json`, each reason cited `file:line@commit` with a fix: a skipped or focused test, removed assertions, a silenced check, loosened CI, scripts or strictness settings, a package named like a well-known one or missing from the lockfile, a new automatic trigger, hidden Unicode, a protected path. Fix the cause; never skip the test or add a silencer to pass, never edit `mirofy-gate.json` yourself (that blocks), and report `unproven` as unproven. An edit the guard (`mirofy guard`) denies comes back with the same cited reason.
 
 ## Fast authoring path
 
