@@ -129,6 +129,90 @@ test('a 5 MB event is read; 200 KB is decided within budget', () => {
   console.log(`# guardDecision on ${content.length} characters: ${ms.toFixed(1)} ms (budget 300 ms)`);
 });
 
+test('fix round 1: started in a subdirectory, the policy at the top still judges', () => {
+  const policy = `${JSON.stringify({ protect: [{ path: 'infra/**', because: 'Production.' }] }, null, 2)}\n`;
+  const dir = makeRepo({ 'mirofy-gate.json': policy, 'pkg/index.js': 'x\n' });
+  const out = guard(path.join(dir, 'pkg'), ['--agent', 'claude'], claudeWrite(dir, 'infra/main.tf', 'x'));
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(JSON.parse(out.stdout).hookSpecificOutput.permissionDecisionReason, /Production\. \(policy mirofy-gate\.json:3\)$/);
+});
+
+/** Another name for `target`: a junction on Windows, a directory link elsewhere; null where neither can be made. */
+function otherName(target) {
+  const alias = path.join(tmp, `alias-${repos}-${Math.random().toString(36).slice(2, 8)}`);
+  try {
+    if (process.platform === 'win32') execFileSync('cmd', ['/c', 'mklink', '/J', alias, target], { stdio: 'ignore' });
+    else fs.symlinkSync(target, alias, 'dir');
+    return fs.existsSync(path.join(alias, '.git')) ? alias : null;
+  } catch {
+    return null;
+  }
+}
+
+test('fix round 1: a repository reached through another name for its path is still judged', (t) => {
+  const policy = `${JSON.stringify({ protect: [{ path: 'infra/**', because: 'Production.' }] }, null, 2)}\n`;
+  const dir = makeRepo({ 'mirofy-gate.json': policy, 'src/keep.js': 'x\n' });
+  const alias = otherName(dir);
+  if (!alias) { t.skip('neither a junction nor a directory link can be made here'); return; }
+  const event = (file, content) => JSON.stringify({ cwd: alias, tool_name: 'Write', tool_input: { file_path: path.join(alias, file), content } });
+  for (const cwd of [alias, dir]) {
+    const skip = guard(cwd, ['--agent', 'claude'], event('src/a.test.ts', "it.skip('a', () => {});\n"));
+    assert.match(skip.stdout, /src\/a\.test\.ts:1/, `${cwd}: ${skip.stderr}`);
+    const infra = guard(cwd, ['--agent', 'claude'], event('infra/new/main.tf', 'x'));
+    assert.match(infra.stdout, /Production\./, `${cwd}: ${infra.stderr}`);
+    const shell = guard(cwd, ['--agent', 'claude'], JSON.stringify({ cwd: alias, tool_name: 'Bash',
+      tool_input: { command: `rm ${path.join(alias, 'src', 'a.test.ts')}` } }));
+    assert.match(shell.stdout, /Test files deleted/, `${cwd}: ${shell.stderr}`);
+  }
+});
+
+test('fix round 1: argument errors fail open with one stderr line and exit 0', () => {
+  const dir = makeRepo();
+  for (const args of [['--agent', 'nobody'], ['--agent', 'claude', '--bogus'], [], ['--agent']]) {
+    const out = guard(dir, args, claudeWrite(dir, 'src/a.test.ts', 'it.skip('));
+    assert.equal(out.status, 0, args.join(' '));
+    assert.equal(out.stdout, '');
+    assert.equal(out.stderr.trim().split('\n').length, 1, out.stderr);
+    assert.match(out.stderr, /^mirofy guard: allowed because /);
+  }
+});
+
+test('fix round 1: a build missing the guard\'s modules fails open', () => {
+  const core = path.resolve(path.dirname(cli), '..');
+  const copy = path.join(tmp, `broken-${repos}`, 'core');
+  for (const file of ['bin/mirofy.mjs', 'package.json', 'renderers/shared/diagram-types.mjs']) {
+    fs.mkdirSync(path.dirname(path.join(copy, file)), { recursive: true });
+    fs.copyFileSync(path.join(core, file), path.join(copy, file));
+  }
+  const dir = makeRepo();
+  const out = spawnSync(process.execPath, [path.join(copy, 'bin/mirofy.mjs'), 'guard', '--agent', 'claude'],
+    { cwd: dir, env, encoding: 'utf8', input: claudeWrite(dir, 'src/a.test.ts', 'it.skip(') });
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(out.stdout, '');
+  assert.match(out.stderr, /^mirofy guard: allowed because the guard failed: .*guard/);
+});
+
+test('fix round 1: an event over the size limit is refused while it is read, and allowed', () => {
+  const dir = makeRepo();
+  const out = spawnSync(process.execPath, [cli, 'guard', '--agent', 'claude'],
+    { cwd: dir, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+      input: claudeWrite(dir, 'src/a.test.ts', `it.skip(${'x'.repeat(33 * 1024 * 1024)}`) });
+  assert.equal(out.status, 0);
+  assert.equal(out.stdout, '');
+  assert.match(out.stderr, /^mirofy guard: allowed because the guard failed: the event is over the 33554432-byte limit/);
+});
+
+test('fix round 1: install refuses a directory at the file\'s path, and says what it wrote and what not', () => {
+  const dir = makeRepo();
+  fs.mkdirSync(path.join(dir, '.codex', 'hooks.json'), { recursive: true });
+  const out = install(dir, ['install', '--agent', 'claude,codex,cursor']);
+  assert.equal(out.status, 2);
+  assert.match(out.stderr, /\.codex\/hooks\.json is a directory/);
+  assert.match(out.stderr, /nothing written/);
+  assert.ok(!fs.existsSync(path.join(dir, '.claude', 'settings.json')));
+  assert.ok(!fs.existsSync(path.join(dir, '.cursor', 'hooks.json')));
+});
+
 const install = (dir, args) => spawnSync(process.execPath, [cli, 'guard', ...args], { cwd: dir, env, encoding: 'utf8' });
 
 test('install writes each agent\'s file, merged and printed; uninstall takes back only its own', () => {

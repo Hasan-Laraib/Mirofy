@@ -3720,14 +3720,31 @@ const GUARD_USAGE = [
   'uninstall --agent <agent>[,<agent>...] [--git] [directory]   remove only the entries guard install wrote',
 ];
 
-/** The gate's policy in the working tree, for the guard: the event it judges has not happened yet. */
+/**
+ * A module of this build, or a thrown error when it is missing: the guard
+ * must fail open, and `bundledModule` exits instead.
+ */
+async function guardModule(name) {
+  const relative = `explain/src/${name}.mjs`;
+  const found = stepCandidates(relative).find((candidate) => fs.existsSync(candidate));
+  if (!found) throw new Error(`this build is missing ${relative}`);
+  return import(pathToFileURL(found).href);
+}
+
+/**
+ * The gate's policy in the working tree, for the guard: the event it judges
+ * has not happened yet. Without --policy it is mirofy-gate.json at the
+ * repository's top, wherever the hook was started; --policy is read from the
+ * working directory.
+ */
 async function guardPolicy(given) {
   const [{ gateFileLocation }, { repositoryTop }, { POLICY_FILE, readPolicy }] = await Promise.all(
-    ['gate-repo', 'git-history', 'gate-policy'].map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
+    ['gate-repo', 'git-history', 'gate-policy'].map(guardModule));
   const here = process.cwd();
-  const location = gateFileLocation(here, given ?? POLICY_FILE);
+  const top = repositoryTop(here);
+  const location = gateFileLocation(given === undefined ? top ?? here : here, given ?? POLICY_FILE);
   const repoRoot = location.fromTop === null
-    ? repositoryTop(here) ?? here
+    ? top ?? here
     : path.resolve(location.full, ...location.fromTop.split('/').map(() => '..'));
   let stat = null;
   try { stat = fs.lstatSync(location.full); } catch { /* no policy: the default */ }
@@ -3735,17 +3752,56 @@ async function guardPolicy(given) {
   // A link is never followed: the policy that judges is the file at that path.
   if (stat?.isSymbolicLink()) throw new Error(`the policy ${location.shown} is a link, which the guard does not follow`);
   const text = stat === null ? null : fs.readFileSync(location.full, 'utf8');
-  const { policy, lines, source } = readPolicy(text, location.shown);
+  const { policy, lines, source } = readPolicy(text, location.fromTop ?? location.shown);
   return { policy, lines, repoRoot, policyFile: source === 'default' ? null : location.fromTop ?? location.shown };
 }
 
 /** The most a hook event on stdin may hold. */
 const MAX_GUARD_EVENT_BYTES = 32 * 1024 * 1024;
 
+/** The hook event on stdin, refused as soon as it passes the limit. */
+async function guardEventText() {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of process.stdin) {
+    size += chunk.length;
+    if (size > MAX_GUARD_EVENT_BYTES) {
+      process.stdin.destroy();
+      throw new Error(`the event is over the ${MAX_GUARD_EVENT_BYTES}-byte limit`);
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+/** A directory by its canonical name, or null when it is not there. */
+function canonicalDirectory(dir) {
+  if (typeof dir !== 'string' || !path.isAbsolute(dir)) return null;
+  try { return fs.realpathSync.native(dir); } catch { return null; }
+}
+
+/**
+ * A file path with its directory spelled canonically: the nearest directory
+ * that exists is made canonical and the rest added back. The file itself is
+ * never resolved, so a link is judged by its own path.
+ */
+function canonicalFile(file, cwd) {
+  if (typeof file !== 'string' || !file || file.includes('\0')) return file;
+  const full = path.resolve(typeof cwd === 'string' && path.isAbsolute(cwd) ? cwd : process.cwd(), file);
+  const rest = [path.basename(full)];
+  for (let dir = path.dirname(full); ; dir = path.dirname(dir)) {
+    const canonical = canonicalDirectory(dir);
+    if (canonical !== null) return path.join(canonical, ...rest);
+    if (path.dirname(dir) === dir) return full;
+    rest.unshift(path.basename(dir));
+  }
+}
+
 /**
  * `mirofy guard --agent <x>`: one hook event on stdin, allowed (no output) or
- * denied in the agent's own format, always with exit 0. Any failure allows
- * the event and says why in one line on stderr, unless the policy sets
+ * denied in the agent's own format, always with exit 0. Any failure, a bad
+ * argument or a missing module included, allows the event and says why in
+ * one line on stderr, unless the policy could be read and sets
  * guard.failClosed, when it denies with that reason.
  */
 async function commandGuard(argv) {
@@ -3757,62 +3813,75 @@ async function commandGuard(argv) {
     console.log(`Usage:${NEWLINE}${GUARD_USAGE.map((line) => `  ${SELF} guard ${line}`).join(NEWLINE)}`);
     return;
   }
-  const flags = {};
-  const testPatterns = [];
-  for (let i = 0; i < argv.length; i += 1) {
-    const value = argv[i];
-    if (value === '--agent' || value === '--policy' || value === '--test-pattern') {
-      const next = argv[i + 1];
-      if (next === undefined || next.startsWith('--')) fail(`guard: ${value} needs a value.`);
-      if (value === '--test-pattern') testPatterns.push(next); else flags[value.slice(2)] = next;
-      i += 1;
-      continue;
-    }
-    fail(`guard: unknown argument ${value}.${NEWLINE}${NEWLINE}${usage()}`);
-  }
-  const [{ AGENTS, readEvents, denyOutput }, { guardDecision, guardReasonText, repoRelative }, { jsonQuote }] = await Promise.all(
-    ['guard-agents', 'guard', 'autorun'].map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
-  if (!AGENTS.includes(flags.agent)) fail(`guard: --agent must be one of ${AGENTS.join(', ')}.`);
-  const { agent } = flags;
+  process.exitCode = 0;
+  // One line, quoted as JSON quotes it, with DEL and the C1 controls escaped too.
+  const oneLine = (text) => JSON.stringify(String(text).split(/\r?\n/)[0]).slice(1, -1)
+    .replace(/[\u007f-\u009f]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  const say = (line) => process.stderr.write(`mirofy guard: ${line}${NEWLINE}`);
   let failClosed = false;
   let camelCase = false;
-  const say = (line) => process.stderr.write(`mirofy guard: ${line}${NEWLINE}`);
-  const deny = (text) => {
-    const answer = denyOutput(agent, text, { camelCase });
-    process.stdout.write(answer.stdout);
-    process.exitCode = answer.exitCode;
-  };
-  process.exitCode = 0;
+  let deny = null;
   try {
-    const raw = fs.readFileSync(0);
-    if (raw.length > MAX_GUARD_EVENT_BYTES) throw new Error(`the event is ${raw.length} bytes, over the ${MAX_GUARD_EVENT_BYTES}-byte limit`);
+    // A hook that exits 2 denies every event, so a bad argument allows instead.
+    const flags = {};
+    const testPatterns = [];
+    for (let i = 0; i < argv.length; i += 1) {
+      const value = argv[i];
+      if (value === '--agent' || value === '--policy' || value === '--test-pattern') {
+        const next = argv[i + 1];
+        if (next === undefined || next.startsWith('--')) throw new Error(`${value} needs a value`);
+        if (value === '--test-pattern') testPatterns.push(next); else flags[value.slice(2)] = next;
+        i += 1;
+        continue;
+      }
+      throw new Error(`unknown argument ${value}; see ${SELF} guard --help`);
+    }
+    const [{ AGENTS, readEvents, denyOutput }, { guardDecision, guardReasonText, repoRelative }] = await Promise.all(
+      ['guard-agents', 'guard'].map(guardModule));
+    if (!AGENTS.includes(flags.agent)) throw new Error(`--agent must be one of ${AGENTS.join(', ')}`);
+    const { agent } = flags;
+    deny = (text) => {
+      const answer = denyOutput(agent, text, { camelCase });
+      process.stdout.write(answer.stdout);
+      process.exitCode = answer.exitCode;
+    };
+    const raw = await guardEventText();
     const { policy, lines, repoRoot, policyFile } = await guardPolicy(flags.policy);
     failClosed = policy.guard.failClosed === true;
-    const events = readEvents(agent, raw.toString('utf8'));
+    const events = readEvents(agent, raw);
     camelCase = events.some((event) => event.camelCase === true);
     if (events.every((event) => event.action === 'other')) {
       const tool = events[0]?.tool;
-      const what = `an event it does not read${tool ? ` (tool ${jsonQuote(tool)})` : ''}`;
+      const what = `an event it does not read${tool ? ` (tool "${oneLine(tool)}")` : ''}`;
       if (failClosed) deny(`Mirofy guard: denied ${what}, because the policy sets guard.failClosed.`);
       else say(`allowed ${what}`);
       return;
     }
-    // A Write over a file that exists is judged on what it adds: the one file it names is read, never through a link.
+    // Other names for the directories in play (a junction, a linked checkout, /var and /private/var), by their canonical ones.
+    const aliases = [];
+    for (const dir of new Set([process.cwd(), process.env.PWD, ...events.map((event) => event.cwd)])) {
+      const canonical = canonicalDirectory(dir);
+      if (canonical !== null && canonical !== dir) aliases.push([dir, canonical]);
+    }
     const judged = events.map((event) => {
-      if (event.action !== 'write') return event;
-      const rel = repoRelative(event.path, event.cwd ?? repoRoot, repoRoot);
-      if (rel === null || throughLink(repoRoot, rel)) return event;
+      if (event.action !== 'write' && event.action !== 'edit' && event.action !== 'delete') return event;
+      const named = { ...event, path: canonicalFile(event.path, event.cwd),
+        ...(event.from != null ? { from: canonicalFile(event.from, event.cwd) } : {}) };
+      // A Write over a file that exists is judged on what it adds: the one file it names is read, never through a link.
+      if (named.action !== 'write') return named;
+      const rel = repoRelative(named.path, named.cwd ?? repoRoot, repoRoot, aliases);
+      if (rel === null || throughLink(repoRoot, rel)) return named;
       const full = path.join(repoRoot, ...rel.split('/'));
       let stat;
-      try { stat = fs.lstatSync(full); } catch { return event; }
-      if (!stat.isFile() || stat.size > MAX_GUARD_EVENT_BYTES) return event;
-      return { ...event, before: fs.readFileSync(full, 'utf8') };
+      try { stat = fs.lstatSync(full); } catch { return named; }
+      if (!stat.isFile() || stat.size > MAX_GUARD_EVENT_BYTES) return named;
+      return { ...named, before: fs.readFileSync(full, 'utf8') };
     });
-    const { decision, reasons } = guardDecision({ policy, events: judged, repoRoot, testPatterns, lines, policyFile });
+    const { decision, reasons } = guardDecision({ policy, events: judged, repoRoot, testPatterns, lines, policyFile, aliases });
     if (decision === 'deny') deny(guardReasonText(reasons));
   } catch (error) {
-    const first = jsonQuote(String(error?.message ?? error).split(/\r?\n/)[0]).slice(1, -1);
-    if (failClosed) deny(`Mirofy guard: denied because the guard failed: ${first}`);
+    const first = oneLine(error?.message ?? error);
+    if (failClosed && deny) deny(`Mirofy guard: denied because the guard failed: ${first}`);
     else say(`allowed because the guard failed: ${first}`);
   }
 }
@@ -3880,43 +3949,57 @@ async function commandGuardInstall(verb, argv) {
   const root = top ?? target;
   const label = `mirofy guard ${verb}`;
 
+  // Every file is planned before any is written, so a refusal leaves the repository as it was.
+  const plans = [];
+  const refused = [];
   for (const agent of [...new Set(agents)]) {
-    let spec;
     try {
-      spec = installSpec(agent, { command: runner });
+      const spec = installSpec(agent, { command: runner });
+      const linked = throughLink(root, spec.file);
+      if (linked) throw new Error(`${linked} is a link; Mirofy writes no file through a link. Add the entry to ${spec.file} by hand`);
+      const full = path.join(root, ...spec.file.split('/'));
+      const stat = fs.existsSync(full) ? fs.statSync(full) : null;
+      if (stat?.isDirectory()) throw new Error(`${spec.file} is a directory, not a file; move it aside, or add the entry by hand`);
+      const existing = stat ? fs.readFileSync(full, 'utf8') : null;
+      if (verb === 'install') {
+        const merged = spec.merge(existing);
+        plans.push(merged === existing
+          ? { agent, file: spec.file, full, done: `${spec.file} already runs the guard for ${agent}` }
+          : { agent, file: spec.file, full, write: merged, done: `wrote ${spec.file} (${agent}: ${spec.command})` });
+        continue;
+      }
+      if (existing === null) { plans.push({ agent, file: spec.file, full, done: `no ${spec.file}; nothing to remove for ${agent}` }); continue; }
+      const left = spec.remove(existing);
+      if (left === existing) { plans.push({ agent, file: spec.file, full, done: `${spec.file} has no guard entry for ${agent}` }); continue; }
+      const rest = JSON.parse(left.replace(/^\uFEFF/, ''));
+      plans.push(Object.keys(rest).every((key) => key === 'version')
+        ? { agent, file: spec.file, full, unlink: true, done: `removed ${spec.file}, which held only the guard's entry` }
+        : { agent, file: spec.file, full, write: left, done: `removed the guard's entry from ${spec.file}` });
     } catch (error) {
-      fail(`guard ${verb}: ${error.message}`);
+      refused.push(`${agent}: ${error.message}`);
     }
-    const linked = throughLink(root, spec.file);
-    if (linked) fail(`guard ${verb}: ${linked} is a link; Mirofy writes no file through a link. Add the entry to ${spec.file} by hand.`);
-    const full = path.join(root, ...spec.file.split('/'));
-    const existing = fs.existsSync(full) ? fs.readFileSync(full, 'utf8') : null;
-    if (verb === 'install') {
-      let merged;
-      try { merged = spec.merge(existing); } catch (error) { fail(`guard install: ${error.message}`); }
-      if (merged === existing) {
-        console.log(`${label}: ${spec.file} already runs the guard for ${agent}`);
-      } else {
-        fs.mkdirSync(path.dirname(full), { recursive: true });
-        fs.writeFileSync(full, merged);
-        console.log(`${label}: wrote ${spec.file} (${agent}: ${spec.command})`);
+  }
+  if (refused.length) {
+    fail(`guard ${verb}: ${refused.join(`${NEWLINE}guard ${verb}: `)}${NEWLINE}guard ${verb}: nothing written; `
+      + `${plans.map((plan) => plan.agent).join(', ') || 'no agent'} would have gone ahead.`);
+  }
+  const written = [];
+  for (const [index, plan] of plans.entries()) {
+    try {
+      if (plan.unlink) fs.unlinkSync(plan.full);
+      else if (plan.write !== undefined) {
+        fs.mkdirSync(path.dirname(plan.full), { recursive: true });
+        fs.writeFileSync(plan.full, plan.write);
       }
-      if (agent === 'codex') {
-        console.log('  codex runs a project hook only once it is trusted: open /hooks in a codex session and trust this one; a changed hook must be trusted again.');
-      }
-      continue;
+    } catch (error) {
+      const left = plans.slice(index).map((rest) => rest.file);
+      fail(`guard ${verb}: could not write ${plan.file}: ${error.message}${NEWLINE}`
+        + `guard ${verb}: written: ${written.join(', ') || 'nothing'}; not written: ${left.join(', ')}.`);
     }
-    if (existing === null) { console.log(`${label}: no ${spec.file}; nothing to remove for ${agent}`); continue; }
-    let left;
-    try { left = spec.remove(existing); } catch (error) { fail(`guard uninstall: ${error.message}`); }
-    if (left === existing) { console.log(`${label}: ${spec.file} has no guard entry for ${agent}`); continue; }
-    const rest = JSON.parse(left.replace(/^\uFEFF/, ''));
-    if (Object.keys(rest).every((key) => key === 'version')) {
-      fs.unlinkSync(full);
-      console.log(`${label}: removed ${spec.file}, which held only the guard's entry`);
-    } else {
-      fs.writeFileSync(full, left);
-      console.log(`${label}: removed the guard's entry from ${spec.file}`);
+    if (plan.write !== undefined || plan.unlink) written.push(plan.file);
+    console.log(`${label}: ${plan.done}`);
+    if (verb === 'install' && plan.agent === 'codex') {
+      console.log('  codex runs a project hook only once it is trusted: open /hooks in a codex session and trust this one; a changed hook must be trusted again.');
     }
   }
 

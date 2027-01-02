@@ -49,9 +49,17 @@ const WINDOWS_PATH = /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/;
 /**
  * A path from an event as a repository-relative path with `/`, or null when
  * it is outside the repository, empty, or not a path. Windows paths compare
- * without regard to case, as Windows does.
+ * without regard to case, as Windows does. `aliases` are other names for
+ * directories, `[name, canonical]`: a path under a name is read under its
+ * canonical directory, so a checkout reached through a link or a junction is
+ * still the repository.
+ *
+ * @param {unknown} target
+ * @param {unknown} cwd
+ * @param {string} repoRoot
+ * @param {Array<[string, string]>} [aliases]
  */
-export function repoRelative(target, cwd, repoRoot) {
+export function repoRelative(target, cwd, repoRoot, aliases = []) {
   if (typeof target !== 'string' || !target || target.includes('\0') || typeof repoRoot !== 'string' || !repoRoot) return null;
   const windows = WINDOWS_PATH.test(repoRoot);
   const flavour = windows ? path.win32 : path.posix;
@@ -59,7 +67,15 @@ export function repoRelative(target, cwd, repoRoot) {
   if (!windows && WINDOWS_PATH.test(target)) return null;
   const spelled = windows ? target : target.replace(/\\/g, '/');
   const from = typeof cwd === 'string' && flavour.isAbsolute(cwd) && (windows ? WINDOWS_PATH.test(cwd) : !WINDOWS_PATH.test(cwd)) ? cwd : repoRoot;
-  const full = flavour.resolve(from, spelled);
+  let full = flavour.resolve(from, spelled);
+  for (const [name, canonical] of aliases) {
+    if (typeof name !== 'string' || typeof canonical !== 'string' || !flavour.isAbsolute(name) || !flavour.isAbsolute(canonical)) continue;
+    const under = flavour.relative(name, full);
+    if (under === '' || (under !== '..' && !/^\.\.[\\/]/.test(under) && !flavour.isAbsolute(under))) {
+      full = flavour.join(canonical, under);
+      break;
+    }
+  }
   const relative = flavour.relative(repoRoot, full);
   if (!relative || relative === '..' || /^\.\.[\\/]/.test(relative) || flavour.isAbsolute(relative)) return null;
   return windows ? relative.split('\\').join('/') : relative;
@@ -317,10 +333,11 @@ const baseName = (file) => file.slice(file.lastIndexOf('/') + 1);
  * @param {string[]} [input.testPatterns] more test-file globs
  * @param {Map<string, number>} [input.lines] readPolicy().lines, for the policy line each reason cites
  * @param {string|null} [input.policyFile] the policy's path from the top, or null for the default policy
+ * @param {Array<[string, string]>} [input.aliases] other names for directories, `[name, canonical]` (see repoRelative)
  * @returns {{decision: 'allow'|'deny', reasons: Array<{id: string, title: string, path: string|null, line: number|null,
  *   matched: string, fix: string, policyLine: string|null}>}}
  */
-export function guardDecision({ policy, events, repoRoot, testPatterns = [], lines = new Map(), policyFile = null }) {
+export function guardDecision({ policy, events, repoRoot, testPatterns = [], lines = new Map(), policyFile = null, aliases = [] }) {
   const testMatchers = [...DEFAULT_TEST_PATTERNS, ...(testPatterns ?? [])].map(compileGlob);
   const protect = (policy.protect ?? []).map((entry) => compileGlob(entry.path));
   const gateFiles = new Set([...GUARD_PROTECTED, ...(policyFile ? [policyFile] : [])]);
@@ -351,8 +368,8 @@ export function guardDecision({ policy, events, repoRoot, testPatterns = [], lin
     const { action } = event;
     const cwd = typeof event.cwd === 'string' ? event.cwd : repoRoot;
     if (action === 'write' || action === 'edit' || action === 'delete') {
-      const rel = repoRelative(event.path, cwd, repoRoot);
-      const from = event.from == null ? null : repoRelative(event.from, cwd, repoRoot);
+      const rel = repoRelative(event.path, cwd, repoRoot, aliases);
+      const from = event.from == null ? null : repoRelative(event.from, cwd, repoRoot, aliases);
       if (from !== null && from !== rel) {
         if (!guarded(from, `${action} from ${from}`) && isTest(from) && (rel === null || !isTest(rel))) {
           add({ id: 'tests-deleted', path: from, line: null, matched: `moved to ${rel ?? 'outside the repository'}`, fix: TEST_DELETED_FIX });
@@ -390,7 +407,7 @@ export function guardDecision({ policy, events, repoRoot, testPatterns = [], lin
 
     // `cd` moves where later words are read from; a directory it cannot know (`cd $X`) leaves it where it was.
     let here = cwd;
-    const relOf = (word) => repoRelative(word, here, repoRoot);
+    const relOf = (word) => repoRelative(word, here, repoRoot, aliases);
     const rewritten = (word) => {
       const rel = relOf(word);
       if (rel === null || guarded(rel, event.command)) return;

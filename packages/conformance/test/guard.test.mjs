@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AGENTS, denyOutput, installSpec, readEvent, readEvents } from '../../explain/src/guard-agents.mjs';
-import { GUARD_PROTECTED, guardDecision, guardReasonText } from '../../explain/src/guard.mjs';
+import { GUARD_PROTECTED, guardDecision, guardReasonText, repoRelative } from '../../explain/src/guard.mjs';
 import { DEFAULT_POLICY, readPolicy } from '../../explain/src/gate-policy.mjs';
 
 const policy = () => /** @type {any} */ (globalThis.structuredClone(DEFAULT_POLICY));
@@ -147,6 +147,17 @@ test('a path outside the repository is allowed and never crashes', () => {
     events: [{ action: 'write', path: '..\\x\\a.test.js', added: 'it.skip(', command: null, cwd: WIN_ROOT }] });
   assert.equal(win.decision, 'allow');
   assert.equal(judge([{ action: 'other', path: null, added: '', command: null }]).decision, 'allow');
+});
+
+test('a path under another name for a directory is read under its canonical one', () => {
+  const aliases = /** @type {Array<[string, string]>} */ ([['/var/x', '/private/var/x'], ['J:\\link', 'C:\\repo']]);
+  assert.equal(repoRelative('/var/x/repo/src/a.ts', '/var/x/repo', '/private/var/x/repo', aliases), 'src/a.ts');
+  assert.equal(repoRelative('src/a.ts', '/var/x/repo', '/private/var/x/repo', aliases), 'src/a.ts');
+  assert.equal(repoRelative('/var/y/a.ts', '/var/x', '/private/var/x/repo', aliases), null);
+  assert.equal(repoRelative('j:\\LINK\\src\\a.ts', 'J:\\link', 'C:\\repo', aliases), 'src/a.ts');
+  const out = guardDecision({ policy: policy(), repoRoot: '/private/var/x/repo', aliases,
+    events: [{ action: 'write', path: '/var/x/repo/src/a.test.js', added: 'it.skip(', command: null, cwd: '/var/x/repo' }] });
+  assert.equal(out.decision, 'deny');
 });
 
 test('codex apply_patch adding @ts-ignore to two files gives two reasons', () => {
