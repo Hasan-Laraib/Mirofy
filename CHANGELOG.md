@@ -38,9 +38,14 @@ pull-request template, each citing its sentence.
 `mirofy guard --agent <agent>` is the same policy as a coding agent's pre-edit
 and pre-shell hook for six agents, installed with `mirofy guard install` (which
 writes the agent's project configuration, merged) and, with `--git`, a
-`pre-push` hook running the gate. It fails open by default, because a guard
+`pre-push` hook that reads the refs git passes it and runs the gate on each range
+actually pushed (a new branch from its merge base with the default branch; a
+deletion skipped). The hook entry runs `npx -y mirofy-cli@<the installing
+version>` by default, so an agent never resolves an older or newer published
+version: an older one answers `guard` with an error, which some agents read as a
+deny. It fails open by default, because a guard
 that stops a session when Mirofy itself breaks gets uninstalled; `guard.failClosed`
-reverses that. The hook shapes follow each vendor's documentation as of
+reverses that. It does so only for a failure after a valid policy is read: an unknown agent, a bad flag, a missing module or an invalid policy always allow. The hook shapes follow each vendor's documentation as of
 2027-01-01 and have not been tried in live sessions; the allow form for `--agent cursor` in
 particular needs that check. The MCP server gains a read-only `gate` tool (22
 tools), and the Action gains the `gate`, `registry` and `allow-gate-changes`

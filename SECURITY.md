@@ -48,13 +48,15 @@ than mitigating them:
   `registry: true` on a server started with `--allow-network`): one read-only
   GET per new dependency name to `registry.npmjs.org` or `pypi.org`, at most
   50 names, 5 seconds each. It is off unless you pass it. A name that a private
-  registry configured in the repository serves (`.npmrc` at the root or above,
-  `.yarnrc`, `.yarnrc.yml`, `bunfig.toml`, `pip.conf`, `pip.ini`, index options
-  in a requirements file, the `pyproject.toml` and `uv.toml` index settings) is
-  never sent, so an internal package name does not leave the machine that way.
-  Your user-level configuration and environment variables are not read, so a
-  private registry configured only there is not known to it: do not pass
-  `--registry` in that case.
+  registry configured in the repository serves is never sent, so an internal
+  package name does not leave the machine that way. Only files inside the
+  repository are read, in the directories from its root down to each
+  manifest's directory (`.npmrc`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml`,
+  `pip.conf`, `pip.ini`, index options in a requirements file, the
+  `pyproject.toml` and `uv.toml` index settings). User-level files, parent
+  directories outside the repository and environment variables are **not**
+  read, so a private registry configured only there is not known to it:
+  configure it in the repository, or do not pass `--registry`.
   The GitHub Action (`action.yml`), not the CLI, is what lists the open pull
   requests (`gh api`) and fetches their heads (`git fetch`), read-only, with
   the token you give it.
@@ -78,20 +80,21 @@ hook entry in that coding agent's project configuration
 (`.claude/settings.json`, `.codex/hooks.json`, `.cursor/hooks.json`,
 `.gemini/settings.json`, `.github/hooks/mirofy-guard.json`, `.agents/hooks.json`),
 merged so that other entries are kept, and each file it wrote printed. With
-`--git` it also writes `.git/hooks/pre-push`, which runs `mirofy gate` on what
-is pushed, and refuses if a `pre-push` is already there. The entry runs the
-command you pass with `--command`, `npx -y mirofy-cli` by default, which fetches
-the package from npm when it is not cached: install it locally and pass
-`--command` if that is not what you want. `mirofy guard uninstall` removes only
+`--git` it also writes `.git/hooks/pre-push`, which runs `mirofy gate` on each
+range pushed, and refuses if a `pre-push` is already there. The entry runs the
+command you pass with `--command`, by default `npx -y mirofy-cli@<the version
+that installed it>`, which fetches that version from npm when it is not cached:
+install it locally and pass `--command` if that is not what you want. `mirofy guard uninstall` removes only
 the entries it wrote. Nothing is written without that command.
 
-The guard **fails open by default.** Any internal error, an event it does not
-understand, an unknown agent, bad flags or a missing module allows the edit or
+The guard **fails open by default.** Any internal error allows the edit or
 command and writes one line on stderr, so a broken Mirofy never stops a
-coding-agent session. It is a guardrail, not a security boundary: it reads shell
+coding-agent session; an event it does not understand is allowed too. It is a guardrail, not a security boundary: it reads shell
 commands on a best-effort basis (no variables, `$(...)`, `xargs` or
 `find -delete`), and the gate at push and on the pull request is the backstop.
-Set `guard.failClosed` in `mirofy-gate.json` to deny instead.
+`guard.failClosed` in `mirofy-gate.json` denies instead, but only for a
+failure after a valid policy has been read: an unknown agent, a bad flag, a
+missing module or an invalid policy always allow.
 
 The gate and the guard read the policy and the change; they never run anything
 from the repository.

@@ -227,7 +227,7 @@ test('install writes each agent\'s file, merged and printed; uninstall takes bac
   assert.match(out.stdout, /\/hooks/);
   const settings = JSON.parse(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'));
   assert.equal(settings.hooks.PreToolUse.length, 2);
-  assert.equal(settings.hooks.PreToolUse[1].hooks[0].command, 'npx -y mirofy-cli guard --agent claude');
+  assert.match(settings.hooks.PreToolUse[1].hooks[0].command, /^npx -y mirofy-cli@[\w.-]+ guard --agent claude$/);
 
   const again = install(dir, ['install', '--agent', 'claude']);
   assert.match(again.stdout, /already runs the guard/);
@@ -244,20 +244,77 @@ test('install writes each agent\'s file, merged and printed; uninstall takes bac
   assert.notEqual(install(dir, ['install', '--agent', 'nobody']).status, 0);
 });
 
-test('install --git writes a pre-push hook unless one exists', () => {
+const VERSION = JSON.parse(fs.readFileSync(path.join(path.dirname(cli), '..', 'package.json'), 'utf8')).version;
+
+test('install --git writes a pre-push hook unless one exists, pinned to this version', () => {
   const dir = makeRepo();
   const out = install(dir, ['install', '--agent', 'claude', '--git']);
   assert.equal(out.status, 0, out.stderr);
   const hook = path.join(dir, '.git', 'hooks', 'pre-push');
-  assert.match(fs.readFileSync(hook, 'utf8'), /npx -y mirofy-cli gate --range @\{u\}\.\.HEAD --ci/);
+  const text = fs.readFileSync(hook, 'utf8');
+  assert.ok(text.includes(`run_mirofy() { npx -y mirofy-cli@${VERSION} "$@"; }`), text);
+  assert.match(text, /run_mirofy gate --range "\$base\.\.\$local_sha" --ci/);
   assert.match(out.stdout, /pre-push/);
+  const settings = JSON.parse(fs.readFileSync(path.join(dir, '.claude/settings.json'), 'utf8'));
+  assert.equal(settings.hooks.PreToolUse[0].hooks[0].command, `npx -y mirofy-cli@${VERSION} guard --agent claude`);
 
   const other = makeRepo({ '.git/hooks/pre-push': '#!/bin/sh\necho mine\n' });
   const kept = install(other, ['install', '--agent', 'claude', '--git']);
-  assert.match(kept.stdout, /exists.*nothing written[\s\S]*npx -y mirofy-cli gate --range @\{u\}\.\.HEAD --ci/);
+  assert.match(kept.stdout, /exists.*nothing written[\s\S]*run_mirofy gate --range/);
   assert.equal(fs.readFileSync(path.join(other, '.git/hooks/pre-push'), 'utf8'), '#!/bin/sh\necho mine\n');
 
+  // Uninstall recognises its own entries whatever the version or --command was.
   const gone = install(dir, ['uninstall', '--agent', 'claude', '--git']);
   assert.equal(gone.status, 0, gone.stderr);
   assert.ok(!fs.existsSync(hook));
+  assert.ok(!fs.existsSync(path.join(dir, '.claude/settings.json')));
+  const custom = makeRepo();
+  assert.equal(install(custom, ['install', '--agent', 'claude', '--git', '--command', 'node ./tools/mirofy.mjs']).status, 0);
+  assert.equal(install(custom, ['uninstall', '--agent', 'claude', '--git']).status, 0);
+  assert.ok(!fs.existsSync(path.join(custom, '.git', 'hooks', 'pre-push')));
+});
+
+const shMissing = spawnSync('sh', ['-c', 'exit 0'], { encoding: 'utf8' }).status !== 0;
+
+test('the pre-push hook judges each range pushed: from the remote sha, a new branch from the default branch, no deletion', {
+  skip: shMissing ? 'sh is not installed on this machine' : false,
+}, () => {
+  const dir = makeRepo({ 'a.txt': 'a\n' });
+  const git = (...args) => execFileSync('git', args, { cwd: dir, env, encoding: 'utf8' }).trim();
+  git('add', '-A');
+  git('commit', '-q', '-m', 'one');
+  const one = git('rev-parse', 'HEAD');
+  git('update-ref', 'refs/remotes/origin/main', one);
+  git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'b\n');
+  git('commit', '-q', '-am', 'two');
+  const two = git('rev-parse', 'HEAD');
+  // The runner echoes what it was asked to do, one line per call.
+  const record = path.join(dir, 'mirofy-record.sh').split(path.sep).join('/');
+  fs.writeFileSync(record, 'echo "called $*"\n');
+  assert.equal(install(dir, ['install', '--agent', 'claude', '--git', '--command', `sh ${record}`]).status, 0);
+  const zero = '0'.repeat(40);
+  const unknown = 'f'.repeat(40);
+  const stdin = [
+    `refs/heads/main ${two} refs/heads/main ${one}`,
+    `refs/heads/feature ${two} refs/heads/feature ${zero}`,
+    `(delete) ${zero} refs/heads/old ${one}`,
+    `refs/heads/other ${two} refs/heads/other ${unknown}`,
+    '',
+  ].join('\n');
+  const run = spawnSync('sh', ['.git/hooks/pre-push', 'origin', 'https://example.invalid/r.git'],
+    { cwd: dir, env, encoding: 'utf8', input: stdin });
+  assert.equal(run.status, 0, run.stderr);
+  const calls = run.stdout.trim().split('\n');
+  assert.deepEqual(calls, [
+    `called gate --range ${one}..${two} --ci`,
+    `called gate --range ${one}..${two} --ci`,
+    `called gate --range ${one}..${two} --ci`,
+  ]);
+
+  // A failing gate fails the push.
+  fs.writeFileSync(record, 'exit 1\n');
+  const blocked = spawnSync('sh', ['.git/hooks/pre-push', 'origin', 'x'],
+    { cwd: dir, env, encoding: 'utf8', input: `refs/heads/main ${two} refs/heads/main ${one}\n` });
+  assert.equal(blocked.status, 1);
 });

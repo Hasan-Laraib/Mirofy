@@ -41,6 +41,8 @@
 
 ## Gate and Guard: one policy, three checkpoints
 
+*`gate` and `guard` are new in mirofy-cli 0.18.0.*
+
 Your coding agent was told to make the tests pass. It skipped the failing one,
 added a `@ts-ignore`, and installed `expresss`. Then it said *all tests pass*,
 which was true.
@@ -83,7 +85,8 @@ exit 1
 ```
 
 Every reason is cited to `file:line@commit`, with a fix. The same policy, as the
-agent's hook, refuses the edit before it is written:
+agent's hook, refuses an edit or a shell command before it runs. Install it,
+then the agent's `npm install expresss` is denied:
 
 ```bash
 npx mirofy-cli guard install --agent claude --git
@@ -113,7 +116,9 @@ $ echo '{"tool_name":"Bash","tool_input":{"command":"npm install expresss"}}' | 
   2027-01-01 and have not yet been tried in live agent sessions; the allow form
   for `--agent cursor` needs that check too. The guard fails open: if Mirofy itself
   breaks, the edit goes through with one line on stderr, unless the policy sets
-  `guard.failClosed`.
+  `guard.failClosed`. The hook runs `npx -y mirofy-cli@<the version that
+  installed it>`; a mirofy-cli older than 0.18.0 answers `guard` with an error,
+  which some agents read as a deny.
 - **Offline by default.** `--registry` reads npm and PyPI for brand-new or
   missing names; it is the only network access, and a name that a private
   registry configured in the repository serves is never sent.

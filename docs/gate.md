@@ -1,12 +1,16 @@
 # mirofy gate and mirofy guard
 
+From mirofy-cli 0.18.0. A mirofy-cli older than that answers `guard` with an
+error, and some agents read a failed hook as a deny, so the hook
+`guard install` writes pins the version that installed it.
+
 One policy the repository owns, `mirofy-gate.json`, enforced at the three
 moments a change can still be stopped:
 
 | when | command | what it reads |
 |---|---|---|
 | while a coding agent edits | `mirofy guard --agent <agent>`, the agent's pre-edit and pre-shell hook | the one edit or shell command, and the policy in the working tree |
-| at push | `.git/hooks/pre-push` from `mirofy guard install --git` | `mirofy gate --range @{u}..HEAD --ci` |
+| at push | `.git/hooks/pre-push` from `mirofy guard install --git` | `mirofy gate --range <remote sha>..<local sha> --ci`, for each ref pushed |
 | on the pull request | the GitHub Action ([docs/github-action.md](github-action.md)) | the change from the base to the head, under the base's policy |
 
 Every reason names the check, the text that matched, `file:line@commit`, the
@@ -185,11 +189,14 @@ one GET per new name to `registry.npmjs.org/<name>` or
 `pypi.org/pypi/<name>/json`, at most 50 names, 5 seconds each, each result in
 the JSON with its fetch time. A failed read is `checked: false` for that name,
 never a pass. A name that a private registry configured in the repository
-serves is never sent: `.npmrc` at the root or any directory above it,
+serves is never sent. Only files inside the repository are read, in the
+directories from its root down to each manifest's directory: `.npmrc`,
 `.yarnrc`, `.yarnrc.yml`, `bunfig.toml`, `pip.conf`, `pip.ini`, index options
 in a requirements file, `pyproject.toml` `[tool.poetry.source]`, `[tool.uv]`
-and `[[tool.uv.index]]`, and `uv.toml`. Your user-level configuration and
-environment variables are not read.
+and `[[tool.uv.index]]`, and `uv.toml`. User-level files (`~/.npmrc`,
+`~/.config/pip/pip.conf` and the like), directories above the repository and
+environment variables are **not** read. So configure a private registry in the
+repository, or do not pass `--registry`.
 
 ### The rest
 
@@ -212,8 +219,9 @@ environment variables are not read.
 
 `mirofy guard --agent <agent>` is a coding agent's pre-edit and pre-shell hook.
 It reads one event on stdin, judges it against the policy in the working tree,
-and answers in that agent's format. It reads only the event and
-`mirofy-gate.json`: no git history, no scan.
+and answers in that agent's format. It reads only the event,
+`mirofy-gate.json` and, for a Write, the file the Write replaces (so only the
+lines it adds are judged): no git history, no scan.
 
 ```bash
 npx mirofy-cli guard install --agent claude,codex --git
@@ -258,7 +266,9 @@ outside.
 
 `mirofy guard install --agent <agent>[,<agent>...]` merges the entry into the
 agent's project configuration, keeps every other entry, and prints each file it
-wrote. `mirofy guard uninstall` removes only the entries it wrote.
+wrote. The entry runs `npx -y mirofy-cli@<the version that installed it> guard
+--agent <agent>`, or `--command "<how to run mirofy>"` in place of the part
+before `guard`. `mirofy guard uninstall` removes only the entries it wrote.
 
 | `--agent` | file written | hooked events |
 |---|---|---|
@@ -276,23 +286,32 @@ Notes per agent:
   your own approval prompt. That allow form is read from the documentation and
   still needs a check in a live session.
 - **`copilot`**, and some other agents, treat a hook that fails to start as a deny. The
-  entry runs `npx -y mirofy-cli` by default, which can fail offline or on a cold
+  entry runs `npx -y mirofy-cli@<version>` by default, which can fail offline or on a cold
   cache; install `mirofy-cli` locally and pass `--command` (for example
   `--command "node node_modules/mirofy-cli/bin/mirofy.mjs"`).
 - Installing `claude` beside `cursor` or `copilot` runs the guard twice per
   event, because those agents also read `.claude/settings.json`. It is harmless:
   the same event gets the same answer.
 
-`--git` also writes `.git/hooks/pre-push`, running
-`mirofy gate --range @{u}..HEAD --ci` on what is pushed. It refuses if a
-`pre-push` already exists; add the line to yours by hand.
+`--git` also writes `.git/hooks/pre-push`, a POSIX sh script. git passes it one
+line per ref pushed (`<local ref> <local sha> <remote ref> <remote sha>`), and
+it runs `mirofy gate --range <remote sha>..<local sha> --ci` for each. A new
+branch (remote sha all zeros), or a remote sha this clone has not fetched, is
+judged from its merge base with the remote's default branch (`<remote>/HEAD`,
+then `origin/HEAD`, `main`, `master`); with none found it says so on stderr and
+leaves that ref to the pull request. A deletion is skipped. Any range that
+blocks fails the push. It refuses if a
+`pre-push` already exists and prints the hook it would have written, to merge
+into yours by hand.
 
 ### Fails open
 
-Any internal error, an event it does not understand, an unknown agent, bad
-flags or a missing module **allows** the event and writes one line on stderr, so
-a broken Mirofy never stops a coding session. Set `"guard": { "failClosed": true }`
-to deny instead. The guard is a guardrail for an agent that is trying to be
+Any internal error **allows** the event and writes one line on stderr, so a
+broken Mirofy never stops a coding session; an event it does not understand is
+allowed too. `"guard": { "failClosed": true }` denies instead, but only for a
+failure after a valid policy has been read: an unknown agent, a bad flag, a
+missing module or an invalid policy always allow, because there is no policy
+yet that could ask to fail closed. The guard is a guardrail for an agent that is trying to be
 helpful, not a security boundary against one that is trying to get round it:
 the gate at push and on the pull request is the backstop.
 

@@ -74,14 +74,17 @@ jobs:
             exit 1
           fi
 
-      # Optional (v0.18.0 or later): fail when the gate blocks, is unproven or
-      # gave no verdict, as the action's own fail-on: gate-block would. Also
-      # after the upload, so a failing run still gets its comment. Drop it with gate: false.
-      - name: Fail on a gate block
-        env:
-          VERDICT: ${{ steps.mirofy.outputs.gate }}
-        run: |
-          if [ "$VERDICT" != "pass" ]; then
-            echo "::error::The gate's verdict is ${VERDICT:-missing}; the report lists each reason."
-            exit 1
-          fi
+      # Optional, and commented out on purpose: it needs v0.18.0 or later (an
+      # older pin has no gate output, and this step would fail every run), and
+      # failing on the gate is a decision to make deliberately, as fail-on:
+      # gate-block is in the one-workflow setup. It fails when the gate blocks,
+      # is unproven or gave no verdict (so also with gate: false). It runs after
+      # the upload, so a failing run still gets its comment. Uncomment to use.
+      # - name: Fail on a gate block
+      #   env:
+      #     VERDICT: ${{ steps.mirofy.outputs.gate }}
+      #   run: |
+      #     if [ "$VERDICT" != "pass" ]; then
+      #       echo "::error::The gate's verdict is ${VERDICT:-missing}; the report lists each reason."
+      #       exit 1
+      #     fi

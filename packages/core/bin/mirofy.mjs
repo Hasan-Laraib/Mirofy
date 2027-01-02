@@ -3725,7 +3725,7 @@ const GATE_USAGE = [
 
 const GUARD_USAGE = [
   '--agent claude|codex|cursor|gemini|copilot|antigravity [--policy file] [--test-pattern glob]...   a coding agent\'s pre-edit and pre-shell hook: reads one event on stdin and denies it, in that agent\'s format and with the reason cited, when it would skip or focus a test, silence a check, loosen CI, a check script or a strictness setting, add an automatic trigger or hidden Unicode, touch a protected path or the gate\'s own files, delete or rewrite a test from the shell, skip git hooks, or install a package named like a well-known one; reads only the event and mirofy-gate.json from the working tree; any failure allows the event (one line on stderr) unless the policy sets guard.failClosed',
-  'install --agent <agent>[,<agent>...] [--git] [--command "<how to run mirofy>"] [directory]   write the guard\'s hook entry into each agent\'s project configuration (merged: other hooks are kept), print each file written; --command defaults to "npx -y mirofy-cli"; --git also writes a pre-push hook running the gate on what is pushed, unless one exists',
+  'install --agent <agent>[,<agent>...] [--git] [--command "<how to run mirofy>"] [directory]   write the guard\'s hook entry into each agent\'s project configuration (merged: other hooks are kept), print each file written; --command defaults to "npx -y mirofy-cli@<this version>"; --git also writes a pre-push hook running the gate on each range pushed, unless one exists',
   'uninstall --agent <agent>[,<agent>...] [--git] [directory]   remove only the entries guard install wrote',
 ];
 
@@ -3897,15 +3897,51 @@ async function commandGuard(argv) {
 
 const PRE_PUSH_MARK = '# Written by mirofy guard install --git: the gate judges what is pushed.';
 
-/** The pre-push hook `guard install --git` writes, and the line it asks to add to one that exists. */
+/**
+ * The pre-push hook `guard install --git` writes (and shows, to merge into a
+ * hook that exists). POSIX sh. git passes one line per ref on stdin,
+ * `<local ref> <local sha> <remote ref> <remote sha>`, and the hook judges
+ * each range that is actually pushed: from the remote's sha, or, for a new
+ * branch (the remote sha all zeros) or a remote sha this clone has not
+ * fetched, from where the pushed commit leaves the remote's default branch.
+ * A deletion pushes nothing and is skipped.
+ */
 function prePushHook(runner) {
-  const line = `${runner} gate --range @{u}..HEAD --ci`;
   const text = ['#!/bin/sh', PRE_PUSH_MARK,
-    '# A branch with no upstream yet is judged on its pull request instead.',
-    'if git rev-parse --abbrev-ref --symbolic-full-name @{u} >/dev/null 2>&1; then',
-    `  ${line}`,
-    'fi', ''].join('\n');
-  return { line, text };
+    '# git passes one line per ref: <local ref> <local sha> <remote ref> <remote sha>.',
+    `run_mirofy() { ${runner} "$@"; }`,
+    'remote=${1:-origin}',
+    'status=0',
+    'while read -r local_ref local_sha remote_ref remote_sha; do',
+    '  [ -n "$local_sha" ] || continue',
+    '  # A deletion (the local sha all zeros) pushes nothing to judge.',
+    '  case "$local_sha" in *[!0]*) ;; *) continue ;; esac',
+    '  base=',
+    '  case "$remote_sha" in',
+    '    *[!0]*) git cat-file -e "$remote_sha^{commit}" 2>/dev/null && base=$remote_sha ;;',
+    '  esac',
+    '  if [ -z "$base" ]; then',
+    '    # A new branch: judged from where it leaves the default branch.',
+    '    for ref in "refs/remotes/$remote/HEAD" refs/remotes/origin/HEAD "refs/remotes/$remote/main" "refs/remotes/$remote/master" refs/heads/main refs/heads/master; do',
+    '      base=$(git merge-base "$local_sha" "$ref" 2>/dev/null) && [ -n "$base" ] && break',
+    '      base=',
+    '    done',
+    '  fi',
+    '  if [ -z "$base" ]; then',
+    '    echo "mirofy pre-push: no default branch to judge $local_ref from; not judged here, the pull request is" >&2',
+    '    continue',
+    '  fi',
+    '  # Its stdin is not the list of refs the loop is reading.',
+    '  run_mirofy gate --range "$base..$local_sha" --ci </dev/null || status=1',
+    'done',
+    'exit $status', ''].join('\n');
+  return { text };
+}
+
+/** The runner a pre-push hook `guard install --git` wrote was made with, or null when the text is not one. */
+function prePushRunner(text) {
+  const match = /^run_mirofy\(\) \{ (.*) "\$@"; \}$/m.exec(text);
+  return match && prePushHook(match[1]).text === text ? match[1] : null;
 }
 
 /** Refuses a path inside `root` that passes through a link: a file is never written through one. */
@@ -3947,7 +3983,8 @@ async function commandGuardInstall(verb, argv) {
   const agents = String(flags.agent ?? '').split(',').map((agent) => agent.trim()).filter(Boolean);
   if (!agents.length) fail(`guard ${verb}: --agent names one or more of ${AGENTS.join(', ')}, separated by commas.`);
   for (const agent of agents) if (!AGENTS.includes(agent)) fail(`guard ${verb}: unknown agent ${JSON.stringify(agent)}; the agents are ${AGENTS.join(', ')}.`);
-  const runner = String(flags.command ?? 'npx -y mirofy-cli').trim();
+  // Pinned to this version, so a hook never resolves an older or newer published one.
+  const runner = String(flags.command ?? `npx -y mirofy-cli@${VERSION}`).trim();
   if (/(?:^|\s)guard(?:\s|$)/.test(runner)) {
     fail(`guard install: --command is how to run Mirofy, such as "node ./bin/mirofy.mjs"; "guard --agent <agent>" is added for each agent.`);
   }
@@ -4017,28 +4054,29 @@ async function commandGuardInstall(verb, argv) {
   const hookFile = path.resolve(root, git(['rev-parse', '--git-path', 'hooks/pre-push']).trim());
   const common = path.resolve(root, git(['rev-parse', '--git-common-dir']).trim());
   const inside = (dir) => { const rel = path.relative(dir, hookFile); return rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
-  const { line, text } = prePushHook(runner);
+  const { text } = prePushHook(runner);
+  const indented = text.trimEnd().split('\n').map((row) => `  ${row}`).join(NEWLINE);
   if (verb === 'uninstall') {
     const current = fs.existsSync(hookFile) ? fs.readFileSync(hookFile, 'utf8') : null;
-    if (current !== null && current.includes(PRE_PUSH_MARK) && current.replace(/\r\n/g, '\n') === text) {
+    if (current !== null && current.includes(PRE_PUSH_MARK) && prePushRunner(current.replace(/\r\n/g, '\n')) !== null) {
       fs.unlinkSync(hookFile);
       console.log(`${label}: removed the pre-push hook ${hookFile}`);
     } else console.log(`${label}: no pre-push hook written by guard install at ${hookFile}; nothing removed`);
     return;
   }
   if (!inside(root) && !inside(common)) {
-    console.log(`${label}: git's hooks are outside this repository (core.hooksPath); nothing written. Add this line to your pre-push hook:${NEWLINE}  ${line}`);
+    console.log(`${label}: git's hooks are outside this repository (core.hooksPath); nothing written. The pre-push hook it would write, to merge into yours:${NEWLINE}${indented}`);
     return;
   }
   if (fs.existsSync(hookFile)) {
     const current = fs.readFileSync(hookFile, 'utf8');
     if (current.replace(/\r\n/g, '\n') === text) console.log(`${label}: ${hookFile} already runs the gate`);
-    else console.log(`${label}: a pre-push hook exists at ${hookFile}; nothing written. Add this line to it:${NEWLINE}  ${line}`);
+    else console.log(`${label}: a pre-push hook exists at ${hookFile}; nothing written. The pre-push hook it would write, to merge into yours:${NEWLINE}${indented}`);
     return;
   }
   fs.mkdirSync(path.dirname(hookFile), { recursive: true });
   fs.writeFileSync(hookFile, text, { mode: 0o755 });
-  console.log(`${label}: wrote ${hookFile} (pre-push: ${line})`);
+  console.log(`${label}: wrote ${hookFile} (pre-push: ${runner} gate --range <each pushed range> --ci)`);
 }
 
 /**

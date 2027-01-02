@@ -227,7 +227,7 @@ const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** Whether a hook command is the guard's own for this agent: it runs Mirofy's `guard --agent <x>`. */
 export function isGuardCommand(agent, command) {
   return typeof command === 'string'
-    && new RegExp(`mirofy[\\w.-]*["']?\\s+guard\\s+--agent\\s+${escapeRegExp(agent)}(?![\\w-])`, 'i').test(command);
+    && new RegExp(`mirofy[\\w.-]*(?:@[\\w.-]+)?["']?\\s+guard\\s+--agent\\s+${escapeRegExp(agent)}(?![\\w-])`, 'i').test(command);
 }
 
 const COMMAND_FIELDS = ['command', 'commandWindows', 'bash', 'powershell'];

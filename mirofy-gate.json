@@ -11,7 +11,7 @@
     { "check": "checks-silenced", "path": "packages/conformance/test/weakening.test.mjs", "because": "The weakening detector's tests quote silencers (@ts-ignore, noqa, eslint-disable and the rest) as the input they must catch." },
     { "check": "checks-silenced", "path": "packages/conformance/test/guard.test.mjs", "because": "The guard's tests feed it edits that add a silencer, which it must deny." },
     { "check": "checks-silenced", "path": "packages/conformance/test/guard-cli.test.mjs", "because": "The guard CLI tests send a hook event that adds @ts-ignore to a large file." },
-    { "check": "checks-silenced", "path": "packages/explain/src/weakening.mjs", "because": "The detector's own patterns name the silencers they match." },
+    { "check": "checks-silenced", "path": "packages/explain/src/weakening.mjs", "because": "The detector's own source: its regular expressions spell each silencer (eslint-disable, @SuppressWarnings, biome-ignore and the rest) in order to match them, and the policy exempts by file, not by line. A silencer that really silenced a check here would be caught by lint and typecheck, which run on this file in npm run check." },
     { "check": "ci-loosened", "path": "action.yml", "because": "The Action's gate step continues on error and its no-verdict helper exits 0 on purpose: a gate that gives no verdict is reported in the comment, and only the fail-on input decides whether the run fails." }
   ]
 }

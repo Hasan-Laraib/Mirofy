@@ -33,6 +33,11 @@ the scan `map` wrote.
 
 ## Gate and guard: one policy, three checkpoints
 
+From 0.18.0. The guard's hook runs `npx -y mirofy-cli@<the installing
+version>`, so an older or newer published version is never picked up; a
+mirofy-cli older than 0.18.0 answers `guard` with an error, which some agents
+read as a deny.
+
 ```bash
 npx mirofy-cli gate --range main..HEAD --ci              # one verdict: pass, block or unproven
 npx mirofy-cli guard install --agent claude,codex --git  # the same policy as the agents' hook, and at pre-push
