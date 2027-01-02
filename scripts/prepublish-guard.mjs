@@ -367,6 +367,22 @@ try {
         ["scent", "tidy", "--now", "2026-01-04T00:00:00Z"]],
       alsoExpect: { "scent --why flaky.js --now 2026-01-04T00:00:00Z": /alarm\s+flaky\.js\s+reverted in/,
         "scent backfill": /added 0, already 1/ } },
+    // One verdict for one change, from the installed package: the range on the two-branch
+    // repository in every format (the page written outside both repositories), then the
+    // probe's dirty working tree and a draft policy printed, never written.
+    gate: { mode: "runs", argv: ["gate", "--range", "main..right"], cwd: lanesRepo, expect: /^(PASS|BLOCK|UNPROVEN) {2}/m,
+      alsoCwd: lanesRepo, also: [["gate", "--range", "main..right", "--format", "json"], ["gate", "--range", "main..right", "--format", "markdown"],
+        ["gate", "--range", "main..right", "--format", "sarif"],
+        ["gate", "--range", "main..right", "--format", "html", "--out", path.join(probe, "gate.html")],
+        ["gate", repo], ["gate", "init", "--print"]] },
+    // The agent hook, from the installed package: a shell event that installs a look-alike
+    // package is denied in the agent's own format, an ordinary one is allowed in silence, and
+    // install and uninstall write and remove the entries (and the pre-push hook) in a repository.
+    guard: { mode: "runs", argv: ["guard", "--agent", "claude"], cwd: scentRepo,
+      input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "npm install expresss" } }),
+      expect: /"permissionDecision":"deny"/, alsoCwd: scentRepo,
+      also: [["guard", "install", "--agent", "claude,cursor", "--git", scentRepo], ["guard", "uninstall", "--agent", "claude,cursor", "--git", scentRepo]],
+      alsoExpect: { [`guard install --agent claude,cursor --git ${scentRepo}`]: /\.claude[\\/]settings\.json/ } },
     // Explicit output paths: by default tree writes into <repo>/scan/, which
     // drift below reads as its evidence graph.
     tree: { mode: "runs", argv: ["tree", ".", path.join(probe, "t.html"),

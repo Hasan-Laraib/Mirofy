@@ -85,6 +85,7 @@
     "lanes",
     "receipt",
     "autorun",
+    "gate",
     "examples",
     "scripts/check-render-output.mjs",
     "scripts/render-examples.mjs"
