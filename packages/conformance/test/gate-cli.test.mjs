@@ -240,11 +240,9 @@ test('a policy turned into a link to a looser file is the change editing its own
   repo.git('update-index', '--add', '--cacheinfo', `120000,${blob},mirofy-gate.json`);
   repo.git('commit', '-q', '-m', 'swap');
   // The checkout at the head holds the link, where the platform can make one.
-  let linked = false;
   try {
     fs.rmSync(path.join(repo.dir, 'mirofy-gate.json'));
     fs.symlinkSync('docs/loose.json', path.join(repo.dir, 'mirofy-gate.json'));
-    linked = true;
   } catch { /* no links here: the range is still read from git */ }
   const out = run(repo.dir, ['--range', 'main..swap', '--format', 'json']);
   assert.equal(out.status, 0, out.stderr);
@@ -253,12 +251,12 @@ test('a policy turned into a link to a looser file is the change editing its own
   assert.equal(gate.policy.source, 'base');
   assert.equal(gate.verdict, 'block');
   assert.deepEqual(gate.reasons.map((reason) => reason.id), ['test-skipped', 'gate-edited']);
-  if (linked) {
-    // The working tree against the swap commit: the link is read as a link, never followed.
-    repo.git('checkout', '-q', 'swap');
-    const here = JSON.parse(run(repo.dir, ['--format', 'json']).stdout);
-    assert.equal(here.policy.path, 'mirofy-gate.json');
-  }
+  // On the swap commit the base itself holds the link: refused, never followed, whether or not the platform made one.
+  repo.git('checkout', '-q', '-f', 'swap');
+  const here = run(repo.dir, ['--format', 'json']);
+  assert.equal(here.status, 2, here.stdout);
+  assert.equal(here.stdout, '');
+  assert.match(here.stderr, /the policy mirofy-gate\.json is a link at the base; a policy must be a regular file, never a link/);
 });
 
 test('the first line says how many checks were not applicable', () => {

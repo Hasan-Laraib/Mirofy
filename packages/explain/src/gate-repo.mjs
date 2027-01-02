@@ -160,6 +160,22 @@ export async function gateForRepository(dir, {
     try { return fs.readFileSync(full, 'utf8').replace(/\r\n/g, '\n'); } catch { return null; }
   };
 
+  /** Whether the policy judging this change is stored as a link (mode 120000) on the side it is read from. */
+  const policyIsLink = (atBase) => {
+    const { fromTop, full } = policyLocation;
+    const treeMode = (revision) => {
+      try {
+        return gitRunner(dir)(['ls-tree', '--full-tree', revision, '--', fromTop]).split(/\s/)[0];
+      } catch { return null; }
+    };
+    if (atBase) return treeMode(baseSha) === '120000';
+    if (parsed) return treeMode(headSha) === '120000';
+    if (staged) {
+      try { return gitRunner(dir)(['ls-files', '-s', '--', `:/${fromTop}`]).startsWith('120000'); } catch { return false; }
+    }
+    try { return fs.lstatSync(full).isSymbolicLink(); } catch { return false; }
+  };
+
   // 3. The policy, from the base side unless the base has none.
   const policyLocation = gateFileLocation(dir, policyPath ?? POLICY_FILE);
   let policyText = null;
@@ -191,6 +207,10 @@ export async function gateForRepository(dir, {
       policyChange = { path: policyLocation.shown, line: null,
         detail: `the change ${did} the policy ${policyLocation.shown}; the ${before === null ? 'head' : 'base'}'s policy judges it` };
     }
+  }
+  if (policyLocation.fromTop !== null && policySource.source !== 'default' && policyIsLink(policySource.source === 'base')) {
+    const where = policySource.source === 'base' ? 'the base' : 'the head';
+    throw new ChangeSetError(`the policy ${policyLocation.shown} is a link at ${where}; a policy must be a regular file, never a link`);
   }
   const { policy, lines: policyLines } = readPolicy(policyText, policySource.path ?? POLICY_FILE);
 
