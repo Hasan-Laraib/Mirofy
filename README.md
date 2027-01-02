@@ -105,7 +105,9 @@ $ echo '{"tool_name":"Bash","tool_input":{"command":"npm install expresss"}}' | 
   protected paths, architecture rules and an agent's claims.
 - **A pull request cannot loosen the policy that judges it.** The policy is
   read from the base side; a change to it blocks unless the run passes
-  `--allow-gate-changes`.
+  `--allow-gate-changes`, and a workflow edit that switches the Action's gate
+  off is a `ci-loosened` block. Guard workflow files with CODEOWNERS or a
+  ruleset too: on `pull_request` the pull request's own workflow runs.
 - **Measured noise, not promised effect.** Replayed on 150 merged changes of
   five public repositories, the default policy blocks 6, each a deliberate
   assertion removal; the two checks that fired on more than 5% of them warn by
