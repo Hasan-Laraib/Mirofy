@@ -485,7 +485,8 @@ test('[gate] the action takes gate, registry and allow-gate-changes, and passes 
   assert.ok(run.includes(`printf '%s' "$PR_BODY" > "$OUT/pr-body.md"`), 'the body is not written with printf');
   assert.equal(run.split('PR_BODY').length, 2, 'the body is used for anything but the file');
   for (const needle of ['--range "$BASE_SHA..$HEAD_SHA"', '--format json', '::stop-commands::',
-    '[ "$ALLOW_GATE_CHANGES" != "true" ] || set -- "$@" --allow-gate-changes', '[ "$REGISTRY" != "true" ] || set -- "$@" --registry']) {
+    '[ "$ALLOW_GATE_CHANGES" != "true" ] || set -- "$@" --allow-gate-changes', '[ "$REGISTRY" != "true" ] || set -- "$@" --registry',
+    '--rules "${RULES:-architecture-rules.json}"', '[ -z "$BASELINE" ] || set -- "$@" --baseline "$BASELINE"']) {
     assert.ok(run.includes(needle), `the gate step does not hold ${needle}`);
   }
   assert.doesNotMatch(run, /(set --|gate) [^\n]*--ci\b/, 'the gate step decides nothing: only Apply fail-on fails the job');
@@ -581,6 +582,27 @@ test('[gate] the gate step judges base..head under the base policy, writes the t
     write('mirofy-gate.json', '{ "version": 1, "warn": [] }\n');
     git('commit', '-q', '-am', 'policy');
     const policy = git('rev-parse', 'HEAD');
+    // A head policy that switches the check off, on the same skip: the base's policy still judges.
+    git('checkout', '-q', '-b', 'loosen', 'skip');
+    write('mirofy-gate.json', '{ "version": 1, "off": ["test-skipped"] }\n');
+    git('commit', '-q', '-am', 'loosen');
+    const loosen = git('rev-parse', 'HEAD');
+    // A rule file at a non-default path, emptied by the change.
+    git('checkout', '-q', '-b', 'rules-base', 'main');
+    write('config/rules.json', `${JSON.stringify({ rules: [{ id: 'no-cycles', kind: 'no-cycles' }] }, null, 2)}\n`);
+    git('add', '-A'); git('commit', '-q', '-m', 'rules');
+    const rulesBase = git('rev-parse', 'HEAD');
+    write('config/rules.json', `${JSON.stringify({ rules: [] })}\n`);
+    git('commit', '-q', '-am', 'empty the rules');
+    const rulesEmptied = git('rev-parse', 'HEAD');
+    // A baseline at a path the rule file does not imply, edited by the change.
+    git('checkout', '-q', '-b', 'baseline', rulesBase);
+    write('config/known.json', `${JSON.stringify({ schemaVersion: 1, violations: [] })}\n`);
+    git('add', '-A'); git('commit', '-q', '-m', 'baseline');
+    const baselineBase = git('rev-parse', 'HEAD');
+    write('config/known.json', `${JSON.stringify({ schemaVersion: 1, violations: [{ rule: 'no-cycles', fingerprint: 'no-cycles:a>b>a' }] })}\n`);
+    git('commit', '-q', '-am', 'accept a cycle');
+    const baselineEdited = git('rev-parse', 'HEAD');
 
     const BODY = 'Fixes #1\n$(touch pwned) `touch pwned2` "quoted\' ${HOME}\n\\n trailing';
     const runStep = (extra) => {
@@ -590,7 +612,7 @@ test('[gate] the gate step judges base..head under the base policy, writes the t
       const ran = spawnSync('bash', ['--noprofile', '--norc', '-c', script], {
         cwd: repo, encoding: 'utf8',
         env: { ...env, OUT: slash(out), BASE_SHA: main, HEAD_SHA: skip, PR_NUMBER: '7', PR_BODY: BODY,
-          REGISTRY: 'false', ALLOW_GATE_CHANGES: 'false', GITHUB_ACTION_PATH: slash(repoRoot), GITHUB_OUTPUT: slash(outputs), ...extra },
+          REGISTRY: 'false', ALLOW_GATE_CHANGES: 'false', RULES: 'architecture-rules.json', BASELINE: '', GITHUB_ACTION_PATH: slash(repoRoot), GITHUB_OUTPUT: slash(outputs), ...extra },
       });
       assert.equal(ran.status, 0, ran.stderr);
       const gateFile = path.join(out, 'gate.json');
@@ -626,6 +648,29 @@ test('[gate] the gate step judges base..head under the base policy, writes the t
     const allowed = runStep({ HEAD_SHA: policy, ALLOW_GATE_CHANGES: 'true' });
     assert.equal(allowed.gate.verdict, 'pass');
     assert.equal(allowed.gate.allowGateChanges, true);
+
+    // A head policy that turns the skipped-test check off does not judge its own change, even when gate changes are allowed.
+    for (const allow of ['false', 'true']) {
+      const loosened = runStep({ HEAD_SHA: loosen, ALLOW_GATE_CHANGES: allow });
+      assert.equal(loosened.gate.verdict, 'block');
+      assert.equal(loosened.gate.policy.source, 'base');
+      assert.ok(loosened.gate.reasons.some((reason) => reason.id === 'test-skipped'), JSON.stringify(loosened.gate.reasons));
+    }
+
+    // The rules input reaches the gate: emptying that file is the change editing its own gate.
+    const emptied = runStep({ BASE_SHA: rulesBase, HEAD_SHA: rulesEmptied, RULES: 'config/rules.json' });
+    assert.equal(emptied.gate.verdict, 'block');
+    const edit = emptied.gate.reasons.find((reason) => reason.id === 'gate-edited');
+    assert.ok(edit, JSON.stringify(emptied.gate.reasons));
+    assert.ok(edit.items.some((item) => item.code === 'rule-file-changed' && item.path === 'config/rules.json'));
+    // An empty rules input means the default file, as the report step reads it.
+    assert.equal(runStep({ BASE_SHA: rulesBase, HEAD_SHA: rulesEmptied, RULES: '' }).gate.verdict, 'pass');
+    // The baseline input reaches the gate too: a change that edits the baseline that judges it edits its own gate.
+    const rulesOnly = { BASE_SHA: baselineBase, HEAD_SHA: baselineEdited, RULES: 'config/rules.json' };
+    const baselined = runStep({ ...rulesOnly, BASELINE: 'config/known.json' });
+    assert.equal(baselined.gate.verdict, 'block', JSON.stringify(baselined.gate.reasons));
+    assert.ok(baselined.gate.reasons.find((reason) => reason.id === 'gate-edited').items.some((item) => item.code === 'baseline-changed'));
+    assert.equal(runStep({ ...rulesOnly, BASELINE: '' }).gate.verdict, 'pass', 'without the input, that file is not a baseline');
 
     // Off a pull request there is no text, so the checks that need one are not applicable.
     const push = runStep({ PR_NUMBER: '' });

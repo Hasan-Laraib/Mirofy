@@ -283,6 +283,17 @@ produce a report: <reason>", the log carries a warning, and the job goes on.
 
 ## Trust model
 
+**Guard your workflow files outside Mirofy as well** (CODEOWNERS on
+`.github/workflows/`, a ruleset, or a required workflow run from the base
+branch). On `pull_request`, the pull request's own copy of the workflow sets
+this action's inputs, so "a pull request cannot loosen the policy" is true of
+`mirofy-gate.json`, not of the workflow that runs the gate. The gate reads a
+workflow change that sets `allow-gate-changes: true`, turns `gate` off, moves
+`fail-on` off `gate-block` or `rule-violation`, or turns `registry` off where it
+was on, as `ci-loosened` (block), line by line in the `with:` of a step whose
+`uses:` names this action or a local `./` path; the pre-push hook and a
+required workflow from the base enforce that, the pull request's own run may not.
+
 **Never use `pull_request_target` with this action.** That trigger runs with a
 write token while reading the pull request's files, which is the standard
 route by which a fork pull request gets hold of a write token.

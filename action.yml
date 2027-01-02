@@ -48,6 +48,14 @@ branding:
 # with `printf '%s'`; it is never part of a script. Its verdict is the first
 # section of the comment; a gate that gave none says why there, and the rest
 # of the comment is unchanged.
+#
+# That holds for the policy file, not for this workflow: on `pull_request`,
+# the pull request's own copy of the workflow sets these inputs. The gate
+# blocks a workflow change that sets `allow-gate-changes: true`, turns `gate`
+# off, moves `fail-on` off `gate-block` or `rule-violation`, or turns
+# `registry` off (`ci-loosened`), but only a run that enforces that verdict can
+# stop it, so guard workflow files outside Mirofy as well: CODEOWNERS on
+# `.github/workflows/`, and a ruleset or required workflow from the base.
 
 inputs:
   rules:
@@ -256,6 +264,8 @@ runs:
         PR_BODY: ${{ github.event.pull_request.body }}
         REGISTRY: ${{ inputs.registry }}
         ALLOW_GATE_CHANGES: ${{ inputs.allow-gate-changes }}
+        RULES: ${{ inputs.rules }}
+        BASELINE: ${{ inputs.baseline }}
       run: |
         # One verdict for the change from the base to the head, under the
         # base's policy (gate reads it from the base in range mode). It writes
@@ -264,7 +274,11 @@ runs:
         # every verdict: only "Apply fail-on" decides whether a verdict fails.
         rm -f "$OUT/gate.json" "$OUT/gate-failure"
         no_verdict() { rm -f "$OUT/gate.json"; printf '%s\n' "$1" > "$OUT/gate-failure"; exit 0; }
-        set -- . --range "$BASE_SHA..$HEAD_SHA" --format json --out "$OUT/gate.json"
+        # The same rule file and baseline as the report: a gate that looked at
+        # the default path would neither judge the real rules nor see a change
+        # that empties them.
+        set -- . --range "$BASE_SHA..$HEAD_SHA" --format json --out "$OUT/gate.json" --rules "${RULES:-architecture-rules.json}"
+        [ -z "$BASELINE" ] || set -- "$@" --baseline "$BASELINE"
         if [ -n "$PR_NUMBER" ]; then
           # An empty description is still the pull request's text: the checks
           # that need one say it is missing. Off a pull request there is none.

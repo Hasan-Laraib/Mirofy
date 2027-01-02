@@ -222,18 +222,40 @@ test('a name with a private registry is never sent out and never reads as not fo
 
   const scoped = await run({ npm: { all: false, scopes: ['@acme'] }, pypi: true }, { max: 2 });
   assert.deepEqual(scoped.map((r) => [r.name, r.status, r.reason]), [
-    ['@acme/secret', 'error', reason], ['@other/open', 'not-found', undefined], ['plain', 'not-found', undefined], ['internal-lib', 'error', reason],
+    ['@acme/secret', 'private', reason], ['@other/open', 'not-found', undefined], ['plain', 'not-found', undefined], ['internal-lib', 'private', reason],
   ]);
   assert.deepEqual(seen, ['https://registry.npmjs.org/@other%2Fopen', 'https://registry.npmjs.org/plain']);
 
   seen.length = 0;
   const all = await run({ npm: { all: true, scopes: [] }, pypi: false });
-  assert.deepEqual(all.map((r) => r.status), ['error', 'error', 'error', 'not-found']);
+  assert.deepEqual(all.map((r) => r.status), ['private', 'private', 'private', 'not-found']);
   assert.deepEqual(seen, ['https://pypi.org/pypi/internal-lib/json']);
 
-  const check = byId(packageChecks({ deps, registry: scoped, lockTexts: new Map(), now: NOW }))['package-not-found'];
-  assert.deepEqual([check.items.map((i) => i.name), check.checked], [['@other/open', 'plain'], false]);
-  assert.match(check.reason, /@acme\/secret: a private registry/);
+  // Not looked up is not unread: the names that were looked up still decide, and the rest are listed.
+  const checks = byId(packageChecks({ deps, registry: scoped, lockTexts: new Map(), now: NOW }));
+  const check = checks['package-not-found'];
+  assert.deepEqual([check.items.map((i) => i.name), check.checked, check.applicable], [['@other/open', 'plain'], true, true]);
+  assert.deepEqual(check.notLookedUp, [
+    { ecosystem: 'npm', name: '@acme/secret', reason }, { ecosystem: 'pypi', name: 'internal-lib', reason },
+  ]);
+  assert.equal(checks['package-brand-new'].checked, true);
+  assert.deepEqual(checks['package-brand-new'].notLookedUp, check.notLookedUp);
+
+  // Every new name private: nothing to look up, so the checks do not apply.
+  const secret = [dep('@acme/secret'), dep('internal-lib', { ecosystem: 'pypi' })];
+  const none = await registryCheck(secret, { fetch, now: NOW, privateRegistries: { npm: { all: false, scopes: ['@acme'] }, pypi: true } });
+  for (const id of ['package-not-found', 'package-brand-new']) {
+    const entry = byId(packageChecks({ deps: secret, registry: none, lockTexts: new Map(), now: NOW }))[id];
+    assert.deepEqual([entry.checked, entry.applicable, entry.reason, entry.items], [true, false, 'every new name is served by a private registry', []], id);
+    assert.equal(entry.notLookedUp.length, 2, id);
+  }
+  // A failed read is still unread, beside a private name.
+  const failed = /** @type {any[]} */ ([{ ecosystem: 'npm', name: '@acme/secret', status: 'private', created: null, fetchedAt: '', reason },
+    { ecosystem: 'npm', name: 'plain', status: 'error', created: null, fetchedAt: '', reason: 'timeout' }]);
+  const mixed = byId(packageChecks({ deps: [dep('@acme/secret'), dep('plain')], registry: failed, lockTexts: new Map(), now: NOW }))['package-not-found'];
+  assert.equal(mixed.checked, false);
+  assert.match(mixed.reason, /could not look up plain: timeout/);
+  assert.doesNotMatch(mixed.reason, /secret/);
 });
 
 test('uv index settings in pyproject.toml and uv.toml are private PyPI', () => {

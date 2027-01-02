@@ -22,7 +22,7 @@ import { readClaims } from './claims.mjs';
 import { parseRange } from './receipt.mjs';
 import { receiptForRepository } from './receipt-repo.mjs';
 import { redFlags } from './pr-facts.mjs';
-import { weakening } from './weakening.mjs';
+import { actionInputsLoosened, weakening } from './weakening.mjs';
 import { newDependencies, packageChecks, readPrivateRegistries, registryCheck } from './packages-check.mjs';
 import { GATE_CHECKS, POLICY_FILE, bodyChecks, protectedPaths, readPolicy } from './gate-policy.mjs';
 import { scrubScratchPaths } from './scratch-paths.mjs';
@@ -201,6 +201,17 @@ export async function gateForRepository(dir, {
   /** @type {any[]} */
   const checks = [];
   checks.push(...weakening({ files, baseSha, headSha, testPatterns: patterns }));
+  // A workflow that switches this Action's gate off, for the pull request that carries it.
+  const ciLoosened = checks.find((check) => check.id === 'ci-loosened');
+  for (const file of files) {
+    if (file.unreadable) continue;
+    const found = actionInputsLoosened({
+      path: file.path, from: file.from ?? null, added: file.added, removed: file.removed, baseSha, headSha,
+      before: file.status === 'added' ? null : baseText(file.from ?? file.path),
+      after: file.status === 'deleted' ? null : headText(file.path),
+    });
+    if (found.length) ciLoosened.items.push(...found);
+  }
 
   // 5. Red flags: package.json on each side and the automatic triggers on each side.
   const manifestsOf = (filter) => changes.filter((entry) => filter(entry.path) || (entry.from != null && filter(entry.from)))
@@ -281,6 +292,9 @@ export async function gateForRepository(dir, {
         days: Math.max(0, Math.floor(((readAt.get(fold(item)) ?? now) - Date.parse(item.created)) / 86_400_000)) }));
     }
     if (entry.id === 'package-lookalike' && found.notRead.length) entry.notRead = found.notRead;
+    if (entry.id === 'package-not-found' && entry.notLookedUp?.length) {
+      notes.push(`not looked up, because a private registry is configured for them and they are never sent: ${entry.notLookedUp.map((dep) => dep.name).join(', ')}`);
+    }
     checks.push(entry);
   }
   if (found.notRead.length) notes.push(`dependencies not read (only package.json, requirements*.txt and pyproject.toml are): ${found.notRead.join(', ')}`);

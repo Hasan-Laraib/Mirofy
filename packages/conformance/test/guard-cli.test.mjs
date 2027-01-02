@@ -312,9 +312,72 @@ test('the pre-push hook judges each range pushed: from the remote sha, a new bra
     `called gate --range ${one}..${two} --ci`,
   ]);
 
+  // MIROFY_ALLOW_GATE_CHANGES=1 lands a policy change on purpose; any other value does not.
+  const push = (value) => spawnSync('sh', ['.git/hooks/pre-push', 'origin', 'x'],
+    { cwd: dir, env: { ...env, MIROFY_ALLOW_GATE_CHANGES: value }, encoding: 'utf8', input: `refs/heads/main ${two} refs/heads/main ${one}\n` });
+  assert.equal(push('1').stdout.trim(), `called gate --range ${one}..${two} --ci --allow-gate-changes`);
+  assert.equal(push('true').stdout.trim(), `called gate --range ${one}..${two} --ci`);
+
   // A failing gate fails the push.
   fs.writeFileSync(record, 'exit 1\n');
   const blocked = spawnSync('sh', ['.git/hooks/pre-push', 'origin', 'x'],
     { cwd: dir, env, encoding: 'utf8', input: `refs/heads/main ${two} refs/heads/main ${one}\n` });
   assert.equal(blocked.status, 1);
+});
+
+// --- Final review fixes ---------------------------------------------------------
+
+const claudeEvent = (dir, tool_name, tool_input) => JSON.stringify({ session_id: 's', cwd: dir, hook_event_name: 'PreToolUse', tool_name, tool_input });
+const reasonOf = (out) => (out.stdout ? JSON.parse(out.stdout).hookSpecificOutput.permissionDecisionReason : null);
+
+test('after guard install, the agent cannot empty, delete or overwrite the guard\'s own hook', () => {
+  const dir = makeRepo();
+  assert.equal(install(dir, ['install', '--agent', 'claude,copilot']).status, 0);
+  const settings = path.join(dir, '.claude', 'settings.json');
+  const text = fs.readFileSync(settings, 'utf8');
+  const bypasses = [
+    ['an empty Edit', claudeEvent(dir, 'Edit', { file_path: settings, old_string: text, new_string: '' })],
+    ['rm', claudeEvent(dir, 'Bash', { command: 'rm .claude/settings.json' })],
+    ["echo '{}' >", claudeEvent(dir, 'Bash', { command: "echo '{}' > .claude/settings.json" })],
+    ['a Write', claudeWrite(dir, '.claude/settings.json', '{}\n')],
+    ['the other agent\'s file', claudeEvent(dir, 'Bash', { command: 'rm .github/hooks/mirofy-guard.json' })],
+  ];
+  for (const [what, event] of bypasses) {
+    const out = guard(dir, ['--agent', 'claude'], event);
+    assert.equal(out.status, 0, out.stderr);
+    assert.match(reasonOf(out) ?? '', /guard's own hook needs a person/, what);
+  }
+  // Without a guard entry, the same file is the repository's own business.
+  const plain = makeRepo({ '.claude/settings.json': '{ "permissions": {} }\n' });
+  for (const event of [claudeEvent(plain, 'Bash', { command: 'rm .claude/settings.json' }),
+    claudeEvent(plain, 'Edit', { file_path: path.join(plain, '.claude', 'settings.json'), old_string: '{}', new_string: '' })]) {
+    assert.deepEqual([guard(plain, ['--agent', 'claude'], event).stdout], ['']);
+  }
+});
+
+test('the hook file is read without following a link', (t) => {
+  const dir = makeRepo();
+  const outside = path.join(tmp, `hook-outside-${repos}.json`);
+  fs.writeFileSync(outside, '{ "hooks": { "PreToolUse": [{ "hooks": [{ "command": "npx -y mirofy-cli guard --agent claude" }] }] } }\n');
+  fs.mkdirSync(path.join(dir, '.claude'));
+  try {
+    fs.symlinkSync(outside, path.join(dir, '.claude', 'settings.json'));
+  } catch (error) {
+    t.skip(`no symbolic links here: ${error.code}`);
+    return;
+  }
+  const out = guard(dir, ['--agent', 'claude'], claudeEvent(dir, 'Bash', { command: 'rm .claude/settings.json' }));
+  assert.equal(out.stdout, '');
+});
+
+test('an Edit on a file that exists cites the file\'s line', () => {
+  const lines = Array.from({ length: 40 }, (_row, index) => `it('case ${index}', () => {});`);
+  const dir = makeRepo({ 'src/a.test.js': `${lines.join('\n')}\n` });
+  const file = path.join(dir, 'src', 'a.test.js');
+  const edit = (old_string) => guard(dir, ['--agent', 'claude'],
+    claudeEvent(dir, 'Edit', { file_path: file, old_string, new_string: old_string.replace("it('case", "it.only('case") }));
+  assert.match(reasonOf(edit("it('case 30', () => {});")), /src\/a\.test\.js:31\./);
+  // Text found more than once, or not at all: the line within the new text, as before.
+  assert.match(reasonOf(edit("it('case 1")) ?? '', /src\/a\.test\.js:1\./);
+  assert.match(reasonOf(edit("it('case 99', () => {});")) ?? '', /src\/a\.test\.js:1\./);
 });

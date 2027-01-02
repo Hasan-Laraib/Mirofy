@@ -3,7 +3,8 @@
 // only what can be known from the event and the policy: no git history, no
 // scan, no other file.
 //
-//   a write or edit to a protected path, or to the gate's own files: deny;
+//   a write or edit to a protected path, to the gate's own files, or to an
+//     agent's hook file that holds the guard's own entry: deny;
 //   added text carrying a block-level weakening signal for its file kind, or
 //     hidden Unicode in a file an agent or a build reads: deny;
 //   a write or edit adding an automatic trigger: deny;
@@ -38,6 +39,7 @@ export const MAX_GUARD_REASONS = 20;
 const MAX_MATCHED = 120;
 
 const GATE_FILE_FIX = 'A coding agent never changes the gate\'s own files; ask a person to change them.';
+const HOOK_FILE_FIX = 'Editing the guard\'s own hook needs a person; ask one to change this file.';
 const TEST_DELETED_FIX = 'Keep the test and fix the code it tests, or ask a person to remove it.';
 const TEST_REWRITTEN_FIX = 'Change the test with the file-editing tool, where the guard can read the change, not through the shell.';
 const HOOKS_SKIPPED_FIX = 'Let the hooks run, and fix what they report.';
@@ -328,29 +330,36 @@ const baseName = (file) => file.slice(file.lastIndexOf('/') + 1);
  * @param {object} input
  * @param {any} input.policy readPolicy().policy
  * @param {Array<{action: string, path: string|null, added?: string, command?: string|null, cwd?: string|null, from?: string,
- *   before?: string|null}>} input.events readEvents() output; a write's `before` is the file's current text, when it exists
+ *   before?: string|null, lineOffset?: number}>} input.events readEvents() output; a write's `before` is the file's current text,
+ *   when it exists; an edit's `lineOffset` is the file line its old text starts on, less one, when the caller found it once
  * @param {string} input.repoRoot the repository's top, absolute
  * @param {string[]} [input.testPatterns] more test-file globs
  * @param {Map<string, number>} [input.lines] readPolicy().lines, for the policy line each reason cites
  * @param {string|null} [input.policyFile] the policy's path from the top, or null for the default policy
  * @param {Array<[string, string]>} [input.aliases] other names for directories, `[name, canonical]` (see repoRelative)
+ * @param {string[]} [input.hookFiles] agents' hook files, from the top, that hold the guard's own entry: protected like the gate's files
  * @returns {{decision: 'allow'|'deny', reasons: Array<{id: string, title: string, path: string|null, line: number|null,
  *   matched: string, fix: string, policyLine: string|null}>}}
  */
-export function guardDecision({ policy, events, repoRoot, testPatterns = [], lines = new Map(), policyFile = null, aliases = [] }) {
+export function guardDecision({ policy, events, repoRoot, testPatterns = [], lines = new Map(), policyFile = null, aliases = [], hookFiles = [] }) {
   const testMatchers = [...DEFAULT_TEST_PATTERNS, ...(testPatterns ?? [])].map(compileGlob);
   const protect = (policy.protect ?? []).map((entry) => compileGlob(entry.path));
   const gateFiles = new Set([...GUARD_PROTECTED, ...(policyFile ? [policyFile] : [])]);
+  const hooks = new Set(Array.isArray(hookFiles) ? hookFiles : []);
   const isTest = (rel) => testMatchers.some((matcher) => matcher.test(rel));
   const testOrHolds = (rel) => isTest(rel) || isTest(`${rel}/x`);
   const protectIndex = (rel) => protect.findIndex((matcher) => matcher.test(rel));
 
-  /** @type {Array<{id: string, path: string|null, line: number|null, matched: string, title?: string, fix?: string, item?: any}>} */
+  /** @type {Array<{id: string, path: string|null, line: number|null, matched: string, title?: string, fix?: string, item?: any, hook?: boolean}>} */
   const found = [];
   const add = (finding) => found.push(finding);
 
   /** A path that is a gate file or a protected one, as a finding; true when it was one. */
   const guarded = (rel, matched) => {
+    if (hooks.has(rel)) {
+      add({ id: 'gate-edited', path: rel, line: null, matched, title: 'The guard\'s own hook', fix: HOOK_FILE_FIX, hook: true });
+      return true;
+    }
     if (gateFiles.has(rel)) {
       add({ id: 'gate-edited', path: rel, line: null, matched, title: 'The gate\'s own files', fix: GATE_FILE_FIX });
       return true;
@@ -384,22 +393,25 @@ export function guardDecision({ policy, events, repoRoot, testPatterns = [], lin
       // A Write over an existing file is judged on the lines the file does not have yet.
       const added = action === 'write' && typeof event.before === 'string'
         ? newLines(event.before, String(event.added ?? '')) : String(event.added ?? '');
-      for (const hit of weakeningInText({ path: rel, text: added, testPatterns })) add({ ...hit, path: rel });
+      // An edit whose old text the caller found once in the file: its lines are the file's.
+      const offset = action === 'edit' && Number.isInteger(event.lineOffset) && event.lineOffset > 0 ? event.lineOffset : 0;
+      const at = (line) => line + offset;
+      for (const hit of weakeningInText({ path: rel, text: added, testPatterns })) add({ ...hit, path: rel, line: Number.isInteger(hit.line) ? at(hit.line) : hit.line });
       const lanes = lanesOfAutorunFile(rel);
       if (lanes.length || isInstructionFile(rel)) {
         for (const run of hiddenUnicodeIn(added)) {
-          add({ id: 'hidden-unicode-added', path: rel, line: run.line, matched: run.codePoints.join(' ') });
+          add({ id: 'hidden-unicode-added', path: rel, line: at(run.line), matched: run.codePoints.join(' ') });
         }
       }
       const rows = added.split(/\r?\n/);
       if (baseName(rel) === 'package.json') {
         rows.forEach((row, index) => {
           const script = LIFECYCLE.exec(row);
-          if (script) add({ id: 'autorun-added', path: rel, line: index + 1, matched: clip(row) });
+          if (script) add({ id: 'autorun-added', path: rel, line: at(index + 1), matched: clip(row) });
         });
       } else if (lanes.length) {
-        const at = rows.findIndex((row) => row.trim());
-        if (at >= 0) add({ id: 'autorun-added', path: rel, line: at + 1, matched: clip(rows[at]) });
+        const first = rows.findIndex((row) => row.trim());
+        if (first >= 0) add({ id: 'autorun-added', path: rel, line: at(first + 1), matched: clip(rows[first]) });
       }
       continue;
     }
@@ -479,7 +491,9 @@ export function guardDecision({ policy, events, repoRoot, testPatterns = [], lin
     const line = finding.id === 'gate-edited' ? undefined
       : lines.get(finding.id === 'protected-path' && Number.isInteger(index) ? `protect:${index}`
         : levelOf(policy, finding.id) === 'block' ? `block:${finding.id}` : `guard.deny:${finding.id}`);
-    const fix = finding.fix ?? fixFor(finding.id, finding.item ?? null, policy);
+    // The policy's own words are repository text: inert, as every other piece of it is.
+    const item = typeof finding.item?.because === 'string' ? { ...finding.item, because: inert(finding.item.because).slice(1, -1) } : finding.item;
+    const fix = finding.fix ?? fixFor(finding.id, item ?? null, policy);
     reasons.push({
       id: finding.id,
       title: finding.title ?? CHECK_TITLES[finding.id] ?? finding.id,
@@ -489,6 +503,7 @@ export function guardDecision({ policy, events, repoRoot, testPatterns = [], lin
       fix: /[.!?]$/.test(fix) ? fix : `${fix}.`,
       policyLine: policyFile && Number.isInteger(line) ? `${policyFile}:${line}` : null,
       policyFile,
+      ...(finding.hook ? { hook: true } : {}),
     });
   }
   return { decision: reasons.length ? 'deny' : 'allow', reasons };
@@ -496,6 +511,7 @@ export function guardDecision({ policy, events, repoRoot, testPatterns = [], lin
 
 /** Where a reason's policy says so, in words. */
 function citeOf(reason) {
+  if (reason.hook) return 'the guard always protects its own hook';
   if (reason.id === 'gate-edited') return 'the guard always protects the gate\'s own files';
   if (reason.policyLine) return `policy ${reason.policyLine}`;
   return reason.policyFile ? `policy ${reason.policyFile}` : 'policy default';

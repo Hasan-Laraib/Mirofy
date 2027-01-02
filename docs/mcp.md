@@ -159,7 +159,7 @@ JSON beside it.
 | `staged` | The index against HEAD, instead of the working tree (untracked files included). Not with `range`. |
 | `range` | `base..head` (or `base...head`): from their merge base to the head. The policy is read from the base side. |
 | `body` | The pull-request text the change will be described with, for the linked-issue and disclosure checks. Without it those checks are not applicable. |
-| `policy` | The policy file, relative to `directory`, with no `..` segment. Defaults to `mirofy-gate.json`. |
+| `policy` | The policy file, relative to `directory`, with no `..` segment. Defaults to `mirofy-gate.json`. The caller chooses it among files committed at HEAD, so this is a self-check, not a gate. |
 | `registry` | Read npm and PyPI for each new package name. Refused unless the server was started with `mirofy mcp --allow-network`. |
 
 It is read-only (`readOnlyHint: true`): it reads files and git and never runs

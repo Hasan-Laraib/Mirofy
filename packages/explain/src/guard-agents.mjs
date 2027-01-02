@@ -184,7 +184,9 @@ export function readEvents(agent, json) {
   if (EDIT_TOOLS.has(name) || (WRITE_TOOLS.has(name) && replacement !== null)) {
     const added = replacement ?? first(input, CONTENT_KEYS);
     if (added === null) return shaped(other(tool, cwd));
-    return shaped([{ action: 'edit', path, added: newLines(first(input, OLD_KEYS), added), command: null, cwd }]);
+    const old = first(input, OLD_KEYS);
+    // The text replaced, so the caller can count the edit's lines from the file's.
+    return shaped([{ action: 'edit', path, added: newLines(old, added), command: null, cwd, ...(typeof old === 'string' && old ? { old } : {}) }]);
   }
   if (WRITE_TOOLS.has(name)) {
     const content = first(input, CONTENT_KEYS);
@@ -329,6 +331,26 @@ function removeFrom(agent, spec, object) {
     else { delete hooks[event]; emptiedHooks = true; }
   }
   if (emptiedHooks && !Object.keys(hooks).length) delete object.hooks;
+}
+
+/** Each agent's project hook file, the one `installSpec` writes, by agent. */
+export const GUARD_HOOK_FILES = Object.freeze(Object.fromEntries(Object.entries(SPECS).map(([agent, spec]) => [agent, spec.file])));
+
+/**
+ * Whether a hook file's text holds the guard's entry for the agent: parsed as
+ * `installSpec` reads it, or, for a file that is not plain JSON, by the text of
+ * a command that runs Mirofy's `guard --agent <agent>` anywhere in it.
+ */
+export function holdsGuardEntry(agent, text) {
+  knownAgent(agent);
+  if (typeof text !== 'string') return false;
+  try {
+    const config = parseConfig(text, SPECS[agent].file);
+    const before = JSON.stringify(config.object);
+    removeFrom(agent, SPECS[agent], config.object);
+    if (JSON.stringify(config.object) !== before) return true;
+  } catch { /* not plain JSON: read as text below */ }
+  return isGuardCommand(agent, text.replace(/\\(["'])/g, '$1'));
 }
 
 /**

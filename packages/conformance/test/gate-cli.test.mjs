@@ -272,3 +272,73 @@ test('a pull-request text over 64 K characters is cut, and the note says so in c
   const { gate } = await gateForRepository(repo.dir, { body: 'x'.repeat(70000) });
   assert.ok(gate.notes.some((note) => /over 64 K characters; only its first 65536 were read/.test(note)), gate.notes.join('\n'));
 });
+
+// --- Final review fixes ---------------------------------------------------------
+
+const workflow = (inputs, uses = 'Hasan-Laraib/Mirofy@v0') => [
+  'name: mirofy', 'on: pull_request', 'jobs:', '  report:', '    runs-on: ubuntu-latest', '    steps:',
+  '      - uses: actions/checkout@v4', '        with:', '          fetch-depth: 0',
+  '      - name: Mirofy', `        uses: ${uses}`, '        with:', ...inputs.map((line) => `          ${line}`),
+  '      - run: echo done', '',
+].join('\n');
+
+test('a pull request that switches the Action off through its own workflow is ci-loosened', async () => {
+  const file = '.github/workflows/mirofy.yml';
+  const strict = workflow(['fail-on: gate-block', 'registry: true']);
+  const repo = makeRepo({ [file]: strict });
+  const cases = {
+    allow: workflow(['fail-on: gate-block', 'registry: true', 'allow-gate-changes: true']),
+    'gate-off': workflow(['fail-on: gate-block', 'registry: true', "gate: 'false'"]),
+    'fail-none': workflow(['fail-on: none # quieter', 'registry: true']),
+    'fail-gone': workflow(['registry: true']),
+    'registry-off': workflow(['fail-on: gate-block', 'registry: false']),
+  };
+  for (const [name, text] of Object.entries(cases)) repo.branch(name, { [file]: text });
+  // Unrelated: another action's `with:` keys of the same names, and a stricter value.
+  repo.branch('other-action', { [file]: strict.replace('fetch-depth: 0', 'fetch-depth: 0\n          gate: false\n          allow-gate-changes: true') });
+  repo.branch('stricter', { [file]: workflow(['fail-on: rule-violation', 'registry: true']) });
+  repo.branch('local', { [file]: workflow(['fail-on: gate-block', 'registry: true', 'allow-gate-changes: true'], './') });
+
+  const loosened = async (range) => {
+    const { gate } = await gateForRepository(repo.dir, { range });
+    return gate.checks.find((check) => check.id === 'ci-loosened').items;
+  };
+  for (const name of ['allow', 'gate-off', 'fail-none', 'fail-gone', 'registry-off', 'local']) {
+    const items = await loosened(`main..${name}`);
+    assert.ok(items.some((item) => item.path === file && /Mirofy Action/.test(item.detail ?? '')), `${name}: ${JSON.stringify(items)}`);
+  }
+  assert.equal((await loosened('main..allow')).find((item) => /allow-gate-changes/.test(item.matched)).line, 15);
+  for (const name of ['other-action', 'stricter']) assert.deepEqual(await loosened(`main..${name}`), [], name);
+  const { gate } = await gateForRepository(repo.dir, { range: 'main..allow' });
+  assert.equal(gate.verdict, 'block');
+});
+
+test('with --registry, a name a private registry serves is not looked up, and does not make the verdict unproven', async () => {
+  const manifest = (deps) => `${JSON.stringify({ name: 'app', version: '1.0.0', dependencies: deps }, null, 2)}\n`;
+  const locked = (names) => `${JSON.stringify({ name: 'app', lockfileVersion: 3,
+    packages: { '': { dependencies: Object.fromEntries(names.map((name) => [name, '^1.0.0'])) },
+      ...Object.fromEntries(names.map((name) => [`node_modules/${name}`, { version: '1.0.0' }])) } }, null, 2)}\n`;
+  const repo = makeRepo({ '.npmrc': '@acme:registry=https://npm.acme.example\n', 'package.json': manifest({}), 'package-lock.json': locked([]) });
+  repo.branch('private', { 'package.json': manifest({ '@acme/widgets': '^1.0.0' }), 'package-lock.json': locked(['@acme/widgets']) });
+  repo.branch('both', { 'package.json': manifest({ '@acme/widgets': '^1.0.0', 'left-pad': '^1.0.0' }),
+    'package-lock.json': locked(['@acme/widgets', 'left-pad']) });
+  const asked = [];
+  const fetch = async (url) => {
+    asked.push(String(url));
+    return /** @type {any} */ ({ status: 200, ok: true, json: async () => ({ time: { created: '2015-01-01T00:00:00Z' } }) });
+  };
+  const now = Date.parse('2027-01-02T00:00:00Z');
+  const only = (await gateForRepository(repo.dir, { range: 'main..private', registry: true, fetch, now })).gate;
+  assert.deepEqual(asked, []);
+  assert.equal(only.verdict, 'pass', JSON.stringify([only.unproven, only.reasons]));
+  const notFound = only.checks.find((check) => check.id === 'package-not-found');
+  assert.deepEqual([notFound.checked, notFound.applicable, notFound.reason], [true, false, 'every new name is served by a private registry']);
+  assert.deepEqual(notFound.notLookedUp.map((entry) => entry.name), ['@acme/widgets']);
+  assert.ok(only.notes.some((note) => /not looked up.*@acme\/widgets/.test(note)));
+
+  const mixed = (await gateForRepository(repo.dir, { range: 'main..both', registry: true, fetch, now })).gate;
+  assert.deepEqual(asked, ['https://registry.npmjs.org/left-pad']);
+  assert.equal(mixed.verdict, 'pass', JSON.stringify(mixed.unproven));
+  const checked = mixed.checks.find((check) => check.id === 'package-not-found');
+  assert.deepEqual([checked.checked, checked.applicable], [true, true]);
+});

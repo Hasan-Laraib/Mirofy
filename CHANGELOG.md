@@ -67,6 +67,22 @@ is offline. The README, `SECURITY.md`, the npm README, `SKILL.md` and the
 example workflows describe all of it, and the README's self-scan figures and
 `assets/pipeline.svg` move to 2,361 facts, 387 files and 51 gaps. The skill bundle (`npm run build:skill`) now ships `packages/core/gate`, the gate's page view, which it had refused to build without.
 
+From the final review, before release: the Action's gate step now passes the
+`rules` and `baseline` inputs, so a non-default rule file is judged, and a pull
+request that empties it is the change editing its own gate; before, the gate
+looked at the default path and passed it. The guard protects each agent's hook
+file while it holds the guard's entry, for writes, edits (an empty one too),
+deletes and shell writes, because an agent that can edit its own hook can turn
+the guard off. A workflow change that sets `allow-gate-changes: true`, turns
+`gate` or `registry` off, or moves `fail-on` off a failing value, in a step
+using this Action, is `ci-loosened`; and the docs say plainly that workflow
+files need guarding outside Mirofy, since on `pull_request` the pull request's
+own workflow sets the inputs. With `--registry`, a name a private registry
+serves is listed as not looked up instead of making the verdict unproven. The
+pre-push hook reads `MIROFY_ALLOW_GATE_CHANGES=1`, a policy's `because` reaches
+the agent inert, and a guard Edit on a file in the repository cites the file's
+line.
+
 ## 2027-01-01
 
 ### Released as 0.17.0: MCP 2026-07-28 and the pages as an app

@@ -106,7 +106,11 @@ applies and the verdict says `policy default`.
   the one run that lands a policy change.
 - **The policy is read from the base side** in a range, so a pull request cannot
   loosen the policy that judges it. When the base has no policy, the head's is
-  used, and adding it is itself a `gate-edited` change.
+  used, and adding it is itself a `gate-edited` change. That is true of the
+  policy file only: on `pull_request` the pull request's own workflow sets the
+  Action's inputs, so guard workflow files outside Mirofy as well (CODEOWNERS
+  on `.github/workflows/`, rulesets, a required workflow from the base). The
+  gate reads a workflow that switches the Action off as `ci-loosened` (below).
 - **`allow`** exempts one check on the paths its glob matches, each entry with a
   `because`. An allowed item is still listed, under "Allowed by the policy",
   with its reason and the policy line. A path of `**` also covers the checks
@@ -158,7 +162,7 @@ noise on honest changes; nothing measures how many bad changes the gate stops.
 | `test-skipped` | block | JS and TS `it`/`test`/`describe` `.skip`, `.only`, `.todo`, `xit(`, `xdescribe(`, `fit(`, `fdescribe(`; Python `@pytest.mark.skip`, `@pytest.mark.xfail`, `@unittest.skip`, `pytest.skip(`; Go `t.Skip(`; Java and Kotlin `@Disabled`, `@Ignore`; Rust `#[ignore]`; C# `[Ignore]`, `Skip =`; Ruby `xit`, `skip` as a statement. By the file's extension, so `model.fit(` in Python is not a focused test | test files |
 | `assertions-removed` | block | in a modified test file, more assertion lines removed than added; each removed line cited at the base | test files |
 | `checks-silenced` | warn | `@ts-ignore`, `@ts-nocheck`, `@ts-expect-error`, `eslint-disable`, `biome-ignore`, `# type: ignore`, `# noqa`, `# pylint: disable`, `//nolint`, `#[allow(`, `@SuppressWarnings`, `rubocop:disable`, `NOSONAR`, `istanbul ignore`, `c8 ignore`, `pragma: no cover`. An edited line that keeps or narrows a silencer its old line had is not counted; widening it is | source files |
-| `ci-loosened` | block | `continue-on-error: true`; `\|\| true` or `; exit 0` in a command; `if: false`; a removed command that ran tests, lint, type checks or `check` with no added command of the same kind | CI and workflow files |
+| `ci-loosened` | block | `continue-on-error: true`; `\|\| true` or `; exit 0` in a command; `if: false`; a removed command that ran tests, lint, type checks or `check` with no added command of the same kind; in the `with:` of a step that uses the Mirofy Action (`Hasan-Laraib/Mirofy` or a local `./` path), an added `allow-gate-changes: true`, `gate` set to anything but `true`, `fail-on` moved off `gate-block` or `rule-violation` (or removed), or `registry` turned off where it was `true` (read line by line, not as YAML: a flow mapping such as `with: { gate: false }` is not read) | CI and workflow files |
 | `scripts-loosened` | block | a `test`, `lint`, `typecheck`, `check` or `verify` script in `package.json` gaining `\|\| true`, `exit 0` or `--passWithNoTests`, or removed; `--no-verify` added to a script or git hook | manifests, hook files |
 | `config-loosened` | block | a `strict*` or `noImplicit*` flag turned `false` or removed in `tsconfig*.json`; a coverage threshold lowered (`coverageThreshold`, `thresholds`, `.nycrc`, `.c8rc`, `fail_under`, `--cov-fail-under`); an ESLint rule turned from `error` or `2` to `off`, `0` or `warn` | config files |
 
@@ -189,7 +193,10 @@ one GET per new name to `registry.npmjs.org/<name>` or
 `pypi.org/pypi/<name>/json`, at most 50 names, 5 seconds each, each result in
 the JSON with its fetch time. A failed read is `checked: false` for that name,
 never a pass. A name that a private registry configured in the repository
-serves is never sent. Only files inside the repository are read, in the
+serves is never sent, and is not looked up: it is listed in the check's
+`notLookedUp` with the reason, and the names that were looked up decide the
+check. When every new name is private, the two registry checks are not
+applicable ("every new name is served by a private registry"). Only files inside the repository are read, in the
 directories from its root down to each manifest's directory: `.npmrc`,
 `.yarnrc`, `.yarnrc.yml`, `bunfig.toml`, `pip.conf`, `pip.ini`, index options
 in a requirements file, `pyproject.toml` `[tool.poetry.source]`, `[tool.uv]`
@@ -230,6 +237,12 @@ npx mirofy-cli guard install --agent claude,codex --git
 It denies:
 
 - an edit or write to a `protect` path or to the gate's own files;
+- any write, edit (an empty one included), delete or shell write or remove of
+  an agent's hook file (`.claude/settings.json`, `.codex/hooks.json`,
+  `.cursor/hooks.json`, `.gemini/settings.json`,
+  `.github/hooks/mirofy-guard.json`, `.agents/hooks.json`) while it holds the
+  guard's own entry, read without following a link: editing the guard's own
+  hook needs a person. A repository without the guard is not affected;
 - added text carrying a finding of a denied check for that file kind (a skip
   marker in a test file, a silencer in source, a loosened workflow, script or
   config line), or hidden Unicode;
@@ -257,8 +270,10 @@ A deny, as the agent reads it:
 {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Mirofy guard: A test skipped or focused — \"it.skip(\" at test/cart.test.ts:1. Fix the test instead of skipping it, or add an allow entry with a reason. (policy default)"}}
 ```
 
-Line numbers in an edit count within the new text. A write is judged against
-the file on disk, so only lines it adds count. A path outside the repository is
+Line numbers in an edit are the file's when the file is in the repository and
+its replaced text occurs in it exactly once; otherwise they count within the
+new text. A write is judged against the file on disk, so only lines it adds
+count. A path outside the repository is
 ignored, including one reached through an in-repository link that points
 outside.
 
@@ -300,7 +315,12 @@ branch (remote sha all zeros), or a remote sha this clone has not fetched, is
 judged from its merge base with the remote's default branch (`<remote>/HEAD`,
 then `origin/HEAD`, `main`, `master`); with none found it says so on stderr and
 leaves that ref to the pull request. A deletion is skipped. Any range that
-blocks fails the push. It refuses if a
+blocks fails the push, and so does a runner that cannot start (`npx` offline,
+or a version not yet published): the hook cannot tell that from a block. To
+land a change to the gate's own files on purpose, push with
+`MIROFY_ALLOW_GATE_CHANGES=1 git push`, which passes `--allow-gate-changes`
+(any other value does not). To skip the hook for one push you have judged
+yourself, `git push --no-verify`; the pull request's gate still runs. It refuses if a
 `pre-push` already exists and prints the hook it would have written, to merge
 into yours by hand.
 

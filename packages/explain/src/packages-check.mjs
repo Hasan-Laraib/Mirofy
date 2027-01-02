@@ -516,13 +516,14 @@ function createdOf(ecosystem, body) {
 /**
  * One read per new name: is it there, and since when. A failed read is
  * `error`, never a pass. A name a private registry is configured for is
- * `error` too and is never sent out, so it neither reads as not-found nor
- * leaks; `privateRegistries` is what readPrivateRegistries returns.
+ * `private`: never sent out, so it neither reads as not-found nor leaks, and
+ * not looked up, which the checks list apart from a failed read;
+ * `privateRegistries` is what readPrivateRegistries returns.
  *
  * @param {Array<{ecosystem: 'npm'|'pypi', name: string, registry?: false}>} deps
  * @param {{fetch?: typeof globalThis.fetch, now?: number, timeoutMs?: number, max?: number,
  *   privateRegistries?: ReturnType<typeof readPrivateRegistries>}} [options]
- * @returns {Promise<Array<{ecosystem: 'npm'|'pypi', name: string, status: 'found'|'not-found'|'error',
+ * @returns {Promise<Array<{ecosystem: 'npm'|'pypi', name: string, status: 'found'|'not-found'|'error'|'private',
  *   created: string|null, fetchedAt: string, reason?: string}>>}
  */
 export async function registryCheck(deps, { fetch = globalThis.fetch, now = Date.now(), timeoutMs = 5000, max = 50, privateRegistries } = {}) {
@@ -546,7 +547,7 @@ export async function registryCheck(deps, { fetch = globalThis.fetch, now = Date
   // Private names are settled first, so they take none of the limit.
   const asked = [];
   names.forEach((dep, index) => {
-    if (isPrivate(dep, privateRegistries)) results[index] = refused(dep, PRIVATE);
+    if (isPrivate(dep, privateRegistries)) results[index] = { ...refused(dep, PRIVATE), status: 'private' };
     else asked.push(index);
   });
   let next = 0;
@@ -562,13 +563,20 @@ export async function registryCheck(deps, { fetch = globalThis.fetch, now = Date
 
 // --- The checks ---------------------------------------------------------
 
-const check = (id, items, { applicable = true, reason = null, unread = [] } = {}) => ({
+/**
+ * @returns {{id: string, checked: boolean, applicable: boolean, reason: string|null, items: any[],
+ *   notLookedUp?: Array<{ecosystem: string, name: string, reason: string}>, notRead?: string[]}}
+ */
+const check = (id, items, { applicable = true, reason = null, unread = [], notLookedUp = [] } = {}) => ({
   id,
   checked: unread.length === 0,
   applicable,
   reason: unread.length ? unread.join('; ') : reason,
   items,
+  ...(notLookedUp.length ? { notLookedUp } : {}),
 });
+
+const ALL_PRIVATE = 'every new name is served by a private registry';
 
 /**
  * The four package checks, in order. Anything that had input and could not be
@@ -609,18 +617,26 @@ export function packageChecks({ deps, declared = {}, gaps = [], lockTexts, regis
   const brandNew = [];
   const failed = [];
   const undated = [];
+  /** Names a private registry serves: never sent, so neither read nor unread; listed with why. */
+  const notLookedUp = [];
+  let looked = 0;
   for (const dep of deps) {
     if (dep.registry === false) continue;
     const result = byKey.get(keyOf(dep));
+    if (result?.status === 'private') {
+      if (!notLookedUp.some((entry) => keyOf(entry) === keyOf(dep))) notLookedUp.push({ ecosystem: dep.ecosystem, name: dep.name, reason: result.reason ?? PRIVATE });
+      continue;
+    }
+    looked += 1;
     if (!result || result.status === 'error') failed.push(`could not look up ${dep.name}: ${result?.reason ?? 'not looked up'}`);
     else if (result.status === 'not-found') notFound.push(dep);
     else if (result.created == null) undated.push(`no publish date for ${dep.name}`);
     else if (now - Date.parse(result.created) < BRAND_NEW_DAYS * 86_400_000) brandNew.push({ ...dep, created: result.created });
   }
-  const asked = input ? {} : empty;
+  const asked = !input ? empty : looked === 0 && notLookedUp.length ? { applicable: false, reason: ALL_PRIVATE } : {};
   return [
     ...checks,
-    check('package-not-found', notFound, { unread: [...unreadManifests, ...new Set(failed)], ...asked }),
-    check('package-brand-new', brandNew, { unread: [...unreadManifests, ...new Set([...failed, ...undated])], ...asked }),
+    check('package-not-found', notFound, { unread: [...unreadManifests, ...new Set(failed)], notLookedUp, ...asked }),
+    check('package-brand-new', brandNew, { unread: [...unreadManifests, ...new Set([...failed, ...undated])], notLookedUp, ...asked }),
   ];
 }

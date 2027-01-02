@@ -3845,7 +3845,7 @@ async function commandGuard(argv) {
       }
       throw new Error(`unknown argument ${value}; see ${SELF} guard --help`);
     }
-    const [{ AGENTS, readEvents, denyOutput }, { guardDecision, guardReasonText, repoRelative }] = await Promise.all(
+    const [{ AGENTS, GUARD_HOOK_FILES, holdsGuardEntry, readEvents, denyOutput }, { guardDecision, guardReasonText, repoRelative }] = await Promise.all(
       ['guard-agents', 'guard'].map(guardModule));
     if (!AGENTS.includes(flags.agent)) throw new Error(`--agent must be one of ${AGENTS.join(', ')}`);
     const { agent } = flags;
@@ -3872,21 +3872,34 @@ async function commandGuard(argv) {
       const canonical = canonicalDirectory(dir);
       if (canonical !== null && canonical !== dir) aliases.push([dir, canonical]);
     }
+    // A file in the repository as it is at that path: never through a link, never a directory, never over the limit.
+    const fileText = (rel) => {
+      if (rel === null || throughLink(repoRoot, rel)) return null;
+      const full = path.join(repoRoot, ...rel.split('/'));
+      let stat;
+      try { stat = fs.lstatSync(full); } catch { return null; }
+      if (!stat.isFile() || stat.size > MAX_GUARD_EVENT_BYTES) return null;
+      try { return fs.readFileSync(full, 'utf8'); } catch { return null; }
+    };
+    // Each agent's hook file that holds the guard's own entry: the guard protects it, so an agent cannot switch the guard off.
+    const hookFiles = Object.entries(GUARD_HOOK_FILES).filter(([name, file]) => holdsGuardEntry(name, fileText(file))).map(([, file]) => file);
     const judged = events.map((event) => {
       if (event.action !== 'write' && event.action !== 'edit' && event.action !== 'delete') return event;
       const named = { ...event, path: canonicalFile(event.path, event.cwd),
         ...(event.from != null ? { from: canonicalFile(event.from, event.cwd) } : {}) };
-      // A Write over a file that exists is judged on what it adds: the one file it names is read, never through a link.
-      if (named.action !== 'write') return named;
+      if (named.action === 'delete') return named;
       const rel = repoRelative(named.path, named.cwd ?? repoRoot, repoRoot, aliases);
-      if (rel === null || throughLink(repoRoot, rel)) return named;
-      const full = path.join(repoRoot, ...rel.split('/'));
-      let stat;
-      try { stat = fs.lstatSync(full); } catch { return named; }
-      if (!stat.isFile() || stat.size > MAX_GUARD_EVENT_BYTES) return named;
-      return { ...named, before: fs.readFileSync(full, 'utf8') };
+      const current = fileText(rel);
+      if (current === null) return named;
+      // A Write over a file that exists is judged on what it adds.
+      if (named.action === 'write') return { ...named, before: current };
+      // An Edit whose old text is in the file exactly once cites the file's lines.
+      if (typeof named.old !== 'string' || !named.old) return named;
+      const first = current.indexOf(named.old);
+      if (first < 0 || current.indexOf(named.old, first + 1) >= 0) return named;
+      return { ...named, lineOffset: current.slice(0, first).split('\n').length - 1 };
     });
-    const { decision, reasons } = guardDecision({ policy, events: judged, repoRoot, testPatterns, lines, policyFile, aliases });
+    const { decision, reasons } = guardDecision({ policy, events: judged, repoRoot, testPatterns, lines, policyFile, aliases, hookFiles });
     if (decision === 'deny') deny(guardReasonText(reasons));
   } catch (error) {
     const first = oneLine(error?.message ?? error);
@@ -3912,6 +3925,9 @@ function prePushHook(runner) {
     `run_mirofy() { ${runner} "$@"; }`,
     'remote=${1:-origin}',
     'status=0',
+    '# MIROFY_ALLOW_GATE_CHANGES=1 git push: the push that lands a change to the gate\'s own files, on purpose.',
+    'allow=',
+    '[ "${MIROFY_ALLOW_GATE_CHANGES:-}" != 1 ] || allow=--allow-gate-changes',
     'while read -r local_ref local_sha remote_ref remote_sha; do',
     '  [ -n "$local_sha" ] || continue',
     '  # A deletion (the local sha all zeros) pushes nothing to judge.',
@@ -3932,7 +3948,7 @@ function prePushHook(runner) {
     '    continue',
     '  fi',
     '  # Its stdin is not the list of refs the loop is reading.',
-    '  run_mirofy gate --range "$base..$local_sha" --ci </dev/null || status=1',
+    '  run_mirofy gate --range "$base..$local_sha" --ci $allow </dev/null || status=1',
     'done',
     'exit $status', ''].join('\n');
   return { text };

@@ -481,3 +481,107 @@ export function weakeningInText({ path, text, testPatterns = [] }) {
     .sort((a, b) => a.row.line - b.row.line)
     .map((found) => ({ id, line: found.row.line, matched: found.matched })));
 }
+
+// --- This Action's own inputs ------------------------------------------------------
+
+/** A `uses:` value naming this Action: the published one, or an action at a local `./` path. */
+const THIS_ACTION = /^(?:hasan-laraib\/mirofy(?:@\S*)?|\.\/\S*)$/i;
+const STRICT_FAIL_ON = new Set(['gate-block', 'rule-violation']);
+const WORKFLOW_FILE = /^\.github\/workflows\/[^/]+\.ya?ml$/;
+
+/** A YAML scalar as written on one line: its trailing comment and quotes taken off. */
+const scalar = (value) => value.replace(/\s+#.*$/, '').trim().replace(/^(["'])(.*)\1$/, '$2').trim();
+
+/**
+ * The `with:` inputs of each step that uses this Action, read line by line:
+ * a step is a `- ` item, its keys sit one level in, and `with:` holds the
+ * lines indented past it. Not a YAML parser: flow mappings (`with: {a: b}`),
+ * anchors and multi-line scalars are not read.
+ *
+ * @param {string|null} text
+ * @returns {Array<{line: number, key: string, value: string, text: string}>}
+ */
+export function actionInputs(text) {
+  /** @type {Array<{indent: number, keys: number, uses: string|null, inputs: any[]}>} */
+  const steps = [];
+  let step = null;
+  let withAt = null;
+  String(text ?? '').split(/\r?\n/).forEach((raw, index) => {
+    if (!raw.trim() || /^\s*#/.test(raw)) return;
+    const indent = raw.length - raw.trimStart().length;
+    if (step && withAt !== null && indent > withAt) {
+      const pair = /^([\w-]+)\s*:\s*(.*)$/.exec(raw.trim());
+      if (pair) step.inputs.push({ line: index + 1, key: pair[1], value: scalar(pair[2]), text: raw });
+      return;
+    }
+    withAt = null;
+    // A list item starts a step; its keys sit where the item's text starts.
+    const dash = /^(\s*-\s+)(.*)$/.exec(raw);
+    let body = raw.trim();
+    if (dash) {
+      step = { indent, keys: dash[1].length, uses: null, inputs: [] };
+      steps.push(step);
+      body = dash[2];
+    } else if (step && indent <= step.indent) {
+      step = null;
+    } else if (step && indent !== step.keys) {
+      return;
+    }
+    if (!step) return;
+    const pair = /^([\w-]+)\s*:\s*(.*)$/.exec(body);
+    if (!pair) return;
+    if (pair[1] === 'uses') step.uses = scalar(pair[2]);
+    if (pair[1] === 'with' && scalar(pair[2]) === '') withAt = step.keys;
+  });
+  return steps.filter((entry) => entry.uses !== null && THIS_ACTION.test(entry.uses)).flatMap((entry) => entry.inputs);
+}
+
+/**
+ * A workflow change that switches this Action's gate off for the pull request
+ * that carries it, as `ci-loosened` items: on `pull_request`, the pull
+ * request's own workflow file sets the inputs. An added line in a `with:` of
+ * a step using this Action that sets `allow-gate-changes: true`, sets `gate`
+ * to anything but `true`, moves `fail-on` off `gate-block` or
+ * `rule-violation` (or drops it, which is `none`), or turns `registry` off
+ * where it was on. Line-based, as actionInputs reads.
+ *
+ * @param {{path: string, from?: string|null, before: string|null, after: string|null, added: Array<{line: number}>, removed: Array<{line: number}>,
+ *   baseSha: string, headSha: string|null}} file `added` and `removed` are diffLines rows
+ * @returns {Array<{path: string, line: number, side: 'head'|'base', matched: string, text: string, detail: string, cite: any}>}
+ */
+export function actionInputsLoosened({ path, from = null, before, after, added = [], removed = [], baseSha, headSha }) {
+  if (!WORKFLOW_FILE.test(path) && !(from && WORKFLOW_FILE.test(from))) return [];
+  const head = actionInputs(after);
+  const base = actionInputs(before);
+  const addedLines = new Set(added.map((row) => row.line));
+  const removedLines = new Set(removed.map((row) => row.line));
+  const was = (key) => base.filter((input) => input.key === key).map((input) => input.value.toLowerCase());
+  const strictBefore = was('fail-on').some((value) => STRICT_FAIL_ON.has(value));
+  const registryBefore = was('registry').includes('true');
+  const out = [];
+  const item = (input, side, detail) => {
+    const where = side === 'base' ? from ?? path : path;
+    out.push({ path: where, line: input.line, side, matched: `Mirofy Action: ${detail}`, text: input.text, detail: `Mirofy Action: ${detail}`,
+      cite: autorunCite(where, input.line, side === 'base' ? baseSha : headSha) });
+  };
+  for (const input of head) {
+    if (!addedLines.has(input.line)) continue;
+    const value = input.value.toLowerCase();
+    if (input.key === 'allow-gate-changes' && value === 'true') item(input, 'head', 'allow-gate-changes: true lets this change edit the gate\'s own files');
+    if (input.key === 'gate' && value !== 'true') item(input, 'head', `gate: ${input.value} skips the gate`);
+    if (input.key === 'fail-on' && strictBefore && !STRICT_FAIL_ON.has(value)) item(input, 'head', `fail-on: ${input.value} no longer fails on the gate`);
+    if (input.key === 'registry' && registryBefore && value !== 'true') item(input, 'head', `registry: ${input.value} stops reading the registries`);
+  }
+  // A strict input taken out is its default: fail-on none, registry false.
+  for (const input of base) {
+    if (!removedLines.has(input.line)) continue;
+    const value = input.value.toLowerCase();
+    if (input.key === 'fail-on' && STRICT_FAIL_ON.has(value) && !head.some((entry) => entry.key === 'fail-on')) {
+      item(input, 'base', `fail-on: ${input.value}; without it the default, none, never fails on the gate`);
+    }
+    if (input.key === 'registry' && value === 'true' && !head.some((entry) => entry.key === 'registry')) {
+      item(input, 'base', 'registry: true; without it the registries are not read');
+    }
+  }
+  return out;
+}
