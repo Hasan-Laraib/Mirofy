@@ -94,6 +94,14 @@ test('a line edited in place that keeps or narrows its silencer is not checks-si
     ['methods = adapter.allowed_methods()  # type: ignore[union-attr]', 'methods = ctx.url_adapter.allowed_methods()  # type: ignore[union-attr]'],
     ['  // eslint-disable-next-line no-await-in-loop, no-loop-func', '  // eslint-disable-next-line no-loop-func -- each retry waits'],
     ['const a = b; // @ts-ignore', 'const a = c; // @ts-ignore'],
+    ['import os  # noqa: F401 E501', 'import os  # noqa: F401'],
+    ['# pylint: disable=unused-import,wrong-import-order', '# pylint: disable=unused-import'],
+    ['@SuppressWarnings({"unused", "rawtypes"})', '@SuppressWarnings("unused")'],
+    ['@SuppressWarnings(value = {"unused"})', '@SuppressWarnings("unused")'],
+    ['#[allow(clippy::a, clippy::b)]', '#[allow(clippy::a)]'],
+    ['/* istanbul ignore next */ a();', '/* istanbul ignore next */ b();'],
+    // A list it cannot read is kept only when the marker's text is the same.
+    ['x = f()  # noqa: see the note above', 'y = g()  # noqa: see the note above'],
   ];
   for (const [before, after] of kept) {
     assert.deepEqual(itemsOf('checks-silenced', [file('src/x.py', { removed: [[4, before]], added: [[4, after]] })]), [], after);
@@ -105,6 +113,14 @@ test('a line edited in place that keeps or narrows its silencer is not checks-si
     ['// eslint-disable-next-line no-console', '// eslint-disable-next-line no-console, no-eval'],
     ['x = f()  # noqa', 'x = f()  # noqa  # type: ignore'],
     ['// eslint-disable-next-line no-console', '// eslint-disable-line no-console'],
+    ['x = f()  # noqa: F401', 'x = f()  # noqa: F401 E501'],
+    ['@SuppressWarnings("unused")', '@SuppressWarnings("all")'],
+    ['#[allow(clippy::a)]', '#[allow(clippy::all)]'],
+    ['/* istanbul ignore next */', '/* istanbul ignore file */'],
+    // A deleted bare marker does not excuse a new coded one: they share no code.
+    ['x = f()  # type: ignore', 'y = g()  # type: ignore[arg-type]'],
+    ['@SuppressWarnings(Lint.ALL)', '@SuppressWarnings(Lint.SOME)'],
+    ['x = f()  # noqa: see the note above', 'x = f()  # noqa: see the note below'],
   ];
   for (const [before, after] of widened) {
     assert.equal(itemsOf('checks-silenced', [file('src/x.py', { removed: [[4, before]], added: [[4, after]] })]).length, 1, after);

@@ -134,10 +134,50 @@ function addedHits(file, patterns, kept = null) {
   });
 }
 
+// What a silencer names, read from the text after it. Each returns the codes
+// (a list; empty when the marker is bare and silences everything), or null
+// when the text there cannot be read as a list.
+const CODE = /^[\w@/.:-]+$/;
+const codesIn = (list) => {
+  const codes = list.split(/[\s,]+/).map((code) => code.replace(/^["']|["']$/g, '')).filter(Boolean);
+  return codes.every((code) => CODE.test(code)) ? codes : null;
+};
+/** A parenthesised argument list: `("a")`, `({"a", "b"})`, `(value = {"a"})`, `(a::b, c)`. */
+const argumentsOf = (rest) => {
+  const found = /^\s*\(\s*(?:value\s*=\s*)?(\{[^}]*\}|[^()]*)\s*\)/.exec(rest);
+  if (!found) return null;
+  const inner = found[1].replace(/^\{|\}$/g, '');
+  if (!/^\s*(?:"[^"]*"|'[^']*'|[\w:@/.-]+)(?:\s*,\s*(?:"[^"]*"|'[^']*'|[\w:@/.-]+))*\s*$/.test(inner)) return null;
+  const codes = codesIn(inner);
+  return codes?.length ? codes : null;
+};
+const listUntil = (rest, stop) => {
+  const text = rest.split(stop)[0].trim();
+  return text === '' ? [] : codesIn(text);
+};
+const SCOPES = Object.freeze([
+  { kind: /^@ts-/, read: () => [] },
+  { kind: /^eslint-disable/, read: (rest) => (/^\s*\(/.test(rest) ? argumentsOf(rest) : listUntil(rest, /\s--\s|\s--$|\*\//)) },
+  { kind: /^biome-ignore/, read: (rest) => { const code = /^\s+([\w/]+)/.exec(rest)?.[1]; return code ? [code] : null; } },
+  { kind: /^#\s*type:/, read: (rest) => (/^\[/.test(rest) ? codesIn(/^\[([^\]]*)\]/.exec(rest)?.[1] ?? '\u0000') : []) },
+  { kind: /^#\s*noqa/, read: (rest) => {
+    if (!/^\s*:/.test(rest)) return [];
+    const list = /^\s*:\s*([A-Z]+\d+(?:[\s,]+[A-Z]+\d+)*)/.exec(rest)?.[1];
+    return list ? codesIn(list) : null;
+  } },
+  { kind: /^#\s*pylint:/, read: (rest) => (/^\s*=/.test(rest) ? listUntil(rest.replace(/^\s*=/, ''), /#/) : null) },
+  { kind: /nolint/, read: (rest) => (/^:/.test(rest) ? codesIn(/^:(\S*)/.exec(rest)?.[1] ?? '') : []) },
+  { kind: /allow\($/, read: (rest) => argumentsOf(`(${rest}`) },
+  { kind: /^@SuppressWarnings/, read: (rest) => (/^\s*\(/.test(rest) ? argumentsOf(rest) : []) },
+  { kind: /^rubocop/, read: (rest) => { const list = listUntil(rest, /#/); return list?.length ? list : null; } },
+  { kind: /^(?:istanbul|c8) ignore/, read: (rest) => { const word = /^\s+(\w+)/.exec(rest)?.[1]; return word ? [word] : null; } },
+  { kind: /./, read: () => [] },
+]);
+
 /**
- * The silencers on a line, each with what it names: its codes or rules, or
- * null when it silences everything (`# noqa`, `# type: ignore`, a bare
- * `eslint-disable`). `@ts-` markers name no code.
+ * The silencers on a line: the marker, the codes or rules it names (empty
+ * when it is bare and silences everything; null when its list cannot be
+ * read), and its text to the end of the line.
  */
 function silencersOn(text) {
   const out = [];
@@ -147,19 +187,26 @@ function silencersOn(text) {
     let rest = text.slice(match.index + match[0].length);
     const variant = /^-(?:next-line|line)\b/.exec(rest)?.[0] ?? '';
     rest = rest.slice(variant.length);
-    const listed = match[0].startsWith('@ts-') ? undefined
-      : /^\s*\[([^\]]*)\]/.exec(rest)?.[1] ?? /^\s*[:=]?\s*((?:[\w@/.-]+\s*,\s*)*[\w@/.-]+)/.exec(rest)?.[1];
-    const codes = listed === undefined ? null : new Set(listed.split(/[\s,]+/).filter(Boolean));
-    out.push({ kind: `${match[0].replace(/\s+/g, ' ').trim()}${variant}`, codes: codes?.size ? codes : null });
+    const kind = `${match[0].replace(/\s+/g, ' ').trim()}${variant}`;
+    const codes = SCOPES.find((scope) => scope.kind.test(kind)).read(rest);
+    out.push({ kind, codes, tail: text.slice(match.index).trim() });
   }
   return out;
 }
 
-/** Whether every silencer on `after` was on `before` already, naming no code `before`'s did not. */
+/**
+ * Whether every silencer on `after` was on `before` already, naming no code
+ * `before`'s did not: both bare, or codes that are a subset sharing at least
+ * one. A list that cannot be read is kept only when its text is the same.
+ */
 function silencersKept(before, after) {
   const had = silencersOn(before);
-  return silencersOn(after).every(({ kind, codes }) => had.some((old) => old.kind === kind
-    && (old.codes === null || (codes !== null && [...codes].every((code) => old.codes.has(code))))));
+  return silencersOn(after).every(({ kind, codes, tail }) => had.some((old) => {
+    if (old.kind !== kind) return false;
+    if (codes === null || old.codes === null) return old.tail === tail;
+    if (!codes.length || !old.codes.length) return !codes.length && !old.codes.length;
+    return codes.every((code) => old.codes.includes(code));
+  }));
 }
 
 /** A workflow line's command: a `run:` or `script:` value, or a line of a block. Null for any other key. */

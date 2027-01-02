@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { GATE_CLAIM, VERDICTS, assembleGate, fixFor, policyWords, verdictLine } from '../../explain/src/gate.mjs';
 import { gateJson, gateMarkdown, gateSarif, gateText, gateFailures } from '../../explain/src/gate-view.mjs';
-import { POLICY_FILE, readPolicy } from '../../explain/src/gate-policy.mjs';
+import { GATE_CHECKS, POLICY_FILE, readPolicy } from '../../explain/src/gate-policy.mjs';
 
 const BASE = 'b'.repeat(40);
 const change = { mode: 'range', base: { ref: 'main', sha: BASE }, head: { ref: 'feature', sha: 'h'.repeat(40) } };
@@ -78,7 +78,7 @@ test('an allowed item does not block, and is listed with its because', () => {
 
 test('gate-edited blocks unless the run allows gate changes', () => {
   const item = { path: 'mirofy-gate.json', detail: 'the change edits the policy file' };
-  const off = { block: [], warn: [] };
+  const off = { off: GATE_CHECKS.filter((id) => id !== 'gate-edited') };
   assert.equal(gate([check('gate-edited', [item])], { policy: off }).verdict, 'block');
   const allowedRun = gate([check('gate-edited', [item])], { policy: off, allowGateChanges: true });
   assert.equal(allowedRun.verdict, 'pass');
@@ -88,7 +88,7 @@ test('gate-edited blocks unless the run allows gate changes', () => {
 });
 
 test('an off check is reported and judges nothing', () => {
-  const out = gate([check('many-files', [{ path: 'a' }], { checked: false, reason: 'x' })], { policy: { block: [], warn: [] } });
+  const out = gate([check('many-files', [{ path: 'a' }], { checked: false, reason: 'x' })], { policy: { off: ['many-files'] } });
   assert.equal(out.verdict, 'pass');
   assert.equal(out.checks[0].level, 'off');
   assert.deepEqual([out.warnings, out.notChecked, out.notApplicable], [[], [], []]);

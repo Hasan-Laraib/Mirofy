@@ -37,6 +37,7 @@ export const DEFAULT_POLICY = Object.freeze({
     'many-files', 'ci-edited', 'new-packages', 'package-brand-new', ...REPLAY_WARN,
     'tests-missing', 'linked-issue-missing', 'disclosure-missing',
   ]),
+  off: Object.freeze([]),
   protect: Object.freeze([]),
   require: Object.freeze({ linkedIssue: false, disclosure: null, testsWithSource: false }),
   allow: Object.freeze([]),
@@ -136,7 +137,7 @@ function entryLines(text) {
   };
   const value = (first, path) => {
     const [top, key] = path;
-    if (path.length === 2 && (top === 'block' || top === 'warn') && first[0] === '"') lines.set(`${top}:${JSON.parse(first)}`, line);
+    if (path.length === 2 && (top === 'block' || top === 'warn' || top === 'off') && first[0] === '"') lines.set(`${top}:${JSON.parse(first)}`, line);
     if (path.length === 2 && (top === 'protect' || top === 'allow')) lines.set(`${top}:${key}`, line);
     if (path.length === 3 && top === 'guard' && key === 'deny' && first[0] === '"') lines.set(`guard.deny:${JSON.parse(first)}`, line);
     if (first === '[') {
@@ -164,8 +165,9 @@ const isObject = (value) => value !== null && typeof value === 'object' && !Arra
 const defaults = () => /** @type {any} */ (globalThis.structuredClone(DEFAULT_POLICY));
 
 /**
- * The policy of a file's text, or the default when there is no file. A list
- * the file leaves out keeps its default, less the ids the other list names.
+ * The policy of a file's text, or the default when there is no file. A check
+ * the file names in `block`, `warn` or `off` takes that level; every other
+ * check keeps its default level. `gate-edited` always blocks.
  *
  * @param {string|null} text the file's contents, or null when there is none
  * @param {string} where how to name the file in an error
@@ -215,10 +217,19 @@ export function readPolicy(text, where) {
 
   known(file, [...Object.keys(DEFAULT_POLICY), 'drafted', '$schema', '$suggest']);
   if (file.version !== undefined && file.version !== 1) fail('version must be 1');
-  const block = list('block')?.map(checkId);
-  const warn = list('warn')?.map(checkId);
-  const both = block?.find((id) => warn?.includes(id));
-  if (both) fail(`${jsonQuote(both)} is in both block and warn`);
+  // An id the file names takes that level; every other id keeps its default.
+  const named = new Map();
+  for (const level of ['block', 'warn', 'off']) {
+    for (const id of list(level)?.map(checkId) ?? []) {
+      if (named.has(id) && named.get(id) !== level) fail(`${jsonQuote(id)} is in both ${named.get(id)} and ${level}`);
+      if (id === 'gate-edited' && level !== 'block') fail(`"gate-edited" cannot be in ${level}: a change to the gate's own files always blocks`);
+      named.set(id, level);
+    }
+  }
+  const levelled = (level) => [...new Set([
+    ...DEFAULT_POLICY[level].filter((id) => (named.get(id) ?? level) === level),
+    ...[...named].filter(([, at]) => at === level).map(([id]) => id),
+  ])];
 
   const protect = list('protect') ?? [];
   protect.forEach((entry, index) => {
@@ -265,11 +276,11 @@ export function readPolicy(text, where) {
   if (!Array.isArray(guard.deny)) fail('guard.deny must be a list');
   guard.deny = guard.deny.map(checkId);
 
-  const without = (ids, other) => ids.filter((id) => !other?.includes(id));
   const policy = {
     version: 1,
-    block: block ?? without(DEFAULT_POLICY.block, warn),
-    warn: warn ?? without(DEFAULT_POLICY.warn, block),
+    block: levelled('block'),
+    warn: levelled('warn'),
+    off: levelled('off'),
     protect, require, allow, guard,
   };
   return { policy, source: 'file', lines: entryLines(source) };
@@ -491,6 +502,8 @@ export function draftPolicy(files) {
     if (field === 'require.disclosure') policy.require.disclosure = { ...DISCLOSURE, because: sentence };
     if (field === '$suggest.protect') policy.$suggest = [{ protect: { path: '.github/workflows/**', because: sentence }, from }];
   }
+  // The draft writes an `off` list only when it switches a check off.
+  if (!policy.off.length) delete policy.off;
   if (drafted.length) policy.drafted = drafted.map(({ field, from }) => ({ field, from }));
   return { policy, drafted };
 }

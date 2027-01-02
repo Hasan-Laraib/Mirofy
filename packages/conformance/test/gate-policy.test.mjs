@@ -47,16 +47,39 @@ test('no policy file means the default, as a copy that can be changed', () => {
   assert.ok(!DEFAULT_POLICY.block.includes('x'));
 });
 
-test('a list in the file replaces the default one, and gate-edited always blocks', () => {
-  const { policy, source } = read({ version: 1, block: ['ci-edited'], warn: ['gate-edited'] });
+test('an id the file names takes that level; every other id keeps its default level', () => {
+  const { policy, source } = read({ version: 1, block: ['checks-silenced'] });
   assert.equal(source, 'file');
-  assert.equal(levelOf(policy, 'ci-edited'), 'block');
-  assert.equal(levelOf(policy, 'test-skipped'), 'off');
-  assert.equal(levelOf(policy, 'gate-edited'), 'block');
+  assert.equal(levelOf(policy, 'checks-silenced'), 'block');
+  // Naming one check at block switches no default check off.
+  assert.equal(levelOf(policy, 'test-skipped'), 'block');
+  assert.equal(levelOf(policy, 'autorun-added'), 'warn');
+  assert.equal(levelOf(policy, 'many-files'), 'warn');
+  assert.ok(!policy.warn.includes('checks-silenced'));
+  assert.deepEqual([...policy.block, ...policy.warn].sort(), [...GATE_CHECKS].sort());
+  assert.equal(levelOf(read({ block: [], warn: [] }).policy, 'test-skipped'), 'block');
   assert.equal(levelOf(read({ block: [], warn: [] }).policy, 'gate-edited'), 'block');
+  assert.equal(levelOf(read({ warn: ['test-skipped'] }).policy, 'test-skipped'), 'warn');
 });
 
-test('a list the file leaves out keeps its default, without the ids the other list names', () => {
+test('off switches a check off; gate-edited can be neither off nor warn', () => {
+  const { policy } = read({ off: ['many-files', 'test-skipped'] });
+  assert.equal(levelOf(policy, 'many-files'), 'off');
+  assert.equal(levelOf(policy, 'test-skipped'), 'off');
+  assert.equal(levelOf(policy, 'ci-edited'), 'warn');
+  assert.deepEqual(policy.off, ['many-files', 'test-skipped']);
+  assert.ok(!policy.block.includes('test-skipped') && !policy.warn.includes('many-files'));
+  assert.equal(levelOf(read({ block: ['gate-edited'] }).policy, 'gate-edited'), 'block');
+  refuses({ warn: ['gate-edited'] }, /"gate-edited" cannot be in warn/);
+  refuses({ off: ['gate-edited'] }, /"gate-edited" cannot be in off/);
+  refuses({ off: ['nope'] }, /unknown check "nope"/);
+  refuses({ off: 'many-files' }, /off must be a list/);
+  refuses({ warn: ['many-files'], off: ['many-files'] }, /"many-files" is in both warn and off/);
+  refuses({ block: ['many-files'], off: ['many-files'] }, /"many-files" is in both block and off/);
+  assert.deepEqual([...read('{\n  "off": [\n    "many-files"\n  ]\n}').lines], [['off:many-files', 3]]);
+});
+
+test('a list the file leaves out keeps its default, without the ids the other lists name', () => {
   const { policy } = read({ block: ['many-files'], require: { linkedIssue: true } });
   assert.equal(levelOf(policy, 'many-files'), 'block');
   assert.equal(levelOf(policy, 'ci-edited'), 'warn');
@@ -231,7 +254,11 @@ test('unrelated, negated, quoted-in-code and unlisted text drafts nothing', () =
   const nothing = (path, ...rows) => {
     const out = draft(path, ...rows);
     assert.deepEqual(out.drafted, [], rows.join('/'));
-    assert.deepEqual(out.policy, globalThis.structuredClone(DEFAULT_POLICY));
+    // The draft is the default, with no `off` list, since it switches nothing off.
+    const { off, ...rest } = globalThis.structuredClone(DEFAULT_POLICY);
+    assert.deepEqual(off, []);
+    assert.deepEqual(out.policy, rest);
+    assert.ok(!('off' in out.policy));
   };
   nothing('CONTRIBUTING.md', 'Be kind. Run the linter.', 'Browse the open issues.', 'We state our aims here.');
   nothing('CONTRIBUTING.md', 'For typos there is no need to open an issue.', 'You do not need to add tests for docs.');

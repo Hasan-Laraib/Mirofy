@@ -82,12 +82,12 @@ The rule (spec, settled item 5): a block-level check that fires on more than
 
 `assertions-removed` stays at block: 6 of 150, 4.0%, under the line. It is
 close, and it is uneven: 4 of flask's 30 merges (13%). A repository that
-rewrites tests often may want it at warn; `mirofy gate init` and a
-`mirofy-gate.json` can say so.
+rewrites tests often may want it at warn: add it to `warn` in
+`mirofy-gate.json`; other checks keep their levels.
 
 What the move means: by default these two checks are listed as warnings and
-never make the verdict `block`. A maintainer who wants either back at block
-puts it in the policy's `block` list.
+never make the verdict `block`. To put checks-silenced back at block, add it
+to `block`; other checks keep their levels. The same goes for autorun-added.
 
 The moves change the gate's default only; the guard keeps denying these at edit time (they are in the default `guard.deny`).
 
@@ -100,24 +100,31 @@ new silencer: `import socket  # noqa: F401  # type: ignore[reportUnusedImport]`
 becoming `import socket  # noqa: F401` was a hit, though the change removes a
 silencer. Fixed in `packages/explain/src/weakening.mjs`: an added line is also
 left out when a removed line of the same hunk already carried each of its
-silencers, with every code or rule it names (`# noqa: E402, F401` to
-`# noqa: F401` is kept; `# type: ignore[arg-type]` to a bare
-`# type: ignore` is still a hit, and so is a second rule added to an
-`eslint-disable` line). Tested in `packages/conformance/test/weakening.test.mjs`
-with the replayed lines. It removed 11 false items and took the check from
-24 of 150 (16.0%) to 22 of 150; both are over 5%, so the fix did not decide
-the move. The items it removed:
+silencers: both bare, or naming a subset of the old codes and sharing at
+least one (`# noqa: E402, F401` to `# noqa: F401` is kept). A widening is
+still a hit: a bare marker from a coded one, an added code or rule
+(`# noqa: F401` to `# noqa: F401 E501`, `@SuppressWarnings("unused")` to
+`("all")`, `#[allow(clippy::a)]` to `#[allow(clippy::all)]`), and a coded
+marker that replaces a bare one, since they share no code. A list the
+detector cannot read is kept only when the marker's text is unchanged.
+Tested in `packages/conformance/test/weakening.test.mjs` with the replayed
+lines. It removed 10 false items and took the check from 24 of 150 (16.0%)
+to 22 of 150; both are over 5%, so the fix did not decide the move. The
+items it removed:
 
 - psf/requests `661970d171`: `src/requests/adapters.py:12`, `src/requests/models.py:15` (a `# type: ignore` dropped, the `# noqa: F401` kept);
 - pallets/flask `6a2f545bfd`: `examples/javascript/js_example/__init__.py:5` (`E402, F401` narrowed to `F401`);
 - pallets/flask `5880befcd2`: `src/flask/app.py:361` (`# noqa: B950` dropped, `# type: ignore` kept);
 - pallets/flask `70d04b5a26`: `src/flask/app.py:1048` (line edited, `# type: ignore[union-attr]` kept);
-- pallets/flask `adf363679d`: `src/flask/globals.py:41, 44, 47, 57, 60` (annotations edited, `# type: ignore[assignment]` kept) and `src/flask/ctx.py:403` (bare `# type: ignore` narrowed to `[union-attr]`).
+- pallets/flask `adf363679d`: `src/flask/globals.py:41, 44, 47, 57, 60` (annotations edited, `# type: ignore[assignment]` kept).
 
-One false item is left: `src/flask/ctx.py:407@adf363679d` is the base's
-line-363 `# type: ignore`, narrowed and moved into the next hunk. Pairing
-across hunks would also excuse a silencer moved onto unrelated code, so the
-pairing stays within a hunk.
+Two false items are left, both in flask `adf363679d`, where the base's two
+bare `# type: ignore` markers (lines 362 and 363) became
+`# type: ignore[union-attr]`. `src/flask/ctx.py:403` is the same line
+narrowed; a coded marker does not pair with a bare one, because a deleted
+bare ignore must not excuse an unrelated new coded one. `src/flask/ctx.py:407`
+is the other, narrowed and moved into the next hunk; pairing across hunks
+would also excuse a silencer moved onto unrelated code.
 
 ## Every block-level hit
 
@@ -132,7 +139,7 @@ Cites are `path:line@sha`; a removed line (`assertions-removed`) is cited at
 the change's base.
 
 Totals: `assertions-removed` 6 changes, all deliberate. `checks-silenced`
-22 changes, all deliberate, with one false item inside a deliberate change
+22 changes, all deliberate, with two false items inside a deliberate change
 (flask `adf363679d`). `autorun-added` 33 changes, all real signal. No false
 hit decided a change's verdict.
 
@@ -218,8 +225,8 @@ hit decided a change's verdict.
   Real signal: the stable branch brings new action pins, hooks or workflow steps.
 - **pallets/flask** `70d04b5a26` (pass context through dispatch methods (#5818)) · `checks-silenced` · 2 items: `src/flask/app.py:91@70d04b5a26`, `src/flask/app.py:105@70d04b5a26`
   Deliberate: `# type: ignore[return-value]` on two update_wrapper returns.
-- **pallets/flask** `adf363679d` (merge app and request context (#5812)) · `checks-silenced` · 2 items: `src/flask/ctx.py:405@adf363679d`, `src/flask/ctx.py:407@adf363679d`
-  Ctx.py:405 deliberate: a new `# type: ignore[union-attr]`. ctx.py:407 false hit (left): it is the bare `# type: ignore` of base line 363, narrowed to `[union-attr]` and moved one hunk down, where the same-hunk pairing of the fix below does not look.
+- **pallets/flask** `adf363679d` (merge app and request context (#5812)) · `checks-silenced` · 3 items: `src/flask/ctx.py:403@adf363679d`, `src/flask/ctx.py:405@adf363679d`, `src/flask/ctx.py:407@adf363679d`
+  ctx.py:405 deliberate: a new `# type: ignore[union-attr]`. ctx.py:403 and ctx.py:407 false hits (left): the base's bare `# type: ignore` on lines 362 and 363, narrowed to `[union-attr]` (403 in place, 407 moved one hunk down); see the detector fix above.
 - **pallets/flask** `330123258e` (Merge branch 'stable') · `assertions-removed` · 6 items: `tests/test_testing.py:155@ed1c9e953e`, `tests/test_testing.py:158@ed1c9e953e`, `tests/test_testing.py:159@ed1c9e953e`, `tests/test_testing.py:162@ed1c9e953e`, `tests/test_testing.py:163@ed1c9e953e`, `tests/test_testing.py:166@ed1c9e953e`
   Deliberate: test_redirect_keep_session rewritten as test_redirect_session, two assertions where there were six.
 - **pallets/flask** `330123258e` (Merge branch 'stable') · `checks-silenced` · 1 item: `src/flask/helpers.py:126@330123258e`

@@ -9,6 +9,10 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { fixtureEnv } from './helpers/receipt-fixture.mjs';
 import { gateForRepository } from '../../explain/src/gate-repo.mjs';
+import { GATE_CHECKS } from '../../explain/src/gate-policy.mjs';
+
+// Every check off but gate-edited, which always blocks.
+const LOOSE = { off: GATE_CHECKS.filter((id) => id !== 'gate-edited') };
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-gate-test-'));
 after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
@@ -87,7 +91,7 @@ test('the index and the working tree are judged as receipt judges them', async (
 test('--range reads the policy from the base, whatever the head does to it', () => {
   const policy = `${JSON.stringify({ version: 1 }, null, 2)}\n`;
   const repo = makeRepo({ 'mirofy-gate.json': policy });
-  repo.branch('loosen', { 'mirofy-gate.json': JSON.stringify({ block: [], warn: [] }), 'src/math.test.js': SKIPPED });
+  repo.branch('loosen', { 'mirofy-gate.json': JSON.stringify(LOOSE), 'src/math.test.js': SKIPPED });
   const out = run(repo.dir, ['--range', 'main..loosen', '--format', 'json']);
   assert.equal(out.status, 0, out.stderr);
   const gate = JSON.parse(out.stdout);
@@ -226,7 +230,7 @@ test('a deleted test file blocks, by the default patterns and by --test-pattern'
 
 test('a policy turned into a link to a looser file is the change editing its own gate', () => {
   const strict = `${JSON.stringify({ version: 1 }, null, 2)}\n`;
-  const loose = `${JSON.stringify({ block: [], warn: [] }, null, 2)}\n`;
+  const loose = `${JSON.stringify(LOOSE, null, 2)}\n`;
   const repo = makeRepo({ 'mirofy-gate.json': strict, 'docs/loose.json': loose });
   repo.git('checkout', '-q', '-b', 'swap');
   repo.write({ 'src/math.test.js': SKIPPED });

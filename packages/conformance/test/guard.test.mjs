@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AGENTS, denyOutput, installSpec, readEvent, readEvents } from '../../explain/src/guard-agents.mjs';
 import { GUARD_PROTECTED, guardDecision, guardReasonText, repoRelative } from '../../explain/src/guard.mjs';
-import { DEFAULT_POLICY, readPolicy } from '../../explain/src/gate-policy.mjs';
+import { DEFAULT_POLICY, GATE_CHECKS, readPolicy } from '../../explain/src/gate-policy.mjs';
 
 const policy = () => /** @type {any} */ (globalThis.structuredClone(DEFAULT_POLICY));
 const POSIX_ROOT = '/work/repo';
@@ -223,7 +223,7 @@ test('shell: a writing command naming a gate file, a protected path or a test fi
 });
 
 test('the gate files are always protected, whatever the policy says', () => {
-  const { policy: loose } = readPolicy(JSON.stringify({ block: [], warn: [] }), 'mirofy-gate.json');
+  const { policy: loose } = readPolicy(JSON.stringify({ off: GATE_CHECKS.filter((id) => id !== 'gate-edited'), guard: { deny: [] } }), 'mirofy-gate.json');
   for (const file of GUARD_PROTECTED) {
     const out = guardDecision({ policy: loose, events: write(file, '{}'), repoRoot: POSIX_ROOT });
     assert.equal(out.decision, 'deny', file);
