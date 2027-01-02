@@ -22,14 +22,20 @@ export const GATE_CHECKS = Object.freeze([
   'tests-missing', 'linked-issue-missing', 'disclosure-missing',
 ]);
 
+// The replay on 150 merged changes of 5 public repositories (docs/gate-replay.md)
+// set these lists: a block-level check that fired on more than 5% of them warns.
+// checks-silenced and autorun-added moved to warn that way.
+const REPLAY_WARN = Object.freeze(['checks-silenced', 'autorun-added']);
+
 export const DEFAULT_POLICY = Object.freeze({
   version: 1,
   block: Object.freeze([
-    'tests-deleted', ...WEAKENING_CHECKS, 'package-not-found', 'package-lookalike', 'package-not-locked',
-    'autorun-added', 'hidden-unicode-added', 'protected-path', 'rule-violation', 'claim-contradicted', 'gate-edited',
+    'tests-deleted', ...WEAKENING_CHECKS.filter((id) => !REPLAY_WARN.includes(id)), 'package-not-found', 'package-lookalike',
+    'package-not-locked', 'hidden-unicode-added', 'protected-path', 'rule-violation', 'claim-contradicted', 'gate-edited',
   ]),
   warn: Object.freeze([
-    'many-files', 'ci-edited', 'new-packages', 'package-brand-new', 'tests-missing', 'linked-issue-missing', 'disclosure-missing',
+    'many-files', 'ci-edited', 'new-packages', 'package-brand-new', ...REPLAY_WARN,
+    'tests-missing', 'linked-issue-missing', 'disclosure-missing',
   ]),
   protect: Object.freeze([]),
   require: Object.freeze({ linkedIssue: false, disclosure: null, testsWithSource: false }),

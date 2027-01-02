@@ -85,6 +85,39 @@ test('every silencing marker hits', () => {
   for (const text of markers) assert.equal(itemsOf('checks-silenced', [file('src/x.py', { added: [[1, text]] })]).length, 1, text);
 });
 
+test('a line edited in place that keeps or narrows its silencer is not checks-silenced', () => {
+  // Each pair is a replaced line from a merged change of a public repository (docs/gate-replay.md).
+  const kept = [
+    ['import socket  # noqa: F401  # type: ignore[reportUnusedImport]', 'import socket  # noqa: F401'],
+    ['from js_example import views  # noqa: E402, F401', 'from js_example import views  # noqa: F401'],
+    ['view_func=lambda **kw: self_ref().send_static_file(**kw),  # type: ignore # noqa: B950', 'view_func=lambda **kw: self_ref().send_static_file(**kw),  # type: ignore'],
+    ['methods = adapter.allowed_methods()  # type: ignore[union-attr]', 'methods = ctx.url_adapter.allowed_methods()  # type: ignore[union-attr]'],
+    ['  // eslint-disable-next-line no-await-in-loop, no-loop-func', '  // eslint-disable-next-line no-loop-func -- each retry waits'],
+    ['const a = b; // @ts-ignore', 'const a = c; // @ts-ignore'],
+  ];
+  for (const [before, after] of kept) {
+    assert.deepEqual(itemsOf('checks-silenced', [file('src/x.py', { removed: [[4, before]], added: [[4, after]] })]), [], after);
+  }
+  // Widened, of another kind, or the removed line is in another hunk: still found.
+  const widened = [
+    ['x = f()  # type: ignore[arg-type]', 'x = g()  # type: ignore'],
+    ['x = f()  # noqa: F401', 'x = f()  # noqa: F401, E501'],
+    ['// eslint-disable-next-line no-console', '// eslint-disable-next-line no-console, no-eval'],
+    ['x = f()  # noqa', 'x = f()  # noqa  # type: ignore'],
+    ['// eslint-disable-next-line no-console', '// eslint-disable-line no-console'],
+  ];
+  for (const [before, after] of widened) {
+    assert.equal(itemsOf('checks-silenced', [file('src/x.py', { removed: [[4, before]], added: [[4, after]] })]).length, 1, after);
+  }
+  const apart = (line, text, hunk) => Object.defineProperty({ line, text }, 'hunk', { value: hunk });
+  const elsewhere = { path: 'src/x.py', status: 'modified',
+    removed: [apart(4, 'a = f()  # type: ignore', 1)], added: [apart(90, 'b = g()  # type: ignore', 2)] };
+  assert.equal(itemsOf('checks-silenced', [elsewhere]).length, 1);
+  // One replaced line excuses one added line, not two.
+  const twice = file('src/x.py', { removed: [[4, 'a = f()  # type: ignore']], added: [[4, 'a = g()  # type: ignore'], [5, 'b = g()  # type: ignore']] });
+  assert.deepEqual(itemsOf('checks-silenced', [twice]).map((item) => item.line), [5]);
+});
+
 test('two removed expects and one added is assertions-removed with the two removed lines', () => {
   const files = [file('a.test.js', {
     removed: [[5, '  expect(a).toBe(1);'], [6, '  expect(b).toBe(2);']], added: [[5, '  expect(a).toBeTruthy();']],

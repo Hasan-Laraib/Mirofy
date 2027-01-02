@@ -115,9 +115,9 @@ test('shell events for codex and copilot (camelCase) are denied in their formats
 
 test('a 5 MB event is read; 200 KB is decided within budget', () => {
   const dir = makeRepo();
-  const big = guard(dir, ['--agent', 'claude'], claudeWrite(dir, 'src/big.ts', `${'const x = 1;\n'.repeat(400000)}// @ts-ignore\n`));
+  const big = guard(dir, ['--agent', 'claude'], claudeWrite(dir, 'src/big.test.ts', `${'const x = 1;\n'.repeat(400000)}it.only('x', () => {});\n`));
   assert.equal(big.status, 0, big.stderr);
-  assert.match(JSON.parse(big.stdout).hookSpecificOutput.permissionDecisionReason, /src\/big\.ts:400001/);
+  assert.match(JSON.parse(big.stdout).hookSpecificOutput.permissionDecisionReason, /src\/big\.test\.ts:400001/);
 
   const content = 'export const value = compute(alpha, beta, gamma);\n'.repeat(4200);
   const events = [{ action: 'write', path: path.join(dir, 'src', 'a.test.ts'), added: content, command: null, cwd: dir }];

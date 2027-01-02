@@ -8,6 +8,14 @@ import { GUARD_PROTECTED, guardDecision, guardReasonText, repoRelative } from '.
 import { DEFAULT_POLICY, readPolicy } from '../../explain/src/gate-policy.mjs';
 
 const policy = () => /** @type {any} */ (globalThis.structuredClone(DEFAULT_POLICY));
+// The default warns on these two (docs/gate-replay.md); a maintainer who wants them denied moves them to block.
+const MOVED = ['checks-silenced', 'autorun-added'];
+const strict = () => {
+  const out = policy();
+  out.block = [...out.block, ...MOVED];
+  out.warn = out.warn.filter((id) => !MOVED.includes(id));
+  return out;
+};
 const POSIX_ROOT = '/work/repo';
 const WIN_ROOT = 'C:\\repo';
 const judge = (events, extra = {}) => guardDecision({ policy: policy(), events, repoRoot: POSIX_ROOT, testPatterns: [], ...extra });
@@ -163,10 +171,12 @@ test('a path under another name for a directory is read under its canonical one'
 test('codex apply_patch adding @ts-ignore to two files gives two reasons', () => {
   const patch = '*** Begin Patch\n*** Update File: src/a.ts\n@@\n+// @ts-ignore\n*** Update File: src/b.ts\n@@\n-let x = 1;\n+// @ts-ignore\n+let x = 1;\n*** End Patch';
   const events = readEvents('codex', { cwd: POSIX_ROOT, tool_name: 'apply_patch', tool_input: { command: patch } });
-  const out = judge(events);
+  const out = judge(events, { policy: strict() });
   assert.equal(out.decision, 'deny');
   assert.deepEqual(out.reasons.map((reason) => [reason.id, reason.path, reason.matched]), [
     ['checks-silenced', 'src/a.ts', '@ts-ignore'], ['checks-silenced', 'src/b.ts', '@ts-ignore']]);
+  // checks-silenced warns by default, and the guard denies only what blocks.
+  assert.equal(judge(events).decision, 'allow');
 });
 
 test('an edit is judged on its new lines only', () => {
@@ -234,15 +244,18 @@ test('the gate files are always protected, whatever the policy says', () => {
 });
 
 test('protect entries, allow entries and levels', () => {
-  const text = JSON.stringify({ protect: [{ path: 'infra/**', because: 'Production.' }],
+  const { block, warn } = strict();
+  const text = JSON.stringify({ block, warn, protect: [{ path: 'infra/**', because: 'Production.' }],
     allow: [{ check: 'checks-silenced', path: 'src/legacy/**', because: 'Old code.' }] }, null, 2);
   const { policy: mine, lines } = readPolicy(text, 'mirofy-gate.json');
   const judged = (events) => guardDecision({ policy: mine, events, repoRoot: POSIX_ROOT, lines, policyFile: 'mirofy-gate.json' });
   const infra = judged(write('infra/main.tf', 'x'));
   assert.equal(infra.decision, 'deny');
   assert.equal(infra.reasons[0].id, 'protected-path');
-  assert.equal(infra.reasons[0].policyLine, 'mirofy-gate.json:3');
-  assert.match(guardReasonText(infra.reasons), /Production\..*\(policy mirofy-gate\.json:3\)$/);
+  // The entry is cited at its opening brace, the line above its path: the path's index counted from 0.
+  const protectLine = text.split('\n').findIndex((row) => row.includes('"infra/**"'));
+  assert.equal(infra.reasons[0].policyLine, `mirofy-gate.json:${protectLine}`);
+  assert.match(guardReasonText(infra.reasons), new RegExp(`Production\\..*\\(policy mirofy-gate\\.json:${protectLine}\\)$`));
   assert.equal(judged(write('src/legacy/a.ts', '// @ts-ignore')).decision, 'allow');
   assert.equal(judged(write('src/new/a.ts', '// @ts-ignore')).decision, 'deny');
   const { policy: warnOnly } = readPolicy(JSON.stringify({ warn: ['checks-silenced'] }), 'p');
@@ -250,11 +263,15 @@ test('protect entries, allow entries and levels', () => {
 });
 
 test('automatic triggers and hidden Unicode', () => {
-  assert.equal(judge(write('.github/workflows/ci.yml', 'on: push\n')).reasons[0].id, 'autorun-added');
-  assert.equal(judge(write('.husky/pre-commit', 'npm test\n')).decision, 'deny');
-  const lifecycle = judge([{ action: 'edit', path: 'package.json', added: '    "postinstall": "node x.js",', command: null, cwd: POSIX_ROOT }]);
+  const blocking = { policy: strict() };
+  assert.equal(judge(write('.github/workflows/ci.yml', 'on: push\n'), blocking).reasons[0].id, 'autorun-added');
+  assert.equal(judge(write('.husky/pre-commit', 'npm test\n'), blocking).decision, 'deny');
+  const postinstall = [{ action: 'edit', path: 'package.json', added: '    "postinstall": "node x.js",', command: null, cwd: POSIX_ROOT }];
+  const lifecycle = judge(postinstall, blocking);
   assert.deepEqual([lifecycle.decision, lifecycle.reasons[0].id], ['deny', 'autorun-added']);
-  assert.equal(judge([{ action: 'edit', path: 'package.json', added: '    "build": "tsc",', command: null, cwd: POSIX_ROOT }]).decision, 'allow');
+  assert.equal(judge([{ action: 'edit', path: 'package.json', added: '    "build": "tsc",', command: null, cwd: POSIX_ROOT }], blocking).decision, 'allow');
+  // autorun-added warns by default (docs/gate-replay.md).
+  assert.equal(judge(postinstall).decision, 'allow');
   const hidden = judge(write('AGENTS.md', 'Be kind.\u202E\n'));
   assert.deepEqual([hidden.decision, hidden.reasons[0].id, hidden.reasons[0].line], ['deny', 'hidden-unicode-added', 1]);
   assert.doesNotMatch(guardReasonText(hidden.reasons), /\u202E/);

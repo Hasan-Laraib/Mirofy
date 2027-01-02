@@ -111,21 +111,55 @@ const hit = (row, match) => ({ row, matched: match[0].trim() });
 
 /**
  * Added rows matching, leaving out each one that a removed row had word for
- * word (bar indentation): a line that moved is not a new loosening.
+ * word (bar indentation): a line that moved is not a new loosening. With
+ * `kept(before, after)`, also each one that a removed row of its hunk excuses.
  */
-function addedHits(file, patterns) {
-  const removed = new Map();
-  for (const row of file.removed) removed.set(row.text.trim(), (removed.get(row.text.trim()) ?? 0) + 1);
-  const out = [];
+function addedHits(file, patterns, kept = null) {
+  const spare = [...file.removed];
+  const found = [];
   for (const row of file.added) {
     const match = first(patterns, row.text);
     if (!match) continue;
-    const key = row.text.trim();
-    const moved = removed.get(key) ?? 0;
-    if (moved > 0) removed.set(key, moved - 1);
-    else out.push(hit(row, match));
+    const moved = spare.findIndex((old) => old.text.trim() === row.text.trim());
+    if (moved >= 0) spare.splice(moved, 1);
+    else found.push(hit(row, match));
+  }
+  if (!kept) return found;
+  // A line edited in place that keeps a marker the line it replaced already had
+  // (same hunk) adds nothing the base did not have.
+  return found.filter(({ row }) => {
+    const index = spare.findIndex((old) => old.hunk === row.hunk && kept(old.text, row.text));
+    if (index >= 0) spare.splice(index, 1);
+    return index < 0;
+  });
+}
+
+/**
+ * The silencers on a line, each with what it names: its codes or rules, or
+ * null when it silences everything (`# noqa`, `# type: ignore`, a bare
+ * `eslint-disable`). `@ts-` markers name no code.
+ */
+function silencersOn(text) {
+  const out = [];
+  for (const pattern of SILENCERS) {
+    const match = pattern.exec(text);
+    if (!match) continue;
+    let rest = text.slice(match.index + match[0].length);
+    const variant = /^-(?:next-line|line)\b/.exec(rest)?.[0] ?? '';
+    rest = rest.slice(variant.length);
+    const listed = match[0].startsWith('@ts-') ? undefined
+      : /^\s*\[([^\]]*)\]/.exec(rest)?.[1] ?? /^\s*[:=]?\s*((?:[\w@/.-]+\s*,\s*)*[\w@/.-]+)/.exec(rest)?.[1];
+    const codes = listed === undefined ? null : new Set(listed.split(/[\s,]+/).filter(Boolean));
+    out.push({ kind: `${match[0].replace(/\s+/g, ' ').trim()}${variant}`, codes: codes?.size ? codes : null });
   }
   return out;
+}
+
+/** Whether every silencer on `after` was on `before` already, naming no code `before`'s did not. */
+function silencersKept(before, after) {
+  const had = silencersOn(before);
+  return silencersOn(after).every(({ kind, codes }) => had.some((old) => old.kind === kind
+    && (old.codes === null || (codes !== null && [...codes].every((code) => old.codes.has(code))))));
 }
 
 /** A workflow line's command: a `run:` or `script:` value, or a line of a block. Null for any other key. */
@@ -207,7 +241,7 @@ function skipped(file, { isTest }) {
 }
 
 function silenced(file) {
-  return SOURCE_FILE.test(file.path) ? addedHits(file, SILENCERS) : [];
+  return SOURCE_FILE.test(file.path) ? addedHits(file, SILENCERS, silencersKept) : [];
 }
 
 function assertions(file, { isTest }) {

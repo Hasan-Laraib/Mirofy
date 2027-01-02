@@ -38,9 +38,9 @@ test('a block-level check that found something blocks, citing the policy line an
 });
 
 test('a block-level check that could not read its input is unproven, with the reason', () => {
-  const out = gate([check('checks-silenced', [], { checked: false, reason: 'could not read src/big.js: patch over 5 MB' })]);
+  const out = gate([check('assertions-removed', [], { checked: false, reason: 'could not read src/big.js: patch over 5 MB' })]);
   assert.equal(out.verdict, 'unproven');
-  assert.deepEqual(out.unproven.map((entry) => [entry.id, entry.reason]), [['checks-silenced', 'could not read src/big.js: patch over 5 MB']]);
+  assert.deepEqual(out.unproven.map((entry) => [entry.id, entry.reason]), [['assertions-removed', 'could not read src/big.js: patch over 5 MB']]);
   assert.match(verdictLine(out), /^UNPROVEN {2}1 unproven/);
 });
 

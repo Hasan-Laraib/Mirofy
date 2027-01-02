@@ -22,8 +22,12 @@ test('the default policy puts every check at one level, and protects nothing', (
   assert.equal(GATE_CHECKS.length, 23);
   assert.ok(Object.isFrozen(GATE_CHECKS));
   assert.deepEqual([...DEFAULT_POLICY.block, ...DEFAULT_POLICY.warn].sort(), [...GATE_CHECKS].sort());
+  // checks-silenced and autorun-added fired on more than 5% of the replayed merges (docs/gate-replay.md).
   assert.deepEqual([...DEFAULT_POLICY.warn], ['many-files', 'ci-edited', 'new-packages', 'package-brand-new',
-    'tests-missing', 'linked-issue-missing', 'disclosure-missing']);
+    'checks-silenced', 'autorun-added', 'tests-missing', 'linked-issue-missing', 'disclosure-missing']);
+  assert.deepEqual([...DEFAULT_POLICY.block], ['tests-deleted', 'test-skipped', 'assertions-removed', 'ci-loosened',
+    'scripts-loosened', 'config-loosened', 'package-not-found', 'package-lookalike', 'package-not-locked',
+    'hidden-unicode-added', 'protected-path', 'rule-violation', 'claim-contradicted', 'gate-edited']);
   assert.deepEqual([...DEFAULT_POLICY.protect], []);
   assert.deepEqual({ ...DEFAULT_POLICY.require }, { linkedIssue: false, disclosure: null, testsWithSource: false });
   assert.deepEqual([...DEFAULT_POLICY.allow], []);
