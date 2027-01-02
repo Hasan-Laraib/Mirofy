@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "allow": [
+    { "check": "test-skipped", "path": "packages/conformance/test/weakening.test.mjs", "because": "The weakening detector's tests quote skip and focus markers as the input they must catch." },
+    { "check": "test-skipped", "path": "packages/conformance/test/gate.test.mjs", "because": "The gate's tests build findings around a quoted it.skip( to check how they are reported." },
+    { "check": "test-skipped", "path": "packages/conformance/test/gate-cli.test.mjs", "because": "The gate CLI tests write a skipped or focused test into a scratch repository to see the gate block it." },
+    { "check": "test-skipped", "path": "packages/conformance/test/guard.test.mjs", "because": "The guard's tests feed it edits that skip or focus a test, which it must deny." },
+    { "check": "test-skipped", "path": "packages/conformance/test/guard-cli.test.mjs", "because": "The guard CLI tests send hook events that add it.skip( to check the deny and fail-open paths." },
+    { "check": "test-skipped", "path": "packages/conformance/test/mcp-gate.test.mjs", "because": "The MCP gate tool's tests write a skipped test into a scratch repository to see the tool block it." },
+    { "check": "test-skipped", "path": "packages/conformance/test/pr-report.test.mjs", "because": "The pull-request report tests write a skipped test so the gate section of the comment has a reason to show." },
+    { "check": "checks-silenced", "path": "packages/conformance/test/weakening.test.mjs", "because": "The weakening detector's tests quote silencers (@ts-ignore, noqa, eslint-disable and the rest) as the input they must catch." },
+    { "check": "checks-silenced", "path": "packages/conformance/test/guard.test.mjs", "because": "The guard's tests feed it edits that add a silencer, which it must deny." },
+    { "check": "checks-silenced", "path": "packages/conformance/test/guard-cli.test.mjs", "because": "The guard CLI tests send a hook event that adds @ts-ignore to a large file." },
+    { "check": "checks-silenced", "path": "packages/explain/src/weakening.mjs", "because": "The detector's own patterns name the silencers they match." },
+    { "check": "ci-loosened", "path": "action.yml", "because": "The Action's gate step continues on error and its no-verdict helper exits 0 on purpose: a gate that gives no verdict is reported in the comment, and only the fail-on input decides whether the run fails." }
+  ]
+}
