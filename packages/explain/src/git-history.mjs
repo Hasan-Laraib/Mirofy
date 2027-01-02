@@ -935,6 +935,152 @@ export function diffChanges(dir, { from, to, cached = false, worktree = false })
   return changes;
 }
 
+// `-- a/name` and `++ b/name` headers quote a name holding a quote, a
+// backslash or a control character, C style.
+const ESCAPES = { t: '\t', n: '\n', r: '\r', a: '\x07', b: '\b', f: '\f', v: '\v' };
+
+function patchPath(header) {
+  // git ends a name holding a space with a tab.
+  let name = header.endsWith(TAB) ? header.slice(0, -1) : header;
+  if (name === '/dev/null') return null;
+  if (name.startsWith('"')) {
+    name = name.slice(1, -1).replace(/\\([0-7]{3}|.)/g, (_, code) => (code.length === 3
+      ? String.fromCharCode(parseInt(code, 8)) : ESCAPES[code] ?? code));
+  }
+  return name.slice(2);
+}
+
+// A type change or an unmerged path has no name of its own here: it was modified.
+const LINE_STATUSES = new Set(['added', 'modified', 'deleted', 'renamed']);
+
+/** One diff line. The hunk it came from rides along unlisted, for pairing a removed line with its replacement. */
+function diffLine(line, text, hunk) {
+  return Object.defineProperty({ line, text: text.endsWith('\r') ? text.slice(0, -1) : text }, 'hunk', { value: hunk });
+}
+
+/** A patch larger than this, for one file, is not read; `diffLines` says so. */
+export const MAX_PATCH_BYTES = 5 * 1024 * 1024;
+const overCap = (max) => `patch over ${max >= 1024 * 1024 && max % (1024 * 1024) === 0 ? `${max / (1024 * 1024)} MB` : `${max} bytes`}`;
+
+/**
+ * The added and removed lines of a `-U0` patch, by path. A file whose changed
+ * lines pass `maxFileBytes` (UTF-8) keeps none: it stops gathering lines,
+ * says why in `unreadable`, and the rest of its hunks are skipped, so what is
+ * held per file stays bounded.
+ */
+function parsePatch(patch, maxFileBytes = MAX_PATCH_BYTES) {
+  const byPath = new Map();
+  const rows = patch.split(NEWLINE);
+  let before = null;
+  let entry = null;
+  let hunk = 0;
+  for (let at = 0; at < rows.length; at += 1) {
+    const row = rows[at];
+    if (row.startsWith('diff --git ')) entry = null;
+    else if (!entry && row.startsWith('--- ')) before = patchPath(row.slice(4));
+    else if (!entry && row.startsWith('+++ ')) {
+      const name = patchPath(row.slice(4)) ?? before;
+      entry = byPath.get(name) ?? { added: [], removed: [], bytes: 0 };
+      byPath.set(name, entry);
+    } else if (entry && row.startsWith('@@ ')) {
+      const range = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(row);
+      hunk += 1;
+      // The counts say how many rows are the hunk's, so a line that itself
+      // starts with `--` or `++` is never taken for a header.
+      let [oldLine, oldLeft, newLine, newLeft] = [Number(range[1]), Number(range[2] ?? 1), Number(range[3]), Number(range[4] ?? 1)];
+      while (oldLeft + newLeft > 0 && at + 1 < rows.length) {
+        const body = rows[at += 1];
+        const side = body[0] === '-' ? 'removed' : body[0] === '+' ? 'added' : null;
+        if (!side) continue;
+        if (side === 'removed') oldLeft -= 1; else newLeft -= 1;
+        const number = side === 'removed' ? oldLine++ : newLine++;
+        if (entry.unreadable) continue;
+        entry.bytes += Buffer.byteLength(body, 'utf8');
+        if (entry.bytes > maxFileBytes) {
+          entry.added = [];
+          entry.removed = [];
+          entry.unreadable = overCap(maxFileBytes);
+          continue;
+        }
+        entry[side].push(diffLine(number, body.slice(1), hunk));
+      }
+    }
+  }
+  return byPath;
+}
+
+/** Every line of an untracked file, as added; a link is the one line git would store, its target. */
+function untrackedLines(full, maxFileBytes = MAX_PATCH_BYTES) {
+  let text;
+  try {
+    const stat = fs.lstatSync(full);
+    if (stat.isFile() && stat.size > maxFileBytes) return { added: [], removed: [], unreadable: overCap(maxFileBytes) };
+    if (stat.isSymbolicLink()) text = fs.readlinkSync(full);
+    else if (stat.isFile()) text = fs.readFileSync(full, 'utf8');
+    else return { added: [], removed: [], unreadable: 'not a file' };
+  } catch (error) {
+    return { added: [], removed: [], unreadable: error.code ?? error.message };
+  }
+  const rows = text.split(NEWLINE);
+  if (rows[rows.length - 1] === '') rows.pop();
+  return { added: rows.map((row, index) => diffLine(index + 1, row, 1)), removed: [] };
+}
+
+/**
+ * Lines that are not text: binary, or an encoding that puts a NUL beside every
+ * letter. A stray NUL or two in source is still source, and is read.
+ */
+function notText({ added, removed }) {
+  let size = 0;
+  let nuls = 0;
+  for (const rows of [added, removed]) {
+    for (const { text } of rows) {
+      size += text.length;
+      for (let at = text.indexOf(NUL); at >= 0; at = text.indexOf(NUL, at + 1)) nuls += 1;
+    }
+  }
+  return nuls * 10 > size;
+}
+
+/**
+ * What changed, line by line: `diffChanges`'s files, each with the lines the
+ * change added (numbered on the new side) and removed (numbered on the old).
+ * The same three questions. Every file is read as text, whatever its
+ * attributes say, so that `-diff` cannot hide a line; one whose lines cannot
+ * be read has none and says why in `unreadable`.
+ *
+ * @param {string} dir
+ * @param {{from?: string, to?: string, cached?: boolean, worktree?: boolean, maxFileBytes?: number}} what
+ *   `maxFileBytes`: a file whose changed lines pass it keeps none and is `unreadable` (default MAX_PATCH_BYTES)
+ */
+export function diffLines(dir, { from, to, cached = false, worktree = false, maxFileBytes = MAX_PATCH_BYTES }) {
+  const changes = diffChanges(dir, { from, to, cached, worktree });
+  // Every setting of a user's that changes the shape of a patch is named.
+  const base = ['diff', '-U0', '--inter-hunk-context=0', '--diff-algorithm=myers', '--indent-heuristic', '--text',
+    '-M', '--relative', '--no-color', '--no-ext-diff', '--no-textconv', '--submodule=short', '--src-prefix=a/', '--dst-prefix=b/'];
+  let args;
+  if (cached) args = [...base, '--cached', 'HEAD'];
+  else if (worktree) args = [...base, 'HEAD'];
+  else args = [...base, String(from), String(to)];
+  const byPath = parsePatch(gitRunner(dir)([...args, '--', '.']), maxFileBytes);
+  return changes.map((change) => {
+    let found = change.untracked
+      ? untrackedLines(path.join(dir, change.path), maxFileBytes)
+      : byPath.get(change.path) ?? { added: [], removed: [] };
+    if (notText(found)) found = { added: [], removed: [], unreadable: 'not text (binary or UTF-16)' };
+    // Against the index, git prints no patch for a path still in conflict.
+    else if (change.status === 'unmerged' && !byPath.has(change.path)) found = { added: [], removed: [], unreadable: 'in conflict' };
+    return {
+      path: change.path,
+      ...(change.from != null ? { from: change.from } : {}),
+      status: LINE_STATUSES.has(change.status) ? change.status : 'modified',
+      added: found.added,
+      removed: found.removed,
+      ...(found.unreadable ? { unreadable: found.unreadable } : {}),
+    };
+  });
+}
+
 /**
  * The files of one state of the repository, relative to `dir`: a revision's
  * tree, the index, or the working tree (tracked and untracked, ignored left

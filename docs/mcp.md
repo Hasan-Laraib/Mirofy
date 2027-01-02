@@ -1,6 +1,6 @@
 # mirofy mcp
 
-The same engine as the CLI, as 21 tools a coding agent calls over the Model
+The same engine as the CLI, as 22 tools a coding agent calls over the Model
 Context Protocol. This page covers the protocol: which revisions the server
 speaks, its resources, and the pages it shows in hosts that support MCP Apps.
 
@@ -145,6 +145,27 @@ Until a page has been shown, a result without one is shown as its text, as plain
 text and never as markup; after a page, later results are ignored (one page per
 view). The viewer answers the host's `ping` and `ui/resource-teardown`, and refuses
 other requests with `-32601`.
+
+## The gate tool
+
+`gate` lets a coding agent check its own change before it says it is done. It
+gives the verdict `mirofy gate` gives ([docs/gate.md](gate.md)): `pass`,
+`block` or `unproven`, each reason cited with a fix, the text first and the
+JSON beside it.
+
+| Argument | What it does |
+| --- | --- |
+| `directory` | A directory inside the repository, relative to where the server was started, with no `..` segment. Defaults to it. |
+| `staged` | The index against HEAD, instead of the working tree (untracked files included). Not with `range`. |
+| `range` | `base..head` (or `base...head`): from their merge base to the head. The policy is read from the base side. |
+| `body` | The pull-request text the change will be described with, for the linked-issue and disclosure checks. Without it those checks are not applicable. |
+| `policy` | The policy file, relative to `directory`, with no `..` segment. Defaults to `mirofy-gate.json`. The caller chooses it among files committed at HEAD, so this is a self-check, not a gate. |
+| `registry` | Read npm and PyPI for each new package name. Refused unless the server was started with `mirofy mcp --allow-network`. |
+
+It is read-only (`readOnlyHint: true`): it reads files and git and never runs
+anything from the repository. There is no `allow-gate-changes` argument: a
+change to the gate's own files blocks, and landing one is a decision for a
+person at the command line or in the Action.
 
 ## Limits
 

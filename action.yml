@@ -3,8 +3,9 @@ description: >-
   Scans the base and head of a pull request and reports what the evidence says
   differently, plus your architecture rules, as one sticky PR comment, with
   the facts of the change: red flags, collisions with other open pull
-  requests, reach and hotspots touched. Drift and the facts never fail a
-  build; only a violated rule can, and only if you opt in.
+  requests, reach and hotspots touched, led by the gate's verdict on the
+  change. Drift and the facts never fail a build; only a violated rule or a
+  blocking gate verdict can, and only if you opt in.
 author: Hasan-Laraib
 branding:
   icon: git-pull-request
@@ -25,8 +26,9 @@ branding:
 # default `bash` adds it), records a failure reason in a file instead of
 # exiting non-zero, and later steps are gated on an `ok` output. The final
 # "Apply fail-on" step is the only place a non-zero exit is decided, and only
-# under `fail-on: rule-violation`. The one exception is an invalid `fail-on`
-# value, which is a typo in the caller's workflow and is said loudly.
+# under `fail-on: rule-violation` or `fail-on: gate-block`. The one exception
+# is an invalid `fail-on` value, which is a typo in the caller's workflow and
+# is said loudly.
 #
 # Output that can carry text from the pull request (scanner logs name its
 # files) is wrapped in ::stop-commands:: with a random token, so a file name
@@ -38,6 +40,22 @@ branding:
 # token only in the step's environment) and fetches their heads from the base
 # repository's own pull-request refs, without writing a ref. Each way that can
 # fail is a stated reason in the comment, never a failed job.
+#
+# The gate (`mirofy gate`) judges the change from the base to the head, under
+# the policy as the BASE has it, so a pull request cannot loosen the policy
+# that judges it. It reads the pull request's text, which its author wrote:
+# that text reaches the step only through `env:`, and is written to a file
+# with `printf '%s'`; it is never part of a script. Its verdict is the first
+# section of the comment; a gate that gave none says why there, and the rest
+# of the comment is unchanged.
+#
+# That holds for the policy file, not for this workflow: on `pull_request`,
+# the pull request's own copy of the workflow sets these inputs. The gate
+# blocks a workflow change that sets `allow-gate-changes: true`, turns `gate`
+# off, moves `fail-on` off `gate-block` or `rule-violation`, or turns
+# `registry` off (`ci-loosened`), but only a run that enforces that verdict can
+# stop it, so guard workflow files outside Mirofy as well: CODEOWNERS on
+# `.github/workflows/`, and a ruleset or required workflow from the base.
 
 inputs:
   rules:
@@ -57,9 +75,21 @@ inputs:
     required: false
     default: ''
   fail-on:
-    description: "`none` (default): never fail, not even when Mirofy itself breaks. `rule-violation`: fail when a gating rule is violated, when the rule file cannot be evaluated, or when no report could be produced. Drift and unproven rules never fail."
+    description: "`none` (default): never fail, not even when Mirofy itself breaks. `rule-violation`: fail when a gating rule is violated, when the rule file cannot be evaluated, or when no report could be produced. `gate-block`: fail when the gate's verdict is block or unproven, or when the gate gave no verdict. Drift and unproven rules never fail. One value only."
     required: false
     default: none
+  gate:
+    description: "`true` (default): judge the change with `mirofy gate` under the base's `mirofy-gate.json` (the default policy when there is none) and show the verdict first in the comment. Anything else skips it. The verdict fails the job only with `fail-on: gate-block`."
+    required: false
+    default: 'true'
+  registry:
+    description: "`true`: the gate reads the npm and PyPI registries for each new package name (not found, brand new; the look-alike check is offline and always runs). It is the gate's only network access. Default `false`: those checks say they were not applicable."
+    required: false
+    default: 'false'
+  allow-gate-changes:
+    description: "`true`: a pull request that edits the gate's own files (the policy, the rule file) is not blocked for that (`gate-edited`); the policy still comes from the base. Set it only in the workflow run that lands a policy change."
+    required: false
+    default: 'false'
   comment:
     description: "Post or update the sticky PR comment. Needs `pull-requests: write`. Without it the report still goes to the job summary."
     required: false
@@ -124,6 +154,9 @@ outputs:
   red-flags:
     description: Number of red-flag kinds found (test files deleted, CI edited, new packages, and so on). A fact, never a gate; write your own step to gate on it.
     value: ${{ steps.facts.outputs.red-flags }}
+  gate:
+    description: "The gate's verdict: `pass`, `block` or `unproven`. Empty when the gate did not run or gave no verdict."
+    value: ${{ steps.gate.outputs.verdict }}
   collisions:
     description: Number of open pull requests whose comparison with this one is a conflict or breaks together. A fact, never a gate; it changes as other pull requests are pushed.
     value: ${{ steps.facts.outputs.collisions }}
@@ -157,8 +190,8 @@ runs:
         PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
       run: |
         case "$FAIL_ON" in
-          none|rule-violation) ;;
-          *) echo "::error::fail-on must be 'none' or 'rule-violation', not '$FAIL_ON'."; exit 2 ;;
+          none|rule-violation|gate-block) ;;
+          *) echo "::error::fail-on must be 'none', 'rule-violation' or 'gate-block', not '$FAIL_ON'."; exit 2 ;;
         esac
 
         # A fresh directory per use, so two uses of the action in one job never
@@ -210,6 +243,65 @@ runs:
         fi
         git worktree add --detach "$out/base-src" "$base" > /dev/null || fail "could not check out the base commit $base."
         echo "base-sha=$base" >> "$GITHUB_OUTPUT"
+        echo "ok=true" >> "$GITHUB_OUTPUT"
+        exit 0
+
+    - name: Judge the change with the gate
+      id: gate
+      if: steps.prepare.outputs.ok == 'true' && inputs.gate == 'true'
+      # Every later step runs on an implicit success(): a dead bash or a
+      # cancelled step here must not skip the report, which then says the gate
+      # gave no verdict.
+      continue-on-error: true
+      shell: bash --noprofile --norc {0}
+      env:
+        OUT: ${{ steps.prepare.outputs.out }}
+        BASE_SHA: ${{ steps.prepare.outputs.base-sha }}
+        HEAD_SHA: ${{ steps.prepare.outputs.head-sha }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        # The pull request's text, written by its author: through the
+        # environment only, never into the script.
+        PR_BODY: ${{ github.event.pull_request.body }}
+        REGISTRY: ${{ inputs.registry }}
+        ALLOW_GATE_CHANGES: ${{ inputs.allow-gate-changes }}
+        RULES: ${{ inputs.rules }}
+        BASELINE: ${{ inputs.baseline }}
+      run: |
+        # One verdict for the change from the base to the head, under the
+        # base's policy (gate reads it from the base in range mode). It writes
+        # $OUT/gate.json, or $OUT/gate-failure with the reason there is none;
+        # the report shows one or the other first. Without --ci it exits 0 on
+        # every verdict: only "Apply fail-on" decides whether a verdict fails.
+        rm -f "$OUT/gate.json" "$OUT/gate-failure"
+        no_verdict() { rm -f "$OUT/gate.json"; printf '%s\n' "$1" > "$OUT/gate-failure"; exit 0; }
+        # The same rule file and baseline as the report: a gate that looked at
+        # the default path would neither judge the real rules nor see a change
+        # that empties them.
+        set -- . --range "$BASE_SHA..$HEAD_SHA" --format json --out "$OUT/gate.json" --rules "${RULES:-architecture-rules.json}"
+        [ -z "$BASELINE" ] || set -- "$@" --baseline "$BASELINE"
+        if [ -n "$PR_NUMBER" ]; then
+          # An empty description is still the pull request's text: the checks
+          # that need one say it is missing. Off a pull request there is none.
+          printf '%s' "$PR_BODY" > "$OUT/pr-body.md" || no_verdict "the pull-request text could not be written to a file."
+          set -- "$@" --body "$OUT/pr-body.md"
+        fi
+        [ "$ALLOW_GATE_CHANGES" != "true" ] || set -- "$@" --allow-gate-changes
+        [ "$REGISTRY" != "true" ] || set -- "$@" --registry
+        token=$(od -An -tx1 -N16 /dev/urandom 2>/dev/null | tr -d ' \n'); token=${token:-m$RANDOM$RANDOM$RANDOM$RANDOM}
+        echo "::stop-commands::$token"
+        node "$GITHUB_ACTION_PATH/packages/core/bin/mirofy.mjs" gate "$@" 2> "$OUT/gate-stderr"
+        judged=$?
+        cat "$OUT/gate-stderr" >&2
+        echo "::$token::"
+        if [ "$judged" -ne 0 ]; then
+          # Exit 2 is input the gate cannot read: an invalid mirofy-gate.json,
+          # most often. Its first line says which; the report renders it as text.
+          detail=$(grep -v '^mirofy gate: note:' "$OUT/gate-stderr" | sed -n '1p')
+          no_verdict "mirofy gate exited $judged${detail:+: $detail}"
+        fi
+        verdict=$(node -e 'try { const g = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); if (g && g.kind === "gate" && ["pass", "block", "unproven"].includes(g.verdict)) process.stdout.write(g.verdict); } catch {}' "$OUT/gate.json")
+        [ -n "$verdict" ] || no_verdict "mirofy gate wrote no verdict (the step log says why)."
+        echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
         echo "ok=true" >> "$GITHUB_OUTPUT"
         exit 0
 
@@ -435,6 +527,7 @@ runs:
         BASELINE: ${{ inputs.baseline }}
         SARIF: ${{ inputs.sarif }}
         ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
+        GATE: ${{ inputs.gate }}
         DELTA_JSON: ${{ steps.delta.outputs.ok == 'true' && format('{0}/delta/architecture-delta.json', steps.prepare.outputs.out) || '' }}
       run: |
         fail() { printf '%s\n' "$1" > "$OUT/failure"; exit 0; }
@@ -452,6 +545,8 @@ runs:
         fi
         [ -z "$BASELINE" ] || set -- "$@" --baseline-name "$BASELINE"
         [ -z "$SARIF" ] || set -- "$@" --sarif "$PWD/$SARIF" --repo-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+        # The gate's verdict leads the comment; without one, the reason does.
+        [ "$GATE" != "true" ] || set -- "$@" --gate "$OUT/gate.json" --gate-failure "$OUT/gate-failure"
         token=$(od -An -tx1 -N16 /dev/urandom 2>/dev/null | tr -d ' \n'); token=${token:-m$RANDOM$RANDOM$RANDOM$RANDOM}
         echo "::stop-commands::$token"
         node "$GITHUB_ACTION_PATH/packages/explain/bin/pr-report.mjs" \
@@ -537,10 +632,33 @@ runs:
         REPORT_OK: ${{ steps.report.outputs.ok }}
         VIOLATIONS: ${{ steps.report.outputs.violations }}
         RULES_ERROR: ${{ steps.report.outputs.rules-error }}
+        GATE: ${{ inputs.gate }}
+        OUT: ${{ steps.prepare.outputs.out }}
       run: |
         # The only place this action decides to fail, and only on opt-in.
         # Drift never reaches here, and neither does an unproven rule.
-        [ "$FAIL_ON" = "rule-violation" ] || exit 0
+        case "$FAIL_ON" in
+          rule-violation|gate-block) ;;
+          *) exit 0 ;;
+        esac
+        if [ "$FAIL_ON" = "gate-block" ]; then
+          # The verdict file is the one source: block and unproven fail, and
+          # so does no verdict at all, since a gate that did not judge cannot
+          # pass. The reason is in the report, never printed here: it can
+          # carry text from the pull request.
+          if [ "$GATE" != "true" ]; then
+            echo "::error::fail-on: gate-block needs the gate input to be 'true'; it is '$GATE', so there is no verdict to pass."
+            exit 1
+          fi
+          verdict=''
+          [ -z "$OUT" ] || verdict=$(node -e 'try { const g = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); if (g && g.kind === "gate" && ["pass", "block", "unproven"].includes(g.verdict)) process.stdout.write(g.verdict); } catch {}' "$OUT/gate.json" 2>/dev/null)
+          case "$verdict" in
+            pass) exit 0 ;;
+            block) echo "::error::The gate blocks this change. The report lists each reason with its fix."; exit 1 ;;
+            unproven) echo "::error::The gate could not check everything its policy blocks on (unproven), so it cannot pass. See the report."; exit 1 ;;
+            *) echo "::error::The gate gave no verdict, so it cannot pass. The report or the job summary says why."; exit 1 ;;
+          esac
+        fi
         if [ "$REPORT_OK" != "true" ]; then
           echo "::error::Mirofy could not produce a report, so the rule gate cannot pass. The job summary says why."
           exit 1

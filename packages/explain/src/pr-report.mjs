@@ -386,13 +386,15 @@ export function deltaSection(delta, limit = 20) {
  * @param {Array<{label: string, render: (limit: number) => {lines: string[], summary: string}}>} [options.sections]
  *        more sections (pr-facts-view.mjs), shown after the rules and before the drift, each rendered at the
  *        same list limit as the rest; none given, the report is what it was without them
+ * @param {{label: string, render: (limit: number) => {lines: string[], summary: string}}|null} [options.lead]
+ *        a section shown before everything else (the gate verdict, gate-view.mjs), at the same list limit
  * @returns {{markdown: string, violations: number, unproven: number, baselined: number|string,
  *            fixed: number, rulesError: boolean}}
  */
 export function prReport({
   drift, assertResult, hasRules, rulesError = null, rulesPath = 'architecture-rules.json',
   rulesFrom = 'base', failOn = 'none', proposed = null, artifactUrl = null, delta = null, baselineNote = null,
-  sections = [],
+  sections = [], lead = null,
 }) {
   const evaluated = hasRules && !rulesError && assertResult;
   const violations = evaluated ? gating(assertResult).length : 0;
@@ -405,8 +407,10 @@ export function prReport({
     const changes = driftSection(drift, limit);
     const drawn = deltaSection(delta, limit);
     const extra = asArray(sections).map((section) => ({ label: section.label, ...section.render(limit) }));
+    const first = lead ? lead.render(limit) : null;
     const lines = [
       PR_REPORT_MARKER,
+      ...(first ? [...first.lines, ''] : []),
       '## Mirofy architecture report',
       '',
       `**Rules:** ${rules.summary} · **Drift:** ${changes.summary}${drawn.summary ? ` · **Delta:** ${drawn.summary}` : ''}`
@@ -419,7 +423,8 @@ export function prReport({
     lines.push('', ...rules.lines, ...extra.flatMap((section) => ['', ...section.lines]),
       '', ...changes.lines, ...(drawn.lines.length ? ['', ...drawn.lines] : []), '', '---',
       '<sub>Drift never fails a build. Only a violated rule can, and only with `fail-on: rule-violation`.'
-      + `${extra.length ? ' Red flags, collisions, reach and hotspots never fail a build.' : ''}</sub>`);
+      + `${extra.length ? ' Red flags, collisions, reach and hotspots never fail a build.' : ''}`
+      + `${lead ? ' The gate fails a build only with `fail-on: gate-block`.' : ''}</sub>`);
     return lines.join('\n');
   };
 

@@ -37,6 +37,9 @@ jobs:
         with:
           comment: false   # this half cannot write; the other half posts
           fail-on: none    # gate below, after the report is uploaded
+          gate: true                  # v0.18.0 or later (an older pin ignores it with a warning); the verdict under the base's mirofy-gate.json, first in the report
+          registry: false             # v0.18.0 or later; true reads npm and PyPI for each new package name, the gate's only network access
+          allow-gate-changes: false   # v0.18.0 or later; true only in the run that lands a change to mirofy-gate.json or the rule file
 
       - name: Keep the report for the comment workflow
         if: steps.mirofy.outputs.ok == 'true'
@@ -70,3 +73,18 @@ jobs:
             echo "::error::$VIOLATIONS architecture rule(s) violated."
             exit 1
           fi
+
+      # Optional, and commented out on purpose: it needs v0.18.0 or later (an
+      # older pin has no gate output, and this step would fail every run), and
+      # failing on the gate is a decision to make deliberately, as fail-on:
+      # gate-block is in the one-workflow setup. It fails when the gate blocks,
+      # is unproven or gave no verdict (so also with gate: false). It runs after
+      # the upload, so a failing run still gets its comment. Uncomment to use.
+      # - name: Fail on a gate block
+      #   env:
+      #     VERDICT: ${{ steps.mirofy.outputs.gate }}
+      #   run: |
+      #     if [ "$VERDICT" != "pass" ]; then
+      #       echo "::error::The gate's verdict is ${VERDICT:-missing}; the report lists each reason."
+      #       exit 1
+      #     fi

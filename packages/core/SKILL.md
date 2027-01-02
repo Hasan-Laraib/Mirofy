@@ -1,6 +1,6 @@
 ---
 name: mirofy
-description: Map an existing repository into an architecture diagram where every edge cites the file, line and commit it came from, and every file that could not be read is named rather than skipped. Reads JavaScript, TypeScript, Python, Go, Java, Rust, Kotlin, C#, PHP and Ruby imports, package.json workspaces, Express and Next routes, and docker-compose. Also creates validated architecture, workflow, sequence, data-flow and lifecycle/state diagrams as standalone HTML, from plain-language requirements or pasted Mermaid flowchart, sequenceDiagram and stateDiagram input. Use when the user asks to map, diagram or understand an existing codebase, to see what a repository depends on, to find its module or import structure, to onboard onto unfamiliar code, to check whether a diagram still matches the code, or to visualize system architecture, infrastructure, cloud/network topology, technical workflows, API call sequences, request lifecycles, data pipelines, ETL/ELT, data lineage, state machines, or to convert/beautify Mermaid.
+description: Map an existing repository into an architecture diagram where every edge cites the file, line and commit it came from, and every file that could not be read is named rather than skipped. Reads JavaScript, TypeScript, Python, Go, Java, Rust, Kotlin, C#, PHP and Ruby imports, package.json workspaces, Express and Next routes, and docker-compose. Also creates validated architecture, workflow, sequence, data-flow and lifecycle/state diagrams as standalone HTML, from plain-language requirements or pasted Mermaid flowchart, sequence and state input. Use when the user asks to map, diagram or understand an existing codebase, to see what a repository depends on, to find its module or import structure, to gate a change for skipped tests, to onboard onto unfamiliar code, to check whether a diagram still matches the code, or to visualize system architecture, infrastructure, cloud/network topology, workflows, API call sequences, data pipelines, ETL/ELT, data lineage, state machines, or to convert/beautify Mermaid.
 license: MIT
 metadata:
   version: "0.17.0"
@@ -14,8 +14,7 @@ Create a self-contained, interactive HTML diagram from a small typed JSON specif
 
 ## Scan-first: derive the diagram from a real repository
 
-When the diagram must describe code that exists, do not author it from
-memory. Derive it:
+When the diagram must describe code that exists, do not author it from memory. Derive it:
 
 ```bash
 npm run scan      # repository -> evidence graph (facts and gaps)
@@ -28,8 +27,9 @@ file it could not analyse, `compile` records every object it omitted and why.
 Carry those forward to the user; a diagram that silently omits half a system
 is worse than one that says what it left out.
 
-Use the fast path below when the user is describing something that does not
-exist yet, or when no repository is available.
+Use the fast path below when the user is describing something that does not exist yet, or when no repository is available.
+
+**Before saying a code change is done**, run `node bin/mirofy.mjs gate` (the working tree; `--staged`, or `--range main..HEAD --ci` for a branch; the MCP `gate` tool is the same check). It answers `pass`, `block` or `unproven` under the repository's `mirofy-gate.json`, each reason cited `file:line@commit` with a fix: a skipped or focused test, removed assertions, a silenced check, loosened CI, scripts or strictness settings, a package named like a well-known one or missing from the lockfile, a new automatic trigger, hidden Unicode, a protected path. Fix the cause; never skip the test or add a silencer to pass, never edit `mirofy-gate.json` yourself (that blocks), and report `unproven` as unproven. An edit the guard (`mirofy guard`) denies comes back with the same cited reason.
 
 ## Fast authoring path
 

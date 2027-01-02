@@ -60,6 +60,11 @@ jobs:
           baseline: architecture-baseline.json   # known violations; only new ones count
           sarif: mirofy-architecture.sarif        # written for the upload below
           fail-on: rule-violation
+          # With v0.18.0 or later, the gate's inputs, shown at their defaults:
+          # gate: true                  # the verdict under the base's mirofy-gate.json, first in the comment
+          # registry: false             # true reads npm and PyPI for each new package name, the only network access
+          # allow-gate-changes: false   # true only in the run that lands a policy change
+          # fail-on: gate-block         # instead of rule-violation: fail on a block or unproven verdict
       # Runs even when the gate failed, so the alerts explain the red check.
       - if: always() && steps.mirofy.outputs.sarif-path != ''
         continue-on-error: true
