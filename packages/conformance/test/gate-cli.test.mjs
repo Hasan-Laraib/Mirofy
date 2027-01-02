@@ -209,3 +209,17 @@ test('an architecture rule the change crosses blocks, through the receipt', () =
   assert.equal(emptied.reasons.find((entry) => entry.id === 'gate-edited').items[0].code, 'rule-file-changed');
   assert.ok(emptied.unproven.some((entry) => entry.id === 'rule-violation'));
 });
+
+test('a deleted test file blocks, by the default patterns and by --test-pattern', () => {
+  const repo = makeRepo({ 'checks/foo.check.js': 'export const ok = true;\n' });
+  repo.git('checkout', '-q', '-b', 'drop');
+  repo.git('rm', '-q', 'checks/foo.check.js', 'src/math.test.js');
+  repo.git('commit', '-q', '-m', 'drop');
+  repo.git('checkout', '-q', 'main');
+  const plain = JSON.parse(run(repo.dir, ['--range', 'main..drop', '--format', 'json']).stdout);
+  const deleted = (gate) => gate.reasons.find((reason) => reason.id === 'tests-deleted')?.items.map((item) => item.path);
+  assert.deepEqual(deleted(plain), ['src/math.test.js']);
+  const patterned = run(repo.dir, ['--range', 'main..drop', '--format', 'json', '--test-pattern', '**/*.check.js', '--ci']);
+  assert.equal(patterned.status, 1);
+  assert.deepEqual(deleted(JSON.parse(patterned.stdout)), ['checks/foo.check.js', 'src/math.test.js']);
+});

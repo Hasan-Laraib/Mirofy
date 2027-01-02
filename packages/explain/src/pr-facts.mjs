@@ -121,9 +121,11 @@ export function newPackages(manifests, changeByPath, headSha) {
  *
  * @param {{changes: Array<{status: string, path: string, from?: string}>, baseSha: string, headSha: string,
  *   manifests: Array<{path: string, before: string|null, after: string|null}>,
- *   autorun?: {base?: any, head?: any, reason?: string}}} input
+ *   autorun?: {base?: any, head?: any, reason?: string}, testPatterns?: string[]}} input `testPatterns` add to
+ *   DEFAULT_TEST_PATTERNS for tests-deleted
  */
-export function redFlags({ changes, baseSha, headSha, manifests, autorun }) {
+export function redFlags({ changes, baseSha, headSha, manifests, autorun, testPatterns = [] }) {
+  const isTest = testPatterns.length ? [...testMatchers, ...testPatterns.map(compileGlob)] : testMatchers;
   // A deleted file exists only at the base, so it is cited there.
   const citeOf = (change) => autorunCite(change.path, null, change.status === 'deleted' ? baseSha : headSha);
   const sorted = [...changes].sort((a, b) => compareText(a.path, b.path));
@@ -149,7 +151,7 @@ export function redFlags({ changes, baseSha, headSha, manifests, autorun }) {
   many.found = changes.length > RED_FLAG_FILES;
 
   const deleted = wrap('tests-deleted', sorted
-    .filter((change) => change.status === 'deleted' && matchesAny(testMatchers, change.path))
+    .filter((change) => change.status === 'deleted' && matchesAny(isTest, change.path))
     .map((change) => ({ path: change.path, cite: citeOf(change) })));
 
   const ci = wrap('ci-edited', sorted

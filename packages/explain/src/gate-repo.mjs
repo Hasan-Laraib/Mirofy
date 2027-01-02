@@ -29,8 +29,6 @@ import { GATE_CHECKS, POLICY_FILE, bodyChecks, protectedPaths, readPolicy } from
 import { scrubScratchPaths } from './scratch-paths.mjs';
 import { assembleGate } from './gate.mjs';
 
-/** A file whose patch is larger than this is not read, and says so. */
-export const MAX_PATCH_BYTES = 5 * 1024 * 1024;
 /** The most of a pull request's text the checks read. */
 export const MAX_BODY_CHARACTERS = 64 * 1024;
 
@@ -50,9 +48,6 @@ const isManifest = (file) => {
 const result = (id, items, extra = {}) => ({ id, checked: true, applicable: true, reason: null, items, ...extra });
 const inapplicable = (id, reason) => ({ id, checked: true, applicable: false, reason, items: [] });
 const undecided = (id, reason, items = []) => ({ id, checked: false, applicable: true, reason, items });
-
-/** The size of a file's changed lines, as UTF-8 would hold them, near enough. */
-const patchSize = (file) => [...file.added, ...file.removed].reduce((sum, row) => sum + row.text.length + 1, 0);
 
 /** The root of a checkout made for the directory `inside` it, given the directory's path from the top. */
 function rootOf(inside, prefix) {
@@ -167,9 +162,8 @@ export async function gateForRepository(dir, {
   }
   const { policy, lines: policyLines } = readPolicy(policyText, policySource.path ?? POLICY_FILE);
 
-  // 4. What changed, line by line. A patch too large to read is said, not read.
-  const files = (parsed ? diffLines(dir, { from: baseSha, to: headSha }) : staged ? diffLines(dir, { cached: true }) : diffLines(dir, { worktree: true }))
-    .map((file) => (!file.unreadable && patchSize(file) > MAX_PATCH_BYTES ? { ...file, added: [], removed: [], unreadable: 'patch over 5 MB' } : file));
+  // 4. What changed, line by line. A file's patch over MAX_PATCH_BYTES is said, not read (diffLines).
+  const files = parsed ? diffLines(dir, { from: baseSha, to: headSha }) : staged ? diffLines(dir, { cached: true }) : diffLines(dir, { worktree: true });
   const changes = files.map(({ path: file, from, status }) => ({ path: file, status, ...(from != null ? { from } : {}) }));
 
   /** @type {any[]} */
@@ -205,7 +199,7 @@ export async function gateForRepository(dir, {
   } catch (error) {
     autorun = { reason: `the automatic-trigger reader could not run: ${message(error)}` };
   }
-  const flags = redFlags({ changes, baseSha, headSha, manifests: packageJsons, autorun });
+  const flags = redFlags({ changes, baseSha, headSha, manifests: packageJsons, autorun, testPatterns: patterns });
   for (const flag of /** @type {any[]} */ (flags)) {
     let items = flag.found ? flag.items : [];
     // Every changed file is not a finding; the count is.

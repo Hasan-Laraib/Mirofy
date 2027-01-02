@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { isolatedGitEnv } from './helpers/autorun-fixture.mjs';
-import { diffLines } from '../../explain/src/git-history.mjs';
+import { MAX_PATCH_BYTES, diffLines } from '../../explain/src/git-history.mjs';
 import { WEAKENING_CHECKS, weakening, weakeningInText } from '../../explain/src/weakening.mjs';
 
 const BASE = 'b'.repeat(40);
@@ -354,4 +354,28 @@ test('diffLines reports line numbers, renames, deletions, binaries and untracked
   assert.deepEqual(diffLines(dir, { cached: true }), []);
   git('add', 'fresh.txt');
   assert.deepEqual(diffLines(dir, { cached: true }).map((entry) => [entry.path, entry.added.length]), [['fresh.txt', 2]]);
+});
+
+test('a file whose patch passes maxFileBytes keeps no lines and says why; the next file is still read', () => {
+  const { dir, git, write } = repository('capped');
+  write('big.js', 'a\n');
+  write('small.js', 'b\n');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'base');
+  const from = git('rev-parse', 'HEAD').trim();
+  write('big.js', `${'x'.repeat(40)}\n`.repeat(10));
+  write('small.js', 'c\n');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'head');
+  const to = git('rev-parse', 'HEAD').trim();
+  write('untracked.js', 'y'.repeat(200));
+  const by = (files) => Object.fromEntries(files.map((entry) => [entry.path, entry]));
+  const got = by(diffLines(dir, { from, to, maxFileBytes: 100 }));
+  assert.deepEqual(got['big.js'], { path: 'big.js', status: 'modified', added: [], removed: [], unreadable: 'patch over 100 bytes' });
+  assert.deepEqual(got['small.js'].added, lines([1, 'c']));
+  assert.deepEqual(got['small.js'].removed, lines([1, 'b']));
+  assert.equal(by(diffLines(dir, { worktree: true, maxFileBytes: 100 }))['untracked.js'].unreadable, 'patch over 100 bytes');
+  // The default cap is 5 MB.
+  assert.equal(MAX_PATCH_BYTES, 5 * 1024 * 1024);
+  assert.equal(by(diffLines(dir, { from, to }))['big.js'].added.length, 10);
 });
