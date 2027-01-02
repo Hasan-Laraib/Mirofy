@@ -116,7 +116,7 @@ $ echo '{"tool_name":"Bash","tool_input":{"command":"npm install expresss"}}' | 
   2027-01-01 and have not yet been tried in live agent sessions; the allow form
   for `--agent cursor` needs that check too. The guard fails open: if Mirofy itself
   breaks, the edit goes through with one line on stderr, unless the policy sets
-  `guard.failClosed`. The hook runs `npx -y mirofy-cli@<the version that
+  `guard.failClosed`, which applies only once a valid policy has been read. The hook runs `npx -y mirofy-cli@<the version that
   installed it>`; a mirofy-cli older than 0.18.0 answers `guard` with an error,
   which some agents read as a deny.
 - **Offline by default.** `--registry` reads npm and PyPI for brand-new or
