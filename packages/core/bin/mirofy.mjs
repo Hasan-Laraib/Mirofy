@@ -87,6 +87,7 @@ function usage() {
   ${SELF} lanes [ref...] [--repo path] [--base ref] [--scope name=glob,glob]... [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]] [--test-pattern glob]... [--format text|json|markdown|html] [--out file] [--budget 24] [--theme light|dark] [--lang en] [--json] [--ci]   (html: one offline page of the base architecture with each lane lettered) which parallel branches (or planned scopes) collide, break together or must merge in order, every finding cited; --prove runs your command on each side and on the merge in temporary checkouts ({tests} expands to the tests each side reaches, by impact's test patterns unless --test-pattern names others; --share links a directory such as node_modules into each; --timeout default 600); --ci exits 1 on a conflict or a pair that breaks together
   ${SELF} impact [directory] [output.html] [--repo path] [--base ref] [--head ref] [--files a,b | --files -] [--staged | --working-tree] [--depth N] [--max-files 5000] [--test-pattern glob] [--rules path] [--no-base-scan] [--top 40] [--format text|json|markdown|html] [--json] [--out dir]   what a change reaches by imports: files, components, tests, cycles and rules, every link cited
   ${SELF} receipt [directory] [--repo path] [--staged | --range base..head] [--claims file|-] [--rules path] [--baseline file | --no-baseline] [--prove "cmd" [--setup "cmd"] [--share dir]... [--timeout seconds]] [--test-pattern glob]... [--max-files 5000] [--top 40] [--format text|json|markdown|html] [--out file] [--budget 24] [--theme light|dark] [--lang en] [--ci] [--allow-unproven] [--allow-gate-changes]   one receipt for a change (default: the working tree against HEAD): the architecture delta, what it reaches, the rules it crosses, the claims checked, and Proof only when you pass --prove
+${GATE_USAGE.map((line) => `  ${SELF} gate ${line}`).join(NEWLINE)}
   ${SELF} autorun [directory] [--format text|json|markdown|html] [--out file] [--theme light|dark] [--lang en] [--no-blame] [--ci]   what the repository runs by itself and when (agent hooks and MCP servers, editor tasks, devcontainer commands, install scripts, git hooks, CI events and steps, permission grants), each cited with the commit that added it, and hidden Unicode in instruction files; nothing is run; --ci exits 1 on hidden Unicode (html: one offline page, the map)
   ${SELF} scent backfill|tidy|--why <path> [directory] [--since spec] [--now iso] [--no-spread] [--format text|markdown|json] [--json]   scent — marks that fade, from reverts: which files were reverted recently, and which files import them
   ${SELF} timeline --diagram <out.timeline.json> [--title text] [--events 60]   tags and hotfix/revert/incident commits as a timeline
@@ -3707,6 +3708,182 @@ async function commandReceipt(argv) {
   }
 }
 
+const GATE_USAGE = [
+  '[directory] [--staged | --range base..head] [--body file|-] [--claims file|-] [--policy file] [--rules path] [--baseline file | --no-baseline] [--test-pattern glob]... [--registry] [--allow-gate-changes] [--format text|json|markdown|html|sarif] [--out file] [--theme light|dark] [--lang en] [--ci] [--allow-unproven]   one verdict for a change, pass, block or unproven, under the repository\'s mirofy-gate.json read from the base side: skipped tests, removed assertions, silenced checks, loosened CI and config, look-alike or unlocked packages, new automatic triggers, hidden Unicode, protected paths, rules and claims, each cited with a fix; --registry reads npm and PyPI for new names (the only network access); --ci exits 1 on block, or unproven without --allow-unproven',
+  'init [directory] [--print] [--force]   draft mirofy-gate.json from CONTRIBUTING, AGENTS.md and the pull-request template, each drafted field citing its sentence',
+];
+
+/**
+ * `mirofy gate`: one verdict for one change, in this process. Everything the
+ * user passed is checked before anything is read. Without --ci it reports and
+ * exits 0; with --ci it exits 1 on a block, or on unproven unless
+ * --allow-unproven; 2 is input it cannot read, an invalid policy included.
+ */
+async function commandGate(argv) {
+  if (argv.includes('--help') || argv.includes('-h')) {
+    console.log(`Usage:${NEWLINE}${GATE_USAGE.map((line) => `  ${SELF} gate ${line}`).join(NEWLINE)}`);
+    return;
+  }
+  if (argv[0] === 'init') {
+    await commandGateInit(argv.slice(1));
+    return;
+  }
+  const positional = [];
+  const flags = { format: 'text' };
+  const VALUED = new Set(['--range', '--body', '--claims', '--policy', '--rules', '--baseline', '--test-pattern', '--format', '--out',
+    '--theme', '--lang']);
+  const testPatterns = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const value = argv[i];
+    if (value === '--staged') { flags.staged = true; continue; }
+    if (value === '--no-baseline') { flags.noBaseline = true; continue; }
+    if (value === '--registry') { flags.registry = true; continue; }
+    if (value === '--ci') { flags.ci = true; continue; }
+    if (value === '--allow-unproven') { flags.allowUnproven = true; continue; }
+    if (value === '--allow-gate-changes') { flags.allowGateChanges = true; continue; }
+    if (VALUED.has(value)) {
+      const next = argv[i + 1];
+      // `--body -` and `--claims -` read stdin, so a lone dash is a value here.
+      if (next === undefined || (next.startsWith('--') && next !== '-')) fail(`gate: ${value} needs a value.`);
+      if (value === '--test-pattern') testPatterns.push(next);
+      else flags[value.slice(2)] = next;
+      i += 1;
+      continue;
+    }
+    if (value.startsWith('--')) fail(`gate: unknown flag ${value}.${NEWLINE}${NEWLINE}${usage()}`);
+    positional.push(value);
+  }
+  if (positional.length > 1) fail(`gate: one directory at a time, not ${positional.length}.`);
+  if (!['text', 'json', 'markdown', 'html', 'sarif'].includes(flags.format)) {
+    fail(`gate: --format must be text, json, markdown, html or sarif, not ${JSON.stringify(flags.format)}.`);
+  }
+  if (flags.format !== 'html') {
+    for (const name of ['theme', 'lang']) if (flags[name] !== undefined) fail(`gate: --${name} only applies with --format html.`);
+  } else {
+    if (flags.theme !== undefined && !['light', 'dark'].includes(flags.theme)) fail('gate: --theme must be light or dark.');
+    if (flags.lang !== undefined) {
+      const { SUPPORTED_LOCALES } = await import('../renderers/shared/i18n.mjs');
+      if (!SUPPORTED_LOCALES.includes(flags.lang)) fail(`gate: --lang must be one of ${SUPPORTED_LOCALES.join(', ')}.`);
+    }
+  }
+  if (flags.staged && flags.range !== undefined) {
+    fail('gate: --staged reads the index against HEAD and --range reads history; give one, not both.');
+  }
+  if (flags.baseline !== undefined && flags.noBaseline) {
+    fail('gate: --baseline names a baseline and --no-baseline turns it off; give one, not both.');
+  }
+  if (flags.body === '-' && flags.claims === '-') fail('gate: --body - and --claims - cannot both read stdin; give one of them as a file.');
+  const [{ parseRange }, { ChangeSetError }, { ClaimError }, { PolicyError }, { gateForRepository },
+    { gateText, gateMarkdown, gateJson, gateSarif, gateFailures }] = await Promise.all(
+    ['receipt', 'git-history', 'claims', 'gate-policy', 'gate-repo', 'gate-view']
+      .map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
+  if (flags.range !== undefined) {
+    try { parseRange(flags.range); } catch (error) { fail(`gate: ${error.message}`); }
+  }
+  const target = path.resolve(positional[0] ?? '.');
+  if (!fs.existsSync(target)) fail(`No such directory: ${target}`);
+  const outFile = flags.out !== undefined ? path.resolve(flags.out) : flags.format === 'html' ? path.resolve('gate.html') : null;
+  if (outFile && fs.existsSync(outFile) && fs.statSync(outFile).isDirectory()) {
+    fail(`gate: --out names a directory: ${outFile}. Name a file, such as gate.html.`);
+  }
+  const readInput = (value, what) => {
+    try {
+      return fs.readFileSync(value === '-' ? 0 : value, 'utf8');
+    } catch (error) {
+      return fail(`gate: could not read ${value === '-' ? `the ${what} on stdin` : `the ${what} at ${value}`}: ${error.message}`);
+    }
+  };
+  const body = flags.body === undefined ? null : readInput(flags.body, 'pull-request text');
+  let claims = null;
+  if (flags.claims !== undefined) {
+    const raw = readInput(flags.claims, 'claims');
+    try { claims = JSON.parse(raw); } catch (error) { fail(`gate: the claims are not JSON: ${error.message}`); }
+  }
+
+  let analysed;
+  try {
+    analysed = await gateForRepository(target, {
+      staged: Boolean(flags.staged),
+      range: flags.range ?? null,
+      body,
+      claims,
+      policyPath: flags.policy,
+      rulesPath: flags.rules,
+      baseline: flags.noBaseline ? false : flags.baseline,
+      testPatterns,
+      registry: Boolean(flags.registry),
+      allowGateChanges: Boolean(flags.allowGateChanges),
+    });
+  } catch (error) {
+    if (error instanceof PolicyError) fail(`gate: ${error.message}`);
+    if (error instanceof ChangeSetError || error instanceof ClaimError) fail(`gate: ${error.message}`);
+    if (error?.status === undefined && error?.stderr === undefined) throw error;
+    const detail = String(error.stderr || error.message || error).split(NEWLINE)[0];
+    fail(`gate: could not read the change at ${target}: ${detail}${NEWLINE}`
+      + 'A change is read from git, so the directory must be a git repository with at least one commit.');
+  }
+  const { gate, warnings } = analysed;
+  for (const warning of warnings) process.stderr.write(`mirofy gate: note: ${warning}${NEWLINE}`);
+  let output;
+  if (flags.format === 'json') output = gateJson(gate);
+  else if (flags.format === 'markdown') output = gateMarkdown(gate);
+  else if (flags.format === 'sarif') output = gateSarif(gate);
+  else if (flags.format === 'html') {
+    const [autorunView, view] = await Promise.all([import('../autorun/autorun-view.mjs'), import('../gate/gate-view.mjs')]);
+    const css = autorunView.baseThemeCss(fs.readFileSync(path.join(skillRoot, 'assets/template.html'), 'utf8'));
+    output = view.renderGateHtml({ gate, css, title: path.basename(target), locale: flags.lang ?? 'en', theme: flags.theme ?? 'light' });
+  } else output = gateText(gate);
+  if (outFile) {
+    fs.mkdirSync(path.dirname(outFile), { recursive: true });
+    fs.writeFileSync(outFile, output.endsWith(NEWLINE) ? output : `${output}${NEWLINE}`);
+    const [first] = gateText(gate).split(NEWLINE);
+    console.log(`mirofy gate: ${first} -> ${outFile}`);
+  } else console.log(output);
+  if (flags.ci) {
+    const failures = gateFailures(gate, { allowUnproven: Boolean(flags.allowUnproven) });
+    for (const line of failures) process.stderr.write(`mirofy gate: --ci: ${line}${NEWLINE}`);
+    process.exitCode = failures.length ? 1 : 0;
+  }
+}
+
+/**
+ * `mirofy gate init`: a policy drafted from the repository's own contributing
+ * text, each drafted field citing the sentence it came from. It never
+ * replaces a policy that exists unless --force; --print writes it to stdout.
+ */
+async function commandGateInit(argv) {
+  const positional = [];
+  const flags = {};
+  for (const value of argv) {
+    if (value === '--print') { flags.print = true; continue; }
+    if (value === '--force') { flags.force = true; continue; }
+    if (value.startsWith('--')) fail(`gate init: unknown flag ${value}.${NEWLINE}${NEWLINE}${usage()}`);
+    positional.push(value);
+  }
+  if (positional.length > 1) fail(`gate init: one directory at a time, not ${positional.length}.`);
+  const target = path.resolve(positional[0] ?? '.');
+  if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) fail(`No such directory: ${target}`);
+  const { DRAFT_SOURCES, POLICY_FILE, draftPolicy } = await import(bundledModule('explain/src/gate-policy.mjs'));
+  const { inert } = await import(bundledModule('explain/src/autorun.mjs'));
+  const file = path.join(target, POLICY_FILE);
+  if (!flags.print && fs.existsSync(file) && !flags.force) {
+    fail(`gate init: ${file} exists. Pass --force to replace it, or --print to see the draft.`);
+  }
+  const files = DRAFT_SOURCES.flatMap((source) => {
+    try { return [{ path: source, text: fs.readFileSync(path.join(target, source), 'utf8') }]; } catch { return []; }
+  });
+  const { policy, drafted } = draftPolicy(files);
+  const text = `${JSON.stringify(policy, null, 2)}${NEWLINE}`;
+  if (flags.print) {
+    process.stdout.write(text);
+    return;
+  }
+  fs.writeFileSync(file, text);
+  console.log(`mirofy gate init: wrote ${file}`);
+  if (!drafted.length) console.log(`  nothing drafted: none of ${DRAFT_SOURCES.join(', ')} asks for a linked issue, a disclosure or tests`);
+  for (const entry of drafted) console.log(`  ${entry.field} from ${entry.from}: ${inert(entry.sentence)}`);
+}
+
 /**
  * `mirofy autorun`: what a repository says runs by itself, and when, each line
  * cited with the commit that added it. Nothing the repository says is run;
@@ -4290,6 +4467,9 @@ switch (command) {
     break;
   case 'receipt':
     await commandReceipt(args);
+    break;
+  case 'gate':
+    await commandGate(args);
     break;
   case 'autorun':
     await commandAutorun(args);
