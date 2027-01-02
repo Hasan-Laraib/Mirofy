@@ -86,9 +86,10 @@ rewrites tests often may want it at warn; `mirofy gate init` and a
 `mirofy-gate.json` can say so.
 
 What the move means: by default these two checks are listed as warnings and
-never make the verdict `block`, and the guard no longer denies a coding agent's edit
-for them (it denies only block-level findings). A maintainer who wants either
-back at block puts it in the policy's `block` list.
+never make the verdict `block`. A maintainer who wants either back at block
+puts it in the policy's `block` list.
+
+The moves change the gate's default only; the guard keeps denying these at edit time (they are in the default `guard.deny`).
 
 ## Detector fix found by the replay
 

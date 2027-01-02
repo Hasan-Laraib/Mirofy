@@ -24,7 +24,7 @@ import { lanesOfAutorunFile } from '../../scanner/src/adapters/autorun.mjs';
 import { hiddenUnicodeIn, isInstructionFile } from '../../scanner/src/hidden-unicode.mjs';
 import { inert, visible } from './autorun.mjs';
 import { CHECK_TITLES, fixFor } from './gate.mjs';
-import { POLICY_FILE, allowed, levelOf } from './gate-policy.mjs';
+import { POLICY_FILE, allowed, guardDenies, levelOf } from './gate-policy.mjs';
 import { DEFAULT_TEST_PATTERNS, compileGlob } from './impact.mjs';
 import { lookalike } from './packages-check.mjs';
 import { weakeningInText } from './weakening.mjs';
@@ -471,13 +471,14 @@ export function guardDecision({ policy, events, repoRoot, testPatterns = [], lin
   const reasons = [];
   const seen = new Set();
   for (const finding of found) {
-    if (levelOf(policy, finding.id) !== 'block' || allowed(policy, finding.id, finding.path)) continue;
+    if (!guardDenies(policy, finding.id) || allowed(policy, finding.id, finding.path)) continue;
     const key = [finding.id, finding.path, finding.line, finding.matched].join('\u0000');
     if (seen.has(key)) continue;
     seen.add(key);
     const index = finding.item?.index;
     const line = finding.id === 'gate-edited' ? undefined
-      : lines.get(finding.id === 'protected-path' && Number.isInteger(index) ? `protect:${index}` : `block:${finding.id}`);
+      : lines.get(finding.id === 'protected-path' && Number.isInteger(index) ? `protect:${index}`
+        : levelOf(policy, finding.id) === 'block' ? `block:${finding.id}` : `guard.deny:${finding.id}`);
     const fix = finding.fix ?? fixFor(finding.id, finding.item ?? null, policy);
     reasons.push({
       id: finding.id,

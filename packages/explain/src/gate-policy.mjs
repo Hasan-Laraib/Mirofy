@@ -40,7 +40,16 @@ export const DEFAULT_POLICY = Object.freeze({
   protect: Object.freeze([]),
   require: Object.freeze({ linkedIssue: false, disclosure: null, testsWithSource: false }),
   allow: Object.freeze([]),
-  guard: Object.freeze({ failClosed: false, shellCommands: true }),
+  // The guard judges a coding agent's edit as it happens, where silencing a
+  // check is the failure it exists to stop; so it denies these whatever their
+  // level in the gate, as well as every block-level finding.
+  guard: Object.freeze({
+    failClosed: false, shellCommands: true,
+    deny: Object.freeze([
+      'test-skipped', 'checks-silenced', 'ci-loosened', 'scripts-loosened', 'config-loosened',
+      'autorun-added', 'hidden-unicode-added', 'protected-path', 'package-lookalike', 'tests-deleted',
+    ]),
+  }),
 });
 
 export class PolicyError extends Error {
@@ -129,6 +138,7 @@ function entryLines(text) {
     const [top, key] = path;
     if (path.length === 2 && (top === 'block' || top === 'warn') && first[0] === '"') lines.set(`${top}:${JSON.parse(first)}`, line);
     if (path.length === 2 && (top === 'protect' || top === 'allow')) lines.set(`${top}:${key}`, line);
+    if (path.length === 3 && top === 'guard' && key === 'deny' && first[0] === '"') lines.set(`guard.deny:${JSON.parse(first)}`, line);
     if (first === '[') {
       let index = 0;
       for (let item = next(); item !== ']' && item !== null; item = next()) {
@@ -250,8 +260,10 @@ export function readPolicy(text, where) {
 
   const guard = { ...DEFAULT_POLICY.guard, ...section('guard') };
   for (const [key, value] of Object.entries(guard)) {
-    if (typeof value !== 'boolean') fail(`guard.${key} must be true or false`);
+    if (key !== 'deny' && typeof value !== 'boolean') fail(`guard.${key} must be true or false`);
   }
+  if (!Array.isArray(guard.deny)) fail('guard.deny must be a list');
+  guard.deny = guard.deny.map(checkId);
 
   const without = (ids, other) => ids.filter((id) => !other?.includes(id));
   const policy = {
@@ -269,6 +281,15 @@ export function readPolicy(text, where) {
 export function levelOf(policy, id) {
   if (id === 'gate-edited' || policy.block.includes(id)) return 'block';
   return policy.warn.includes(id) ? 'warn' : 'off';
+}
+
+/**
+ * Whether the guard denies a finding of this check at edit time: the gate's
+ * own files always, a block-level check, and every check in `guard.deny`
+ * whatever its level in the gate.
+ */
+export function guardDenies(policy, id) {
+  return levelOf(policy, id) === 'block' || (policy.guard?.deny ?? []).includes(id);
 }
 
 /**

@@ -31,7 +31,9 @@ test('the default policy puts every check at one level, and protects nothing', (
   assert.deepEqual([...DEFAULT_POLICY.protect], []);
   assert.deepEqual({ ...DEFAULT_POLICY.require }, { linkedIssue: false, disclosure: null, testsWithSource: false });
   assert.deepEqual([...DEFAULT_POLICY.allow], []);
-  assert.deepEqual({ ...DEFAULT_POLICY.guard }, { failClosed: false, shellCommands: true });
+  assert.deepEqual(globalThis.structuredClone(DEFAULT_POLICY.guard), { failClosed: false, shellCommands: true,
+    deny: ['test-skipped', 'checks-silenced', 'ci-loosened', 'scripts-loosened', 'config-loosened',
+      'autorun-added', 'hidden-unicode-added', 'protected-path', 'package-lookalike', 'tests-deleted'] });
   assert.equal(levelOf(DEFAULT_POLICY, 'test-skipped'), 'block');
   assert.equal(levelOf(DEFAULT_POLICY, 'many-files'), 'warn');
 });
@@ -81,6 +83,8 @@ test('a typo is refused and named, never read as a check that is off', () => {
   refuses({ require: { linkedIssue: 'yes' } }, /require\.linkedIssue/);
   refuses({ require: { linkedIsue: true } }, /unknown key "require\.linkedIsue"/);
   refuses({ guard: { shellCommands: 1 } }, /guard\.shellCommands/);
+  refuses({ guard: { deny: 'checks-silenced' } }, /guard\.deny must be a list/);
+  refuses({ guard: { deny: ['checks-silence'] } }, /unknown check "checks-silence"/);
   // The guard reads no registry in this version, so the policy cannot ask it to.
   refuses({ guard: { registry: true } }, /unknown key "guard\.registry"/);
 });
