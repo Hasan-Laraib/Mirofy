@@ -31,6 +31,29 @@ claim (and on an unproven one unless `--allow-unproven`), `lanes` on a pair that
 conflicts or breaks together, and `autorun` on hidden Unicode. `claims` reads
 the scan `map` wrote.
 
+## Gate and guard: one policy, three checkpoints
+
+```bash
+npx mirofy-cli gate --range main..HEAD --ci              # one verdict: pass, block or unproven
+npx mirofy-cli guard install --agent claude,codex --git  # the same policy as the agents' hook, and at pre-push
+```
+
+One file the repository owns, `mirofy-gate.json`, checked while a coding agent
+edits (the guard denies the edit or shell command, with the reason), at push,
+and on the pull request (the GitHub Action). It reads whether the change
+weakens its own checks (a skipped or focused test, removed assertions,
+`@ts-ignore` and other silencers, `continue-on-error`, a loosened script,
+strictness or coverage setting), whether a new npm or PyPI name is one typo from
+a well-known package or missing from the lockfile, and new automatic triggers,
+hidden Unicode and protected paths. Every reason is cited `file:line@commit`
+with a fix. The policy is read from the base side, so a pull request cannot
+loosen it. Offline by default: `--registry` reads npm and PyPI for new names,
+the only network access. The guard supports six coding agents (`claude`,
+`codex`, `cursor`, `gemini`, `copilot`, `antigravity`), from each one's hook
+documentation as of 2027-01-01, not yet tried in live sessions, and fails open
+if Mirofy itself breaks. `gate init` drafts the policy from CONTRIBUTING,
+AGENTS.md and the pull-request template.
+
 ## What it reads
 
 JavaScript and TypeScript imports · Python imports · Go imports · Java imports ·

@@ -40,9 +40,21 @@ than mitigating them:
 
 - **No runtime dependencies.** Every package declares zero, so there is no
   transitive supply chain to audit.
-- **No network access at runtime.** The CLI downloads nothing, uploads
-  nothing, and has no update check — a tool that reaches the network to tell you
-  about itself is a tool that reaches the network.
+- **No network access at runtime, with one opt-in exception.** The CLI
+  downloads nothing, uploads nothing, and has no update check — a tool that
+  reaches the network to tell you about itself is a tool that reaches the
+  network. The exception is the package registry read of `mirofy gate
+  --registry` (the Action's `registry: true`, or the MCP `gate` tool with
+  `registry: true` on a server started with `--allow-network`): one read-only
+  GET per new dependency name to `registry.npmjs.org` or `pypi.org`, at most
+  50 names, 5 seconds each. It is off unless you pass it. A name that a private
+  registry configured in the repository serves (`.npmrc` at the root or above,
+  `.yarnrc`, `.yarnrc.yml`, `bunfig.toml`, `pip.conf`, `pip.ini`, index options
+  in a requirements file, the `pyproject.toml` and `uv.toml` index settings) is
+  never sent, so an internal package name does not leave the machine that way.
+  Your user-level configuration and environment variables are not read, so a
+  private registry configured only there is not known to it: do not pass
+  `--registry` in that case.
   The GitHub Action (`action.yml`), not the CLI, is what lists the open pull
   requests (`gh api`) and fetches their heads (`git fetch`), read-only, with
   the token you give it.
@@ -58,6 +70,31 @@ than mitigating them:
   Its only external reference is an optional webfont (JetBrains Mono), loaded
   so that it never blocks or changes what the diagram says; without it the
   artifact falls back to system fonts. Nothing else is requested.
+
+## What it does do: writes agent configuration, and fails open
+
+`mirofy guard install --agent <agent>` **writes files in your repository**: the
+hook entry in that coding agent's project configuration
+(`.claude/settings.json`, `.codex/hooks.json`, `.cursor/hooks.json`,
+`.gemini/settings.json`, `.github/hooks/mirofy-guard.json`, `.agents/hooks.json`),
+merged so that other entries are kept, and each file it wrote printed. With
+`--git` it also writes `.git/hooks/pre-push`, which runs `mirofy gate` on what
+is pushed, and refuses if a `pre-push` is already there. The entry runs the
+command you pass with `--command`, `npx -y mirofy-cli` by default, which fetches
+the package from npm when it is not cached: install it locally and pass
+`--command` if that is not what you want. `mirofy guard uninstall` removes only
+the entries it wrote. Nothing is written without that command.
+
+The guard **fails open by default.** Any internal error, an event it does not
+understand, an unknown agent, bad flags or a missing module allows the edit or
+command and writes one line on stderr, so a broken Mirofy never stops a
+coding-agent session. It is a guardrail, not a security boundary: it reads shell
+commands on a best-effort basis (no variables, `$(...)`, `xargs` or
+`find -delete`), and the gate at push and on the pull request is the backstop.
+Set `guard.failClosed` in `mirofy-gate.json` to deny instead.
+
+The gate and the guard read the policy and the change; they never run anything
+from the repository.
 
 ## What it does do: shell access
 

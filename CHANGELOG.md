@@ -15,6 +15,53 @@ stops being one.
 
 ---
 
+## 2027-01-02
+
+### Gate and Guard: one policy, checked while the agent edits, at push and on the pull request (unreleased)
+
+`mirofy gate` gives one verdict for a change (the working tree, `--staged`, or
+`--range base..head`): `pass`, `block` or `unproven`, under the repository's
+`mirofy-gate.json` read from the base side, every reason cited
+`file:line@commit` with a one-line fix and the policy line that made it block.
+Two detectors are new. **Weakening** reads the diff line by line for a change
+that loosens its own checks: skipped or focused tests, removed assertions,
+silencers, loosened CI, check scripts, strictness and coverage settings.
+**Package reality** reads new npm and PyPI names for look-alikes of 1,384 npm
+and 1,013 PyPI well-known names and for names the lockfile does not hold, and,
+only with `--registry`, asks the registries whether a name exists or is days
+old. That registry read is the only network access, and a name that a private
+registry configured in the repository serves is never sent. The existing pull-request facts,
+autorun, hidden Unicode, rules and claims are folded in as checks. `mirofy gate
+init` drafts the policy's `require` fields from CONTRIBUTING, AGENTS.md and the
+pull-request template, each citing its sentence.
+
+`mirofy guard --agent <agent>` is the same policy as a coding agent's pre-edit
+and pre-shell hook for six agents, installed with `mirofy guard install` (which
+writes the agent's project configuration, merged) and, with `--git`, a
+`pre-push` hook running the gate. It fails open by default, because a guard
+that stops a session when Mirofy itself breaks gets uninstalled; `guard.failClosed`
+reverses that. The hook shapes follow each vendor's documentation as of
+2027-01-01 and have not been tried in live sessions; the allow form for `--agent cursor` in
+particular needs that check. The MCP server gains a read-only `gate` tool (22
+tools), and the Action gains the `gate`, `registry` and `allow-gate-changes`
+inputs, `fail-on: gate-block` and the verdict as the comment's first section.
+
+The default levels come from a replay on 150 merged changes of five public
+repositories (`docs/gate-replay.md`): `checks-silenced` (14.7%) and
+`autorun-added` (22.0%) fired on more than 5% of them and warn by default; the
+guard still denies both at edit time. That measures noise on honest changes,
+not how many bad changes the gate stops, and no such figure is claimed.
+
+`docs/gate.md` describes every check with its signals, the policy, the guard per
+agent and the limits (line-based matching, shell read word by word). This
+repository gets its own `mirofy-gate.json`, allowing the skip markers and
+silencers its tests and its detector quote, each with a reason; the branch's own
+range passes under it, with `--allow-gate-changes` for the commit that adds it.
+The `registry` input's description no longer lists the look-alike check, which
+is offline. The README, `SECURITY.md`, the npm README, `SKILL.md` and the
+example workflows describe all of it, and the README's self-scan figures and
+`assets/pipeline.svg` move to 2,361 facts, 387 files and 51 gaps.
+
 ## 2027-01-01
 
 ### Released as 0.17.0: MCP 2026-07-28 and the pages as an app

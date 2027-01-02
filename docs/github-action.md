@@ -3,6 +3,9 @@
 On every pull request, Mirofy scans the base and the head and posts **one
 comment** that it edits on every push. The comment holds:
 
+- **The gate's verdict** (v0.18.0 or later), first: `pass`, `block` or
+  `unproven` under the base's `mirofy-gate.json`, each reason cited to
+  `file:line@revision` with a fix. See [docs/gate.md](gate.md).
 - **Architecture rules** from your `architecture-rules.json`, each one
   *violated*, *unproven* or *pass*.
 - **Architecture drift**: the facts that were added, removed or moved between
@@ -24,7 +27,8 @@ Two rules govern what it does:
 
 1. **Drift never fails a build.** A check that went red because a fact changed
    would go red on every pull request that does any work. Only a violated rule
-   can fail a build, and only if you set `fail-on: rule-violation`.
+   can fail a build, and only if you set `fail-on: rule-violation`; or the
+   gate's verdict, and only if you set `fail-on: gate-block`.
 2. **An unproven rule is never shown as passing.** If the scan could not read
    every file, a rule that found no violation has not been shown to hold: the
    violation could be in a file it missed. That rule is listed as *unproven*.
@@ -70,6 +74,15 @@ To fail the build on a violated rule:
           fail-on: rule-violation
 ```
 
+To fail the build when the gate blocks (v0.18.0 or later; a block already
+includes a violated rule):
+
+```yaml
+      - uses: Hasan-Laraib/Mirofy@main   # gate-block: v0.18.0 or later; pin that tag once released
+        with:
+          fail-on: gate-block
+```
+
 The rules file format is the one `mirofy assert` reads. This repository's own
 [`architecture-rules.json`](../architecture-rules.json) is a working example.
 
@@ -81,7 +94,7 @@ The rules file format is the one `mirofy assert` reads. This repository's own
 | `rules-from` | `base` | Which copy of the rules file gates. `base`: the base branch's copy, evaluated against the head's model, so a pull request cannot loosen or delete the rules that judge it. `head`: the pull request's own copy (the report warns when this is combined with `fail-on: rule-violation`). |
 | `fail-on` | `none` | `none` never fails the job, not on drift, not on a violation, and not when Mirofy itself cannot produce a report. `rule-violation` fails it when a gating rule is violated, when the gating rules file cannot be evaluated, or when no report could be produced: a gate that cannot read its rules must not pass. Drift, unproven rules and proposed rules never fail. `gate-block` (requires v0.18.0 or later) fails it when the gate's verdict is block or unproven, or when the gate gave no verdict; a block already includes a violated rule. `fail-on` takes one value. |
 | `gate` | `true` | Requires v0.18.0 or later. Judge the change with `mirofy gate`, from the base to the head, under the base's `mirofy-gate.json` (the default policy when the base has none), so a pull request cannot loosen the policy that judges it. The verdict is the first section of the comment; when the gate gives none, that section says why and the rest of the comment is unchanged. The pull request's text is passed from the event payload through the environment to a file, never through a script. Anything but `true` skips it. Fails the job only with `fail-on: gate-block`. |
-| `registry` | `false` | Requires v0.18.0 or later. `true` lets the gate read the npm and PyPI registries for each new package name (not found, look-alike, brand new): its only network access. With `false` those checks say they were not applicable. |
+| `registry` | `false` | Requires v0.18.0 or later. `true` lets the gate read the npm and PyPI registries for each new package name (not found, brand new; the look-alike check is offline and always runs): its only network access. A name that a private registry configured in the repository serves (`.npmrc`, `.yarnrc`, `.yarnrc.yml`, `bunfig.toml`, `pip.conf`, `pip.ini`, index options in a requirements file, the `pyproject.toml` and `uv.toml` index settings) is never sent. With `false` those checks say they were not applicable. |
 | `allow-gate-changes` | `false` | Requires v0.18.0 or later. `true` accepts a pull request that edits the gate's own files (the policy, the rule file) instead of blocking it for `gate-edited`. The policy still comes from the base. Set it only for the run that lands a policy change. |
 | `comment` | `true` | Post or update the sticky comment. With `false`, the report goes to the job summary only, and the workflow needs no write permission. |
 | `comment-author` | `github-actions[bot]` | The login that owns the sticky comment. Only a comment by this login that starts with the marker is ever edited. Set it to your bot's login if `github-token` is not the default token. |

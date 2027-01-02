@@ -75,7 +75,7 @@ inputs:
     required: false
     default: 'true'
   registry:
-    description: "`true`: the gate reads the npm and PyPI registries for each new package name (not found, look-alike, brand new). It is the gate's only network access. Default `false`: those checks say they were not applicable."
+    description: "`true`: the gate reads the npm and PyPI registries for each new package name (not found, brand new; the look-alike check is offline and always runs). It is the gate's only network access. Default `false`: those checks say they were not applicable."
     required: false
     default: 'false'
   allow-gate-changes:

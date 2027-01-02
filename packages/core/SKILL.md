@@ -1,6 +1,6 @@
 ---
 name: mirofy
-description: Map an existing repository into an architecture diagram where every edge cites the file, line and commit it came from, and every file that could not be read is named rather than skipped. Reads JavaScript, TypeScript, Python, Go, Java, Rust, Kotlin, C#, PHP and Ruby imports, package.json workspaces, Express and Next routes, and docker-compose. Also creates validated architecture, workflow, sequence, data-flow and lifecycle/state diagrams as standalone HTML, from plain-language requirements or pasted Mermaid flowchart, sequenceDiagram and stateDiagram input. Use when the user asks to map, diagram or understand an existing codebase, to see what a repository depends on, to find its module or import structure, to onboard onto unfamiliar code, to check whether a diagram still matches the code, or to visualize system architecture, infrastructure, cloud/network topology, technical workflows, API call sequences, request lifecycles, data pipelines, ETL/ELT, data lineage, state machines, or to convert/beautify Mermaid.
+description: Map an existing repository into an architecture diagram where every edge cites the file, line and commit it came from, and every file that could not be read is named rather than skipped. Reads JavaScript, TypeScript, Python, Go, Java, Rust, Kotlin, C#, PHP and Ruby imports, package.json workspaces, Express and Next routes, and docker-compose. Also creates validated architecture, workflow, sequence, data-flow and lifecycle/state diagrams as standalone HTML, from plain-language requirements or pasted Mermaid flowchart, sequenceDiagram and stateDiagram input. Use when the user asks to map, diagram or understand an existing codebase, to see what a repository depends on, to gate a change for skipped tests, to onboard onto unfamiliar code, to check whether a diagram still matches the code, or to visualize system architecture, infrastructure, cloud/network topology, technical workflows, API call sequences, request lifecycles, data pipelines, ETL/ELT, data lineage, state machines, or to convert/beautify Mermaid.
 license: MIT
 metadata:
   version: "0.17.0"
@@ -30,6 +30,28 @@ is worse than one that says what it left out.
 
 Use the fast path below when the user is describing something that does not
 exist yet, or when no repository is available.
+
+## Before saying a change is done: the gate
+
+When you have changed code in a repository, check the change against the
+repository's own policy (`mirofy-gate.json`, or the default) before you report
+it finished:
+
+```bash
+node bin/mirofy.mjs gate                          # the working tree against HEAD
+node bin/mirofy.mjs gate --staged                 # the index
+node bin/mirofy.mjs gate --range main..HEAD --ci  # a branch; exit 1 on block or unproven
+```
+
+It answers `pass`, `block` or `unproven`, each reason cited `file:line@commit`
+with a fix: a skipped or focused test, removed assertions, a silenced check,
+loosened CI, scripts or strictness settings, a package named like a well-known
+one or missing from the lockfile, a new automatic trigger, hidden Unicode, a
+protected path. Fix the cause; never skip the test or add a silencer to get a
+pass, and never edit `mirofy-gate.json` yourself: a change to it blocks. If the
+repository installed the guard (`mirofy guard install --agent <agent>`), an
+edit it denies comes back with the same cited reason. Over MCP the same check
+is the `gate` tool. Report `unproven` as unproven, never as a pass.
 
 ## Fast authoring path
 

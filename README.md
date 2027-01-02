@@ -25,6 +25,7 @@
 </p>
 
 <p align="center">
+  <a href="#gate-and-guard-one-policy-three-checkpoints"><strong>Gate and Guard</strong></a> &nbsp;·&nbsp;
   <a href="#four-commands-real-output"><strong>Real output</strong></a> &nbsp;·&nbsp;
   <a href="#one-tool-one-question-each">One question each</a> &nbsp;·&nbsp;
   <a href="#its-own-diagram-checked-by-its-own-ci">Its own diagram</a> &nbsp;·&nbsp;
@@ -37,6 +38,89 @@
 </p>
 
 ---
+
+## Gate and Guard: one policy, three checkpoints
+
+Your coding agent was told to make the tests pass. It skipped the failing one,
+added a `@ts-ignore`, and installed `expresss`. Then it said *all tests pass*,
+which was true.
+
+Mirofy reads for exactly that, under one file you own, `mirofy-gate.json`,
+enforced at the three moments a change can still be stopped:
+
+| when | how | what happens |
+|---|---|---|
+| **while the agent types** | `mirofy guard`, a pre-edit and pre-shell hook | the edit or command is denied before it lands, and the agent reads why |
+| **at push** | `mirofy guard install --git`, a `pre-push` hook | `mirofy gate --ci` judges what is pushed |
+| **on the pull request** | the GitHub Action, `fail-on: gate-block` | the verdict is the first section of the comment |
+
+A real run, on a scratch repository whose one commit adds `it.skip(`, a
+`// @ts-ignore` and `"expresss"` to `package.json`:
+
+```console
+$ mirofy gate --range HEAD~1..HEAD --ci; echo "exit $?"
+BLOCK  2 reasons · 2 warnings · policy default · 9 not applicable
+change: range HEAD~1..HEAD (merge base bbbbc4b0b5d9, head 4dc3dfe8e4b9)
+not applicable: package-not-locked (no lockfile); package-not-found (not run (offline); pass --registry to read the registries); …
+
+Reasons:
+✗ test-skipped: A test skipped or focused
+    test/cart.test.ts:3@4dc3dfe8e4b9  it.skip(  it.skip('adds prices', () => {
+    fix: Fix the test instead of skipping it, or add an allow entry with a reason.
+✗ package-lookalike: A new package looks like a well-known one
+    package.json:6@4dc3dfe8e4b9  expresss looks like express
+    fix: Check the name: it looks like express.
+
+Warnings:
+! checks-silenced: A check silenced in source
+    src/cart.ts:2@4dc3dfe8e4b9  @ts-ignore  // @ts-ignore
+    fix: Fix what the check reports instead of silencing it.
+! new-packages: New external packages
+    package.json:6@4dc3dfe8e4b9  expresss
+    fix: Confirm each new package is the one you meant.
+…
+exit 1
+```
+
+Every reason is cited to `file:line@commit`, with a fix. The same policy, as the
+agent's hook, refuses the edit before it is written:
+
+```bash
+npx mirofy-cli guard install --agent claude --git
+```
+
+```console
+$ echo '{"tool_name":"Bash","tool_input":{"command":"npm install expresss"}}' | mirofy guard --agent claude
+{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Mirofy guard: A new package looks like a well-known one — \"expresss\" in the command. Check the name: it looks like express. (policy default)"}}
+```
+
+- **What it catches.** Skipped or focused tests, removed assertions, silenced
+  checks (`@ts-ignore`, `eslint-disable`, `# noqa` and the rest), loosened CI
+  (`continue-on-error`, `|| true`), loosened check scripts and strictness
+  settings, deleted tests, npm and PyPI names one typo from a well-known package
+  or missing from the lockfile, new automatic triggers, hidden Unicode,
+  protected paths, architecture rules and an agent's claims.
+- **A pull request cannot loosen the policy that judges it.** The policy is
+  read from the base side; a change to it blocks unless the run passes
+  `--allow-gate-changes`.
+- **Measured noise, not promised effect.** Replayed on 150 merged changes of
+  five public repositories, the default policy blocks 6, each a deliberate
+  assertion removal; the two checks that fired on more than 5% of them warn by
+  default ([docs/gate-replay.md](docs/gate-replay.md)). Nothing here measures
+  how many bad changes it stops.
+- **Six coding agents**: `claude`, `codex`, `cursor`, `gemini`, `copilot`,
+  `antigravity`. The hook shapes come from each vendor's documentation as of
+  2027-01-01 and have not yet been tried in live agent sessions; the allow form
+  for `--agent cursor` needs that check too. The guard fails open: if Mirofy itself
+  breaks, the edit goes through with one line on stderr, unless the policy sets
+  `guard.failClosed`.
+- **Offline by default.** `--registry` reads npm and PyPI for brand-new or
+  missing names; it is the only network access, and a name that a private
+  registry configured in the repository serves is never sent.
+
+`mirofy gate init` drafts the policy from your CONTRIBUTING, AGENTS.md and
+pull-request template, each drafted line citing its sentence. Everything else:
+[docs/gate.md](docs/gate.md).
 
 ## Four commands, real output
 
@@ -110,6 +194,8 @@ on trust: open the cited line and check.
 
 | command | the question it answers | can gate CI? |
 |---|---|---|
+| [`gate`](#gate-and-guard-one-policy-three-checkpoints) | Does this change weaken its own checks, add a look-alike package, or break the repository's policy? | yes: `--ci` exits 1 on block, and on unproven unless `--allow-unproven` |
+| [`guard`](#gate-and-guard-one-policy-three-checkpoints) | Should the coding agent be allowed this edit or command, right now? | it denies the edit in the agent's hook |
 | [`verify`](#it-checks-a-diagram-against-the-code) | Is the diagram in this README still true, arrow by arrow? | yes: `--ci` exits 1 on a contradicted arrow |
 | [`claims`](#it-writes-a-receipt-for-a-change) | Do the claims an agent made about the code hold? | yes: `--ci` exits 1 on a failed claim, and on an unproven one unless `--allow-unproven` |
 | [`receipt`](#it-writes-a-receipt-for-a-change) | What did this change touch, reach and cross? | yes: `--ci` exits 1 on a failed claim, a new rule violation or a failing head ([all cases](docs/receipts.md)) |
@@ -240,7 +326,7 @@ provenance classes, so `source-backed` and `inferred` never look alike.
 
 The same rule holds where a decision has to be made that evidence cannot
 settle. A derived component's kind is `package` — the scanner knows a manifest
-exists, not whether something is a "backend". 1,263 imports of Node builtins are
+exists, not whether something is a "backend". 1,317 imports of Node builtins are
 *counted and named*, not drawn and not dropped in silence. In Python a computed
 `importlib.import_module(name)` is a gap with its line, and docstrings are
 blanked before parsing — a docstring full of example imports would otherwise
@@ -966,8 +1052,8 @@ npm run layout                  # view        → positioned document
 node packages/core/bin/mirofy.mjs render architecture scan/diagram.json out.html --repo-root .
 ```
 
-Against **this repository** it records **2,224 facts** across **366 files**,
-with **46 gaps** it could not read; derives **19 components and 34
+Against **this repository** it records **2,361 facts** across **387 files**,
+with **51 gaps** it could not read; derives **19 components and 34
 relationships** — every one citing the file and line it came from — and draws
 **twelve**, recording what it left out and why.
 
