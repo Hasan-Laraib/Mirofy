@@ -27,7 +27,7 @@ test('the default policy puts every check at one level, and protects nothing', (
   assert.deepEqual([...DEFAULT_POLICY.protect], []);
   assert.deepEqual({ ...DEFAULT_POLICY.require }, { linkedIssue: false, disclosure: null, testsWithSource: false });
   assert.deepEqual([...DEFAULT_POLICY.allow], []);
-  assert.deepEqual({ ...DEFAULT_POLICY.guard }, { failClosed: false, shell: true });
+  assert.deepEqual({ ...DEFAULT_POLICY.guard }, { failClosed: false, shellCommands: true });
   assert.equal(levelOf(DEFAULT_POLICY, 'test-skipped'), 'block');
   assert.equal(levelOf(DEFAULT_POLICY, 'many-files'), 'warn');
 });
@@ -76,7 +76,7 @@ test('a typo is refused and named, never read as a check that is off', () => {
   refuses({ protect: [{ path: 'a'.repeat(600), because: 'x' }] }, /protect\[0\]/);
   refuses({ require: { linkedIssue: 'yes' } }, /require\.linkedIssue/);
   refuses({ require: { linkedIsue: true } }, /unknown key "require\.linkedIsue"/);
-  refuses({ guard: { shell: 1 } }, /guard\.shell/);
+  refuses({ guard: { shellCommands: 1 } }, /guard\.shellCommands/);
   // The guard reads no registry in this version, so the policy cannot ask it to.
   refuses({ guard: { registry: true } }, /unknown key "guard\.registry"/);
 });

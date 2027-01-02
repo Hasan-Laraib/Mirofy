@@ -403,7 +403,7 @@ export function guardDecision({ policy, events, repoRoot, testPatterns = [], lin
       }
       continue;
     }
-    if (action !== 'shell' || policy.guard?.shell === false || typeof event.command !== 'string') continue;
+    if (action !== 'shell' || policy.guard?.shellCommands === false || typeof event.command !== 'string') continue;
 
     // `cd` moves where later words are read from; a directory it cannot know (`cd $X`) leaves it where it was.
     let here = cwd;

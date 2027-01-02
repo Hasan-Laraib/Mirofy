@@ -216,9 +216,9 @@ test('shell: a writing command naming a gate file, a protected path or a test fi
   assert.equal(judge(shell('cd src && rm a.test.js')).reasons[0].path, 'src/a.test.js');
   assert.equal(judge(shell('cd .. && sed -i s/a/b/ repo/mirofy-gate.json')).reasons[0].id, 'gate-edited');
   assert.equal(judge(shell('cd /tmp && rm tests/a.test.js')).decision, 'allow');
-  // guard.shell false turns shell checks off.
+  // guard.shellCommands false turns shell checks off.
   const off = policy();
-  off.guard.shell = false;
+  off.guard.shellCommands = false;
   assert.equal(guardDecision({ policy: off, events: shell('rm tests/a.test.js'), repoRoot: POSIX_ROOT }).decision, 'allow');
 });
 

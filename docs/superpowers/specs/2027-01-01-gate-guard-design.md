@@ -86,7 +86,7 @@ At the repository root, next to `architecture-rules.json`.
     "testsWithSource": false
   },
   "allow": [{ "check": "checks-silenced", "path": "src/legacy/**", "because": "..." }],
-  "guard": { "failClosed": false, "shell": true },
+  "guard": { "failClosed": false, "shellCommands": true },
   "drafted": [{ "field": "require.linkedIssue", "from": "CONTRIBUTING.md:42" }]
 }
 ```
