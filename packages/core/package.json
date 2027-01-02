@@ -20,7 +20,7 @@
     "prepublishOnly": "node ../../scripts/build-pipeline.mjs && node ../../scripts/prepublish-guard.mjs"
   },
   "devDependencies": {
-    "ajv": "^8.17.1",
+    "ajv": "^8.21.0",
     "parse5": "8.1.1",
     "saxes": "6.0.0",
     "simple-icons": "16.41.0"
