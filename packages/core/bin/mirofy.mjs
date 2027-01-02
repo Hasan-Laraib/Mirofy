@@ -77,7 +77,7 @@ function usage() {
   ${SELF} validate <type> <input.json> [--json] [--layout-json] [--quality standard|showcase] [--repo-root path]
   ${SELF} inspect <type> <input.json>
   ${SELF} check <output.html>
-  ${SELF} mcp [--model scan/model.json] [--graph scan/evidence-graph.json]
+  ${SELF} mcp [--model scan/model.json] [--graph scan/evidence-graph.json] [--allow-network]
   ${SELF} explain <verb> [args] [--json] [--depth N]   callers, dependencies, downstream, upstream, path, find, orphans, gaps, summary (impact: deprecated alias of downstream)
   ${SELF} assert [--rules architecture-rules.json] [--json | --format text|json|sarif] [--allow-unproven] [--baseline file] [--update-baseline [--reason text]]   check rules; a baseline fails only new violations
   ${SELF} claims <file.json|-> [--model scan/model.json] [--graph scan/evidence-graph.json] [--rules architecture-rules.json] [--json | --format text|json|markdown] [--ci] [--allow-unproven]   check structured claims (imports, depends-on, path-exists, no-path, no-cycle, route-exists, uses-package, service-exists, calls) against the scan: pass, fail or unproven, each cited
@@ -1611,7 +1611,10 @@ async function commandVerify(argv) {
 async function commandMcp(argv) {
   const flags = { model: path.join(process.cwd(), 'scan', 'model.json'),
     graph: path.join(process.cwd(), 'scan', 'evidence-graph.json') };
+  // --allow-network is the one flag without a value: the registry read `gate` may do for an agent.
+  let allowNetwork = false;
   for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--allow-network') { allowNetwork = true; continue; }
     if (argv[i].startsWith('--')) { flags[argv[i].slice(2)] = argv[i + 1]; i += 1; }
   }
 
@@ -1629,8 +1632,8 @@ async function commandMcp(argv) {
   // One import site for every module loaded by path here, now and for pages later: each such site is
   // a computed specifier the scan of this repository records as a gap.
   const bundled = (rels) => Promise.all(rels.map((rel) => import(bundledModule(rel))));
-  const [{ lanesForRepository }, { receiptForRepository }, { autorunForRepository }, { smell }] = await bundled(
-    ['lanes-repo', 'receipt-repo', 'autorun-repo', 'scent-repo'].map((name) => `explain/src/${name}.mjs`));
+  const [{ lanesForRepository }, { receiptForRepository }, { autorunForRepository }, { smell }, { gateForRepository }] = await bundled(
+    ['lanes-repo', 'receipt-repo', 'autorun-repo', 'scent-repo', 'gate-repo'].map((name) => `explain/src/${name}.mjs`));
   const graphPath = path.resolve(flags.graph);
 
   // `assert` and `timeline` need more than the model: rules to check, and a
@@ -1730,6 +1733,12 @@ async function commandMcp(argv) {
     }),
     // Read on demand: it opens the repository's files and asks git who wrote each line. Nothing is run.
     autorunFor: () => autorunForRepository(process.cwd()),
+    // One verdict, as `mirofy gate` gives it. The server checked every path is inside where it stands;
+    // the registry is read only when the user started the server with --allow-network.
+    gateFor: ({ directory, policy, registry, ...options }) => gateForRepository(path.resolve(process.cwd(), directory ?? '.'), {
+      ...options, policyPath: policy, registry: allowNetwork && registry === true,
+    }),
+    allowNetwork,
     // The marks reverts left, read on demand with the server's clock; nothing is written.
     scentFor: (paths, { spread }) => smell(process.cwd(), paths, { spread }),
     // The repository's file list, read once: `check_claims` needs it to say a service is absent.

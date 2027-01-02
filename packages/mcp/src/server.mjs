@@ -50,6 +50,7 @@ import { renderVerifyText } from '../../explain/src/verify-view.mjs';
 import { MAX_HOPS } from '../../explain/src/claims.mjs';
 import { scentJsonText, scentText } from '../../explain/src/scent-view.mjs';
 import { inertJson, renderAutorunMarkdown, renderAutorunText } from '../../explain/src/autorun-view.mjs';
+import { gateJson, gateText } from '../../explain/src/gate-view.mjs';
 import { APP_MIME, MODERN_VERSION, UI_EXTENSION, decorate, requestEra, supportsUi } from './protocol.mjs';
 import { PAGE_META_KEY, VIEWER_RESOURCE, VIEWER_URI, viewerHtml } from './app-view.mjs';
 // inertJson: the assert and receipt reports carry autorun commands, so their JSON item is written as the autorun one is.
@@ -376,6 +377,34 @@ export const TOOLS = Object.freeze([
       additionalProperties: false,
       properties: {
         format: { enum: ['text', 'markdown'], description: 'text (default), or markdown for a pull-request description.' },
+      },
+    },
+  },
+  {
+    name: 'gate',
+    description: 'Check a change against the repository\'s gate policy before saying it is done. One verdict, pass, '
+      + 'block or unproven, for the working tree against HEAD (untracked files included), the index (`staged`) or a '
+      + 'range `base..head`, under the repository\'s mirofy-gate.json (read from the base side, so a change cannot '
+      + 'loosen the policy that judges it): skipped tests, removed assertions, silenced checks, loosened CI, scripts '
+      + 'and config, look-alike or unlocked packages, new automatic triggers, hidden Unicode, protected paths, '
+      + 'architecture rules, and the linked issue and disclosure the pull-request text in `body` owes, each item cited with a fix. Unproven is not a pass: a check '
+      + 'that could not read its input. This tool reads files and git; it never runs anything from the repository, and '
+      + 'it reads the npm and PyPI registries only with `registry: true` on a server started with --allow-network.',
+    annotations: { title: 'Gate a change', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        directory: { type: 'string', maxLength: 1024,
+          description: 'A directory inside the repository, relative to where the server was started, with no .. segment. Defaults to it.' },
+        staged: { type: 'boolean', description: 'The index against HEAD, instead of the working tree. Not with `range`.' },
+        range: { type: 'string', maxLength: MAX_GLOB_LENGTH, description: 'base..head (or base...head): from their merge base to the head.' },
+        body: { type: 'string', description: 'The pull-request text the change will be described with, for the linked-issue and '
+          + 'disclosure checks. Without it those checks are not applicable.' },
+        policy: { type: 'string', maxLength: 1024,
+          description: 'The policy file, relative to `directory`, with no .. segment. Defaults to mirofy-gate.json.' },
+        registry: { type: 'boolean', description: 'Read npm and PyPI for each new package name. Refused unless the server '
+          + 'was started with --allow-network.' },
       },
     },
   },
@@ -890,6 +919,66 @@ function autorunTool(args, context) {
   }, { report, warnings: warnings ?? [] }));
 }
 
+const GATE_ARGUMENTS = new Set(['directory', 'staged', 'range', 'body', 'policy', 'registry']);
+/** A path relative to where the server stands, never leaving it: no absolute path, no drive, no .. segment. */
+const insidePath = (value) => typeof value === 'string' && value.length > 0 && value.length <= 1024
+  && !/^([/\\]|[A-Za-z]:)/.test(value) && !value.split(/[/\\]/).includes('..') && !value.includes('\u0000');
+
+/**
+ * `gate` over the repository the host stands in, through `context.gateFor`.
+ * Everything an agent sends is checked here, before the host is called; the
+ * registry, the only network access, is refused unless the user started the
+ * server with --allow-network (`context.allowNetwork`).
+ */
+function gateTool(args, context) {
+  const sent = COMMAND_ARGUMENTS.filter((name) => Object.hasOwn(args, name));
+  if (sent.length) {
+    return unavailable(`gate: ${sent.join(', ')} not accepted. gate never runs a command. A command sent over MCP is not one the user typed.`);
+  }
+  if (typeof context.gateFor !== 'function') {
+    return unavailable('gate: this session has no access to the repository. Start the server from inside the '
+      + 'repository the model was built from.');
+  }
+  const unknown = Object.keys(args).filter((name) => !GATE_ARGUMENTS.has(name));
+  if (unknown.length) {
+    return unavailable(`gate: unknown argument(s) ${unknown.map((name) => inert(name)).join(', ')}; it takes ${[...GATE_ARGUMENTS].join(', ')}.`);
+  }
+  if (args.directory !== undefined && !insidePath(args.directory)) {
+    return unavailable('gate: `directory` is relative to where the server was started, with no .. segment.');
+  }
+  if (args.policy !== undefined && !insidePath(args.policy)) {
+    return unavailable('gate: `policy` is a file relative to `directory`, with no .. segment.');
+  }
+  if (args.staged !== undefined && typeof args.staged !== 'boolean') return unavailable('gate: `staged` is true or false.');
+  if (args.range !== undefined && (typeof args.range !== 'string' || !args.range || args.range.length > MAX_GLOB_LENGTH)) {
+    return unavailable(`gate: \`range\` is base..head, a string of at most ${MAX_GLOB_LENGTH} characters.`);
+  }
+  if (args.staged === true && args.range !== undefined) {
+    return unavailable('gate: `staged` reads the index against HEAD and `range` reads history; give one, not both.');
+  }
+  if (args.body !== undefined && typeof args.body !== 'string') return unavailable('gate: `body` is the pull-request text, a string.');
+  if (args.registry !== undefined && typeof args.registry !== 'boolean') return unavailable('gate: `registry` is true or false.');
+  if (args.registry === true && context.allowNetwork !== true) {
+    return unavailable('gate: `registry` reads npm and PyPI, and this server was not started with --allow-network, so it '
+      + 'reaches no network. Ask the user to start it with `mirofy mcp --allow-network`, or leave `registry` out.');
+  }
+  return Promise.resolve(context.gateFor(definedOnly({
+    directory: args.directory,
+    staged: args.staged === true ? true : undefined,
+    range: args.range,
+    body: args.body,
+    policy: args.policy,
+    registry: args.registry === true ? true : undefined,
+  }))).then(({ gate, warnings }) => ({
+    content: [
+      { type: 'text', text: [...(warnings ?? []).map((warning) => `note: ${inert(warning)}`), gateText(gate)].join('\n') },
+      // The verdict as JSON, invisible characters and C1 controls as \uXXXX escapes: it parses to the same verdict.
+      { type: 'text', text: gateJson(gate) },
+    ],
+    isError: false,
+  }));
+}
+
 /**
  * `scent_smell` over the repository the host stands in, through
  * `context.scentFor`. It reads the store and, for the spread, the scan; it
@@ -943,6 +1032,7 @@ export function callTool(name, args, context) {
   if (name === 'check_claims') return checkClaimsTool(args, context);
   if (name === 'receipt') return receiptTool(args, context);
   if (name === 'autorun') return autorunTool(args, context);
+  if (name === 'gate') return gateTool(args, context);
   if (name === 'scent_smell') return scentSmellTool(args, context);
   if (name === 'verify_diagram') return verifyDiagramTool(args, context);
   return toolContent(runTool(name, args, context));
@@ -1028,6 +1118,9 @@ function attachPage(name, answer, context) {
  *          receiptFor?: (options: {staged?: boolean, range?: string, claims?: unknown[], testPatterns?: string[],
  *            maxFiles: number}) => Promise<{receipt: object, warnings: string[]}>,
  *          autorunFor?: () => Promise<{report: object, warnings: string[]}>,
+ *          gateFor?: (options: {directory?: string, staged?: boolean, range?: string, body?: string, policy?: string,
+ *            registry?: boolean}) => Promise<{gate: object, warnings: string[]}>,
+ *          allowNetwork?: boolean,
  *          scentFor?: (paths: string[], options: {spread: boolean}) => Promise<object>,
  *          pageFor?: (tool: 'lanes'|'lanes_plan'|'receipt'|'autorun',
  *            value: {report?: object, receipt?: object, warnings?: string[]}) => Promise<string|null>|string|null,

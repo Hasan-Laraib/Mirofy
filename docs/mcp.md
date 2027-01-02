@@ -1,6 +1,6 @@
 # mirofy mcp
 
-The same engine as the CLI, as 21 tools a coding agent calls over the Model
+The same engine as the CLI, as 22 tools a coding agent calls over the Model
 Context Protocol. This page covers the protocol: which revisions the server
 speaks, its resources, and the pages it shows in hosts that support MCP Apps.
 

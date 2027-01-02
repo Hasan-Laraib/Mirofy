@@ -220,6 +220,42 @@ export function gateMarkdown(gate) {
     'The full verdict is too large for a comment. Run `mirofy gate --format json` for all of it.'].join(NEWLINE);
 }
 
+/**
+ * The verdict as the first section of the Action's pull-request comment, in
+ * the shape pr-report's sections take: rendered at the comment's list limit,
+ * so the whole comment shrinks together.
+ *
+ * @param {any} gate
+ * @returns {{label: string, render: (limit: number) => {lines: string[], summary: string}}}
+ */
+export function gateSection(gate) {
+  return {
+    label: 'Gate',
+    // Without its own marker: the comment is found by pr-report's, and the
+    // fork-safe comment workflow escapes every other HTML comment into text.
+    render: (limit) => ({ lines: renderMarkdown(gate, limit).split(NEWLINE).filter((line) => line !== GATE_MARKER),
+      summary: String(gate?.verdict ?? 'unknown') }),
+  };
+}
+
+/**
+ * The first section of the comment when no verdict could be read: it says
+ * why, and is never a pass.
+ *
+ * @param {string} reason
+ * @returns {{label: string, render: (limit: number) => {lines: string[], summary: string}}}
+ */
+export function gateNotRun(reason) {
+  return {
+    label: 'Gate',
+    render: () => ({
+      lines: ['## ? Gate: not run', '', `The gate gave no verdict: ${text(reason)}`, '',
+        'This is not a pass. The rest of this report is unaffected.'],
+      summary: 'not run',
+    }),
+  };
+}
+
 // ---- JSON ----
 
 /** The verdict as JSON, invisible characters and C1 controls escaped; it parses back to the same verdict. */

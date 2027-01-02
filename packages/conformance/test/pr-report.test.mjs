@@ -25,12 +25,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { prReport, PR_REPORT_MARKER, MAX_BODY } from '../../explain/src/pr-report.mjs';
 import { evidenceDrift } from '../../explain/src/drift.mjs';
 import { assertRules } from '../../explain/src/assert.mjs';
 import { indexModel, incompletenessFor } from '../../explain/src/query.mjs';
 import { repoRoot } from '../src/render.mjs';
+import { fixtureEnv } from './helpers/receipt-fixture.mjs';
 
 const fact = (subject, predicate, object, filePath) => ({
   id: `f-${subject}-${object}`,
@@ -327,7 +328,7 @@ test('[6.27] with fail-on none the action cannot fail the job, and never uses pu
     const exits = step.split('\n').filter((line) => /\bexit [1-9]/.test(line));
     if (name === 'Apply fail-on') {
       // The gate: every non-zero exit sits behind the opt-in.
-      const guard = step.indexOf('[ "$FAIL_ON" = "rule-violation" ] || exit 0');
+      const guard = step.indexOf('case "$FAIL_ON" in\n          rule-violation|gate-block) ;;\n          *) exit 0 ;;\n        esac');
       assert.ok(guard > 0, 'the gate is not guarded by fail-on');
       assert.ok(exits.length > 0 && step.indexOf('exit 1') > guard, 'a gate exit comes before the guard');
     } else if (name === 'Prepare the base worktree') {
@@ -437,4 +438,264 @@ test('[6.27] the dogfood workflow uses this action, read-only and without a comm
   assert.match(workflow, /comment: false/);
   assert.doesNotMatch(workflow, /fail-on: rule-violation/);
   assert.doesNotMatch(workflow, /permissions:[\s\S]*write/);
+});
+
+// ---------------------------------------------------------------- the gate ----
+// Task 6 of the gate: `mirofy gate` in the Action. Its verdict leads the
+// comment; `fail-on: gate-block` fails on block or unproven; the pull
+// request's text reaches the gate through the environment and a file only.
+
+/** action.yml's step of this name, as its raw text. */
+const stepNamed = (action, name) => actionSteps(action).find((step) => (step.match(/name: (.+)/) ?? [])[1] === name);
+/** A step's `run: |` block, dedented. */
+function runOf(step) {
+  const lines = step.split('\n');
+  const start = lines.findIndex((line) => /^ {6}run: \|$/.test(line));
+  assert.ok(start >= 0, 'the step has no run block');
+  const body = [];
+  for (const line of lines.slice(start + 1)) {
+    if (line !== '' && !line.startsWith(' '.repeat(8))) break;
+    body.push(line.slice(8));
+  }
+  return `${body.join('\n').trimEnd()}\n`;
+}
+const slash = (file) => file.split(path.sep).join('/');
+const hasBash = spawnSync('bash', ['--version'], { encoding: 'utf8' }).status === 0;
+const noBash = hasBash ? false : 'bash is not installed on this machine; GitHub-hosted runners have it, so CI runs this';
+
+test('[gate] the action takes gate, registry and allow-gate-changes, and passes the pull request text through env only', () => {
+  const action = fs.readFileSync(path.join(repoRoot, 'action.yml'), 'utf8');
+  assert.match(action, /\n {2}gate:\n {4}description:[^\n]*\n {4}required: false\n {4}default: 'true'\n/);
+  assert.match(action, /\n {2}registry:\n {4}description:[^\n]*\n {4}required: false\n {4}default: 'false'\n/);
+  assert.match(action, /\n {2}allow-gate-changes:\n {4}description:[^\n]*\n {4}required: false\n {4}default: 'false'\n/);
+  assert.match(action, /\n {2}fail-on:\n {4}description:[^\n]*`gate-block`[^\n]*\n/);
+  assert.match(action, /\n {2}gate:\n {4}description:[^\n]*\n {4}value: \$\{\{ steps\.gate\.outputs\.verdict \}\}\n/);
+
+  const step = stepNamed(action, 'Judge the change with the gate');
+  assert.ok(step, 'no gate step');
+  const names = actionSteps(action).map((each) => (each.match(/name: (.+)/) ?? ['', ''])[1]);
+  assert.ok(names.indexOf('Judge the change with the gate') > names.indexOf('Prepare the base worktree'));
+  assert.ok(names.indexOf('Judge the change with the gate') < names.indexOf('Build the report'));
+  assert.match(step, /\n {6}id: gate\n/);
+  assert.match(step, /\n {6}if: steps\.prepare\.outputs\.ok == 'true' && inputs\.gate == 'true'\n/);
+  assert.match(step, /\n {6}continue-on-error: true\n/);
+  assert.match(step, /\n {8}PR_BODY: \$\{\{ github\.event\.pull_request\.body \}\}\n/);
+  const run = runOf(step);
+  assert.doesNotMatch(run, /\$\{\{/, 'a workflow value is interpolated into the script, not passed through env');
+  assert.ok(run.includes(`printf '%s' "$PR_BODY" > "$OUT/pr-body.md"`), 'the body is not written with printf');
+  assert.equal(run.split('PR_BODY').length, 2, 'the body is used for anything but the file');
+  for (const needle of ['--range "$BASE_SHA..$HEAD_SHA"', '--format json', '::stop-commands::',
+    '[ "$ALLOW_GATE_CHANGES" != "true" ] || set -- "$@" --allow-gate-changes', '[ "$REGISTRY" != "true" ] || set -- "$@" --registry']) {
+    assert.ok(run.includes(needle), `the gate step does not hold ${needle}`);
+  }
+  assert.doesNotMatch(run, /(set --|gate) [^\n]*--ci\b/, 'the gate step decides nothing: only Apply fail-on fails the job');
+  // No `${{ github.event.pull_request.body }}` anywhere but the gate step's env.
+  assert.equal(action.split('github.event.pull_request.body').length, 2);
+
+  const report = stepNamed(action, 'Build the report');
+  assert.ok(runOf(report).includes('[ "$GATE" != "true" ] || set -- "$@" --gate "$OUT/gate.json" --gate-failure "$OUT/gate-failure"'));
+  const docs = fs.readFileSync(path.join(repoRoot, 'docs/github-action.md'), 'utf8');
+  for (const input of ['gate', 'registry', 'allow-gate-changes']) assert.match(docs, new RegExp(`\\| \`${input}\` \\|`));
+  assert.match(docs, /`gate-block` \(requires v0\.18\.0 or later\)/);
+});
+
+test('[gate] Apply fail-on: gate-block exits 1 on block, unproven or no verdict and 0 on pass; an invalid fail-on still fails loudly', {
+  skip: noBash,
+}, () => {
+  const action = fs.readFileSync(path.join(repoRoot, 'action.yml'), 'utf8');
+  const apply = runOf(stepNamed(action, 'Apply fail-on'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-fail-on-'));
+  try {
+    const verdictFile = (verdict) => {
+      const out = fs.mkdtempSync(path.join(dir, 'out-'));
+      if (verdict) fs.writeFileSync(path.join(out, 'gate.json'), JSON.stringify({ schemaVersion: 1, kind: 'gate', verdict }));
+      return slash(out);
+    };
+    const runApply = (environment) => spawnSync('bash', ['--noprofile', '--norc', '-c', apply],
+      { encoding: 'utf8', env: { ...process.env, REPORT_OK: 'true', VIOLATIONS: '0', RULES_ERROR: 'false', GATE: 'true', ...environment } });
+    const gateBlock = (verdict, extra = {}) => runApply({ FAIL_ON: 'gate-block', OUT: verdictFile(verdict), ...extra });
+
+    assert.equal(gateBlock('pass').status, 0);
+    const blocked = gateBlock('block');
+    assert.equal(blocked.status, 1);
+    assert.match(blocked.stdout, /::error::The gate blocks this change/);
+    assert.equal(gateBlock('unproven').status, 1);
+    assert.equal(gateBlock(null).status, 1, 'no verdict is not a pass');
+    assert.equal(gateBlock('maybe').status, 1, 'an unknown verdict is not a pass');
+    assert.equal(runApply({ FAIL_ON: 'gate-block', OUT: '' }).status, 1, 'no work directory is not a pass');
+    const off = gateBlock('pass', { GATE: 'false' });
+    assert.equal(off.status, 1, 'gate-block with the gate off has nothing to pass');
+    assert.match(off.stdout, /needs the gate input/);
+    // gate-block judges the verdict, which already holds a violated rule; the report's count is not read.
+    assert.equal(gateBlock('pass', { VIOLATIONS: '3' }).status, 0);
+
+    // The other values are as they were.
+    assert.equal(runApply({ FAIL_ON: 'none', OUT: verdictFile('block') }).status, 0, 'fail-on none never fails');
+    assert.equal(runApply({ FAIL_ON: 'rule-violation', OUT: verdictFile('block') }).status, 0, 'rule-violation does not read the gate');
+    assert.equal(runApply({ FAIL_ON: 'rule-violation', OUT: verdictFile('pass'), VIOLATIONS: '1' }).status, 1);
+
+    // An invalid fail-on fails the prepare step loudly; gate-block is valid and goes on.
+    const prepare = runOf(stepNamed(action, 'Prepare the base worktree'));
+    const runPrepare = (failOn) => spawnSync('bash', ['--noprofile', '--norc', '-c', prepare], {
+      cwd: dir, encoding: 'utf8',
+      env: { ...process.env, FAIL_ON: failOn, RULES_FROM: 'base', INPUT_BASE: '', PR_BASE_SHA: '',
+        RUNNER_TEMP: slash(dir), GITHUB_OUTPUT: slash(path.join(dir, 'prepare-output')),
+        GITHUB_STEP_SUMMARY: slash(path.join(dir, 'summary.md')) },
+    });
+    const typo = runPrepare('gate-blocks');
+    assert.equal(typo.status, 2);
+    assert.match(typo.stdout, /::error::fail-on must be 'none', 'rule-violation' or 'gate-block', not 'gate-blocks'/);
+    assert.equal(runPrepare('gate-block').status, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
+test('[gate] the gate step judges base..head under the base policy, writes the text only to a file, and says why when it cannot', {
+  skip: noBash,
+}, () => {
+  const action = fs.readFileSync(path.join(repoRoot, 'action.yml'), 'utf8');
+  const script = runOf(stepNamed(action, 'Judge the change with the gate'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-gate-step-'));
+  try {
+    const env = fixtureEnv(dir);
+    const repo = path.join(dir, 'repo');
+    fs.mkdirSync(repo);
+    const git = (...args) => execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false', ...args],
+      { cwd: repo, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    const write = (file, text) => {
+      fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+      fs.writeFileSync(path.join(repo, file), text);
+    };
+    const TEST = "import { it } from 'node:test';\nit('adds', () => {\n  if (1 + 2 !== 3) throw new Error('no');\n});\n";
+    git('init', '-q', '-b', 'main');
+    write('src/math.test.js', TEST);
+    write('mirofy-gate.json', '{ "version": 1 }\n');
+    git('add', '-A'); git('commit', '-q', '-m', 'base');
+    const main = git('rev-parse', 'HEAD');
+    git('checkout', '-q', '-b', 'skip');
+    write('src/math.test.js', TEST.replace("it('adds'", "it.skip('adds'"));
+    git('commit', '-q', '-am', 'skip');
+    const skip = git('rev-parse', 'HEAD');
+    git('checkout', '-q', '-b', 'policy', 'main');
+    write('mirofy-gate.json', '{ "version": 1, "warn": [] }\n');
+    git('commit', '-q', '-am', 'policy');
+    const policy = git('rev-parse', 'HEAD');
+
+    const BODY = 'Fixes #1\n$(touch pwned) `touch pwned2` "quoted\' ${HOME}\n\\n trailing';
+    const runStep = (extra) => {
+      const out = fs.mkdtempSync(path.join(dir, 'out-'));
+      const outputs = path.join(out, 'github-output');
+      fs.writeFileSync(outputs, '');
+      const ran = spawnSync('bash', ['--noprofile', '--norc', '-c', script], {
+        cwd: repo, encoding: 'utf8',
+        env: { ...env, OUT: slash(out), BASE_SHA: main, HEAD_SHA: skip, PR_NUMBER: '7', PR_BODY: BODY,
+          REGISTRY: 'false', ALLOW_GATE_CHANGES: 'false', GITHUB_ACTION_PATH: slash(repoRoot), GITHUB_OUTPUT: slash(outputs), ...extra },
+      });
+      assert.equal(ran.status, 0, ran.stderr);
+      const gateFile = path.join(out, 'gate.json');
+      return {
+        ran, out, outputs: fs.readFileSync(outputs, 'utf8'),
+        gate: fs.existsSync(gateFile) ? JSON.parse(fs.readFileSync(gateFile, 'utf8')) : null,
+        failure: fs.existsSync(path.join(out, 'gate-failure')) ? fs.readFileSync(path.join(out, 'gate-failure'), 'utf8') : null,
+      };
+    };
+
+    const blocked = runStep({});
+    assert.equal(blocked.gate.verdict, 'block');
+    assert.deepEqual(blocked.gate.reasons.map((reason) => reason.id), ['test-skipped']);
+    assert.equal(blocked.gate.change.mode, 'range');
+    assert.equal(blocked.gate.policy.source, 'base');
+    assert.match(blocked.outputs, /^verdict=block$/m);
+    assert.match(blocked.outputs, /^ok=true$/m);
+    assert.equal(blocked.failure, null);
+    // The text arrived as it was written, and nothing in it ran.
+    assert.equal(fs.readFileSync(path.join(blocked.out, 'pr-body.md'), 'utf8'), BODY);
+    assert.ok(!fs.existsSync(path.join(repo, 'pwned')) && !fs.existsSync(path.join(repo, 'pwned2')), 'the pull request text ran');
+    assert.equal(blocked.gate.registry, null, 'the registry was read without registry: true');
+    assert.ok(blocked.ran.stdout.includes('::stop-commands::'));
+
+    // The registry only with `true` (no new package here, so nothing is fetched; the verdict says it was asked).
+    assert.deepEqual(runStep({ REGISTRY: 'true' }).gate.registry, []);
+    assert.equal(runStep({ REGISTRY: 'yes' }).gate.registry, null);
+
+    // Editing the gate's own policy blocks, unless the input allows it; the base's policy judges either way.
+    const edited = runStep({ HEAD_SHA: policy });
+    assert.equal(edited.gate.verdict, 'block');
+    assert.ok(edited.gate.reasons.some((reason) => reason.id === 'gate-edited'));
+    const allowed = runStep({ HEAD_SHA: policy, ALLOW_GATE_CHANGES: 'true' });
+    assert.equal(allowed.gate.verdict, 'pass');
+    assert.equal(allowed.gate.allowGateChanges, true);
+
+    // Off a pull request there is no text, so the checks that need one are not applicable.
+    const push = runStep({ PR_NUMBER: '' });
+    assert.ok(!fs.existsSync(path.join(push.out, 'pr-body.md')));
+    assert.equal(push.gate.verdict, 'block');
+
+    // A gate that cannot judge: no verdict file, the reason in gate-failure, exit 0.
+    const broken = runStep({ BASE_SHA: 'f'.repeat(40) });
+    assert.equal(broken.gate, null);
+    assert.match(broken.failure, /^mirofy gate exited 2: /);
+    assert.doesNotMatch(broken.outputs, /verdict=/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
+test('[gate] the verdict is the first section of the comment; without one, the section says why and the rest is the same', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mirofy-gate-report-'));
+  try {
+    const base = path.join(dir, 'base');
+    const head = path.join(dir, 'head');
+    fs.mkdirSync(base);
+    fs.mkdirSync(head);
+    fs.writeFileSync(path.join(base, 'evidence-graph.json'), JSON.stringify(graph([])));
+    fs.writeFileSync(path.join(head, 'evidence-graph.json'), JSON.stringify(graph([fact('web', 'imports', 'db', 'src/web.js')])));
+    const bin = path.join(repoRoot, 'packages/explain/bin/pr-report.mjs');
+    const pr = (...args) => {
+      const ran = spawnSync(process.execPath, [bin, '--base', base, '--head', head, '--rules', path.join(dir, 'absent.json'), ...args],
+        { encoding: 'utf8' });
+      assert.equal(ran.status, 0, ran.stderr);
+      return ran.stdout;
+    };
+    const verdict = {
+      schemaVersion: 1, kind: 'gate', verdict: 'block',
+      change: { mode: 'range', range: 'a..b', base: { ref: 'a', sha: 'a'.repeat(40) }, head: { ref: 'b', sha: 'b'.repeat(40) } },
+      policy: { source: 'default', path: null, revision: null },
+      reasons: [{ id: 'test-skipped', title: 'A test was skipped', fix: 'Fix the test instead of skipping it.', policyLine: null,
+        items: [{ path: 'src/a.test.js', line: 3, matched: 'it.skip(' }] }],
+      warnings: [], unproven: [], notApplicable: [], notChecked: [], allowedItems: [], notes: [], claim: 'One verdict.',
+    };
+    const gateJson = path.join(dir, 'gate.json');
+    fs.writeFileSync(gateJson, JSON.stringify(verdict));
+    const failure = path.join(dir, 'gate-failure');
+    fs.writeFileSync(failure, 'mirofy gate exited 2: mirofy-gate.json: unknown check "tests-skiped" <img src=x>\nsecond line\n');
+
+    const judged = pr('--gate', gateJson, '--gate-failure', failure);
+    const lines = judged.split('\n');
+    assert.equal(lines[0], PR_REPORT_MARKER);
+    assert.match(lines[1], /^## \u2717 Gate: block$/);
+    assert.ok(judged.indexOf('Gate: block') < judged.indexOf('## Mirofy architecture report'));
+    assert.match(judged, /test-skipped/);
+    assert.doesNotMatch(judged, /<!-- mirofy:gate -->/, 'a second marker the fork-safe sanitiser would show as text');
+    assert.match(judged, /only with `fail-on: gate-block`/);
+
+    const missing = pr('--gate', path.join(dir, 'no-gate.json'), '--gate-failure', failure);
+    assert.match(missing, /^<!-- mirofy:pr-report -->\n## \? Gate: not run\n/);
+    assert.match(missing, /The gate gave no verdict: mirofy gate exited 2: mirofy-gate\.json: unknown check/);
+    assert.doesNotMatch(missing, /<img/, 'the reason is rendered as text');
+    assert.doesNotMatch(missing, /second line/);
+    assert.match(missing, /This is not a pass/);
+    const rest = (markdown) => markdown.slice(markdown.indexOf('## Mirofy architecture report'));
+    assert.equal(rest(missing), rest(judged), 'the rest of the comment changed with the gate');
+
+    // No failure file: the section still says there is no verdict.
+    assert.match(pr('--gate', path.join(dir, 'no-gate.json')), /The gate gave no verdict: the gate step wrote no verdict/);
+    // Without --gate the report is what it was.
+    const without = pr();
+    assert.ok(without.startsWith(`${PR_REPORT_MARKER}\n## Mirofy architecture report`));
+    assert.doesNotMatch(without, /Gate/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

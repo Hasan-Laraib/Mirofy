@@ -5,7 +5,7 @@
 //            [--out <report.md>] [--github-output <file>]
 //            [--gate-baseline <file>] [--proposed-baseline <file>] [--baseline <file>]
 //            [--baseline-name <name>] [--sarif <report.sarif>] [--repo-url <url>]
-//            [--facts <pr-facts.json>]`
+//            [--facts <pr-facts.json>] [--gate <gate.json>] [--gate-failure <file>]`
 //
 // The report the GitHub Action posts on a pull request (row 6.27): drift
 // between two scans, plus the architecture rules evaluated against the head.
@@ -33,6 +33,11 @@
 // `--sarif` (row 6.61) also writes the gating result as SARIF 2.1.0 for code
 // scanning, located against the head checkout.
 //
+// `--gate` (the gate, Task 6) is `mirofy gate --format json`'s verdict, shown
+// as the comment's first section. A verdict that is missing or unreadable is
+// said in that section, with the reason in `--gate-failure` when the Action
+// wrote one; the rest of the report is the same either way.
+//
 // Exit code is 0 whenever a report was produced, violations or not. This
 // command reports; whether a violation fails the build is the caller's
 // decision (`fail-on` in action.yml), and putting it here as well would make
@@ -50,6 +55,7 @@ import { applyBaseline, readBaseline } from '../src/baseline.mjs';
 import { toSarif, revisionOfGraph } from '../src/sarif.mjs';
 import { autorunFromGraph } from '../src/autorun.mjs';
 import { prFactsSections, factsUnreadable } from '../src/pr-facts-view.mjs';
+import { gateNotRun, gateSection } from '../src/gate-view.mjs';
 
 const flags = {};
 const argv = process.argv.slice(2);
@@ -63,6 +69,7 @@ function usage(message) {
 }
 
 if ('facts' in flags && (!flags.facts || flags.facts.startsWith('--'))) usage('--facts needs a pr-facts.json file.');
+if ('gate' in flags && (!flags.gate || flags.gate.startsWith('--'))) usage('--gate needs a gate.json file.');
 
 /** A scan directory or a graph file, as the graph file. */
 function graphPath(value, side) {
@@ -186,6 +193,22 @@ function factsSections(file) {
   return prFactsSections(facts);
 }
 
+/**
+ * The gate's section: the verdict, or why there is none. The reason is the
+ * first line of the failure file the Action wrote, cut to 300 characters;
+ * the section renders it as text, never as Markdown.
+ */
+function gateLead(file, failureFile) {
+  if (!file) return null;
+  let gate = null;
+  try { gate = readJson(path.resolve(file)); } catch { gate = null; }
+  if (gate?.kind === 'gate' && ['pass', 'block', 'unproven'].includes(gate.verdict)) return gateSection(gate);
+  let reason = null;
+  try { reason = fs.readFileSync(path.resolve(failureFile), 'utf8').split('\n').find((line) => line.trim()) ?? null; } catch { reason = null; }
+  if (!reason) reason = fs.existsSync(path.resolve(file)) ? `${path.basename(file)} is not a gate verdict` : 'the gate step wrote no verdict';
+  return gateNotRun(reason.trim().slice(0, 300));
+}
+
 const report = prReport({
   drift,
   assertResult: gating.assertResult,
@@ -199,6 +222,7 @@ const report = prReport({
   delta: readDelta(flags.delta),
   baselineNote,
   sections: factsSections(flags.facts),
+  lead: gateLead(flags.gate, flags['gate-failure']),
 });
 
 // SARIF from the gating result. Locations are read against the head, which is
