@@ -43,6 +43,27 @@ test('a skip written by the agent is denied in its format; a clean write says no
   assert.deepEqual([clean.status, clean.stdout, clean.stderr], [0, '', '']);
 });
 
+test('a Write over a file that exists is judged against the file on disk, never through a link', (t) => {
+  const old = "it.skip('old', () => {});\nit('a', () => {});\n";
+  const dir = makeRepo({ 'src/a.test.js': old });
+  const same = guard(dir, ['--agent', 'claude'], claudeWrite(dir, 'src/a.test.js', `${old}it('b', () => {});\n`));
+  assert.deepEqual([same.status, same.stdout, same.stderr], [0, '', '']);
+  const added = guard(dir, ['--agent', 'claude'], claudeWrite(dir, 'src/a.test.js', `${old}it.skip('b', () => {});\n`));
+  assert.match(JSON.parse(added.stdout).hookSpecificOutput.permissionDecisionReason, /src\/a\.test\.js:3/);
+
+  // A link is treated as no file: the whole content is judged.
+  const outside = path.join(tmp, `outside-${repos}.js`);
+  fs.writeFileSync(outside, old);
+  try {
+    fs.symlinkSync(outside, path.join(dir, 'src', 'link.test.js'));
+  } catch (error) {
+    t.skip(`no symbolic links here: ${error.code}`);
+    return;
+  }
+  const linked = guard(dir, ['--agent', 'claude'], claudeWrite(dir, 'src/link.test.js', old));
+  assert.equal(JSON.parse(linked.stdout).hookSpecificOutput.permissionDecision, 'deny');
+});
+
 test('the policy in the working tree is read and cited', () => {
   const policy = `${JSON.stringify({ protect: [{ path: 'infra/**', because: 'Production.' }] }, null, 2)}\n`;
   const dir = makeRepo({ 'mirofy-gate.json': policy });

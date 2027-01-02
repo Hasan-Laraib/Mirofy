@@ -28,6 +28,7 @@ import { POLICY_FILE, allowed, levelOf } from './gate-policy.mjs';
 import { DEFAULT_TEST_PATTERNS, compileGlob } from './impact.mjs';
 import { lookalike } from './packages-check.mjs';
 import { weakeningInText } from './weakening.mjs';
+import { newLines } from './guard-agents.mjs';
 
 /** The gate's own files, at the repository's top: the guard never lets an agent change them, whatever the policy says. */
 export const GUARD_PROTECTED = Object.freeze([POLICY_FILE, 'architecture-rules.json', 'architecture-baseline.json']);
@@ -310,8 +311,8 @@ const baseName = (file) => file.slice(file.lastIndexOf('/') + 1);
  *
  * @param {object} input
  * @param {any} input.policy readPolicy().policy
- * @param {Array<{action: string, path: string|null, added?: string, command?: string|null, cwd?: string|null, from?: string}>} input.events
- *   readEvents() output
+ * @param {Array<{action: string, path: string|null, added?: string, command?: string|null, cwd?: string|null, from?: string,
+ *   before?: string|null}>} input.events readEvents() output; a write's `before` is the file's current text, when it exists
  * @param {string} input.repoRoot the repository's top, absolute
  * @param {string[]} [input.testPatterns] more test-file globs
  * @param {Map<string, number>} [input.lines] readPolicy().lines, for the policy line each reason cites
@@ -363,7 +364,9 @@ export function guardDecision({ policy, events, repoRoot, testPatterns = [], lin
         if (isTest(rel)) add({ id: 'tests-deleted', path: rel, line: null, matched: 'delete', fix: TEST_DELETED_FIX });
         continue;
       }
-      const added = String(event.added ?? '');
+      // A Write over an existing file is judged on the lines the file does not have yet.
+      const added = action === 'write' && typeof event.before === 'string'
+        ? newLines(event.before, String(event.added ?? '')) : String(event.added ?? '');
       for (const hit of weakeningInText({ path: rel, text: added, testPatterns })) add({ ...hit, path: rel });
       const lanes = lanesOfAutorunFile(rel);
       if (lanes.length || isInstructionFile(rel)) {

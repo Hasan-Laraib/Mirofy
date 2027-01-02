@@ -34,7 +34,7 @@ export const DEFAULT_POLICY = Object.freeze({
   protect: Object.freeze([]),
   require: Object.freeze({ linkedIssue: false, disclosure: null, testsWithSource: false }),
   allow: Object.freeze([]),
-  guard: Object.freeze({ failClosed: false, shell: true, registry: false }),
+  guard: Object.freeze({ failClosed: false, shell: true }),
 });
 
 export class PolicyError extends Error {

@@ -3770,7 +3770,7 @@ async function commandGuard(argv) {
     }
     fail(`guard: unknown argument ${value}.${NEWLINE}${NEWLINE}${usage()}`);
   }
-  const [{ AGENTS, readEvents, denyOutput }, { guardDecision, guardReasonText }, { jsonQuote }] = await Promise.all(
+  const [{ AGENTS, readEvents, denyOutput }, { guardDecision, guardReasonText, repoRelative }, { jsonQuote }] = await Promise.all(
     ['guard-agents', 'guard', 'autorun'].map((name) => import(bundledModule(`explain/src/${name}.mjs`))));
   if (!AGENTS.includes(flags.agent)) fail(`guard: --agent must be one of ${AGENTS.join(', ')}.`);
   const { agent } = flags;
@@ -3797,7 +3797,18 @@ async function commandGuard(argv) {
       else say(`allowed ${what}`);
       return;
     }
-    const { decision, reasons } = guardDecision({ policy, events, repoRoot, testPatterns, lines, policyFile });
+    // A Write over a file that exists is judged on what it adds: the one file it names is read, never through a link.
+    const judged = events.map((event) => {
+      if (event.action !== 'write') return event;
+      const rel = repoRelative(event.path, event.cwd ?? repoRoot, repoRoot);
+      if (rel === null || throughLink(repoRoot, rel)) return event;
+      const full = path.join(repoRoot, ...rel.split('/'));
+      let stat;
+      try { stat = fs.lstatSync(full); } catch { return event; }
+      if (!stat.isFile() || stat.size > MAX_GUARD_EVENT_BYTES) return event;
+      return { ...event, before: fs.readFileSync(full, 'utf8') };
+    });
+    const { decision, reasons } = guardDecision({ policy, events: judged, repoRoot, testPatterns, lines, policyFile });
     if (decision === 'deny') deny(guardReasonText(reasons));
   } catch (error) {
     const first = jsonQuote(String(error?.message ?? error).split(/\r?\n/)[0]).slice(1, -1);

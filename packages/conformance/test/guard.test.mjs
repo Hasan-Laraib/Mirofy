@@ -250,6 +250,18 @@ test('automatic triggers and hidden Unicode', () => {
   assert.equal(judge(write('README.md', 'Be kind.\n')).decision, 'allow');
 });
 
+test('a Write over an existing file is judged on the lines the file does not have', () => {
+  const before = "it.skip('old', () => {});\nit('a', () => {});\n";
+  const rewrite = [{ action: 'write', path: 'src/a.test.js', added: `${before}it('b', () => {});\n`, command: null, cwd: POSIX_ROOT, before }];
+  assert.equal(judge(rewrite).decision, 'allow');
+  const added = judge([{ ...rewrite[0], added: `${before}it.only('b', () => {});\n` }]);
+  assert.equal(added.decision, 'deny');
+  // The line is the line in the new file.
+  assert.deepEqual([added.reasons[0].matched, added.reasons[0].line], ['it.only(', 3]);
+  // No current text: the whole content is new.
+  assert.equal(judge([{ ...rewrite[0], before: undefined }]).decision, 'deny');
+});
+
 test('a delete of a test file through a file tool is tests-deleted', () => {
   const out = judge([{ action: 'delete', path: 'src/a.test.ts', added: '', command: null, cwd: POSIX_ROOT }]);
   assert.deepEqual([out.decision, out.reasons[0].id], ['deny', 'tests-deleted']);
